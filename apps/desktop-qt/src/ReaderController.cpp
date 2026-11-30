@@ -19,6 +19,7 @@
 #include <QLoggingCategory>
 #include <QtConcurrentRun>
 #include <QPromise>
+#include <QCoreApplication>
 #include <QJSValue>
 #include <QUrlQuery>
 #include "SignatureArtwork.h"
@@ -47,6 +48,12 @@ private:
 };
 
 namespace {
+// UI-thread weak observers let an old reader's asynchronous history save
+// refresh a newly opened reader without retaining either QObject in its worker.
+QList<QPointer<ReaderController>> &summaryHistoryObservers() {
+    static QList<QPointer<ReaderController>> readers;
+    return readers;
+}
 QString takeError(LyraReaderBuffer &buffer) {
     const auto message = QString::fromUtf8(reinterpret_cast<const char *>(buffer.data), qsizetype(buffer.len));
     lyra_reader_desktop_buffer_free(buffer);
@@ -87,6 +94,7 @@ struct CommandResult { QVariant result; QString error; std::shared_ptr<NativeRas
 }
 
 ReaderController::ReaderController(QObject *parent) : QObject(parent),m_cachePrefix(QUuid::createUuid().toString()+QLatin1Char('/')),m_mutations(std::make_shared<CommandQueue>()) {
+    summaryHistoryObservers().append(this);
     initAi();initPassages();
     connect(this,&ReaderController::dataChanged,this,&ReaderController::unsavedChangesChanged);
     connect(this,&ReaderController::noteDraftsChanged,this,&ReaderController::unsavedChangesChanged);
@@ -98,7 +106,34 @@ bool ReaderController::hasUnsavedChanges()const {
     return marks.value(QStringLiteral("page_pending")).toBool() ||
         (!localOnly && marks.value(QStringLiteral("pdf_dirty")).toBool()) || !m_noteDrafts.isEmpty() || hasEditDrafts();
 }
-ReaderController::~ReaderController(){abandonTranslations();abandonSummaryBatch();m_indexCancellation->store(true);if(m_aiRegionPaperCancel)m_aiRegionPaperCancel->store(true);RasterJobs::cancel(m_aiRegionJob);clearRasterCache();NativeImageProvider::unregisterSource(m_contentSourceKey);}
+ReaderController::~ReaderController(){abandonDocumentSummary();summaryHistoryObservers().removeIf([this](const auto &reader){return !reader || reader==this;});abandonTranslations();abandonSummaryBatch();m_indexCancellation->store(true);if(m_aiRegionPaperCancel)m_aiRegionPaperCancel->store(true);RasterJobs::cancel(m_aiRegionJob);clearRasterCache();NativeImageProvider::unregisterSource(m_contentSourceKey);}
+void ReaderController::abandonDocumentSummary() {
+    const auto document=m_document;const auto owner=m_aiSummaryOwner;
+    m_aiSummaryOwner.clear();m_aiSummaryCancelId=0;
+    if(!document || owner.isEmpty())return;
+    const auto bytes=QJsonDocument(QJsonObject{{QStringLiteral("op"),QStringLiteral("ai_summary_retire")},{QStringLiteral("owner"),owner}}).toJson(QJsonDocument::Compact);
+    struct Saved {bool changed=false,failed=false;};
+    auto *watcher=new QFutureWatcher<Saved>(QCoreApplication::instance());
+    connect(watcher,&QFutureWatcher<Saved>::finished,QCoreApplication::instance(),[watcher] {
+        const auto result=watcher->result();watcher->deleteLater();
+        if(result.failed)qWarning()<<"lyra-reader-summary: interrupted task history could not be saved";
+        if(result.changed) {
+            const auto observers=summaryHistoryObservers();
+            for(const auto &reader:observers)if(reader)emit reader->summaryHistoryChanged();
+        }
+    });
+    watcher->setFuture(QtConcurrent::run([document,bytes] {
+        LyraReaderBuffer output{},error{};
+        const auto cleanup=qScopeGuard([&]{lyra_reader_desktop_buffer_free(output);lyra_reader_desktop_buffer_free(error);});
+        if(!lyra_reader_desktop_command(document.get(),reinterpret_cast<const std::uint8_t *>(bytes.constData()),std::size_t(bytes.size()),&output,&error))return Saved{false,true};
+        // The native control buffers stay alive through parsing under cleanup.
+        QJsonParseError failure{};
+        const auto json=QJsonDocument::fromJson(QByteArray::fromRawData(reinterpret_cast<const char *>(output.data),qsizetype(output.len)),&failure);
+        if(failure.error!=QJsonParseError::NoError || !json.isObject())return Saved{false,true};
+        const auto result=json.object().value(QStringLiteral("result")).toObject();
+        return Saved{result.contains(QStringLiteral("summary_partial_source")),!result.value(QStringLiteral("summary_history_warning")).toString().isEmpty()};
+    }));
+}
 void ReaderController::abandonSummaryBatch(){
     const auto document=m_document;
     if(!document || m_summaryBatchState.isEmpty())return;

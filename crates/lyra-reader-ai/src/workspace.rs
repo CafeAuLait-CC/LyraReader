@@ -2,7 +2,16 @@
 //! this module owns identity, versions, note deduplication, search and generation instructions.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+const MAX_RECORD_CONTENT_BYTES: usize = 16 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SummaryPartsSnapshot {
+    pub content: String,
+    pub pages: Vec<u32>,
+    pub model: String,
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct ReadingRecord {
@@ -34,6 +43,116 @@ pub struct ReadingRecord {
     pub versions: Vec<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_json::Value>,
+}
+
+impl ReadingRecord {
+    /// Optional metadata stays in the existing opaque map so older native DTOs preserve it.
+    pub fn summary_parts(&self) -> Result<Option<SummaryPartsSnapshot>, String> {
+        let Some(value) = self.extra.get("summary_parts") else {
+            return Ok(None);
+        };
+        // Check the borrowed JSON before cloning any file-controlled payload.
+        let content = value
+            .get("content")
+            .and_then(serde_json::Value::as_str)
+            .ok_or("The saved summary parts have an invalid format.")?;
+        let pages = value
+            .get("pages")
+            .and_then(serde_json::Value::as_array)
+            .ok_or("The saved summary parts have an invalid format.")?;
+        if content.len() > MAX_RECORD_CONTENT_BYTES
+            || pages.iter().any(|page| {
+                page.as_u64()
+                    .and_then(|page| u32::try_from(page).ok())
+                    .is_none_or(|page| page == 0 || !self.pages.contains(&page))
+            })
+        {
+            return Err("The saved summary parts have invalid content or sources.".into());
+        }
+        serde_json::from_value(value.clone())
+            .map(Some)
+            .map_err(|_| "The saved summary parts have an invalid format.".into())
+    }
+    pub fn retain_summary_parts(&mut self, parts: SummaryPartsSnapshot) -> Result<(), String> {
+        if parts.content.len() > MAX_RECORD_CONTENT_BYTES
+            || parts
+                .pages
+                .iter()
+                .any(|page| *page == 0 || !self.pages.contains(page))
+        {
+            return Err("The saved summary parts have invalid content or sources.".into());
+        }
+        self.extra.insert(
+            "summary_parts".into(),
+            serde_json::to_value(parts).map_err(|error| error.to_string())?,
+        );
+        Ok(())
+    }
+}
+
+/// Build an interrupted summary from nonempty responses and their reviewed part pages.
+/// Mentioned page numbers never add provenance. Native adapters own clocks and storage.
+pub fn partial_summary_record(
+    seed: &ReadingRecord,
+    part_pages: &[Vec<u32>],
+    answers: &[String],
+    model: &str,
+    modified: u64,
+) -> Result<Option<ReadingRecord>, String> {
+    validate_record(seed)?;
+    if seed.kind != "summary" || answers.len() > part_pages.len() {
+        return Err("The partial summary does not match its reviewed parts.".into());
+    }
+    if seed.originals.len() != seed.original_pages.len() {
+        return Err("The summary source passages do not match their pages.".into());
+    }
+    let scope: BTreeSet<u32> = seed.pages.iter().copied().collect();
+    let mut pages = BTreeSet::new();
+    let mut bytes = 0usize;
+    let mut count = 0usize;
+    for (answer, sources) in answers.iter().zip(part_pages) {
+        if answer.trim().is_empty() {
+            continue;
+        }
+        if sources
+            .iter()
+            .any(|page| *page == 0 || !scope.contains(page))
+        {
+            return Err("The partial summary sources are outside the reviewed scope.".into());
+        }
+        bytes = bytes
+            .checked_add(if count == 0 { 0 } else { 2 })
+            .and_then(|length| length.checked_add(answer.len()))
+            .filter(|length| *length <= MAX_RECORD_CONTENT_BYTES)
+            .ok_or("The partial summary exceeds the supported size.")?;
+        count += 1;
+        pages.extend(sources.iter().copied());
+    }
+    if count == 0 {
+        return Ok(None);
+    }
+    let mut content = String::with_capacity(bytes);
+    for answer in answers.iter().filter(|answer| !answer.trim().is_empty()) {
+        if !content.is_empty() {
+            content.push_str("\n\n");
+        }
+        content.push_str(answer);
+    }
+    let mut record = seed.clone();
+    record.content = content;
+    record.model = model.to_owned();
+    record.modified = modified;
+    record.status = "partial".into();
+    record.pages = pages.iter().copied().collect();
+    let sources: Vec<_> = seed
+        .originals
+        .iter()
+        .zip(&seed.original_pages)
+        .filter(|(_, page)| pages.contains(*page))
+        .collect();
+    record.originals = sources.iter().map(|(text, _)| (*text).clone()).collect();
+    record.original_pages = sources.iter().map(|(_, page)| **page).collect();
+    Ok(Some(record))
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -561,9 +680,10 @@ fn validate_record(record: &ReadingRecord) -> Result<(), String> {
     if record.pages.contains(&0) {
         return Err("AI source pages must be one-based.".into());
     }
-    if record.content.len() > 16 * 1024 * 1024 {
+    if record.content.len() > MAX_RECORD_CONTENT_BYTES {
         return Err("The AI record exceeds the supported size.".into());
     }
+    record.summary_parts()?;
     Ok(())
 }
 
@@ -738,6 +858,149 @@ pub fn translation_terms(originals: &[String]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn partial_summary_seed() -> ReadingRecord {
+        ReadingRecord {
+            id: "synthetic-partial".into(),
+            kind: "summary".into(),
+            source_id: reading_scope_key(None),
+            source_hash: "synthetic-source".into(),
+            pages: vec![1, 2, 3],
+            status: "finished".into(),
+            content: "older complete".into(),
+            originals: vec![
+                "First\r\nsource".into(),
+                "Second source".into(),
+                "Third source".into(),
+            ],
+            original_pages: vec![1, 2, 3],
+            extra: BTreeMap::from([("future".into(), serde_json::json!({"keep": true}))]),
+            ..ReadingRecord::default()
+        }
+    }
+
+    #[test]
+    fn partial_summary_keeps_only_answered_sources_and_preserves_the_seed() {
+        let seed = partial_summary_seed();
+        let partial = partial_summary_record(
+            &seed,
+            &[vec![1], vec![2], vec![3]],
+            &["  Answer cites an unsent page [p.3]\r\n".into(), "".into()],
+            "synthetic-model",
+            20,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(partial.status, "partial");
+        assert_eq!(partial.pages, [1]);
+        assert_eq!(partial.content, "  Answer cites an unsent page [p.3]\r\n");
+        assert_eq!(partial.originals, ["First\r\nsource"]);
+        assert_eq!(partial.original_pages, [1]);
+        assert_eq!(partial.model, "synthetic-model");
+        assert_eq!(partial.modified, 20);
+        assert_eq!(partial.extra, seed.extra);
+        assert_eq!(seed.status, "finished");
+        assert_eq!(seed.content, "older complete");
+    }
+
+    #[test]
+    fn partial_summary_rejects_invalid_provenance_and_does_not_save_empty_output() {
+        let seed = partial_summary_seed();
+        assert!(
+            partial_summary_record(&seed, &[vec![1]], &[" \r\n".into()], "model", 1)
+                .unwrap()
+                .is_none()
+        );
+        for pages in [vec![0], vec![4]] {
+            assert!(
+                partial_summary_record(&seed, &[pages], &["reply".into()], "model", 1).is_err()
+            );
+        }
+        assert!(partial_summary_record(&seed, &[], &["reply".into()], "model", 1).is_err());
+        let mut broken = seed.clone();
+        for metadata in [
+            serde_json::json!({"content":"parts","pages":[0],"model":"model"}),
+            serde_json::json!(null),
+        ] {
+            let mut corrupt = seed.clone();
+            corrupt.extra.insert("summary_parts".into(), metadata);
+            assert!(
+                partial_summary_record(&corrupt, &[vec![1]], &["reply".into()], "model", 1)
+                    .is_err()
+            );
+        }
+        broken.original_pages.pop();
+        assert!(
+            partial_summary_record(&broken, &[vec![1]], &["reply".into()], "model", 1).is_err()
+        );
+    }
+
+    #[test]
+    fn partial_summary_checks_the_joined_size_before_allocating_content() {
+        let seed = partial_summary_seed();
+        let answers = vec!["x".repeat(MAX_RECORD_CONTENT_BYTES), "y".into()];
+        assert!(
+            partial_summary_record(&seed, &[vec![1], vec![2]], &answers, "model", 1)
+                .unwrap_err()
+                .contains("size")
+        );
+    }
+
+    #[test]
+    fn partial_summary_history_roundtrips_without_replacing_a_completed_record() {
+        let seed = partial_summary_seed();
+        let mut workspace = ReadingWorkspace::default();
+        workspace.bind_source(seed.source_hash.clone());
+        workspace.put(seed.clone()).unwrap();
+        let old_bytes = serde_json::to_vec(&seed).unwrap();
+        assert!(!String::from_utf8_lossy(&old_bytes).contains("summary_parts"));
+        assert!(
+            serde_json::from_slice::<ReadingRecord>(&old_bytes)
+                .unwrap()
+                .summary_parts()
+                .unwrap()
+                .is_none()
+        );
+        let mut later = seed.clone();
+        later
+            .retain_summary_parts(SummaryPartsSnapshot {
+                content: "saved parts".into(),
+                pages: vec![1],
+                model: "model".into(),
+            })
+            .unwrap();
+        later.id = "new-partial-attempt".into();
+        let partial =
+            partial_summary_record(&later, &[vec![1]], &["new partial".into()], "model", 2)
+                .unwrap()
+                .unwrap();
+        assert!(partial.summary_parts().unwrap().is_some());
+        workspace.put(partial).unwrap();
+        let roundtrip = ReadingWorkspace::decode(&workspace.encode().unwrap()).unwrap();
+        let records = roundtrip.records();
+        assert_eq!(
+            records
+                .iter()
+                .find(|r| r.id == "new-partial-attempt")
+                .unwrap()
+                .summary_parts()
+                .unwrap(),
+            later.summary_parts().unwrap()
+        );
+        assert_eq!(records.len(), 2);
+        assert_eq!(
+            records.iter().find(|r| r.id == seed.id).unwrap().content,
+            seed.content
+        );
+        assert_eq!(
+            records
+                .iter()
+                .find(|r| r.id == "new-partial-attempt")
+                .unwrap()
+                .status,
+            "partial"
+        );
+    }
     fn interleaf(text: &str, covered: u32) -> InterleafImport {
         InterleafImport {
             note_id: "note".into(),

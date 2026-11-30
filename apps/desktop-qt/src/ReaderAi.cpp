@@ -101,8 +101,7 @@ void ReaderController::setDefaultAiOutputLanguage(const QString &language) {
     if(alive)emit aiStateChanged();
 }
 void ReaderController::resetAi(bool preserveTranslationViews) {
-    QPointer<ReaderController> summaryGuard(this);retireDocumentSummaryReview();if(!summaryGuard)return;
-    m_aiSummaryOwner.clear();m_aiSummaryCancelId=0;
+    abandonDocumentSummary();
     QPointer<ReaderController> termOwner(this);const auto termGeneration=m_generation;
     if(m_readingTerm)m_readingTerm->cancel();
     if(!termOwner || termGeneration!=m_generation)return;
@@ -1080,7 +1079,16 @@ void ReaderController::handleAiCommand(quint64 id,const QString &operation,const
     if(operation==QStringLiteral("ai_summary_review_cancel") && id==m_aiSummaryCancelId) {
         m_aiSummaryCancelId=0;
         if(m_aiSummaryOwner.isEmpty() && error.isEmpty()) {
-            m_documentReading=result.toMap();emit documentReadingChanged();
+            m_documentReading=result.toMap();
+            const auto partial=m_documentReading.value(QStringLiteral("summary_partial_source")).toString();
+            const auto warning=m_documentReading.value(QStringLiteral("summary_history_warning")).toString();
+            if(!partial.isEmpty()) {
+                m_aiState.insert(QStringLiteral("summaryNoteSource"),partial);
+                m_aiState.insert(QStringLiteral("status"),tr("Request cancelled. The partial summary is saved in task history."));
+                retainAiResult(QStringLiteral("cancelled"));
+            }
+            if(!warning.isEmpty())m_aiState.insert(QStringLiteral("summaryHistoryWarning"),warning);
+            QPointer<ReaderController> alive(this);emit aiStateChanged();if(alive)emit documentReadingChanged();
         } else if(!error.isEmpty()) {
             m_aiState.insert(QStringLiteral("status"),error);emit aiStateChanged();
         }
@@ -1165,6 +1173,8 @@ void ReaderController::handleAiCommand(quint64 id,const QString &operation,const
         m_aiState.insert(QStringLiteral("summaryHistoryWarning"),batch.value(QStringLiteral("summary_history_warning")));
     if(batch.contains(QStringLiteral("summary_note_source")))
         m_aiState.insert(QStringLiteral("summaryNoteSource"),batch.value(QStringLiteral("summary_note_source")));
+    if(batch.contains(QStringLiteral("summary_partial_source")))
+        m_aiState.insert(QStringLiteral("summaryNoteSource"),batch.value(QStringLiteral("summary_partial_source")));
     if(updatedUnderstanding) {
         if(understanding.value(QStringLiteral("phase"))!=QStringLiteral("ready"))
             understanding.insert(QStringLiteral("plan"),m_documentReading.value(QStringLiteral("plan")));
@@ -1221,7 +1231,9 @@ void ReaderController::handleAiCommand(quint64 id,const QString &operation,const
     if(batch.value(QStringLiteral("finished")).toBool()) {
         if(batch.value(QStringLiteral("summary_cancelled")).toBool()) {
             m_aiState.insert(QStringLiteral("chatOutcome"),QStringLiteral("cancelled"));
-            m_aiState.insert(QStringLiteral("status"),tr("Request cancelled. Partial output is kept in this tab."));
+            m_aiState.insert(QStringLiteral("status"),batch.contains(QStringLiteral("summary_partial_source"))
+                ? tr("Request cancelled. The partial summary is saved in task history.")
+                : tr("Request cancelled. Partial output is kept in this tab."));
         }
         if(m_aiState.value(QStringLiteral("running")).toBool() && !batch.value(QStringLiteral("summary_cancelled")).toBool()) {
             const bool complete=m_aiState.value(QStringLiteral("terminalReceived")).toBool();

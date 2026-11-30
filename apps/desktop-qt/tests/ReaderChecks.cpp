@@ -8435,6 +8435,142 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         QCOMPARE(server.requests.size(),0);
     }
 
+    void interruptedWholeSummaryKeepsHistoryAndThePreviousUnderstanding_data() {
+        QTest::addColumn<QString>("route");
+        for(const auto *route:{"stop","no-done","truncated","empty","provider-error","cache-error","external-source"})
+            QTest::newRow(route)<<QString::fromLatin1(route);
+    }
+    void interruptedWholeSummaryKeepsHistoryAndThePreviousUnderstanding() {
+        QFETCH(QString,route);
+        ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:).*"));
+        QSettings stored;stored.setValue("reader/preferences/aiReviewBeforeSending",false);
+        stored.setValue("chatGptPlan/connectionMode","apiKey");stored.remove("chatGptPlan/accounts");stored.sync();
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("synthetic-interrupted-summary.pdf");
+        QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
+        const auto previous=qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");const auto restore=qScopeGuard([&]{qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",previous);});
+        const auto cache=scratch.filePath("cache");qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",cache.toUtf8());
+        MockChatServer server;QVERIFY(server.listen());
+        server.responses.append({{MockChatServer::delta({{"content","OLDER_COMPLETE_UNDERSTANDING [p.1]"}}),QByteArray("data: [DONE]\n\n")},10,200});
+        QList<QByteArray> interrupted;
+        if(route!="empty" && route!="provider-error")interrupted.append(MockChatServer::delta({{"content","INTERRUPTED_NEW_SUMMARY [p.1]"}}));
+        if(route=="truncated")interrupted.append(QByteArray("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n"));
+        if(route!="no-done")interrupted.append(QByteArray("data: [DONE]\n\n"));
+        server.responses.append({interrupted,10,route=="provider-error"?500:200,
+            route!="no-done" && route!="truncated" && route!="provider-error"});
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+        QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);
+        window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-partial-history"}});
+        QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"summary")));
+        auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);QTRY_VERIFY(panel->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));
+        QTRY_COMPARE(server.requests.size(),1);QTRY_VERIFY(!reader->aiState().value("running").toBool());QTRY_COMPARE(reader->pendingCommands(),0);
+        const auto completeId=reader->aiState().value("summaryNoteSource").toString();QVERIFY(!completeId.isEmpty());
+        QDirIterator files(cache,{"document-understanding-v2.json"},QDir::Files,QDirIterator::Subdirectories);QVERIFY(files.hasNext());
+        const auto understandingPath=files.next();QFile understanding(understandingPath);QVERIFY(understanding.open(QIODevice::ReadOnly));const auto completeBytes=understanding.readAll();understanding.close();
+        QVERIFY(completeBytes.contains("OLDER_COMPLETE_UNDERSTANDING"));QVERIFY(reader->documentReading().value("ready").toBool());
+        QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));QTRY_COMPARE(server.requests.size(),2);
+        if(route!="empty" && route!="provider-error")QTRY_VERIFY(reader->aiState().value("output").toString().contains("INTERRUPTED_NEW_SUMMARY"));
+        else if(route=="empty")QTRY_COMPARE(server.activeConnections(),1);
+        QString protectedHistory;QByteArray protectedBytes;
+        if(route=="cache-error") {
+            QDirIterator history(cache,{"ai-reading-workspace.json"},QDir::Files,QDirIterator::Subdirectories);QVERIFY(history.hasNext());protectedHistory=history.next();
+            protectedBytes="{ invalid synthetic external history";QFile damaged(protectedHistory);QVERIFY(damaged.open(QIODevice::WriteOnly));QCOMPARE(damaged.write(protectedBytes),protectedBytes.size());damaged.close();
+        } else if(route=="external-source") {
+            QFile changed(path);QVERIFY(changed.open(QIODevice::Append));QVERIFY(changed.write("\n% synthetic external source change\n")>0);changed.close();
+        }
+        reader->cancelDocumentSummaryReview();
+        QTRY_VERIFY(!reader->aiState().value("running").toBool());QTRY_COMPARE(reader->pendingCommands(),0);QTRY_COMPARE(server.activeConnections(),0);
+        if(route=="cache-error" || route=="external-source") {
+            QTRY_VERIFY(!reader->aiState().value("summaryHistoryWarning").toString().isEmpty());
+            if(!protectedHistory.isEmpty()){QFile damaged(protectedHistory);QVERIFY(damaged.open(QIODevice::ReadOnly));QCOMPARE(damaged.readAll(),protectedBytes);}
+            QVERIFY(understanding.open(QIODevice::ReadOnly));QCOMPARE(understanding.readAll(),completeBytes);return;
+        }
+        QSignalSpy tasks(reader,&ReaderController::commandFinished);const auto query=reader->submit("ai_reading_tasks",{{"kind","summary"},{"selection",QVariant{}}});QVERIFY(query);QTRY_COMPARE(reader->pendingCommands(),0);
+        QVariantList entries;bool observed=false;
+        for(const auto &entry:tasks)if(entry[0].toULongLong()==query){observed=true;QVERIFY(entry[3].toString().isEmpty());entries=entry[2].toList();}
+        QVERIFY(observed);
+        if(route=="empty" || route=="provider-error") {
+            QCOMPARE(entries.size(),1);QCOMPARE(entries.first().toMap().value("id").toString(),completeId);
+            QVERIFY(understanding.open(QIODevice::ReadOnly));QCOMPARE(understanding.readAll(),completeBytes);return;
+        }
+        QCOMPARE(entries.size(),2);
+        const auto partial=entries.first().toMap();QCOMPARE(partial.value("status").toString(),QString("partial"));
+        QVERIFY(partial.value("content").toString().contains("INTERRUPTED_NEW_SUMMARY"));QVERIFY(partial.value("id").toString()!=completeId);
+        QCOMPARE(entries.last().toMap().value("id").toString(),completeId);QCOMPARE(entries.last().toMap().value("status").toString(),QString("finished"));
+        QVERIFY(understanding.open(QIODevice::ReadOnly));QCOMPARE(understanding.readAll(),completeBytes);understanding.close();
+        QVERIFY(reader->documentReading().value("ready").toBool());QVERIFY(!reader->hasUnsavedChanges());
+        const auto generation=reader->documentGeneration();reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(reader->documentGeneration()!=generation);
+        QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);
+        auto *task=visualItem(window->contentItem(),"aiSummaryTaskScroll");QVERIFY(task);
+        QQuickItem *notice=nullptr;QTRY_VERIFY((notice=visualItem(task,"aiSummaryPartialNotice")) && notice->isVisible());
+        const auto evidence=qEnvironmentVariable("LYRA_READER_PREREADING_EVIDENCE");
+        if(route=="stop" && !evidence.isEmpty()) {
+            QVERIFY(QDir().mkpath(evidence));QSignalSpy frames(window,&QQuickWindow::frameSwapped);window->update();QTRY_VERIFY(!frames.isEmpty());
+            QVERIFY(window->grabWindow().save(evidence+"/partial-summary-restored.png"));
+        }
+        QCOMPARE(server.requests.size(),2);QVERIFY(reader->documentReading().value("ready").toBool());
+    }
+
+    void interruptedSummaryTeardownAndSynthesisKeepTheCompletedParts_data() {
+        QTest::addColumn<QString>("route");
+        for(const auto *route:{"destroy","reopen","pending-synthesis","synthesis-error","synthesis-partial"})
+            QTest::newRow(route)<<QString::fromLatin1(route);
+    }
+    void interruptedSummaryTeardownAndSynthesisKeepTheCompletedParts() {
+        QFETCH(QString,route);QTemporaryDir scratch;QVERIFY(scratch.isValid());
+        const auto previous=qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");const auto restore=qScopeGuard([&]{qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",previous);});
+        const auto cache=scratch.filePath("cache");qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",cache.toUtf8());
+        const bool multipart=route=="pending-synthesis" || route=="synthesis-error" || route=="synthesis-partial";
+        const auto path=scratch.filePath("synthetic-partial-teardown.pdf");
+        if(multipart) {
+            QPdfWriter pdf(path);pdf.setResolution(72);pdf.setPageSize(QPageSize(QPageSize::A4));QPainter painter(&pdf);QVERIFY(painter.isActive());painter.setFont(QFont("Sans Serif",9));
+            for(int page=0;page<16;++page){if(page)QVERIFY(pdf.newPage());for(int line=0;line<30;++line)
+                painter.drawText(QPointF(30,35+line*23),QString("Public source sentence page %1 line %2. Each synthetic example describes a reading task.").arg(page+1).arg(line+1));}
+            QVERIFY(painter.end());
+        } else QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
+        MockChatServer server;QVERIFY(server.listen());server.responder=[&](const QByteArray &body) {
+            const bool synthesis=body.contains("Consolidate the part summaries");
+            return MockChatServer::Response{{MockChatServer::delta({{"content",synthesis?"INTERRUPTED_SYNTHESIS_REPLY [p.1]":"TEARDOWN_PART_REPLY [p.1]"}}),QByteArray("data: [DONE]\n\n")},10,synthesis && route=="synthesis-error"?500:200,!multipart || (synthesis && route=="synthesis-partial")};
+        };
+        const QVariantMap request{{"action","SummarizeDocument"},{"base_url",server.baseUrl()},{"model","synthetic-partial-teardown"},
+            {"document_knowledge",false},{"document_knowledge_text",QVariant{}},{"document_knowledge_pages",QVariantList{}},
+            {"current_page",0},{"selection",QVariant{}},{"question",QVariant{}},{"language",QVariant{}},{"history",QVariantList{}},{"region",QVariant{}},
+            {"temperature",QVariant{}},{"max_tokens",QVariant{}},{"reasoning_mode","default"},{"reasoning_encoding","none"}};
+        auto owner=std::make_unique<ReaderController>();owner->openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(owner->pageCount(),multipart?16:1);QTRY_COMPARE(owner->pendingCommands(),0);
+        owner->prepareDocumentSummary(request,{{"kind","summary"},{"detail",multipart?"Detailed":"Standard"},{"force",true}});QTRY_COMPARE(owner->pendingCommands(),0);
+        const auto first=owner->aiState().value("plan").toMap();QVERIFY(owner->ownsDocumentSummary(first));QVERIFY(owner->startAi("local",first));
+        QTRY_VERIFY(owner->aiState().value("output").toString().contains("TEARDOWN_PART_REPLY"));
+        if(multipart) {
+            QTRY_COMPARE(owner->aiState().value("plan").toMap().value("kind").toString(),QString("summary_synthesis"));QTRY_COMPARE(owner->pendingCommands(),0);
+            const auto synthesis=owner->aiState().value("plan").toMap();
+            if(route=="synthesis-error" || route=="synthesis-partial") {
+                QVERIFY(owner->startAi("local",synthesis));
+                if(route=="synthesis-partial") {QTRY_VERIFY(owner->aiState().value("output").toString().contains("INTERRUPTED_SYNTHESIS_REPLY"));owner->cancelDocumentSummaryReview(synthesis);}
+                QTRY_VERIFY(!owner->aiState().value("running").toBool());QTRY_COMPARE(owner->pendingCommands(),0);
+            }
+            else {owner->cancelDocumentSummaryReview(synthesis);QTRY_COMPARE(owner->pendingCommands(),0);}
+        } else if(route=="destroy")owner.reset();
+        else {const auto generation=owner->documentGeneration();owner->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(owner->documentGeneration()!=generation);QTRY_COMPARE(owner->pendingCommands(),0);}
+        QTRY_COMPARE(server.activeConnections(),0);
+        const auto historyExists=[&]{QDirIterator files(cache,{"ai-reading-workspace.json"},QDir::Files,QDirIterator::Subdirectories);return files.hasNext();};
+        QTRY_VERIFY(historyExists());
+        ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reopened.pageCount(),multipart?16:1);QTRY_COMPARE(reopened.pendingCommands(),0);
+        QSignalSpy tasks(&reopened,&ReaderController::commandFinished);const auto query=reopened.submit("ai_reading_tasks",{{"kind","summary"},{"selection",QVariant{}}});QVERIFY(query);QTRY_COMPARE(reopened.pendingCommands(),0);
+        QVariantList entries;bool observed=false;for(const auto &entry:tasks)if(entry[0].toULongLong()==query){observed=true;QVERIFY(entry[3].toString().isEmpty());entries=entry[2].toList();}
+        QVERIFY(observed);QCOMPARE(entries.size(),1);const auto record=entries.first().toMap();
+        QCOMPARE(record.value("status").toString(),QString("partial"));
+        if(route=="synthesis-partial") {
+            QVERIFY(record.value("content").toString().contains("INTERRUPTED_SYNTHESIS_REPLY"));
+            const auto parts=record.value("synthesis_parts").toMap();QVERIFY(parts.value("output").toString().contains("TEARDOWN_PART_REPLY"));
+            QCOMPARE(parts.value("responsePlan").toMap().value("source_pages").toList(),first.value("source_pages").toList());
+        } else QVERIFY(record.value("content").toString().contains("TEARDOWN_PART_REPLY"));
+        QCOMPARE(record.value("source_pages").toList(),first.value("source_pages").toList());
+        QDirIterator completed(cache,{"document-understanding-v2.json"},QDir::Files,QDirIterator::Subdirectories);QVERIFY(!completed.hasNext());
+        QVERIFY(!reopened.documentReading().value("ready").toBool());
+        QCOMPARE(server.requests.size(),first.value("parts").toList().size()+(route=="synthesis-error" || route=="synthesis-partial"?1:0));
+    }
+
     void wholeSummaryUiContinuesTheApprovedTaskWithExactSynthesis_data() {
         QTest::addColumn<QString>("route");
         for(const auto *route:{"review","direct","workspace","cancel","stop","hide","tab","destroy-root","retired-synthesis","provider-error"})

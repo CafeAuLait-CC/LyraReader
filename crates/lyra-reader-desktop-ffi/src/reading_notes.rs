@@ -406,6 +406,7 @@ impl DesktopDocument {
         source: &Arc<LyraReaderDocument>,
         summary: ReadingRecord,
     ) -> Result<String, String> {
+        crate::analysis_cache::verify_pages(&summary, source.page_count())?;
         let selected = summary.source_id != reading_scope_key(None);
         self.update_reading_workspace(source, |workspace, sha, _| {
             if summary.source_hash != sha {
@@ -525,12 +526,15 @@ impl DesktopDocument {
                 let source_pages = if verified {
                     record.pages.iter().copied().filter(|page| *page > 0 && *page <= source.page_count()).collect::<Vec<_>>()
                 } else { Vec::new() };
-                json!({"id":record.id,"kind":record.kind,"source_id":record.source_id,
+                let parts = record.summary_parts()?.filter(|parts| parts.content != record.content).map(|parts| json!({
+                    "output":parts.content,"responsePlan":{"model":parts.model,"source_pages":if verified { parts.pages.iter().copied().filter(|p| *p > 0 && *p <= source.page_count() && record.pages.contains(p)).collect::<Vec<_>>() } else { Vec::new() }}
+                }));
+                Ok(json!({"id":record.id,"kind":record.kind,"source_id":record.source_id,
                     "title":record.title,"content":record.content,"excerpt":record.excerpt,
                     "pages":record.pages,"source_pages":source_pages,"language":record.language,
-                    "detail":record.detail,"model":record.model,"modified":record.modified.to_string(),
-                    "status":if verified { record.status.as_str() } else { "sourceChanged" }})
-            }).collect::<Vec<_>>()))
+                    "detail":record.detail,"model":record.model,"synthesis_parts":parts,"modified":record.modified.to_string(),
+                    "status":if verified { record.status.as_str() } else { "sourceChanged" }}))
+            }).collect::<Result<Vec<_>, String>>()?))
         })
     }
 

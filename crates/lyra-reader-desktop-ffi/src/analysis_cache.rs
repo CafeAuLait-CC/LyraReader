@@ -43,6 +43,7 @@ impl AnalysisRun {
 
 pub(super) struct SummaryCapture {
     record: ReadingRecord,
+    part_pages: Vec<Vec<u32>>,
 }
 
 impl SummaryCapture {
@@ -72,15 +73,63 @@ impl SummaryCapture {
                 source_hash,
                 ..ReadingRecord::default()
             },
+            part_pages: plan.parts.iter().map(|part| part.pages.clone()).collect(),
         })
     }
 
     pub(super) fn ready(mut self, model: String, answer: String) -> Result<ReadingRecord, String> {
         self.record.model = model;
         self.record.content = answer;
+        self.record.status = "finished".into();
+        // Recovery-only part snapshots must not enter completed understanding.
+        self.record.extra.remove("summary_parts");
         self.record.modified = u64::try_from(chrono::Utc::now().timestamp_millis())
             .map_err(|_| "The local clock cannot date the document summary.")?;
         Ok(self.record)
+    }
+
+    pub(super) fn partial(
+        &self,
+        model: &str,
+        replies: &[String],
+    ) -> Result<Option<ReadingRecord>, String> {
+        let replies = if replies.iter().all(|reply| reply.trim().is_empty())
+            && self.record.status == "partial"
+        {
+            std::slice::from_ref(&self.record.content)
+        } else {
+            replies
+        };
+        let modified = u64::try_from(chrono::Utc::now().timestamp_millis())
+            .map_err(|_| "The local clock cannot date the partial summary.")?;
+        lyra_reader_ai::workspace::partial_summary_record(
+            &self.record,
+            &self.part_pages,
+            replies,
+            model,
+            modified,
+        )
+    }
+
+    pub(super) fn for_synthesis(&self, model: &str, replies: &[String]) -> Result<Self, String> {
+        let partial = self
+            .partial(model, replies)?
+            .ok_or("The synthesis has no completed part summaries.")?;
+        let mut next = self.clone();
+        next.record
+            .retain_summary_parts(lyra_reader_ai::workspace::SummaryPartsSnapshot {
+                content: partial.content.clone(),
+                pages: partial.pages.clone(),
+                model: partial.model.clone(),
+            })?;
+        next.record.content = partial.content;
+        next.record.model = partial.model;
+        next.record.modified = partial.modified;
+        next.record.status = "partial".into();
+        // Keep the canonical complete record for ready(), but only the known
+        // answered-part pages can support an interrupted synthesis.
+        next.part_pages = vec![partial.pages];
+        Ok(next)
     }
 
     pub(super) fn claim(
@@ -147,12 +196,17 @@ impl PendingSummary {
     pub(super) fn capture(&self) -> Arc<SummaryCapture> {
         Arc::clone(&self.capture)
     }
+
+    pub(super) fn partial(&self) -> Result<Option<ReadingRecord>, String> {
+        self.capture.partial(&self.capture.record.model, &[])
+    }
 }
 
 impl Clone for SummaryCapture {
     fn clone(&self) -> Self {
         Self {
             record: self.record.clone(),
+            part_pages: self.part_pages.clone(),
         }
     }
 }
@@ -208,7 +262,7 @@ fn context_record(record: &ReadingRecord) -> DocumentReading {
     }
 }
 
-fn verify_pages(record: &ReadingRecord, page_count: u32) -> Result<(), String> {
+pub(super) fn verify_pages(record: &ReadingRecord, page_count: u32) -> Result<(), String> {
     if record.pages.iter().any(|page| *page > page_count) {
         return Err(
             "The saved document summary contains a page outside this PDF. Its file was kept."
@@ -306,5 +360,77 @@ impl DesktopDocument {
                 format!("The summary is saved, but task history could not be updated. {error}")
             });
         Ok((context, id, history_warning))
+    }
+}
+
+#[cfg(test)]
+mod partial_tests {
+    use super::*;
+
+    fn capture() -> SummaryCapture {
+        SummaryCapture {
+            record: ReadingRecord {
+                id: "synthetic-capture".into(),
+                kind: "summary".into(),
+                source_id: reading_scope_key(None),
+                source_hash: "synthetic-sha".into(),
+                pages: vec![1, 2, 3],
+                status: "finished".into(),
+                originals: vec!["first".into(), "second".into(), "blank page context".into()],
+                original_pages: vec![1, 2, 3],
+                ..ReadingRecord::default()
+            },
+            part_pages: vec![vec![1], vec![2]],
+        }
+    }
+
+    #[test]
+    fn summary_partial_capture_keeps_answered_sources_and_the_complete_scope() {
+        let first = capture();
+        assert!(first.partial("model", &[]).unwrap().is_none());
+        let partial = first
+            .partial("model", &["one [p.3]".into(), "".into()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(partial.pages, [1]);
+        assert_eq!(partial.originals, ["first"]);
+        let next = first
+            .for_synthesis("model", &["one".into(), "two".into()])
+            .unwrap();
+        let interrupted = next.partial("model", &[]).unwrap().unwrap();
+        assert_eq!(interrupted.content, "one\n\ntwo");
+        assert_eq!(interrupted.pages, [1, 2]);
+        let synthesis = next
+            .partial("model", &["partial synthesis [p.3]".into()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(synthesis.pages, [1, 2]);
+        assert_eq!(synthesis.status, "partial");
+        assert_eq!(
+            synthesis.summary_parts().unwrap().unwrap().content,
+            "one\n\ntwo"
+        );
+        assert_eq!(synthesis.summary_parts().unwrap().unwrap().pages, [1, 2]);
+        let complete = next
+            .ready("final-model".into(), "final answer".into())
+            .unwrap();
+        assert_eq!(complete.pages, [1, 2, 3]);
+        assert_eq!(complete.status, "finished");
+        assert!(complete.summary_parts().unwrap().is_none());
+        assert_eq!(complete.original_pages, [1, 2, 3]);
+    }
+
+    #[test]
+    fn summary_pending_cancel_can_recover_parts_without_a_synthesis_response() {
+        let next = capture()
+            .for_synthesis("model", &["one".into(), "two".into()])
+            .unwrap();
+        let pending = PendingSummary::new(Arc::new(next), "synthetic-wire", None).unwrap();
+        let record = pending.partial().unwrap().unwrap();
+        assert_eq!(record.status, "partial");
+        assert_eq!(record.content, "one\n\ntwo");
+        assert_eq!(record.pages, [1, 2]);
+        assert!(pending.matches(&pending.token, "synthetic-wire", "synthetic-sha", None));
+        assert!(!pending.matches(&pending.token, "changed-wire", "synthetic-sha", None));
     }
 }

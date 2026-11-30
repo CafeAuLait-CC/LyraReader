@@ -294,6 +294,7 @@ signals:
     void editDraftsChanged();
     void aiStateChanged();
     void summaryCatalogChanged();
+    void summaryHistoryChanged();
     void documentReadingChanged();
     void aiRegionChanged();
     void aiRegionPreviousTurnsChanged();
@@ -391,6 +392,7 @@ private:
     void resetAi(bool preserveTranslationViews=false);
     void prepareAiImpl(const QVariantMap &request,const QVariantMap &unit,const QVariantMap &reading,bool ownedSummary);
     void retireDocumentSummaryReview();
+    void abandonDocumentSummary();
     void initDocumentReading();
     void resetDocumentReading();
     void handleDocumentReadingCommand(quint64 id,const QString &operation,const QVariant &result,const QString &error);

@@ -151,22 +151,30 @@ impl DesktopDocument {
     }
 
     pub(super) fn cancel_summary_review(&self, owner: &str) -> Result<Value, String> {
+        let source = self.active()?;
         let mut state = self
             .knowledge
             .lock()
             .map_err(|_| "Document reading state is unavailable")?;
-        if state
+        let pending = if state
             .summary_review
             .as_ref()
             .is_some_and(|r| r.owner == owner && !r.started)
         {
             state.finish_summary_review(owner);
-            *self
-                .pending_summary
+            self.pending_summary
                 .lock()
-                .map_err(|_| "Summary source state is unavailable")? = None;
+                .map_err(|_| "Summary source state is unavailable")?
+                .take()
+        } else {
+            None
+        };
+        let mut result = state.summary_status()?;
+        drop(state);
+        if let Some(pending) = pending {
+            self.archive_partial_summary_result(&source, pending.partial(), &mut result);
         }
-        state.summary_status()
+        Ok(result)
     }
 
     pub(super) fn owned_summary_start(&self, plan: &Value) -> Result<bool, String> {

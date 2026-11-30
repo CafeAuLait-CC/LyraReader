@@ -33,7 +33,7 @@ AiReadingScrollView {
         if (saved) {
             const active = saved.id === liveResultId ? panel.result : ({});
             return {output: saved.content, generation: generation, summaryNoteSource: saved.id,
-                reasoning: active.reasoning || "", usage: active.usage || ({}), synthesisParts: active.synthesisParts, summaryHistoryWarning: active.summaryHistoryWarning || "",
+                reasoning: active.reasoning || "", usage: active.usage || ({}), synthesisParts: active.synthesisParts || saved.synthesis_parts, summaryHistoryWarning: active.summaryHistoryWarning || "",
                 responsePlan: {action: panel.selectedSummary ? "SummarizeSelection" : "SummarizeDocument",
                     source_pages: saved.source_pages || [], model: saved.model}};
         }
@@ -66,6 +66,10 @@ AiReadingScrollView {
     onGenerationChanged: { more.close(); previous.checked = false; scopeRefresh.restart(); }
     function openMore(anchor) { more.openBelow(anchor); }
     onLiveResultIdChanged: if (visible && liveResultId) refreshMetadata()
+    Connections {
+        target: task.owner
+        function onSummaryHistoryChanged(){scopeRefresh.restart();}
+    }
     Connections {
         target: task.panel
         function onPayloadOpenChanged() { if (task.panel.payloadOpen) scopeRefresh.stop(); else scopeRefresh.restart(); }
@@ -246,6 +250,13 @@ AiReadingScrollView {
         }
         Label { visible: !!text; text: task.taskBusy && task.panel.synthesisPreview ? qsTr("Combining part summaries…") : task.panel.status; textFormat: Text.PlainText; wrapMode: Text.Wrap; Layout.fillWidth: true; color: app.colors.textSecondary; font.pixelSize: 11 }
         Label { visible: !!text; text: [task.result.summaryHistoryWarning, task.panel.viewState.cacheWarning, task.store.failure].filter(value => !!value).join("\n"); textFormat: Text.PlainText; wrapMode: Text.Wrap; Layout.fillWidth: true; color: app.colors.warningFg; font.pixelSize: 11 }
+        Label {
+            objectName: "aiSummaryPartialNotice"
+            visible: !!task.saved && task.saved.status === "partial"
+            text: qsTr("Partial summary · the previous request was interrupted.")
+            textFormat: Text.PlainText; wrapMode: Text.Wrap; Layout.fillWidth: true
+            color: app.colors.textSecondary; font.pixelSize: 12
+        }
         Label { visible: !task.configured; text: qsTr("Connect an AI provider in Settings to continue."); textFormat: Text.PlainText; wrapMode: Text.Wrap; Layout.fillWidth: true; color: app.colors.textSecondary; font.pixelSize: 12 }
         ReadingPrimaryButton {
             id: generateSummary

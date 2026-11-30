@@ -78,6 +78,7 @@ enum ReadingArchive {
     NoteSynthesis(Box<PendingNote>),
     PendingSummary(PendingSummary),
     Summary(Box<Result<ReadingRecord, String>>),
+    PartialSummary(Box<Result<Option<ReadingRecord>, String>>),
 }
 
 struct ReadingReplies {
@@ -209,8 +210,15 @@ impl ReadingReplies {
                 Some(ReadingArchive::Note(capture, self.replies.join("\n\n")))
             }
             ReadingOutput::Summary { capture, model } => {
-                if failure.is_some() {
-                    return None;
+                if failure.is_some()
+                    || self
+                        .replies
+                        .first()
+                        .is_none_or(|reply| reply.trim().is_empty())
+                {
+                    return Some(ReadingArchive::PartialSummary(Box::new(
+                        capture.partial(&model, &self.replies),
+                    )));
                 }
                 let answer = self.replies.into_iter().next()?;
                 if answer.trim().is_empty() {
@@ -226,13 +234,24 @@ impl ReadingReplies {
                 capture,
                 account,
             } => {
-                if !self.done {
-                    return None;
-                }
-                if let Some(message) = failure {
+                if let Some(message) = failure.or_else(|| {
+                    self.replies
+                        .iter()
+                        .any(|reply| reply.trim().is_empty())
+                        .then_some("The response is missing reviewed part summaries.")
+                }) {
                     result["synthesis_warning"] = json!(message);
-                    return None;
+                    return Some(ReadingArchive::PartialSummary(Box::new(
+                        capture.partial(&request.model, &self.replies),
+                    )));
                 }
+                let capture = match capture.for_synthesis(&request.model, &self.replies) {
+                    Ok(capture) => Arc::new(capture),
+                    Err(error) => {
+                        result["synthesis_warning"] = json!(error);
+                        return Some(ReadingArchive::PartialSummary(Box::new(Err(error))));
+                    }
+                };
                 for (part, reply) in request.parts.iter_mut().zip(self.replies) {
                     part.summary = reply;
                 }
@@ -686,10 +705,59 @@ impl DesktopDocument {
         }
         Ok(())
     }
+
+    pub(super) fn archive_partial_summary_result(
+        &self,
+        source: &Arc<LyraReaderDocument>,
+        partial: Result<Option<ReadingRecord>, String>,
+        result: &mut Value,
+    ) {
+        match partial.and_then(|record| {
+            record
+                .map(|record| self.archive_summary_task(source, record))
+                .transpose()
+        }) {
+            Ok(Some(id)) => result["summary_partial_source"] = json!(id),
+            Ok(None) => {}
+            Err(error) => result["summary_history_warning"] = json!(error),
+        }
+    }
+
+    fn retire_summary_request(&self, owner: &str) -> Result<Value, String> {
+        let source = self.active()?;
+        let mut current = self.ai.lock().map_err(|_| "AI state is unavailable")?;
+        if let Some(job) = current
+            .as_mut()
+            .filter(|job| job.summary_owner.as_deref() == Some(owner))
+        {
+            job.request.cancel();
+            if let Some(reading) = job.reading.as_mut() {
+                reading.observe(&job.request.poll());
+                reading.cancelled = true;
+                reading.incomplete = true;
+            }
+            let mut result = self.finish_summary_owner(Some(owner))?;
+            if let Some(ReadingArchive::PartialSummary(partial)) = job
+                .reading
+                .take()
+                .and_then(|reading| reading.publish(&mut result))
+            {
+                self.archive_partial_summary_result(&source, *partial, &mut result);
+            }
+            job.analysis = None;
+            job.summary_owner = None;
+            return Ok(result);
+        }
+        // Keep this lock through the unsent-review cancellation too: ai_start
+        // uses it before taking the analysis and until installing its request.
+        // A completed parts batch is either in the job above or PendingSummary.
+        self.cancel_summary_review(owner)
+    }
     pub fn command(&self, r: Value) -> Result<Value, String> {
         match r.get("op").and_then(Value::as_str) {
             Some("ai_summary_review_prepare") => self.prepare_summary_review(r),
             Some("ai_summary_review_cancel") => self.cancel_summary_review(&text(&r, "owner")?),
+            Some("ai_summary_retire") => self.retire_summary_request(&text(&r, "owner")?),
             Some("ai_start") => {
                 let owned = self.owned_summary_start(&r["plan"])?;
                 self.command_inner(r, owned)
@@ -1563,6 +1631,9 @@ impl DesktopDocument {
                     .lock()
                     .map_err(|_| "Region request state is unavailable")? = provenance;
                 let summary_owner = r["plan"]["summary_review"].as_str().map(str::to_owned);
+                // Linearize analysis transfer, transport startup and installation
+                // with cancellation; no worker can send while invisible to retire.
+                let mut current = self.ai.lock().map_err(|_| "AI state is unavailable")?;
                 let analysis = if owned_summary {
                     Some(self.take_summary_run(&r["plan"])?)
                 } else {
@@ -1597,7 +1668,6 @@ impl DesktopDocument {
                         return Err(error);
                     }
                 };
-                let mut current = self.ai.lock().map_err(|_| "AI state is unavailable")?;
                 if let Some(old) = current.replace(DesktopAiRequest {
                     request,
                     reading,
@@ -1659,9 +1729,17 @@ impl DesktopDocument {
                     } else {
                         None
                     };
-                    drop(current);
+                    // Keep publication linear with cancellation/reader retirement;
+                    // source validation and cache I/O remain on the native worker.
                     let mut result = json!({"events":events,"finished":finished,"cache_warning":warning,"summary_cancelled":summary_cancelled});
                     match reading.and_then(|reading| reading.publish(&mut result)) {
+                        Some(ReadingArchive::PartialSummary(partial)) => {
+                            self.archive_partial_summary_result(&d, *partial, &mut result);
+                            if summary_owner.is_some() {
+                                result["understanding"] =
+                                    self.finish_summary_owner(summary_owner.as_deref())?;
+                            }
+                        }
                         Some(ReadingArchive::Translation(archive)) => {
                             if let Err(error) =
                                 archive.and_then(|record| self.archive_translation(&d, record))
@@ -6343,6 +6421,62 @@ mod tests {
     }
 
     #[test]
+    fn owned_summary_start_waits_for_atomic_install_before_network() {
+        use std::{
+            net::TcpListener,
+            time::{Duration, Instant},
+        };
+        let fixture = Fixture::new("text-page.pdf");
+        let doc = fixture.open();
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let mut request = summary_settings();
+        request["base_url"] = json!(format!("http://{}/v1", listener.local_addr().unwrap()));
+        let prepared = doc
+            .command(
+                json!({"op":"ai_summary_review_prepare","owner":"atomic-install","request":request,
+            "reading":{"kind":"summary","detail":"Standard","force":true}}),
+            )
+            .unwrap();
+        let (sent_before_install, result) = std::thread::scope(|scope| {
+            let install = doc.ai.lock().unwrap();
+            let starter = scope.spawn(|| {
+                doc.command(json!({"op":"ai_start","plan":prepared["plan"],"api_key":"unused"}))
+            });
+            // Hold the publication lock: cancellation must still be able to retire
+            // the unsent review rather than miss a worker not yet installed in ai.
+            let deadline = Instant::now() + Duration::from_millis(500);
+            let mut sent = false;
+            while Instant::now() < deadline {
+                match listener.accept() {
+                    Ok((socket, _)) => {
+                        drop(socket);
+                        sent = true;
+                        break;
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(1))
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            }
+            doc.cancel_summary_review("atomic-install").unwrap();
+            drop(install);
+            (sent, starter.join().unwrap())
+        });
+        doc.retire_summary_request("atomic-install").unwrap();
+        assert!(
+            !sent_before_install,
+            "A Summary sent before cancellation could see its request handle"
+        );
+        assert!(
+            result.is_err(),
+            "The retired review must not start after acquiring the install lock"
+        );
+        assert!(doc.knowledge.lock().unwrap().summary_review.is_none());
+    }
+
+    #[test]
     fn owned_summary_cancel_before_terminal_poll_does_not_publish_a_completed_reply() {
         use std::{
             io::{Read, Write},
@@ -6427,6 +6561,13 @@ mod tests {
                 assert_eq!(polled["summary_cancelled"], true);
                 assert!(polled["summary_note_source"].is_null());
                 assert_eq!(polled["understanding"]["ready"], false);
+                assert!(polled["summary_partial_source"].is_string());
+                let history = doc
+                    .command(json!({"op":"ai_reading_tasks","kind":"summary","selection":null}))
+                    .unwrap();
+                assert_eq!(history.as_array().unwrap().len(), 1);
+                assert_eq!(history[0]["status"], "partial");
+                assert_eq!(history[0]["content"], "Complete but not published [p.1]");
                 assert!(doc.ensure_reading_idle().is_ok());
                 assert!(
                     !doc.with_reading_cache(&source, true, |cache, _| Ok(cache
