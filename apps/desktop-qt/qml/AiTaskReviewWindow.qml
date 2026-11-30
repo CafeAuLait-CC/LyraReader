@@ -118,7 +118,9 @@ ApplicationWindow {
         Label {
             Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
             text: review.plan && review.plan.source_pages && typeof review.plan.source_pages.length === "number"
-                ? qsTr("Source pages: %1 · Requests: %2").arg(review.plan.source_pages.length).arg(review.parts.length)
+                ? (review.plan.kind === "reading_summary" && review.plan.summary_review && review.parts.length > 1
+                    ? qsTr("Source pages: %1 · Requests: %2 + up to 1 synthesis")
+                    : qsTr("Source pages: %1 · Requests: %2")).arg(review.plan.source_pages.length).arg(review.parts.length)
                 : qsTr("The request body includes its exact source scope.")
             color: review.app.colors.textSecondary
         }
@@ -185,7 +187,9 @@ ApplicationWindow {
         }
         Label {
             Layout.fillWidth: true; wrapMode: Text.Wrap; textFormat: Text.PlainText
-            text: qsTr("A long summary may need a final synthesis using the same provider and source scope.")
+            text: review.plan && review.plan.kind === "reading_summary" && review.plan.summary_review
+                ? qsTr("A long summary automatically completes its final synthesis within this approved task, using the same provider and source scope.")
+                : qsTr("A long summary may need a final synthesis using the same provider and source scope.")
             font.pixelSize: 11; color: review.app.colors.textSecondary
         }
         RowLayout {

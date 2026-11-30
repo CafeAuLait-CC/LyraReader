@@ -13,6 +13,7 @@ AiReadingScrollView {
     required property var panel
     readonly property var store: scopedStore
     readonly property var owner: panel.owner
+    readonly property bool taskBusy: panel.running || app.summaryTaskIsApproved(owner)
     readonly property double generation: owner.documentGeneration
     readonly property var range: panel.selectedSummary ? panel.liveRange : null
     readonly property string liveResultId: panel.result.summaryNoteSource || ""
@@ -56,7 +57,7 @@ AiReadingScrollView {
         if (!visible || panel.reviewTicket || panel.payloadOpen || panel.running) return;
         // A history read changes pendingCommands and disables these controls.
         // Let an in-progress pointer/key activation finish before starting it.
-        if (generateSummary.pressed || sendSummary.pressed) { scopeRefresh.restart(); return; }
+        if (generateSummary.pressed) { scopeRefresh.restart(); return; }
         if (panel.selectedSummary && !range) { store.reset(); return; }
         store.reload("summary", range);
     }
@@ -147,11 +148,11 @@ AiReadingScrollView {
             }
         }
         RowLayout {
-            visible: task.panel.running
+            visible: task.taskBusy
             Layout.fillWidth: true
             BusyIndicator { running: visible; implicitWidth: 18; implicitHeight: 18 }
             Label { text: task.panel.viewState.responseView === "summary" ? qsTr("Summarizing…") : qsTr("Another AI task is running…"); font.pixelSize: 12; color: app.colors.textSecondary; Layout.fillWidth: true }
-            Button { objectName: "cancelAiRequest"; text: qsTr("Stop"); onClicked: task.panel.owner.cancelAi() }
+            Button { objectName: "cancelAiRequest"; text: qsTr("Stop"); onClicked: { if(task.app.summaryTaskIsApproved(task.owner))task.app.cancelApprovedSummary(task.owner); else task.owner.cancelAi(); } }
         }
         Label {
             objectName: "aiSummaryResultMetadata"
@@ -243,7 +244,7 @@ AiReadingScrollView {
                 onCitation: function(link, plan) { task.panel.followHistoryLink(link, plan); }
             }
         }
-        Label { visible: !!text; text: task.panel.status; textFormat: Text.PlainText; wrapMode: Text.Wrap; Layout.fillWidth: true; color: app.colors.textSecondary; font.pixelSize: 11 }
+        Label { visible: !!text; text: task.taskBusy && task.panel.synthesisPreview ? qsTr("Combining part summaries…") : task.panel.status; textFormat: Text.PlainText; wrapMode: Text.Wrap; Layout.fillWidth: true; color: app.colors.textSecondary; font.pixelSize: 11 }
         Label { visible: !!text; text: [task.result.summaryHistoryWarning, task.panel.viewState.cacheWarning, task.store.failure].filter(value => !!value).join("\n"); textFormat: Text.PlainText; wrapMode: Text.Wrap; Layout.fillWidth: true; color: app.colors.warningFg; font.pixelSize: 11 }
         Label { visible: !task.configured; text: qsTr("Connect an AI provider in Settings to continue."); textFormat: Text.PlainText; wrapMode: Text.Wrap; Layout.fillWidth: true; color: app.colors.textSecondary; font.pixelSize: 12 }
         ReadingPrimaryButton {
@@ -253,14 +254,8 @@ AiReadingScrollView {
             Layout.fillWidth: true
             text: task.result.output ? qsTr("Regenerate") : task.panel.selectedSummary ? qsTr("Summarize selection") : qsTr("Summarize document")
             icon.source: task.result.output ? "qrc:/icons/rotate.svg" : "qrc:/icons/ai.svg"
-            enabled: !task.panel.running && task.configured && task.panel.owner.pageCount > 0 && !task.panel.owner.pendingCommands && (!task.panel.selectedSummary || !!task.panel.liveRange)
+            enabled: !task.taskBusy && task.configured && task.panel.owner.pageCount > 0 && !task.panel.owner.pendingCommands && (!task.panel.selectedSummary || !!task.panel.liveRange)
             onClicked: task.panel.prepareFromUi()
-        }
-        RowLayout {
-            visible: task.panel.previewReady && !task.panel.running
-            Layout.fillWidth: true
-            Button { text: qsTr("Inspect Payload"); Layout.fillWidth: true; onClicked: task.panel.inspectPayload() }
-            Button { id: sendSummary; objectName: "sendAiRequest"; text: task.panel.synthesisPreview ? qsTr("Send synthesis") : qsTr("Send"); Layout.fillWidth: true; enabled: !task.panel.owner.pendingCommands; onClicked: app.sendAi(task.panel.owner, task.panel.plan) }
         }
         RowLayout {
             visible: !!task.panel.owner.documentReading.choice_pending

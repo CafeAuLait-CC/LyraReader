@@ -118,6 +118,7 @@ Pane {
         return reader.prepareInplaceTranslationRetry(request,ids);
     }
     function prepareFromUi() {
+        if(app.summaryTaskIsApproved(owner)){app.cancelApprovedSummary(owner);return;}
         if(running){owner.cancelAi();return;}
         if(wholeSummary && previewReady && owner.ownsDocumentSummary(plan)){prepareTaskFromUi();return;}
         const reader=owner,generation=ownerGeneration,view=workspace,snapshot=JSON.stringify(input);
@@ -211,7 +212,7 @@ Pane {
         owner.prepareAi(request, {}, {kind: "note", detail: "Standard", id: noteId});
     }
     onWorkspaceChanged: {
-        if(workspace!=="summary" && summaryIntentOwner){summaryIntentOwner.cancelDocumentSummaryReview();summaryIntentOwner=null;}
+        if(workspace!=="summary" && summaryIntentOwner && !app.summaryTaskIsApproved(summaryIntentOwner)){summaryIntentOwner.cancelDocumentSummaryReview();summaryIntentOwner=null;}
         app.cancelAiTaskReview(owner,"assistant");
         taskHistoryShown = false; reviewTicket = null;
         if (chatHistory && workspace !== "chat") chatHistory.close();

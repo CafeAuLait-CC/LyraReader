@@ -98,6 +98,14 @@ ApplicationWindow {
     AiRegionCard {id:aiRegionCard;app:root}
     DocumentReading {id:documentReadingPopup;app:root}
     AiPrereadingWorkflow {id:prereadingWorkflow;app:root}
+    AiSummaryWorkflow {id:summaryWorkflow;app:root}
+    function summaryTaskIsApproved(owner){return summaryWorkflow.owns(owner) && summaryWorkflow.current(summaryWorkflow.pending);}
+    function cancelApprovedSummary(owner){summaryWorkflow.cancel(owner);}
+    function abandonSummaryApproval(owner,plan) {
+        if(!plan || !plan.summary_review)return;
+        summaryWorkflow.cancel(owner,plan.summary_review);
+        if(owner && owner.ownsDocumentSummary(plan))owner.cancelDocumentSummaryReview(plan);
+    }
     signal aiTaskReviewCancelled(var ticket)
     AiTaskReviewWindow {id:aiTaskReview;app:root;onCancelled:function(ticket){
         if(ticket.reader && ticket.plan && ticket.plan.summary_review)ticket.reader.cancelDocumentSummaryReview(ticket.plan);
@@ -2206,8 +2214,7 @@ ApplicationWindow {
             operationStatus=qsTr("The task changed. Prepare it again before sending.");return false;
         }
         if(requiresAiTaskReview)return aiTaskReview.open(ticket);
-        sendAi(owner,plan,ticket.purpose,ticket.token);
-        return true;
+        return sendAi(owner,plan,ticket.purpose,ticket.token);
     }
     readonly property var aiTaskReviewTicket:aiTaskReview ? aiTaskReview.ticket : null
     function cancelAiTaskReview(owner,purpose) {
@@ -2215,6 +2222,7 @@ ApplicationWindow {
         if(ticket && ticket.reader===owner && ticket.purpose===purpose)aiTaskReview.cancel();
     }
     function startPreparedAi(owner,key,plan,purpose,token) {
+        if(purpose==="summary-continuation" && !summaryWorkflow.accepts(owner,plan))return false;
         if(!owner || !refreshAiConnection() || !owner || !aiConnectionMatches(plan))return false;
         if(purpose==="document-reading" && documentReadingPopup.gateMode && !prereadingWorkflow.mayStart(owner))return false;
         if(purpose!=="document-reading" && !foregroundAiIsReady(owner,plan))return false;
@@ -2262,35 +2270,41 @@ ApplicationWindow {
         if(dialogs.credentialDialog.visible)dialogs.credentialDialog.reject();
     }
     function sendAi(owner, plan, purpose, token) {
-        if(purpose!=="document-reading" && !foregroundAiIsReady(owner,plan)) {
-            operationStatus=aiTaskBusyMessage(owner);return;
-        }
-        if (!owner || !plan || !refreshAiConnection() || !owner)
-            return;
-        if(!aiConnectionMatches(plan)) {
-            operationStatus=plan.chatgpt_account ? qsTr("Check the ChatGPT connection, then Preview and Send again.")
-                : qsTr("The AI connection settings changed. Preview the request again.");
-            return;
-        }
-        if (plan.chatgpt_account) {
-            const readingToken = purpose === "document-reading" ? token || "" : "";
-            if (!session || (purpose === "document-reading" && !readingToken)
+        if(!owner || !plan)return false;
+        const reject=function(message) {
+            if(message)root.operationStatus=message;
+            root.abandonSummaryApproval(owner,plan);
+            return false;
+        };
+        if(purpose==="summary-continuation" && !summaryWorkflow.accepts(owner,plan))return false;
+        if(purpose!=="document-reading" && !foregroundAiIsReady(owner,plan))
+            return reject(aiTaskBusyMessage(owner));
+        if(!refreshAiConnection() || !owner)return reject("");
+        if(!aiConnectionMatches(plan))
+            return reject(plan.chatgpt_account ? qsTr("Check the ChatGPT connection, then Preview and Send again.")
+                : qsTr("The AI connection settings changed. Preview the request again."));
+        if(plan.kind==="reading_summary" && plan.summary_review && !summaryWorkflow.approve(owner,plan))
+            return reject(qsTr("The task changed. Prepare it again before sending."));
+        if(plan.chatgpt_account) {
+            const readingToken=purpose==="document-reading" ? token || "" : "";
+            if(!session || purpose==="document-reading" && !readingToken
                     || !session.chatGptAccounts.send(owner,plan,readingToken))
-                operationStatus = qsTr("Check the ChatGPT connection, then Preview and Send again.");
-            return;
+                return reject(qsTr("Check the ChatGPT connection, then Preview and Send again."));
+            return true;
         }
-        if (plan.is_local) {
-            if (!startPreparedAi(owner,"local",plan,purpose,token || ""))
-                operationStatus = qsTr("The request changed or the document is busy. Preview and Send again.");
+        if(plan.is_local) {
+            if(!startPreparedAi(owner,"local",plan,purpose,token || ""))
+                return reject(qsTr("The request changed or the document is busy. Preview and Send again."));
         } else {
-            pendingAiReader = owner;
-            pendingAiPlan = plan;
+            pendingAiReader=owner;
+            pendingAiPlan=plan;
             pendingAiPurpose=purpose || "assistant";pendingAiToken=token || "";
-            credentialReadId = session ? session.credentials.read(plan.base_url) : -1;
-            if (!session)
-                dialogs.credentialDialog.open();
+            credentialReadId=session ? session.credentials.read(plan.base_url) : -1;
+            if(!session)dialogs.credentialDialog.open();
         }
+        return true;
     }
+
     Connections {
         target: root.session ? root.session.chatGptAccounts : null
         function onConnectionModeChanged() {
@@ -3086,13 +3100,15 @@ ApplicationWindow {
         function onFinished(id, operation, secret, error) {
             if (operation === "read" && id === root.credentialReadId && root.pendingAiReader) {
                 if (secret.length) {
-                    if (!root.startPreparedAi(root.pendingAiReader,secret,root.pendingAiPlan,root.pendingAiPurpose,root.pendingAiToken))
+                    if (!root.startPreparedAi(root.pendingAiReader,secret,root.pendingAiPlan,root.pendingAiPurpose,root.pendingAiToken)) {
                         root.operationStatus = qsTr("The request changed or the document is busy. Preview and Send again.");
+                        root.abandonSummaryApproval(root.pendingAiReader,root.pendingAiPlan);
+                    }
                     root.pendingAiPlan = null;
                     root.pendingAiReader = null;
                 } else {
                     root.operationStatus = error;
-                    if(error.length){root.pendingAiReader=null;root.pendingAiPlan=null;}
+                    if(error.length){root.abandonSummaryApproval(root.pendingAiReader,root.pendingAiPlan);root.pendingAiReader=null;root.pendingAiPlan=null;}
                     else dialogs.credentialDialog.open();
                 }
             } else if (operation === "write" || operation === "remove")

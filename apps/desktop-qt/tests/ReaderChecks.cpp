@@ -8435,6 +8435,93 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         QCOMPARE(server.requests.size(),0);
     }
 
+    void wholeSummaryUiContinuesTheApprovedTaskWithExactSynthesis_data() {
+        QTest::addColumn<QString>("route");
+        for(const auto *route:{"review","direct","workspace","cancel","stop","hide","tab","destroy-root","retired-synthesis","provider-error"})
+            QTest::newRow(route)<<QString::fromLatin1(route);
+    }
+    void wholeSummaryUiContinuesTheApprovedTaskWithExactSynthesis() {
+        QFETCH(QString,route);ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:).*"));
+        QSettings saved;saved.setValue("reader/preferences/aiReviewBeforeSending",route!="direct");
+        saved.setValue("reader/preferences/aiPrereadingPolicy","ask");saved.setValue("reader/preferences/reduceMotion",true);
+        saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();
+        MockChatServer server;QVERIFY(server.listen());server.responder=[&](const QByteArray &body) {
+            const bool synthesis=body.contains("Consolidate the part summaries");
+            return MockChatServer::Response{{MockChatServer::delta({{"content",synthesis?"FINAL_AUTOMATIC_SYNTHESIS [p.1]":"AUTOMATIC_SUMMARY_PART [p.1]"}}),QByteArray("data: [DONE]\n\n")},
+                synthesis?10:80,route=="provider-error"?500:200};
+        };
+        QTemporaryDir scratch;const auto path=scratch.filePath("synthetic-automatic-summary.pdf");
+        const auto previous=qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");const auto restore=qScopeGuard([&]{qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",previous);});
+        qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",scratch.filePath("cache").toUtf8());
+        {
+            QPdfWriter pdf(path);pdf.setResolution(72);pdf.setPageSize(QPageSize(QPageSize::A4));QPainter painter(&pdf);QVERIFY(painter.isActive());painter.setFont(QFont("Sans Serif",9));
+            for(int page=0;page<16;++page){if(page)QVERIFY(pdf.newPage());for(int line=0;line<30;++line)
+                painter.drawText(QPointF(30,35+line*23),QString("Public source sentence page %1 line %2. Each synthetic example describes a reading task.").arg(page+1).arg(line+1));}
+            QVERIFY(painter.end());
+        }
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));
+        auto *reader=view.workspace.activeReader();QTRY_COMPARE(reader->pageCount(),16);QTRY_COMPARE(reader->pendingCommands(),0);
+        window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-automatic-summary"}});
+        QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
+        QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"summary")));reader->setAiInput("action",1);reader->setAiInput("summaryDetail","Detailed");
+        auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);QTRY_VERIFY(window->isVisible() && panel->property("visible").toBool());
+        auto *review=window->findChild<QQuickWindow *>("aiTaskReviewWindow");QVERIFY(review);
+        QVariantMap synthesis;bool retired=false;
+        const auto observation=connect(reader,&ReaderController::aiStateChanged,reader,[&] {
+            const auto plan=reader->aiState().value("plan").toMap();
+            if(plan.value("kind")==QString("summary_synthesis") && !reader->aiState().value("planSent").toBool()) {
+                synthesis=plan;
+                if(route=="retired-synthesis" && !retired) {
+                    retired=true;window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-next-settings"}});
+                }
+            }
+        });
+        const auto releaseObservation=qScopeGuard([&]{disconnect(observation);});
+        QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));
+        QTRY_VERIFY(!reader->aiState().value("plan").toMap().isEmpty());
+        const auto first=reader->aiState().value("plan").toMap();const auto parts=first.value("parts").toList();QVERIFY(parts.size()>1);
+        const auto owner=first.value("summary_review").toString();QVERIFY(!owner.isEmpty());
+        if(route!="direct") {
+            QTRY_VERIFY(review->isVisible());QCOMPARE(server.requests.size(),0);
+            if(route=="review") {
+                auto *inlineSend=panel->findChild<QQuickItem *>("sendAiRequest");QVERIFY(!inlineSend || !inlineSend->isVisible());
+            }
+            if(route=="cancel") {
+                QVERIFY(QMetaObject::invokeMethod(review,"cancel"));QTRY_COMPARE(reader->pendingCommands(),0);
+                QVERIFY(reader->documentReading().value("summary_owner").toString().isEmpty());QCOMPARE(server.requests.size(),0);return;
+            }
+            QTRY_VERIFY(review->property("canSend").toBool());QVERIFY(QMetaObject::invokeMethod(review,"send"));
+        }
+        QTRY_VERIFY(!server.requests.isEmpty());
+        if(route=="stop")reader->cancelDocumentSummaryReview();
+        else if(route=="hide")QVERIFY(QMetaObject::invokeMethod(window,"showAiPanel",Q_ARG(QVariant,false)));
+        else if(route=="tab")view.workspace.newTab();
+        else if(route=="destroy-root") {delete window;view.window=nullptr;window=nullptr;panel=nullptr;}
+        else if(route=="workspace") {
+            QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"chat")));
+            reader->setAiInput("question","A newer unsent synthetic draft");
+        }
+        const bool completed=route=="review" || route=="direct" || route=="workspace";
+        if(completed) {
+            QTRY_COMPARE_WITH_TIMEOUT(server.requests.size(),parts.size()+1,15000);
+            QTRY_VERIFY_WITH_TIMEOUT(!reader->aiState().value("running").toBool(),15000);QTRY_COMPARE(reader->pendingCommands(),0);
+            QVERIFY(!synthesis.isEmpty());QCOMPARE(synthesis.value("summary_review").toString(),owner);
+            QCOMPARE(server.requests.last().mid(server.requests.last().indexOf("\r\n\r\n")+4),synthesis.value("parts").toList().first().toMap().value("wire_body").toString().toUtf8());
+            for(qsizetype i=0;i<parts.size();++i)QCOMPARE(server.requests[i].mid(server.requests[i].indexOf("\r\n\r\n")+4),parts[i].toMap().value("wire_body").toString().toUtf8());
+            QVERIFY(reader->aiState().value("output").toString().contains("FINAL_AUTOMATIC_SYNTHESIS"));QVERIFY(reader->documentReading().value("ready").toBool());
+            QVERIFY(!review->isVisible());
+            if(route=="workspace")QCOMPARE(reader->aiState().value("input").toMap().value("chatQuestion").toString(),QString("A newer unsent synthetic draft"));
+        } else {
+            QTRY_VERIFY_WITH_TIMEOUT(!reader->aiState().value("running").toBool(),15000);QTRY_COMPARE(reader->pendingCommands(),0);
+            QVERIFY(server.requests.size()<=parts.size());QVERIFY(!reader->documentReading().value("ready").toBool());
+            if(route=="retired-synthesis"){QVERIFY(retired);QVERIFY(!synthesis.isEmpty());}
+        }
+        QTRY_VERIFY(reader->documentReading().value("summary_owner").toString().isEmpty());
+        QTRY_COMPARE(server.activeConnections(),0);
+        if(panel)QVERIFY(!panel->findChild<QQuickItem *>("sendAiRequest") || !panel->findChild<QQuickItem *>("sendAiRequest")->isVisible());
+    }
+
     void ownedSummaryPreparationAndCancellationAllowSynchronousControllerDestruction_data() {
         QTest::addColumn<QString>("route");
         for(const auto *route:{"prepare-signal","cancel-command","failure-poll"})QTest::newRow(route)<<QString::fromLatin1(route);
@@ -8471,7 +8558,7 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
 
     void ownedWholeSummaryReviewKeepsTheAnalysisAndExactBody_data() {
         QTest::addColumn<QString>("route");
-        for(const auto *route:{"cancel","send","direct","input","policy","language","tab","hide","reopen","replacement","reentrant","window","provider-error","cache","credential","stop","hide-running"})
+        for(const auto *route:{"cancel","send","direct","input","policy","language","tab","hide","reopen","replacement","reentrant","window","provider-error","cache","credential","credential-cancel","credential-error","stop","hide-running"})
             QTest::newRow(route)<<QString::fromLatin1(route);
     }
     void ownedWholeSummaryReviewKeepsTheAnalysisAndExactBody() {
@@ -8493,7 +8580,7 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
         workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();QVERIFY(reader);
         QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);
-        window->setProperty("aiSettings",QVariantMap{{"baseUrl",route=="credential"?QString("https://api.example.test/v1"):server.baseUrl()},{"model","synthetic-owned"}});
+        window->setProperty("aiSettings",QVariantMap{{"baseUrl",route.startsWith("credential")?QString("https://api.example.test/v1"):server.baseUrl()},{"model","synthetic-owned"}});
         QVERIFY(workspace.chatGptAccounts()->refreshConnection());
         QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"summary")));reader->setAiInput("action",1);
         auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);
@@ -8529,6 +8616,20 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
             QCOMPARE(reader->documentReading().value("summary_owner").toString(),plan.value("summary_review").toString());
             QVariant eligible;QVERIFY(QMetaObject::invokeMethod(window,"foregroundAiIsReady",Q_RETURN_ARG(QVariant,eligible),Q_ARG(QVariant,QVariant::fromValue(static_cast<QObject *>(reader))),Q_ARG(QVariant,QVariant{})));
             QVERIFY(!eligible.toBool());
+        }
+        if(route=="credential-cancel" || route=="credential-error") {
+            QTRY_VERIFY(review->property("canSend").toBool());QVERIFY(QMetaObject::invokeMethod(review,"send"));
+            QTRY_COMPARE(vault->requests.size(),1);QCOMPARE(server.requests.size(),0);
+            if(route=="credential-cancel") {
+                vault->reply(0);
+                auto *dialog=window->findChild<QObject *>("aiCredentialDialog");QVERIFY(dialog);
+                QTRY_VERIFY(dialog->property("visible").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));
+                QTRY_VERIFY(!dialog->property("visible").toBool());
+            } else vault->reply(0,{},"SYNTHETIC_VAULT_ERROR");
+            QTRY_COMPARE(reader->pendingCommands(),0);
+            QTRY_VERIFY(reader->documentReading().value("summary_owner").toString().isEmpty());
+            QVERIFY(!reader->aiState().value("running").toBool());QCOMPARE(server.requests.size(),0);
+            assertNativeReleased();return;
         }
         if(route=="credential") {
             QTRY_VERIFY(review->property("canSend").toBool());QVERIFY(QMetaObject::invokeMethod(review,"send"));
@@ -8592,11 +8693,11 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         QCOMPARE(vaultEvents.size(),0);assertNativeReleased();
     }
 
-    void ownedSummaryKeepsOneAnalysisAcrossTheSeparateSynthesisReview_data() {
+    void ownedSummaryKeepsOneAnalysisAcrossExplicitSynthesis_data() {
         QTest::addColumn<bool>("cancelSynthesis");QTest::addColumn<bool>("retireDuringParts");
         QTest::newRow("send")<<false<<false;QTest::newRow("cancel")<<true<<false;QTest::newRow("retired-in-flight")<<false<<true;
     }
-    void ownedSummaryKeepsOneAnalysisAcrossTheSeparateSynthesisReview() {
+    void ownedSummaryKeepsOneAnalysisAcrossExplicitSynthesis() {
         QFETCH(bool,cancelSynthesis);QFETCH(bool,retireDuringParts);ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;
         QSettings saved;saved.setValue("reader/preferences/aiReviewBeforeSending",true);
         saved.setValue("reader/preferences/aiPrereadingPolicy","ask");saved.setValue("reader/preferences/reduceMotion",true);
@@ -8620,11 +8721,10 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
         QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"summary")));reader->setAiInput("action",1);reader->setAiInput("summaryDetail","Detailed");
         auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);QTRY_VERIFY(window->isVisible() && panel->property("visible").toBool());
-        auto *review=window->findChild<QQuickWindow *>("aiTaskReviewWindow");QVERIFY(review);
-        QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));QTRY_COMPARE(reader->pendingCommands(),0);QTRY_VERIFY(review->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(panel,"prepareTask",Q_ARG(QVariant,true)));QTRY_COMPARE(reader->pendingCommands(),0);
         const auto first=reader->aiState().value("plan").toMap();const auto parts=first.value("parts").toList();QVERIFY(parts.size()>1);
         const auto owner=first.value("summary_review").toString();QVERIFY(!owner.isEmpty());
-        QTRY_VERIFY(review->property("canSend").toBool());QVERIFY(QMetaObject::invokeMethod(review,"send"));
+        QVERIFY(reader->startAi("local",first));
         if(retireDuringParts) {
             QTRY_VERIFY(!server.requests.isEmpty());QVERIFY(reader->aiState().value("running").toBool());
             window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-next-configuration"}});
@@ -8644,13 +8744,12 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         contender.prepareDocumentSummary(request,{{"kind","summary"},{"detail","Detailed"},{"force",true}});QTRY_COMPARE(contender.pendingCommands(),0);
         QVERIFY(contender.aiState().value("plan").toMap().isEmpty());QVERIFY(contender.documentReading().value("summary_owner").toString().isEmpty());
         QCOMPARE(server.requests.size(),parts.size());
-        QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));QTRY_VERIFY(review->isVisible());
         const auto body=synthesis.value("parts").toList().first().toMap().value("wire_body").toString().toUtf8();
         if(cancelSynthesis) {
-            QVERIFY(QMetaObject::invokeMethod(review,"cancel"));QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(server.requests.size(),parts.size());
+            reader->cancelDocumentSummaryReview(synthesis);QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(server.requests.size(),parts.size());
             QVERIFY(!reader->startAi("local",synthesis));
         } else {
-            QTRY_VERIFY(review->property("canSend").toBool());QVERIFY(QMetaObject::invokeMethod(review,"send"));
+            QVERIFY(reader->startAi("local",synthesis));
             QTRY_COMPARE(server.requests.size(),parts.size()+1);QTRY_VERIFY(!reader->aiState().value("running").toBool());QTRY_COMPARE(reader->pendingCommands(),0);
             QCOMPARE(server.requests.last().mid(server.requests.last().indexOf("\r\n\r\n")+4),body);
             QVERIFY(reader->aiState().value("output").toString().contains("FINAL_OWNED_SYNTHESIS"));QVERIFY(reader->documentReading().value("ready").toBool());
@@ -8703,7 +8802,7 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         reopened.cancelDocumentSummaryReview();QTRY_COMPARE(reopened.pendingCommands(),0);
     }
 
-    void wholeSummaryRequiresSeparateReviewForSynthesis() {
+    void wholeSummaryExplicitApiRequiresSeparateSynthesisStart() {
         QTest::failOnWarning(QRegularExpression(QStringLiteral(".*(TypeError:|Binding loop|ReferenceError:).*")));
         MockChatServer server;QVERIFY(server.listen());
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("synthetic-whole-summary.pdf");
@@ -8727,7 +8826,6 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","fixture"}});
         QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"summary")));
         auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);
-        auto *send=window->findChild<QQuickItem *>("sendAiRequest");QVERIFY(send);
         reader->setAiInput("summaryDetail","Detailed");
         const auto plan=[&]{return reader->aiState().value("plan").toMap();};
         const auto prepare=[&] {
@@ -8760,14 +8858,13 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         };
 
         prepare();const auto whole=plan();QCOMPARE(server.requests.size(),0);
-        scriptedParts(whole,false,false);QVERIFY(send->isVisible());QVERIFY(QMetaObject::invokeMethod(send,"clicked"));
+        scriptedParts(whole,false,false);QVERIFY(reader->startAi("local",whole));
         QTRY_COMPARE(plan().value("kind").toString(),QString("summary_synthesis"));
         QTRY_COMPARE(reader->pendingCommands(),0);verifyWire();
         QDirIterator before(cache,{"document-understanding-v2.json"},QDir::Files,QDirIterator::Subdirectories);
         QVERIFY(!before.hasNext());QVERIFY(!reader->documentReading().value("ready").toBool());
         QVERIFY(!reader->aiState().value("planSent").toBool());
         QVERIFY(!reader->startAi("local",whole));
-        QVERIFY(send->isVisible());QCOMPARE(send->property("text").toString(),QString("Send synthesis"));
         const auto synthesis=plan();QCOMPARE(synthesis.value("parts").toList().size(),1);
         const auto part=synthesis.value("parts").toList().first().toMap();
         const auto body=part.value("wire_body").toString().toUtf8();
@@ -8775,7 +8872,7 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         QVERIFY(!body.contains("Public source sentence"));QVERIFY(body.contains("Consolidate the part summaries"));
         expectedBodies.append(body);
         server.responses.append({{MockChatServer::delta({{"content","Synthetic consolidated result [p.1]"}}),QByteArray("data: [DONE]\n\n")},5,200});
-        QVERIFY(QMetaObject::invokeMethod(send,"clicked"));
+        QVERIFY(reader->startAi("local",synthesis));
         QTRY_VERIFY(!reader->aiState().value("running").toBool());QTRY_COMPARE(reader->pendingCommands(),0);verifyWire();
         QVERIFY(reader->aiState().value("output").toString().contains("Synthetic consolidated result"));
         QVERIFY(reader->documentReading().value("ready").toBool());

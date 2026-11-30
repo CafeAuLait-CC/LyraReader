@@ -166,7 +166,9 @@ Document prereading follows the Ask, Always or Never policy in Settings; Ask is 
 An eligible explicit question offers reading or Skip. Starting prereading pauses other AI tasks,
 while ordinary PDF reading remains available. An explicit whole-document Summary owns its analysis
 from local preparation through request review and multipart synthesis; cancelling releases only that
-task. Skip resumes only the unchanged explicit task;
+task. An approved whole-document Summary automatically consolidates its completed parts using the
+same provider and source scope. Stop, closing the reader, or changing its connection retires that
+continuation; editing an unsent chat draft does not change the approved summary. Skip resumes only the unchanged explicit task;
 completion does not send the original question. Summaries, translations and note updates do not
 request an additional prereading pass, but still wait for an active one. Document Reading
 (Ctrl+Shift+K) can inspect the extracted text, including the disclosed extra consolidation for

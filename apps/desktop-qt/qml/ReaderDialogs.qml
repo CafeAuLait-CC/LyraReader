@@ -1120,16 +1120,21 @@ Item {
             }
         }
         onAccepted: {
-            if (app.pendingAiReader && !app.startPreparedAi(app.pendingAiReader,requestKey.text,app.pendingAiPlan,app.pendingAiPurpose,app.pendingAiToken))
+            if (app.pendingAiReader && !app.startPreparedAi(app.pendingAiReader,requestKey.text,app.pendingAiPlan,app.pendingAiPurpose,app.pendingAiToken)) {
                 app.operationStatus = qsTr("The request changed or the document is busy. Preview and Send again.");
+                app.abandonSummaryApproval(app.pendingAiReader,app.pendingAiPlan);
+            }
             requestKey.clear();
             app.pendingAiReader = null;
             app.pendingAiPlan = null;
         }
         onRejected: {
+            const reader=app.pendingAiReader,plan=app.pendingAiPlan;
             requestKey.clear();
-            app.pendingAiReader = null;
             app.pendingAiPlan = null;
+            app.pendingAiReader = null;
+            app.credentialReadId=-1;
+            app.abandonSummaryApproval(reader,plan);
         }
     }
 }

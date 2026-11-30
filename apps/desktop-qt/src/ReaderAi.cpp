@@ -428,6 +428,12 @@ void ReaderController::setAiInput(const QString &key,const QVariant &value) {
             m_chatDraftTimer.start();
         else
             m_chatDraftTimer.stop();
+        // An unsent chat draft is independent of the already approved Summary.
+        // Its immutable response plan still owns any pending synthesis.
+        if(!m_aiSummaryOwner.isEmpty() && m_aiState.value(QStringLiteral("responseView"))==QStringLiteral("summary")
+            && m_aiState.value(QStringLiteral("responsePlan")).toMap().value(QStringLiteral("summary_review"))==m_aiSummaryOwner) {
+            emit aiStateChanged();return;
+        }
     }
     QPointer<ReaderController> summaryGuard(this);const auto summaryGeneration=m_generation;
     retireDocumentSummaryReview();if(!summaryGuard || summaryGeneration!=m_generation)return;
