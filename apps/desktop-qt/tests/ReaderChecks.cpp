@@ -3928,6 +3928,107 @@ private slots:
         crop->setPaperAppearance("original");window.setColor(Qt::white);QTest::qWait(120);QVERIFY(std::abs(sample(8).red()-127)<=2);const auto saturated=sample(5);QVERIFY(std::abs(saturated.red()-255)<=1 && saturated.green()<=1 && saturated.blue()<=1);
         QVERIFY(window.close());
     }
+    void sectionPreviewKeepsPrintedReferencesSelectableAndSeparate_data() {
+        QTest::addColumn<QString>("appearance");QTest::addColumn<int>("scope");
+        for(const auto *theme:{"light","dark"})for(int scope=0;scope<3;++scope)
+            QTest::newRow(qPrintable(QString("%1-%2").arg(theme).arg(scope)))<<QString::fromLatin1(theme)<<scope;
+    }
+    void sectionPreviewKeepsPrintedReferencesSelectableAndSeparate() {
+        QFETCH(QString,appearance);QFETCH(int,scope);
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|ReferenceError:|Binding loop).*"));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(1200,850);window->setProperty("appearance",appearance);
+        auto *panel=window->findChild<QObject *>("referencePreviewPanel");QVERIFY(panel);
+        QQmlComponent component(&view.engine);component.setData(R"(
+            import QtQuick
+            QtObject {
+                property var model: ({})
+                property bool visible: true
+                property bool pinned: false
+                property rect anchor: Qt.rect(30,120,10,10)
+                signal changed()
+                function imageSegments(width,dpr,paper) { return []; }
+                function close() { visible = false; changed(); }
+            })",QUrl());
+        auto *controller=component.create();QVERIFY2(controller,qPrintable(component.errorString()));controller->setParent(&view.engine);
+        QVERIFY(QQmlProperty::write(panel,"controller",QVariant::fromValue(controller)));
+        const QString title=scope==0?"2 A long method title with <literal> text and several wrapped words":QString{};
+        const QString reference=scope<2?"Section 2":QString{};
+        controller->setProperty("model",QVariantMap{{"kind","section"},{"title","Section 2"},{"page",1},{"from_page",0},{"section_title",title},{"section_reference",reference}});
+        const auto jobs=RasterJobs::statistics().value("completed");
+        QVERIFY(QMetaObject::invokeMethod(controller,"changed"));QTRY_VERIFY(panel->property("opened").toBool());
+        window->requestActivate();QTRY_VERIFY(window->isExposed());QTRY_COMPARE(QGuiApplication::focusWindow(),window);
+        QSignalSpy firstFrame(window,&QQuickWindow::frameSwapped);window->update();QTRY_VERIFY(!firstFrame.isEmpty());
+        QVERIFY(panel->property("height").toDouble()>=160);
+        auto *heading=visualItem(window->contentItem(),"previewSectionHeading"),*printed=visualItem(window->contentItem(),"previewSectionReference"),*explanation=visualItem(window->contentItem(),"previewSectionExplanation");
+        QVERIFY(heading && printed && explanation);
+        QCOMPARE(heading->isVisible(),scope==0);QCOMPARE(printed->isVisible(),scope<2);QCOMPARE(explanation->isVisible(),scope!=0);
+        auto *colors=window->property("colors").value<QObject *>();QVERIFY(colors);
+        for(auto *field:{heading,printed})if(field->isVisible()) {
+            QVERIFY(field->property("readOnly").toBool());QVERIFY(field->property("selectByMouse").toBool());QVERIFY(field->property("selectByKeyboard").toBool());
+            QCOMPARE(field->property("textFormat").toInt(),int(Qt::PlainText));QCOMPARE(field->property("color").value<QColor>(),colors->property("textPrimary").value<QColor>());
+            const auto original=field->property("text").toString();
+            auto *accessible=QAccessible::queryAccessibleInterface(field);QVERIFY(accessible && accessible->textInterface());
+            QVERIFY(accessible->state().readOnly);QVERIFY(!accessible->state().editable);
+            QCOMPARE(accessible->textInterface()->characterCount(),original.size());
+            QCOMPARE(accessible->textInterface()->text(0,accessible->textInterface()->characterCount()),original);
+            field->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(field->hasActiveFocus());
+            QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);QTRY_COMPARE(field->property("selectedText").toString(),original);
+            // This model matrix checks typography, accessibility and read-only selection.
+            // Clipboard shortcuts are exercised on both real section preview paths in
+            // referencesFiguresAndSectionsUseRealAsynchronousPreviews below.
+            QTest::keyClick(window,Qt::Key_X);QCOMPARE(field->property("text").toString(),original);
+        }
+        QCOMPARE(printed->property("text").toString(),reference);
+        QCOMPARE(qvariant_cast<QFont>(printed->property("font")).pixelSize(),12);QCOMPARE(qvariant_cast<QFont>(printed->property("font")).weight(),QFont::DemiBold);
+        if(scope==0) {
+            QCOMPARE(heading->property("text").toString(),title);QVERIFY(qvariant_cast<QFont>(heading->property("font")).pixelSize()>12);
+        } else {
+            QCOMPARE(explanation->property("text").toString(),scope==1?QString("No outline entry names this page, so the reference above is the title."):QString("The section title could not be determined."));
+            QCOMPARE(explanation->property("color").value<QColor>(),colors->property("textSecondary").value<QColor>());
+        }
+        QCOMPARE(RasterJobs::statistics().value("completed"),jobs);
+        const auto directory=qEnvironmentVariable("LYRA_READER_CHECK_SNAPSHOTS");if(!directory.isEmpty())QVERIFY(window->grabWindow().save(directory+"/preview-section-"+appearance+QString("-%1.png").arg(scope)));
+        QVERIFY(QMetaObject::invokeMethod(controller,"close"));QTRY_VERIFY(!panel->property("visible").toBool());
+    }
+    void imagePreviewFitsItsCropWithoutRepeatingTheCaption() {
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|ReferenceError:|Binding loop).*"));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(1200,850);
+        auto *panel=window->findChild<QObject *>("referencePreviewPanel");QVERIFY(panel);
+        QQmlComponent component(&view.engine);component.setData(R"(
+            import QtQuick
+            QtObject {
+                property var model: ({})
+                property bool visible: true
+                property bool pinned: false
+                property rect anchor: Qt.rect(30,120,10,10)
+                signal changed()
+                function imageSegments(width,dpr,paper) { return [{aspect: model.aspect, page: 0, url: ""}]; }
+                function close() { visible = false; changed(); }
+            })",QUrl());
+        auto *controller=component.create();QVERIFY2(controller,qPrintable(component.errorString()));controller->setParent(&view.engine);
+        QVERIFY(QQmlProperty::write(panel,"controller",QVariant::fromValue(controller)));
+        const QString caption="A unique equation number already inside the PDF crop.";
+        controller->setProperty("model",QVariantMap{{"kind","figure"},{"title","Equation A.38"},{"page",0},{"from_page",0},{"aspect",.06},{"caption",caption}});
+        QVERIFY(QMetaObject::invokeMethod(controller,"changed"));QTRY_VERIFY(panel->property("opened").toBool());
+        window->requestActivate();QTRY_VERIFY(window->isExposed());QTRY_COMPARE(QGuiApplication::focusWindow(),window);
+        QSignalSpy firstFrame(window,&QQuickWindow::frameSwapped);window->update();QTRY_VERIFY(!firstFrame.isEmpty());
+        QTRY_COMPARE(panel->property("width").toDouble(),560.0);
+        QTRY_VERIFY(panel->property("height").toDouble()>=160 && panel->property("height").toDouble()<=260);
+        const auto equationHeight=panel->property("height").toDouble();
+        std::function<bool(QQuickItem *)> repeatedCaption=[&](QQuickItem *item) {
+            if(item->isVisible() && item->property("text").toString()==caption)return true;
+            for(auto *child:item->childItems())if(repeatedCaption(child))return true;
+            return false;
+        };
+        QVERIFY(!repeatedCaption(window->contentItem()));
+        panel->setProperty("manuallySized",true);panel->setProperty("preferredWidth",420);panel->setProperty("preferredHeight",310);
+        QTRY_COMPARE(panel->property("width").toDouble(),420.0);QTRY_COMPARE(panel->property("height").toDouble(),310.0);
+        controller->setProperty("model",QVariantMap{{"kind","figure"},{"title","Figure A.4"},{"page",0},{"from_page",0},{"aspect",.7},{"caption",caption}});
+        QVERIFY(QMetaObject::invokeMethod(controller,"changed"));QTRY_VERIFY(!panel->property("manuallySized").toBool());
+        QTRY_VERIFY(panel->property("height").toDouble()>equationHeight+100);
+        window->resize(650,500);QTRY_VERIFY(panel->property("width").toDouble()<=650*.8);QTRY_VERIFY(panel->property("height").toDouble()<=500*.8);
+        QVERIFY(QMetaObject::invokeMethod(controller,"close"));QTRY_VERIFY(!panel->property("visible").toBool());
+    }
     void referencePreviewTypographyFollowsTheCitationCard_data() {
         QTest::addColumn<QString>("appearance");QTest::addColumn<int>("panelWidth");
         QTest::newRow("light")<<QString("light")<<520;
@@ -14026,7 +14127,9 @@ QtObject {
             QCOMPARE(preview->model().value("kind").toString(),QString("section"));
             if(i==0)QCOMPARE(preview->model().value("section_title").toString(),QString("2 Method"));
             else QVERIFY(preview->model().value("section_title").toString().isEmpty());
-            preview->close();
+            auto *sectionText=visualItem(window->contentItem(),i==0?"previewSectionHeading":"previewSectionReference");
+            verifyReadOnlyKeyboard(window,sectionText);QVERIFY(!QTest::currentTestFailed());
+            QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!preview->visible());
         }
     }
     void resizingEditablePdfTextKeepsItsFontSizeAndReflowsTheWords() {

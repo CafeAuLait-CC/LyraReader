@@ -21,6 +21,17 @@ Popup {
     readonly property real liveImageWidth: Math.max(40, availableWidth - 44 - Math.max(0, scroll.width - scroll.availableWidth))
     property real rasterWidth: 496
     readonly property real naturalHeight: previewBody.implicitHeight + titlebar.height + 20 + 8
+    // The source already owns these crop dimensions. Fit before opening without
+    // creating image items or admitting a raster while the popup is closed.
+    readonly property var imageSegments: !textPreview && controller && controller.visible && preview.page !== undefined
+        ? controller.imageSegments(rasterWidth, Screen.devicePixelRatio, "original") : []
+    readonly property real imageAspect: {
+        let total = 0;
+        for (let index = 0; index < imageSegments.length; ++index) total += imageSegments[index].aspect;
+        return total;
+    }
+    readonly property real fittedImageHeight: 80 + Math.min(600, Math.max(120,
+        imageSegments.length ? width * imageAspect : 320))
     function updateRasterWidth() {
         if (Number.isFinite(liveImageWidth) && liveImageWidth > 0 && Math.abs(liveImageWidth-rasterWidth) > 1)
             rasterWidth = liveImageWidth;
@@ -28,7 +39,7 @@ Popup {
     onLiveImageWidthChanged: updateRasterWidth()
     parent: Overlay.overlay
     width: Math.min(preferredWidth, app.width * .8, app.width - 24)
-    height: Math.min(Math.max(120, manuallySized ? preferredHeight : textPreview ? naturalHeight : 480), app.height * .8, app.height - 36)
+    height: Math.min(Math.max(120, manuallySized ? preferredHeight : textPreview ? Math.max(preview.kind === "section" ? 160 : 120, naturalHeight) : fittedImageHeight), app.height * .8, app.height - 36)
     padding: 0
     modal: false
     dim: false
@@ -57,11 +68,12 @@ Popup {
             if (key !== panel.contentKey) {
                 panel.contentKey = key;
                 panel.manuallySized = false;
+                panel.preferredWidth = panel.textPreview ? 520 : 560;
             }
             if (!panel.visible) {
                 adjusted = false;
                 manuallySized = false;
-                preferredWidth = 520;
+                preferredWidth = panel.textPreview ? 520 : 560;
                 panel.positionNearAnchor();
                 panel.open();
             }
@@ -201,27 +213,54 @@ Popup {
                 id: previewBody
                 width: scroll.availableWidth
                 spacing: 12
-                Label {
-                    textFormat: Text.PlainText
+                ColumnLayout {
                     visible: panel.preview.kind === "section"
                     Layout.fillWidth: true
                     Layout.leftMargin: 16
                     Layout.rightMargin: 16
-                    text: panel.preview.section_title || panel.preview.section_reference || qsTr("Section")
-                    font.pixelSize: 18
-                    font.weight: Font.DemiBold
-                    color: app.colors.textPrimary
-                    wrapMode: Text.Wrap
-                }
-                Label {
-                    textFormat: Text.PlainText
-                    visible: panel.preview.kind === "section"
-                    Layout.fillWidth: true
-                    Layout.leftMargin: 16
-                    Layout.rightMargin: 16
-                    text: panel.preview.section_title ? panel.preview.section_reference || "" : qsTr("No heading was found in this document’s outline. The title comes from the printed reference.")
-                    color: app.colors.textSecondary
-                    wrapMode: Text.Wrap
+                    spacing: 8
+                    TextArea {
+                        objectName: "previewSectionHeading"
+                        visible: !!panel.preview.section_title
+                        text: panel.preview.section_title || ""
+                        textFormat: TextEdit.PlainText
+                        Layout.fillWidth: true
+                        readOnly: true; selectByMouse: true; selectByKeyboard: true
+                        wrapMode: TextEdit.Wrap
+                        color: app.colors.textPrimary
+                        selectionColor: app.colors.selectedBg; selectedTextColor: app.colors.selectedFg
+                        font.pixelSize: 18; font.weight: Font.DemiBold
+                        padding: 0; leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
+                        background: null
+                        Accessible.name: qsTr("Section title")
+                        Accessible.editable: false
+                    }
+                    TextArea {
+                        objectName: "previewSectionReference"
+                        visible: !!panel.preview.section_reference
+                        text: panel.preview.section_reference || ""
+                        textFormat: TextEdit.PlainText
+                        Layout.fillWidth: true
+                        readOnly: true; selectByMouse: true; selectByKeyboard: true
+                        wrapMode: TextEdit.Wrap
+                        color: app.colors.textPrimary
+                        selectionColor: app.colors.selectedBg; selectedTextColor: app.colors.selectedFg
+                        font.pixelSize: 12; font.weight: Font.DemiBold
+                        padding: 0; leftPadding: 0; rightPadding: 0; topPadding: 0; bottomPadding: 0
+                        background: null
+                        Accessible.name: qsTr("Printed section reference")
+                        Accessible.editable: false
+                    }
+                    Label {
+                        objectName: "previewSectionExplanation"
+                        visible: !panel.preview.section_title
+                        text: panel.preview.section_reference
+                            ? qsTr("No outline entry names this page, so the reference above is the title.")
+                            : qsTr("The section title could not be determined.")
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true; wrapMode: Text.Wrap
+                        color: app.colors.textSecondary; font.pixelSize: 11
+                    }
                 }
                 Label {
                     textFormat: Text.PlainText
@@ -325,7 +364,7 @@ Popup {
                 Repeater {
                     // Read the model explicitly: an invokable cannot expose its
                     // private C++ model reads to the QML dependency tracker.
-                    model: panel.visible && !panel.textPreview && controller && controller.visible && panel.preview.page !== undefined ? controller.imageSegments(panel.rasterWidth, Screen.devicePixelRatio, "original") : []
+                    model: panel.visible ? panel.imageSegments : []
                     ColumnLayout {
                         id: regionEntry
                         required property var modelData
@@ -364,16 +403,6 @@ Popup {
                             Layout.alignment: Qt.AlignHCenter
                         }
                     }
-                }
-                Label {
-                    textFormat: Text.PlainText
-                    visible: !!panel.preview.caption
-                    text: panel.preview.caption || ""
-                    Layout.fillWidth: true
-                    Layout.leftMargin: 16
-                    Layout.rightMargin: 16
-                    wrapMode: Text.Wrap
-                    color: app.colors.textSecondary
                 }
                 Item {
                     height: 8
@@ -423,6 +452,8 @@ Popup {
             onActiveChanged: if (active) {
                 startWidth = panel.width;
                 startHeight = panel.height;
+                panel.preferredWidth = startWidth;
+                panel.preferredHeight = startHeight;
                 panel.adjusted = true;
                 panel.manuallySized = true;
             }

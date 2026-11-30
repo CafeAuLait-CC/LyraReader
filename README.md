@@ -208,7 +208,9 @@ Prepared AI requests also require matching window settings, and moving never sen
 The empty source window closes after a successful handoff. Cross-window drag and tear-off remain
 work in progress.
 Inline citation previews size to their measured text and preserve a manual resize until the content
-changes. Image previews fit fractional viewport widths without rerasterising subpoint changes.
+changes. Section headings and printed references remain selectable, read-only text; missing outline
+headings use an explicit explanation. Image previews fit their crop's aspect ratio without repeating
+captions already inside the PDF, and fit fractional viewport widths without rerasterising subpoint changes.
 Scientific crops use the interface theme: dark neutral ink becomes soft warm gray-gold while chart
 colours stay original. Full-page previews keep the selected paper profile. These display conversions,
 including moderated night-reading edges, leave raw rasters and exported content unchanged.
