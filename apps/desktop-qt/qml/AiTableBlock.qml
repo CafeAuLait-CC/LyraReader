@@ -63,7 +63,7 @@ AiHorizontalReadingView {
                     textFormat: TextEdit.RichText; wrapMode: TextEdit.Wrap
                     horizontalAlignment: cellData.alignment === "right" ? TextEdit.AlignRight
                         : cellData.alignment === "center" ? TextEdit.AlignHCenter : TextEdit.AlignLeft
-                    readOnly: true; selectByMouse: true; selectByKeyboard: true
+                    readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                     padding: 0; background: null
                     font.pixelSize: 12; font.weight: row.rowIndex === 0 ? Font.DemiBold : Font.Normal
                     color: app.colors.textPrimary
@@ -87,7 +87,7 @@ AiHorizontalReadingView {
                         objectName: "aiTableIntrinsicMeasure"
                         visible: false; activeFocusOnTab: false
                         text: cell.text; textFormat: TextEdit.RichText; wrapMode: TextEdit.NoWrap
-                        font: cell.font; readOnly: true; selectByMouse: false; selectByKeyboard: false
+                        font: cell.font; readOnly: true; Accessible.editable: false; selectByMouse: false; selectByKeyboard: false
                         padding: 0; background: null
                     }
                 }

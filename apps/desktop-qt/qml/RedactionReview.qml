@@ -120,7 +120,7 @@ Dialog {
                         }
                         TextArea {
                             text: modelData.text_preview || qsTr("No extractable text under these marks.")
-                            readOnly: true
+                            readOnly: true; Accessible.editable: false
                             selectByMouse: true
                             textFormat: TextEdit.PlainText
                             wrapMode: TextEdit.Wrap

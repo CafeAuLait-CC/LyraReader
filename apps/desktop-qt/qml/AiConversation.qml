@@ -62,7 +62,7 @@ AiReadingScrollView {
             x: 10; y: 10; width: parent.width - 20
             text: parent.questionText
             textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap
-            readOnly: true; selectByMouse: true; selectByKeyboard: true
+            readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
             activeFocusOnTab: false
             padding: 0; background: null; color: app.colors.selectedFg; font.pixelSize: 14
             Accessible.name: qsTr("Question")

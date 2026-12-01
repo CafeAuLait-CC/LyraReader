@@ -158,7 +158,7 @@ ColumnLayout {
         Layout.fillWidth: true
         readonly property var rendered: result.rendered
         text: rendered.text || ""
-        readOnly: true; selectByMouse: true; selectByKeyboard: true; wrapMode: TextEdit.Wrap; background: null
+        readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true; wrapMode: TextEdit.Wrap; background: null
         textFormat: rendered.plain ? TextEdit.PlainText : TextEdit.RichText
         Binding { target: answerArea; property: "padding"; value: 0; when: result.inlineConversation }
         Binding { target: answerArea; property: "font.pixelSize"; value: result.bodySize; when: result.inlineConversation }
@@ -233,7 +233,7 @@ ColumnLayout {
         visible: reasoning.visible && reasoning.checked
         Layout.fillWidth: true
         text: result.value.reasoning || ""
-        readOnly: true; selectByMouse: true; selectByKeyboard: true; textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; background: null
+        readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true; textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; background: null
         font.pixelSize: 11
         Keys.onPressed: function(event) { result.cursorKey(reasoningArea, event); }
     }

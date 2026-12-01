@@ -714,7 +714,7 @@ Pane {
                     objectName: "aiReadingNoteTitle"
                     text: notes.note ? notes.note.title : ""
                     textFormat: TextEdit.PlainText; wrapMode: Text.Wrap
-                    readOnly: true; selectByMouse: true; selectByKeyboard: true
+                    readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                     Accessible.name: qsTr("Saved note title")
                     Layout.fillWidth: true; font.pixelSize: 16; font.weight: Font.DemiBold
                     padding: 0; color: app.colors.textPrimary
@@ -771,7 +771,7 @@ Pane {
                         visible: notes.suggestionExpanded
                         Layout.fillWidth: true
                         text: notes.note && notes.note.suggestion ? notes.note.suggestion.content : ""
-                        readOnly: true; selectByMouse: true; selectByKeyboard: true
+                        readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                         textFormat: TextEdit.PlainText; wrapMode: Text.Wrap
                         Accessible.name: qsTr("Suggested key ideas")
                         color: app.colors.textPrimary
@@ -879,7 +879,7 @@ Pane {
                         Layout.preferredHeight: Math.min(implicitHeight, excerptMetrics.lineSpacing * 8)
                         text: notes.sourceContext.excerpt || ""
                         textFormat: TextEdit.PlainText; wrapMode: Text.Wrap
-                        readOnly: true; selectByMouse: true; selectByKeyboard: true
+                        readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                         font.pixelSize: 11; padding: 0; clip: true
                         color: app.colors.textSecondary; background: null
                         Accessible.name: qsTr("Saved source excerpt")
@@ -944,7 +944,7 @@ Pane {
                         Layout.fillWidth: true
                         text: notes.sourceContext.question || ""
                         textFormat: TextEdit.PlainText; wrapMode: Text.Wrap
-                        readOnly: true; selectByMouse: true; selectByKeyboard: true
+                        readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                         font.pixelSize: 13; padding: 0; color: app.colors.textPrimary; background: null
                     }
                     Loader {
@@ -999,7 +999,7 @@ Pane {
                 objectName:"aiReadingNoteWire"
                 width: reviewedRequest.availableWidth
                 text: notes.reviewPlan ? notes.reviewPlan.parts.map(part => part.wire_body).join("\n\n") : ""
-                readOnly: true; selectByMouse: true; selectByKeyboard: true
+                readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                 textFormat: TextEdit.PlainText; wrapMode: Text.WrapAnywhere
                 Accessible.name: qsTr("Exact request to update reading note")
             }

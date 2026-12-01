@@ -105,7 +105,7 @@ Pane {
         f.contentY=Math.max(0,Math.min(Math.max(0,f.contentHeight-f.height),next));
     }
     component SavedRegionText:TextArea {
-        Layout.fillWidth:true;readOnly:true;selectByMouse:true;selectByKeyboard:true
+        Layout.fillWidth:true;readOnly:true; Accessible.editable: false;selectByMouse:true;selectByKeyboard:true
         wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText
         onActiveFocusChanged:if(activeFocus)Qt.callLater(notes.revealReadCursor,this,notes.owner,notes.ownerGeneration,notes.selectedId)
         Keys.onPressed:function(event) {

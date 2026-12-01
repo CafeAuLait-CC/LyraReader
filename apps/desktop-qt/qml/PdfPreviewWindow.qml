@@ -162,7 +162,7 @@ ApplicationWindow {
             text:extracted ? extracted.text : ""
             placeholderText:preview.previewReader && preview.previewReader.error.length ? qsTr("Page text is unavailable.") : extracted ? qsTr("No selectable text was found on this page.") : qsTr("Loading page text…")
             textFormat:TextEdit.PlainText
-            readOnly:true;selectByMouse:true;selectByKeyboard:true;wrapMode:TextEdit.Wrap
+            readOnly:true; Accessible.editable: false;selectByMouse:true;selectByKeyboard:true;wrapMode:TextEdit.Wrap
             padding:16;font.pixelSize:16;color:preview.colors.textPrimary
             background:Rectangle {color:preview.colors.raisedBg}
             Accessible.name:qsTr("Read-only text of preview page %1").arg(preview.page+1)

@@ -24,6 +24,8 @@ def main():
     parser.add_argument('--output', type=Path)
     parser.add_argument('--forms', action='store_true', help='Also exercise draft-only form actions')
     parser.add_argument('--overview', action='store_true', help='Also exercise thumbnail and overview actions')
+    parser.add_argument('--readonly-displays', action='store_true',
+                        help='Also verify noneditable display text through the real accessibility bridge')
     args = parser.parse_args()
     try:
         import gi
@@ -96,9 +98,11 @@ def main():
             time.sleep(.1)
         raise AssertionError(f'Timed out: {description}; last D-Bus error: {last_error}')
 
-    def find(label, role=None, within=None):
+    def find(label, role=None, within=None, include_offscreen=False):
         for obj, text in tree(within):
-            if (label is None or text == label) and showing(obj) and (role is None or
+            # Qt may mark clipped text invisible until its caret is revealed.
+            visible = include_offscreen or showing(obj)
+            if (label is None or text == label) and visible and (role is None or
                     call(name, obj, accessible, 'GetRole')[0] == int(role)):
                 return obj
         return None
@@ -112,6 +116,11 @@ def main():
         print(f'Action: {get(obj, accessible, "Name")} {actions[index][0]}', flush=True)
         assert call(name, obj, 'org.a11y.atspi.Action', 'DoAction', '(i)', (index,))[0]
 
+    def toggle_forms():
+        # The toolbar with this name opens signing tools; the menu item edits fields.
+        press(wait('form commands', lambda: find('More commands')))
+        press(wait('form field mode', lambda: find('Fill & Sign', Atspi.Role.MENU_ITEM)))
+
     report = {'platform': args.platform, 'graphics': args.graphics,
               'coverage': 'AT-SPI actions, states, text and selection; no Orca/global-key claim'}
     with tempfile.TemporaryDirectory(prefix='lyra-atspi-') as temp:
@@ -119,7 +128,13 @@ def main():
         first, second = folder / 'first.pdf', folder / 'second.pdf'
         shutil.copyfile(root / 'tests/fixtures/multipage.pdf', first)
         shutil.copyfile(root / 'tests/fixtures/text-page.pdf', second)
+        first_bytes = first.read_bytes()
         inputs = [str(first), str(second)]
+        if args.readonly_displays:
+            information = folder / 'information.pdf'
+            shutil.copyfile(root / 'tests/fixtures/metadata-info.pdf', information)
+            information_bytes = information.read_bytes()
+            inputs.append(str(information))
         if args.forms:
             form = folder / 'forms.pdf'
             shutil.copyfile(root / 'tests/fixtures/form-fields.pdf', form)
@@ -167,6 +182,34 @@ def main():
                 report.update(passed=True, assertions=['tab activation', 'menu action', 'read-only text',
                               'character count', 'selection round trip', 'page action', 'hidden state'],
                               firstPageCharacters=len(contents), secondPageCharacters=len(contents2))
+                if args.readonly_displays:
+                    information_tab = wait('information fixture tab', lambda: find('information.pdf', Atspi.Role.PAGE_TAB))
+                    press(information_tab)
+                    wait('information fixture active', lambda: state(information_tab, Atspi.StateType.SELECTED))
+                    press(wait('more commands', lambda: find('More commands')))
+                    press(wait('document information', lambda: find('Document Information…')))
+                    body = wait('BibTeX display', lambda: find('BibTeX', Atspi.Role.TEXT, include_offscreen=True))
+                    original = wait('generated BibTeX text', lambda: call(
+                        name, body, 'org.a11y.atspi.Text', 'GetText', '(ii)', (0, -1))[0])
+                    assert original.startswith('@'), original
+                    assert 'Information Dictionary Title' in original, original
+                    assert call(name, body, 'org.a11y.atspi.Component', 'GrabFocus')[0]
+                    assert call(name, body, 'org.a11y.atspi.Text', 'SetCaretOffset', '(i)', (len(original),))[0]
+                    wait('BibTeX display revealed by its caret', lambda: showing(body))
+                    assert state(body, Atspi.StateType.READ_ONLY)
+                    assert not state(body, Atspi.StateType.EDITABLE)
+                    assert call(name, body, 'org.a11y.atspi.Text', 'AddSelection',
+                                '(ii)', (0, len(original)))[0]
+                    assert call(name, body, 'org.a11y.atspi.Text', 'GetSelection',
+                                '(i)', (0,)) == (0, len(original))
+                    assert call(name, body, 'org.a11y.atspi.Text', 'GetText',
+                                '(ii)', (0, -1))[0] == original
+                    press(wait('information Done', lambda: find('Done')))
+                    wait('BibTeX display hidden', lambda: not showing(body))
+                    assert information.read_bytes() == information_bytes, 'Display inspection must leave the PDF unchanged'
+                    assert first.read_bytes() == first_bytes, 'Tab switching must leave the PDF unchanged'
+                    press(wait('return to first document', lambda: find('first.pdf', Atspi.Role.PAGE_TAB)))
+                    report['assertions'].append('noneditable BibTeX display and selection')
                 if args.overview:
                     thumbnail = wait('named thumbnail', lambda: find('Page 1 thumbnail', Atspi.Role.LIST_ITEM))
                     press(thumbnail)
@@ -180,7 +223,7 @@ def main():
                     report['assertions'].append('thumbnail and overview actions/states')
                 if args.forms:
                     press(wait('form tab', lambda: find('forms.pdf', Atspi.Role.PAGE_TAB)))
-                    press(wait('inline form mode', lambda: find('Fill & Sign')))
+                    toggle_forms()
                     check = wait('editable checkbox', lambda: find('agree', Atspi.Role.CHECK_BOX))
                     reset = wait('form draft reset', lambda: find('Reset Form Edits'))
                     assert not state(reset, Atspi.StateType.ENABLED)
@@ -217,11 +260,11 @@ def main():
                     report['assertions'].append('form dialog draft/reset')
                     assert form.read_bytes() == form_bytes, 'Draft actions must leave the source unchanged'
                     press(wait('close fields dialog', lambda: find('Close', Atspi.Role.PUSH_BUTTON, dialog)))
-                    press(wait('leave form mode', lambda: find('Fill & Sign')))
+                    toggle_forms()
                 if args.overview:
                     for filename in reversed(inputs):
                         press(wait('close copied document', lambda f=filename: find('Close ' + Path(f).name)))
-                    recent = wait('recent document', lambda: find('Open recent document first.pdf', Atspi.Role.LIST_ITEM))
+                    recent = wait('recent document', lambda: find('Open recent PDF: first', Atspi.Role.PUSH_BUTTON))
                     press(recent)
                     wait('reopened document', lambda: find('Page 1 thumbnail', Atspi.Role.LIST_ITEM))
                     report['assertions'].append('recent document activation')

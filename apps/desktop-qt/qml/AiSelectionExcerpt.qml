@@ -88,7 +88,7 @@ Pane {
                             objectName: card.labelName + "Text"
                             text: excerptLabel.text; font: excerptLabel.font
                             padding: 0; background: null
-                            readOnly: true; selectByMouse: true; selectByKeyboard: true
+                            readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                             focusPolicy: Qt.StrongFocus
                             textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap
                             color: app.colors.textSecondary

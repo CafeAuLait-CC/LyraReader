@@ -1042,7 +1042,7 @@ Pane {
                                 ? entry.blocks.map(block => block.original + "\n" + block.translation).join("\n\n")
                                 : entry.content;
                     }
-                    readOnly: true; selectByMouse: true; selectByKeyboard: true
+                    readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                     wrapMode: Text.Wrap; textFormat: Text.PlainText
                 }
             }
@@ -1076,7 +1076,7 @@ Pane {
                 width: sourceScroll.availableWidth
                 text: selectionSource.snapshot ? selectionSource.snapshot.text : ""
                 textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap
-                readOnly: true; selectByMouse: true; selectByKeyboard: true
+                readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
             }
         }
     }
@@ -1118,7 +1118,7 @@ Pane {
                         const row = (plan.summary_rows || plan.translation_rows || [])[payloadRow.currentIndex];
                         return row && plan.parts[row.part_index] ? plan.parts[row.part_index].wire_body : "";
                     }
-                    readOnly: true; selectByMouse: true; selectByKeyboard: true; wrapMode: TextEdit.WrapAnywhere; textFormat: TextEdit.PlainText; font.family: "monospace"
+                    readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true; wrapMode: TextEdit.WrapAnywhere; textFormat: TextEdit.PlainText; font.family: "monospace"
                 }
             }
             ReadingPrimaryButton {

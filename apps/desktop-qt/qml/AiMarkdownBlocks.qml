@@ -54,7 +54,7 @@ ColumnLayout {
                     readonly property var textControl: area
                     objectName: row.textName
                     text: row.block.text || ""; textFormat: TextEdit.RichText
-                    wrapMode: TextEdit.Wrap; readOnly: true; selectByMouse: true; selectByKeyboard: true
+                    wrapMode: TextEdit.Wrap; readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                     padding: 0; background: null; color: app.colors.textPrimary
                     Accessible.name: qsTr("AI response section")
                     Keys.onShortcutOverride: function(event) {if(typeof document.renderer.readingShortcut === "function")document.renderer.readingShortcut(event);}

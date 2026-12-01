@@ -209,8 +209,10 @@ The empty source window closes after a successful handoff. Cross-window drag and
 work in progress.
 Inline citation previews size to their measured text and preserve a manual resize until the content
 changes. Section headings and printed references remain selectable, read-only text; missing outline
-headings use an explicit explanation. Image previews fit their crop's aspect ratio without repeating
-captions already inside the PDF, and fit fractional viewport widths without rerasterising subpoint changes.
+headings use an explicit explanation. Read-only displays also expose noneditable accessibility state,
+including citation text and AI answers, while retaining text selection. Image previews fit their crop's
+aspect ratio without repeating captions already inside the PDF, and fit fractional viewport widths
+without rerasterising subpoint changes.
 Scientific crops use the interface theme: dark neutral ink becomes soft warm gray-gold while chart
 colours stay original. Full-page previews keep the selected paper profile. These display conversions,
 including moderated night-reading edges, leave raw rasters and exported content unchanged.

@@ -80,7 +80,7 @@ Pane {
                     onClicked: history.keepNote(history.selected.id)
                 }
                 ToolButton { id: savedSource; text: qsTr("Saved source"); checkable: true; checked: false }
-                TextArea { visible: savedSource.checked; text: history.selected ? history.selected.excerpt : ""; Layout.fillWidth: true; readOnly: true; selectByMouse: true; selectByKeyboard: true; textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; background: null; color: app.colors.textSecondary }
+                TextArea { visible: savedSource.checked; text: history.selected ? history.selected.excerpt : ""; Layout.fillWidth: true; readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true; textFormat: TextEdit.PlainText; wrapMode: TextEdit.Wrap; background: null; color: app.colors.textSecondary }
             }
         }
     }

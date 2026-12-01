@@ -751,7 +751,7 @@ Item {
                     textFormat: TextEdit.PlainText
                     text: app.bibtex
                     Accessible.name: qsTr("BibTeX")
-                    readOnly: true
+                    readOnly: true; Accessible.editable: false
                     selectByMouse: true
                     selectByKeyboard: true
                     wrapMode: Text.WrapAnywhere

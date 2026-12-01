@@ -112,7 +112,7 @@ ColumnLayout {
                                             objectName: formatted.textName
                                             text: formatted.rendered.text
                                             textFormat: formatted.rendered.plain ? TextEdit.PlainText : TextEdit.RichText; wrapMode: TextEdit.Wrap
-                                            readOnly: true; selectByMouse: true; selectByKeyboard: true
+                                            readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                                             padding: 0; background: null; font.pixelSize: 14; color: app.colors.textPrimary
                                             Accessible.name: qsTr("AI response section")
                                             Keys.onPressed: function(event) { summary.renderer.cursorKey(proseArea, event); }

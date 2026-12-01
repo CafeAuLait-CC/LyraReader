@@ -90,7 +90,7 @@ Item {
                     objectName: "aiTranslationOriginal" + row.index
                     width: parent.width
                     text: row.original; textFormat: TextEdit.PlainText
-                    readOnly: true; selectByMouse: true; selectByKeyboard: true
+                    readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                     wrapMode: TextEdit.Wrap; padding: 0; background: null
                     color: app.colors.textSecondary; font.pixelSize: 14
                     Accessible.name: qsTr("Original passage")

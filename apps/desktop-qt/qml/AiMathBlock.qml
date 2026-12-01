@@ -16,7 +16,7 @@ ColumnLayout {
         objectName: block.textName
         text: block.markup; textFormat: TextEdit.RichText
         Layout.fillWidth: true; Layout.minimumWidth: 0
-        readOnly: true; selectByMouse: true; selectByKeyboard: true
+        readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
         wrapMode: TextEdit.Wrap; padding: 0; background: null
         font.pixelSize: 17; color: block.app.colors.textPrimary
         Accessible.name: qsTr("Mathematics: %1").arg(block.sourceText)

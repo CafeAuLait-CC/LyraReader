@@ -313,6 +313,7 @@ Popup {
                                 text: referenceEntry.modelData.text || ""
                                 Layout.fillWidth: true
                                 readOnly: true
+                                Accessible.editable: false
                                 selectByMouse: true
                                 selectByKeyboard: true
                                 wrapMode: Text.Wrap

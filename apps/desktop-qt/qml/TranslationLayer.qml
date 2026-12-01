@@ -294,7 +294,7 @@ Item {
                     objectName:"translationDisclosureText"
                     width:parent.width;text:translationLayer.disclosedText;textFormat:TextEdit.PlainText
                     font.pixelSize:12;color:app.colors.textPrimary;padding:0;background:null
-                    readOnly:true;selectByMouse:true;selectByKeyboard:true;wrapMode:TextEdit.Wrap
+                    readOnly:true; Accessible.editable: false;selectByMouse:true;selectByKeyboard:true;wrapMode:TextEdit.Wrap
                     Accessible.name:qsTr("Full translation")
                 }
                 Label {text:qsTr("Source");font.pixelSize:11;font.weight:Font.DemiBold;color:app.colors.textSecondary}
@@ -302,7 +302,7 @@ Item {
                     objectName:"translationDisclosureSource"
                     width:parent.width;text:translationLayer.disclosedSource;textFormat:TextEdit.PlainText
                     font.pixelSize:11;color:app.colors.textSecondary;padding:0;background:null
-                    readOnly:true;selectByMouse:true;selectByKeyboard:true;wrapMode:TextEdit.Wrap
+                    readOnly:true; Accessible.editable: false;selectByMouse:true;selectByKeyboard:true;wrapMode:TextEdit.Wrap
                     Accessible.name:qsTr("Translation source")
                 }
             }

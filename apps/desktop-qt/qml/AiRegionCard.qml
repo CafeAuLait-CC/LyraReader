@@ -341,7 +341,7 @@ Item {
             visible:!!exchange.turn.question
             text:exchange.turn.question || ""
             textFormat:TextEdit.PlainText;wrapMode:TextEdit.Wrap
-            readOnly:true;selectByMouse:true;selectByKeyboard:true
+            readOnly:true; Accessible.editable: false;selectByMouse:true;selectByKeyboard:true
             font.pixelSize:13
             leftPadding:10;rightPadding:10;topPadding:7;bottomPadding:7
             color:card.app.colors.textPrimary
@@ -657,7 +657,7 @@ Item {
                 Label {visible:!!card.attachment.text_warning;Layout.fillWidth:true;wrapMode:Text.Wrap;text:card.attachment.text_warning || "";textFormat:Text.PlainText;color:card.app.colors.warningFg}
                 Label {visible:!!card.attachment.text_truncated;Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("The region text was limited to 12,000 characters.");color:card.app.colors.textSecondary}
                 ToolButton {id:showText;visible:!!card.attachment.text;text:qsTr("Captured text");checkable:true}
-                TextArea {objectName:"aiRegionText";Accessible.name:qsTr("Captured text");visible:showText.visible && showText.checked;text:card.attachment.text || "";readOnly:true;selectByMouse:true;selectByKeyboard:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;Layout.fillWidth:true}
+                TextArea {objectName:"aiRegionText";Accessible.name:qsTr("Captured text");visible:showText.visible && showText.checked;text:card.attachment.text || "";readOnly:true; Accessible.editable: false;selectByMouse:true;selectByKeyboard:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText;Layout.fillWidth:true}
                 Label {
                     visible:!!card.attachment.image_png;Layout.fillWidth:true;wrapMode:Text.Wrap
                     text: {
@@ -702,7 +702,7 @@ Item {
             Label {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("PNG bytes are hidden in this text view. The image above is the attachment; Copy payload includes the complete bytes.")}
             ScrollView {
                 Layout.fillWidth:true;Layout.fillHeight:true;contentWidth:availableWidth
-                TextArea {objectName:"aiRegionDisplayedPayload";Accessible.name:qsTr("Region request preview");width:parent.width;readOnly:true;selectByMouse:true;selectByKeyboard:true;textFormat:TextEdit.PlainText;wrapMode:TextEdit.Wrap;text:payload.displayedBody}
+                TextArea {objectName:"aiRegionDisplayedPayload";Accessible.name:qsTr("Region request preview");width:parent.width;readOnly:true; Accessible.editable: false;selectByMouse:true;selectByKeyboard:true;textFormat:TextEdit.PlainText;wrapMode:TextEdit.Wrap;text:payload.displayedBody}
             }
             Button {text:qsTr("Copy payload");enabled:!!payload.snapshot;onClicked:if(card.app.session)card.app.session.copyText(payload.snapshot.parts.map(p=>p.wire_body).join("\n\n"))}
         }

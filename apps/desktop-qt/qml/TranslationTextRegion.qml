@@ -81,7 +81,7 @@ Item {
                         textMargin:0
                         padding:0
                         activeFocusOnTab:true
-                        readOnly:true
+                        readOnly:true; Accessible.editable: false
                         selectByMouse:true
                         selectByKeyboard:true
                         wrapMode:TextEdit.Wrap

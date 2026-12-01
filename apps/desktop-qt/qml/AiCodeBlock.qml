@@ -38,7 +38,7 @@ ColumnLayout {
             text: block.sourceText
             textFormat: TextEdit.PlainText
             wrapMode: block.limited ? TextEdit.WrapAnywhere : TextEdit.NoWrap
-            readOnly: true; selectByMouse: true; selectByKeyboard: true
+            readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
             padding: 7; background: null
             font.family: "monospace"; font.pixelSize: 12; color: app.colors.textPrimary
             Accessible.name: qsTr("Code example")

@@ -511,7 +511,7 @@ ApplicationWindow {
                         objectName:"aiConnectionTestStatus"
                         Layout.fillWidth:true;implicitHeight:contentHeight+topPadding+bottomPadding
                         visible:text.length>0;text:settings.connectionTestStatus()
-                        readOnly:true;selectByMouse:true;selectByKeyboard:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText
+                        readOnly:true; Accessible.editable: false;selectByMouse:true;selectByKeyboard:true;wrapMode:TextEdit.Wrap;textFormat:TextEdit.PlainText
                         background:null;leftPadding:0;rightPadding:0;topPadding:0;bottomPadding:0;font.pixelSize:11
                         color:settings.connectionTestState.phase==="failed" ? settings.colors.errorFg : settings.colors.textSecondary
                         selectionColor:settings.colors.selectedBg;selectedTextColor:settings.colors.selectedFg
