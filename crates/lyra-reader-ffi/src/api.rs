@@ -9250,8 +9250,77 @@ pub enum AiEventRecord {
     },
 }
 
+const MAX_PENDING_AI_EVENT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_PENDING_AI_EVENTS: usize = 4096;
+// Reserve room for one fixed terminal error even when regular admission is full.
+const AI_EVENT_ERROR_RESERVE: usize = std::mem::size_of::<AiEventRecord>() + 256;
+
+#[derive(Default)]
+struct AiEventQueue {
+    records: std::collections::VecDeque<AiEventRecord>,
+    bytes: usize,
+    failed: bool,
+}
+
+impl AiEventQueue {
+    fn cost(event: &AiEventRecord) -> Option<usize> {
+        let strings = match event {
+            AiEventRecord::PartStarted { label, .. } => [Some(label), None],
+            AiEventRecord::Delta { text } | AiEventRecord::ReasoningDelta { text } => {
+                [Some(text), None]
+            }
+            AiEventRecord::Error { message, .. } => [Some(message), None],
+            AiEventRecord::Diagnostics { diagnostics } => [
+                Some(&diagnostics.content_shape),
+                diagnostics.finish_reason.as_ref(),
+            ],
+            AiEventRecord::Usage { .. } | AiEventRecord::Done => [None, None],
+        };
+        strings
+            .into_iter()
+            .flatten()
+            .try_fold(std::mem::size_of::<AiEventRecord>(), |used, text| {
+                used.checked_add(text.len())
+            })
+    }
+
+    fn reject(&mut self, message: &'static str) {
+        self.failed = true;
+        // Both callers use a fixed message shorter than the reserved 256 bytes.
+        // No additional regular event is admitted after this terminator.
+        self.records.push_back(AiEventRecord::Error {
+            message: message.into(),
+            cancelled: false,
+            failure: AiFailureRecord::Other,
+            code: AiErrorCode::Other,
+        });
+    }
+
+    fn push(&mut self, event: AiEventRecord) -> bool {
+        if self.failed {
+            return false;
+        }
+        let next = Self::cost(&event).and_then(|cost| self.bytes.checked_add(cost));
+        if self.records.len() >= MAX_PENDING_AI_EVENTS - 1
+            || !next
+                .is_some_and(|bytes| bytes <= MAX_PENDING_AI_EVENT_BYTES - AI_EVENT_ERROR_RESERVE)
+        {
+            self.reject(
+                "The unread AI response exceeded its event queue budget. Request cancelled.",
+            );
+            return false;
+        }
+        // Admission checked this sum before moving the event into the queue.
+        if let Some(bytes) = next {
+            self.bytes = bytes;
+        }
+        self.records.push_back(event);
+        true
+    }
+}
+
 struct AiJob {
-    events: Mutex<std::collections::VecDeque<AiEventRecord>>,
+    events: Mutex<AiEventQueue>,
     finished: std::sync::atomic::AtomicBool,
     cancel: CancellationToken,
 }
@@ -9259,7 +9328,7 @@ struct AiJob {
 impl Default for AiJob {
     fn default() -> Self {
         Self {
-            events: Mutex::new(std::collections::VecDeque::new()),
+            events: Mutex::new(AiEventQueue::default()),
             finished: std::sync::atomic::AtomicBool::new(false),
             cancel: CancellationToken::new(),
         }
@@ -9267,6 +9336,20 @@ impl Default for AiJob {
 }
 
 impl AiJob {
+    fn events(&self) -> std::sync::MutexGuard<'_, AiEventQueue> {
+        self.events.lock().unwrap_or_else(|poisoned| {
+            // This is a reconstructible delivery queue, not document state. A
+            // poisoned byte ledger cannot be reused; fail explicitly and cancel.
+            let mut queue = poisoned.into_inner();
+            queue.records.clear();
+            queue.bytes = 0;
+            queue.reject("The AI response queue became unavailable. Request cancelled.");
+            self.cancel.cancel();
+            self.events.clear_poison();
+            queue
+        })
+    }
+
     fn push_event(&self, event: RunEvent) {
         let event = match event {
             RunEvent::PartStarted {
@@ -9331,11 +9414,9 @@ impl AiJob {
     }
 
     fn push(&self, event: AiEventRecord) {
-        self.events
-            // Append-only queue of independent records; no cross-event invariant is guarded.
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push_back(event);
+        if !self.events().push(event) {
+            self.cancel.cancel();
+        }
     }
 }
 
@@ -9358,13 +9439,9 @@ impl Drop for LyraReaderAiRequest {
 impl LyraReaderAiRequest {
     /// Events queued since the previous poll, oldest first.
     pub fn poll(&self) -> Vec<AiEventRecord> {
-        let mut events = self
-            .job
-            .events
-            // Append-only queue of independent records; no cross-event invariant is guarded.
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        std::mem::take(&mut *events).into_iter().collect()
+        let mut queue = self.job.events();
+        queue.bytes = 0;
+        std::mem::take(&mut queue.records).into_iter().collect()
     }
 
     /// Ask the worker to stop. The transports observe this flag and the HTTP request is closed.
@@ -9829,6 +9906,147 @@ mod tests {
     use super::*;
     use std::io::ErrorKind;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn ai_event_backlog_preserves_partial_text_and_reports_overflow_once() {
+        let job = Arc::new(AiJob::default());
+        let request = LyraReaderAiRequest {
+            job: Arc::clone(&job),
+        };
+        job.push(AiEventRecord::Delta {
+            text: "kept prefix".into(),
+        });
+        for _ in 0..3 {
+            job.push(AiEventRecord::ReasoningDelta {
+                text: "x".repeat(3 * 1024 * 1024),
+            });
+        }
+        job.push(AiEventRecord::Done);
+        assert!(
+            job.cancel.is_cancelled(),
+            "An unread oversized backlog must cancel its producer"
+        );
+        let events = request.poll();
+        assert!(matches!(&events[0], AiEventRecord::Delta { text } if text == "kept prefix"));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, AiEventRecord::Error { .. }))
+                .count(),
+            1
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, AiEventRecord::Done))
+        );
+        let bytes: usize = events
+            .iter()
+            .map(|event| match event {
+                AiEventRecord::Delta { text } | AiEventRecord::ReasoningDelta { text } => {
+                    text.len()
+                }
+                _ => 0,
+            })
+            .sum();
+        assert!(bytes < 8 * 1024 * 1024);
+        job.push(AiEventRecord::Done);
+        assert!(
+            request.poll().is_empty(),
+            "Polling cannot revive an overflowed request"
+        );
+    }
+
+    #[test]
+    fn ai_event_backlog_bounds_metadata_floods() {
+        let job = Arc::new(AiJob::default());
+        let request = LyraReaderAiRequest {
+            job: Arc::clone(&job),
+        };
+        for _ in 0..6000 {
+            job.push(AiEventRecord::Usage {
+                prompt_tokens: None,
+                completion_tokens: None,
+                total_tokens: None,
+                reasoning_tokens: None,
+                cached_tokens: None,
+            });
+        }
+        assert!(
+            job.cancel.is_cancelled(),
+            "Metadata events need a record budget too"
+        );
+        let events = request.poll();
+        assert!(events.len() <= 4096);
+        assert!(matches!(
+            events.last(),
+            Some(AiEventRecord::Error {
+                cancelled: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn ai_event_backlog_poll_releases_budget_without_changing_text() {
+        let job = Arc::new(AiJob::default());
+        let request = LyraReaderAiRequest {
+            job: Arc::clone(&job),
+        };
+        for _ in 0..3 {
+            let text = "α".repeat(2 * 1024 * 1024);
+            job.push(AiEventRecord::Delta { text: text.clone() });
+            let events = request.poll();
+            assert_eq!(events.len(), 1);
+            assert!(
+                matches!(&events[0], AiEventRecord::Delta { text: received } if received == &text)
+            );
+            assert!(!job.cancel.is_cancelled());
+        }
+        job.push(AiEventRecord::Done);
+        assert!(matches!(request.poll().as_slice(), [AiEventRecord::Done]));
+    }
+
+    #[test]
+    fn ai_event_backlog_poison_is_an_explicit_terminal_failure() {
+        let job = Arc::new(AiJob::default());
+        let request = LyraReaderAiRequest {
+            job: Arc::clone(&job),
+        };
+        let failed = std::panic::catch_unwind(|| {
+            let _queue = job.events.lock().unwrap();
+            panic!("synthetic queue interruption");
+        });
+        assert!(failed.is_err());
+        let events = request.poll();
+        assert!(job.cancel.is_cancelled());
+        assert!(matches!(
+            events.as_slice(),
+            [AiEventRecord::Error {
+                cancelled: false,
+                ..
+            }]
+        ));
+        job.push(AiEventRecord::Done);
+        assert!(request.poll().is_empty());
+    }
+
+    #[test]
+    fn ai_event_backlog_accounts_for_metadata_text_and_terminal_reserve() {
+        let label = AiEventRecord::PartStarted {
+            index: 0,
+            total: 1,
+            label: "source".into(),
+        };
+        assert_eq!(
+            AiEventQueue::cost(&label),
+            Some(std::mem::size_of::<AiEventRecord>() + 6)
+        );
+        let mut queue = AiEventQueue::default();
+        queue.reject("The unread AI response exceeded its event queue budget. Request cancelled.");
+        assert!(AiEventQueue::cost(&queue.records[0]).unwrap() <= AI_EVENT_ERROR_RESERVE);
+        assert!(queue.failed);
+    }
 
     /// One representative error per severity class crosses the FFI boundary with its severity.
     #[test]

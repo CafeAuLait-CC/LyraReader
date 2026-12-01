@@ -172,6 +172,10 @@ continuation; editing an unsent chat draft does not change the approved summary.
 with received text remain labelled as partial in task history, including completed parts when synthesis
 is cancelled. They never replace completed document understanding; empty responses create no history.
 Closing or reopening the reader finishes this history save in the background, with a diagnostic if it fails.
+The shared native AI event bridge bounds unread events to an 8 MiB payload ledger and 4,096 records.
+Overflow preserves already queued partial output, reports a terminal failure and cancels transport;
+polling releases the backlog budget without changing event order or text. These are queue budgets,
+not a process memory limit.
 Skip resumes only the unchanged explicit task;
 completion does not send the original question. Summaries, translations and note updates do not
 request an additional prereading pass, but still wait for an active one. Document Reading
