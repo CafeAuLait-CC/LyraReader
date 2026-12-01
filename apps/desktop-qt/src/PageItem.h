@@ -40,6 +40,7 @@ public:
     bool refined() const {return m_refined;}
     bool backdropVisible()const{return m_usingBackdrop && !m_refined && !m_image.isNull();}
     int loadedTileCount() const {return int(m_tileImages.size());}
+    bool screenText() const;
     bool embeddedAnnotations() const {return m_embedded;}
     bool resourceActive()const{return m_resourceActive;}
     bool rasterDemandPaused()const{return m_rasterDemandPaused;}

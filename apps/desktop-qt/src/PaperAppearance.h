@@ -15,5 +15,5 @@ QColor nightMarkupColor(const QColor &source);
 QImage displayImage(const QImage &source, int mode);
 QSGNode *createNode(QQuickWindow *window, const QImage &source, int mode);
 void updateNode(QSGNode *node, const QRectF &bounds, int mode, const QRectF &sourceRect);
-void updateNodeQuads(QSGNode *node,const Quad *quads,int count,int mode);
+void updateNodeQuads(QSGNode *node,const Quad *quads,int count,int mode,bool nativePixels=false);
 }

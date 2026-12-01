@@ -272,6 +272,13 @@ bool PageItem::needsTiles() const {
     const double pixels=page.value(QStringLiteral("width")).toDouble()*page.value(QStringLiteral("height")).toDouble()*std::pow(effectiveScale(),2);
     return m_targetBytes>=2*1024*1024 && pixels>qMin<double>(3*1024*1024,m_targetBytes/8.0);
 }
+bool PageItem::screenText() const {
+    // LCD coverage is meaningful only for an opaque page at its
+    // exact physical density. Reduced thumbnails, coarse fallbacks and tile LODs
+    // keep grayscale so subsequent resampling cannot smear subpixel fringes.
+    return !m_embedded && !needsTiles()
+        && qAbs(fallbackScale()-effectiveScale())<1e-9;
+}
 double PageItem::fallbackScale() const {
     if(!m_controller || m_page<0 || m_page>=m_controller->pageCount())return effectiveScale();
     const auto page=m_controller->pages().at(m_page).toMap();
@@ -309,7 +316,7 @@ void PageItem::refresh() {
     syncBudget();if(!demandVisible())return;
     const bool wasLoaded=loaded();
     const double scale=fallbackScale();
-    const auto fallback=m_controller->cachedPage(m_page,scale,m_embedded);
+    const auto fallback=m_controller->cachedPage(m_page,scale,m_embedded,screenText());
     bool blocked=false;
     if(!fallback.isNull() && fallback.cacheKey()!=m_image.pixels.cacheKey()) {
         auto retained=ResidentImage::retain(fallback);
@@ -368,7 +375,7 @@ void PageItem::request() {
         }
         m_tiles=next;
     }else {m_controller->clearTileDemand(quintptr(this));m_tiles.clear();m_tileImages.clear();m_previousTiles.clear();m_previousImages.clear();}
-    m_demandCurrent=true;m_controller->requestPageForConsumer(quintptr(this),m_page,fallbackScale(),m_embedded);refresh();
+    m_demandCurrent=true;m_controller->requestPageForConsumer(quintptr(this),m_page,fallbackScale(),m_embedded,screenText());refresh();
     if(!m_refined || m_image.isNull())m_requestTimer.start(200);
 }
 void PageItem::itemChange(ItemChange change,const ItemChangeData &data) {

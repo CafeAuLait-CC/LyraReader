@@ -66,7 +66,7 @@ public:
     void updateSampledImage(RenderState &state,int binding,QSGTexture **texture,QSGMaterial *material,QSGMaterial *) override {
         if (binding!=1) return;
         *texture=static_cast<PaperMaterial *>(material)->texture();
-        (*texture)->setFiltering(QSGTexture::Linear);
+        (*texture)->setFiltering(static_cast<PaperMaterial *>(material)->filtering());
         (*texture)->commitTextureOperations(state.rhi(),state.resourceUpdateBatch());
     }
 };
@@ -165,7 +165,7 @@ QSGNode *PaperAppearance::createNode(QQuickWindow *window,const QImage &source,i
 void PaperAppearance::updateNode(QSGNode *base,const QRectF &bounds,int mode,const QRectF &sourceRect) {
     const Quad quad{bounds,sourceRect};updateNodeQuads(base,&quad,1,mode);
 }
-void PaperAppearance::updateNodeQuads(QSGNode *base,const Quad *quads,int count,int mode) {
+void PaperAppearance::updateNodeQuads(QSGNode *base,const Quad *quads,int count,int mode,bool nativePixels) {
     Q_ASSERT(count==1 || count==2);
     auto *node=static_cast<PaperNode *>(base);
     if(count==1) {
@@ -184,6 +184,11 @@ void PaperAppearance::updateNodeQuads(QSGNode *base,const Quad *quads,int count,
         }
     }
     node->markDirty(QSGNode::DirtyGeometry);
+    const auto filtering=nativePixels?QSGTexture::Nearest:QSGTexture::Linear;
+    if(node->paint.filtering()!=filtering) {
+        node->paint.setFiltering(filtering);
+        node->markDirty(QSGNode::DirtyMaterial);
+    }
     if(node->paint.appearance!=mode) {
         node->paint.appearance=mode;
         node->markDirty(QSGNode::DirtyMaterial);

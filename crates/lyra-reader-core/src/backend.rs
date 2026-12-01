@@ -40,7 +40,8 @@ pub struct RasterFlags {
     /// these so they can be edited live. Navigation link borders are always rendered as the PDF
     /// specifies, including zero-width/hidden borders.
     pub annotations: bool,
-    /// Subpixel antialiasing (`FPDF_LCD_TEXT`); needs an A/B evaluation on Retina before deciding.
+    /// Opaque screen-only subpixel antialiasing (`FPDF_LCD_TEXT`). The consumer must
+    /// preserve physical pixels; transparent crops and default/export rendering stay gray.
     pub lcd_text: bool,
     /// Limit the engine's internal image cache (`FPDF_RENDER_LIMITEDIMAGECACHE`) so it does not duplicate memory held by our own cache.
     pub limit_image_cache: bool,

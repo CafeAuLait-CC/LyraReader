@@ -258,16 +258,16 @@ public:
                                       double width,double height,double deviceScale);
     std::shared_ptr<LyraReaderDesktopDocument> documentHandle()const{return m_document;}
     void requestPage(int page, double scale,bool embedded=false);
-    void requestPageForConsumer(quintptr consumer,int page,double scale,bool embedded=false);
+    void requestPageForConsumer(quintptr consumer,int page,double scale,bool embedded=false,bool screenText=false);
     void clearRasterDemand(quintptr consumer);
-    QImage cachedPage(int page, double scale,bool embedded=false) const;
+    QImage cachedPage(int page, double scale,bool embedded=false,bool screenText=false) const;
     QImage cachedBackdrop(int page,bool embedded=false)const;
     QList<TileSpec> requestTiles(quintptr consumer,int page,int level,const QRectF &visible,const QSet<QString> &retained);
     void clearTileDemand(quintptr consumer);
     QImage cachedTile(const QString &key)const;
     TilePlanResult requestTilesForSurface(quintptr consumer,int page,double requiredScale,qint64 residentBytes,const QRectF &visible,const QSet<QString> &retained);
     static int cpuCacheKiB();
-    static QString rasterKey(int page, double scale,bool embedded=false);
+    static QString rasterKey(int page, double scale,bool embedded=false,bool screenText=false);
 signals:
     void annotationPassagesChanged();
     void translationsChanged();
@@ -322,7 +322,7 @@ private:
     void setRasterSource(std::shared_ptr<NativeRasterSource> source);
     QString backdropKey(int page)const;
     QString m_contentSourceKey;
-    struct Request { int page; double scale; QString key; bool embedded=false; bool tile=false; QRectF region; int priority=0; };
+    struct Request { int page; double scale; QString key; bool embedded=false; bool tile=false; QRectF region; int priority=0; bool screenText=false; };
     quint64 submitSnapshot(quint64 id,const QString &operation,const QVariantMap &arguments);
     void initAi();
     void initSummaryCatalog();
@@ -470,7 +470,7 @@ private:
     void finishChatDeferredCommand(const QString &draftError);
     quint64 submitWithId(quint64 id,const QString &operation,const QVariantMap &arguments);
     void enqueue(const Request &request);
-    void requestPageInternal(int page,double scale,bool embedded,bool manual);
+    void requestPageInternal(int page,double scale,bool embedded,bool manual,bool screenText=false);
     void pruneTileRequests();
     void clearRasterCache();
     void startNextRaster();

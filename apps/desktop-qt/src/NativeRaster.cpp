@@ -116,9 +116,9 @@ QVariant NativeRasterSource::queryDirect(const QVariantMap &request,QString *err
     return result.object().value(QStringLiteral("result")).toVariant();
 }
 QImage NativeRasterSource::crop(int page,const QRectF &region,double scale,bool annotated,bool transparent,
-                               QString *error,double *actualScale) const {
+                               QString *error,double *actualScale,bool screenText) const {
     LyraReaderBitmap bitmap{};LyraReaderBuffer failure{};
-    if(!lyra_reader_desktop_render_region(m_source.get(),std::uint32_t(page),scale,region.x(),region.y(),region.width(),region.height(),annotated,transparent,&bitmap,&failure)) {
+    if(!lyra_reader_desktop_render_region(m_source.get(),std::uint32_t(page),scale,region.x(),region.y(),region.width(),region.height(),annotated,transparent,screenText,&bitmap,&failure)) {
         *error=takeError(failure);return {};
     }
     if(!bitmap.width || !bitmap.height || bitmap.width>8192 || bitmap.height>8192 ||

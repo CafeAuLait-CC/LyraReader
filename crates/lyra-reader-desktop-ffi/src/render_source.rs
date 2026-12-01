@@ -326,6 +326,40 @@ impl RenderSource {
             _ => Err("Unknown render snapshot query".into()),
         }
     }
+    pub fn render_screen(
+        &self,
+        page: u32,
+        scale: f64,
+        region: Rect,
+        annotated: bool,
+    ) -> Result<PageBitmap, String> {
+        let requested_scale = scale;
+        let scale = bounded_raster_scale(region.size, scale).map_err(|e| e.to_string())?;
+        if scale != requested_scale {
+            // A budget-reduced source will be resampled by its consumer, so it cannot
+            // retain physical RGB subpixels. Reuse the grayscale crop contract.
+            return self.render(page, scale, region, annotated, false);
+        }
+        let image = self
+            .engine
+            .rasterize_screen_region(
+                page,
+                scale,
+                ContentBoxRecord {
+                    x: region.origin.x,
+                    y: region.origin.y,
+                    width: region.size.width,
+                    height: region.size.height,
+                },
+                annotated,
+            )
+            .map_err(|e| e.to_string())?;
+        if image.pixels.len() > MAX_PAGE_BYTES {
+            return Err("Crop exceeded its byte budget".into());
+        }
+        Ok(image)
+    }
+
     pub fn render(
         &self,
         page: u32,

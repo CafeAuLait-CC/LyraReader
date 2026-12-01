@@ -2,7 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 
-inline constexpr std::uint32_t LYRA_READER_DESKTOP_ABI_VERSION = 26;
+inline constexpr std::uint32_t LYRA_READER_DESKTOP_ABI_VERSION = 27;
 
 // Owned Rust allocations: free each Buffer exactly once using buffer_free.
 // Output buffers must be zero initialized; calls do not free previous contents.
@@ -143,8 +143,9 @@ bool lyra_reader_desktop_source_image_png(const LyraReaderRenderSource *, std::u
     const std::uint8_t *target, std::size_t target_len, const std::uint8_t *revision,
     std::size_t revision_len, LyraReaderBuffer *output, LyraReaderBuffer *error);
 void lyra_reader_desktop_render_source_free(LyraReaderRenderSource *);
+// screen_text opts into opaque, native-pixel LCD coverage; false preserves crop/print pixels.
 bool lyra_reader_desktop_render_region(const LyraReaderRenderSource *, std::uint32_t page, double scale,
-    double x, double y, double width, double height, bool annotated, bool transparent,
+    double x, double y, double width, double height, bool annotated, bool transparent, bool screen_text,
     LyraReaderBitmap *output, LyraReaderBuffer *error);
 void lyra_reader_desktop_buffer_free(LyraReaderBuffer buffer);
 // Document may be null only for the global audit_records and audit_clear operations.

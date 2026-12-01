@@ -1853,6 +1853,25 @@ impl LyraReaderDocument {
         Ok(())
     }
 
+    /// An opaque, physical-pixel screen crop. Not exported through UniFFI: existing
+    /// platform/print/crop consumers retain their grayscale and alpha contracts.
+    pub fn rasterize_screen_region(
+        &self,
+        page: u32,
+        scale: f64,
+        region: ContentBoxRecord,
+        annotations: bool,
+    ) -> Result<PageBitmap, LyraReaderFfiError> {
+        self.rasterize_region_bitmap(
+            page,
+            scale,
+            (region.x, region.y, region.width, region.height),
+            false,
+            annotations,
+            true,
+        )
+    }
+
     fn rasterize_region_bitmap(
         &self,
         page: u32,
@@ -1860,6 +1879,7 @@ impl LyraReaderDocument {
         region: (f64, f64, f64, f64),
         transparent_background: bool,
         annotations: bool,
+        lcd_text: bool,
     ) -> Result<PageBitmap, LyraReaderFfiError> {
         let (x_pt, y_pt, width_pt, height_pt) = region;
         let mut request = region_raster_request(
@@ -1875,6 +1895,7 @@ impl LyraReaderDocument {
             transparent_background,
         )?;
         request.flags.annotations = annotations;
+        request.flags.lcd_text = lcd_text;
         let scale = request.scale;
         let tile = self.backend.rasterize(&request)?;
 
@@ -2291,6 +2312,7 @@ impl LyraReaderDocument {
             (x_pt, y_pt, width_pt, height_pt),
             transparent_background,
             false,
+            false,
         )
     }
 
@@ -2305,7 +2327,14 @@ impl LyraReaderDocument {
         width_pt: f64,
         height_pt: f64,
     ) -> Result<PageBitmap, LyraReaderFfiError> {
-        self.rasterize_region_bitmap(page, scale, (x_pt, y_pt, width_pt, height_pt), false, true)
+        self.rasterize_region_bitmap(
+            page,
+            scale,
+            (x_pt, y_pt, width_pt, height_pt),
+            false,
+            true,
+            false,
+        )
     }
 
     /// Extracts the text layer of `page`.

@@ -4958,7 +4958,7 @@ private slots:
         page.setSize(QSizeF(w*scale,h*scale));window.show();
         QTRY_VERIFY_WITH_TIMEOUT(page.refined() && page.texturesReady(),10000);
         const auto required=scale*window.effectiveDevicePixelRatio();
-        const auto image=reader.cachedPage(0,required,embedded);
+        const auto image=reader.cachedPage(0,required,embedded,page.screenText());
         QVERIFY2(!image.isNull(),"A settled raster must cover the requested screen scale, including fractional zoom and DPR");
         qInfo()<<"screen raster coverage"<<embedded<<"requested"<<required
                <<"pixels"<<image.size()<<"target"<<QSizeF(w*required,h*required);
@@ -4973,6 +4973,102 @@ private slots:
         QVERIFY(file.open(QIODevice::ReadOnly));
         QCOMPARE(QCryptographicHash::hash(file.readAll(),QCryptographicHash::Sha256),originalHash);
     }
+    void screenTextRasterKeepsIndependentOpaqueAndCropContracts() {
+        ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
+        QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
+        const auto info=reader.pages().first().toMap();const double w=info.value("width").toDouble(),h=info.value("height").toDouble();
+        QQuickWindow window;window.resize(1100,900);
+        PageItem page;page.setParentItem(window.contentItem());page.setController(&reader);page.setPageIndex(0);
+        const double scale=1.49,density=scale*window.effectiveDevicePixelRatio();
+        page.setRasterScale(scale);page.setSize(QSizeF(w*scale,h*scale));window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(page.refined() && page.texturesReady(),10000);QVERIFY(page.screenText());
+        const auto display=reader.cachedPage(0,density,false,true);QVERIFY(!display.isNull());
+        QString error;const QRectF region(0,0,w,h);
+        const auto gray=reader.renderSource()->crop(0,region,density,false,false,&error);
+        const auto lcd=reader.renderSource()->crop(0,region,density,false,false,&error,nullptr,true);
+        QVERIFY2(error.isEmpty(),qPrintable(error));QCOMPARE(display,lcd);QCOMPARE(display.size(),gray.size());
+        int subpixels=0;
+        for(int y=0;y<gray.height();++y)for(int x=0;x<gray.width();++x) {
+            const auto g=gray.pixelColor(x,y),d=display.pixelColor(x,y);
+            QCOMPARE(d.alpha(),255);
+            if(g.red()==g.green() && g.green()==g.blue() &&
+               std::max({d.red(),d.green(),d.blue()})-std::min({d.red(),d.green(),d.blue()})>8)++subpixels;
+        }
+        QVERIFY2(subpixels>100,"Screen text fell back to grayscale alpha coverage");
+        QVERIFY(reader.cachedPage(0,density).isNull());
+        QVERIFY(settleRasterWork(&reader));const auto completed=reader.completedRasters();
+        for(const auto &appearance:{"warm","night","nightWhite","original"}) {
+            page.setPaperAppearance(appearance);QTest::qWait(80);
+            QVERIFY(page.screenText());QVERIFY(page.refined() && page.texturesReady());
+            QCOMPARE(reader.completedRasters(),completed);
+            QCOMPARE(reader.cachedPage(0,density,false,true),display);
+            QVERIFY(reader.cachedPage(0,density).isNull());
+        }
+        // A raw/print consumer can coexist at the same density without borrowing LCD pixels.
+        reader.requestPage(0,density);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader.cachedPage(0,density).isNull(),10000);
+        QCOMPARE(reader.cachedPage(0,density),gray);
+        QCOMPARE(reader.cachedPage(0,density,false,true),display);
+        const auto transparent=reader.renderSource()->crop(0,region,density,false,true,&error);
+        QVERIFY(!transparent.isNull());QVERIFY(transparent.pixelColor(0,0).alpha()==0);
+        error.clear();QVERIFY(reader.renderSource()->crop(0,region,density,false,true,&error,nullptr,true).isNull());
+        QVERIFY(error.contains("opaque"));
+    }
+    void readerScenePreservesScreenTextAtFractionalPlacement_data() {
+        QTest::addColumn<double>("physicalWidth");
+        QTest::newRow("chrome-size")<<816.;
+        QTest::newRow("reader-size")<<922.;
+        QTest::newRow("fractional-size")<<917.375;
+    }
+    void readerScenePreservesScreenTextAtFractionalPlacement() {
+        QFETCH(double,physicalWidth);
+        const auto external=qEnvironmentVariable("LYRA_READER_RASTER_EVIDENCE_PDF");
+        const auto path=external.isEmpty()?root+"/tests/fixtures/text-page.pdf":external;
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto hash=QCryptographicHash::hash(file.readAll(),QCryptographicHash::Sha256);file.close();
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(1237,1321);
+        window->setProperty("reduceMotion",true);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()>0 && !reader->loading() && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
+        const auto info=reader->pages().first().toMap();const double w=info.value("width").toDouble(),h=info.value("height").toDouble();
+        const double density=physicalWidth/w,zoom=density/window->effectiveDevicePixelRatio();
+        window->setProperty("fitting",false);window->setProperty("zoom",zoom);
+        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        auto *page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);
+        QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady(),10000);QVERIFY(page->screenText());
+        // Exercise fractional centering and a fractional scroll phase in the real reader tree.
+        auto *list=visualItem(window->contentItem(),"pageList");QVERIFY(list);
+        list->setProperty("contentY",list->property("contentY").toDouble()+.375);
+        QTest::qWait(150);QTRY_VERIFY(page->refined() && page->texturesReady());
+        const auto native=reader->cachedPage(0,density,false,true);QVERIFY(!native.isNull());
+        const auto scene=window->grabWindow();QVERIFY(!scene.isNull());
+        const auto origin=page->mapToScene(QPointF(0,0))*window->effectiveDevicePixelRatio();
+        const auto logicalClip=list->mapRectToScene(list->boundingRect());
+        const QRectF clip(logicalClip.topLeft()*window->effectiveDevicePixelRatio(),logicalClip.size()*window->effectiveDevicePixelRatio());
+        // At a subpixel translation either adjacent raster phase is valid. It must still
+        // be a preserved native texel, rather than an interpolation of neighboring texels.
+        double best=1e9;QPoint bestOffset;
+        for(int oy=-1;oy<=1;++oy)for(int ox=-1;ox<=1;++ox) {
+            double sum=0;quint64 channels=0;const int dx=qRound(origin.x())+ox,dy=qRound(origin.y())+oy;
+            for(int y=40;y<std::min(native.height()-30,scene.height()-dy-40);++y)
+                for(int x=40;x<std::min(native.width()-30,scene.width()-dx-30);++x) {
+                    if(x+dx<0 || y+dy<0 || !clip.adjusted(2,2,-2,-2).contains(QPointF(x+dx,y+dy)))continue;
+                    const auto a=native.pixelColor(x,y),b=scene.pixelColor(x+dx,y+dy);
+                    // Use ink only: page margins must not hide softened glyphs in a white average.
+                    if(a.red()>245 && a.green()>245 && a.blue()>245 && b.red()>245 && b.green()>245 && b.blue()>245)continue;
+                    sum+=qAbs(a.red()-b.red())+qAbs(a.green()-b.green())+qAbs(a.blue()-b.blue());channels+=3;
+                }
+            if(channels && sum/channels<best){best=sum/channels;bestOffset={dx,dy};}
+        }
+        qInfo()<<"Reader native ink MAE"<<best<<"origin"<<origin<<"offset"<<bestOffset<<"density"<<density;
+        const auto prefix=qEnvironmentVariable("LYRA_READER_RASTER_EVIDENCE");
+        if(!prefix.isEmpty()) {
+            const auto name=prefix+"-reader-"+QString::fromLatin1(QTest::currentDataTag());
+            QVERIFY(native.save(name+"-source.png"));QVERIFY(scene.save(name+"-scene.png"));
+            QFile geometry(name+"-geometry.json");QVERIFY(geometry.open(QIODevice::WriteOnly));
+            geometry.write(QJsonDocument(QJsonObject{{"x",bestOffset.x()},{"y",bestOffset.y()},{"origin_x",origin.x()},{"origin_y",origin.y()},{"width",native.width()},{"height",native.height()},{"ink_mae",best},{"dpr",window->effectiveDevicePixelRatio()},{"zoom",zoom}}).toJson());
+        }
+        QVERIFY2(best<.4,qPrintable(QString("The real reader filtered native glyph pixels again: %1").arg(best)));
+        QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(QCryptographicHash::hash(file.readAll(),QCryptographicHash::Sha256),hash);
+    }
     void settledPageKeepsNativeRasterPixels() {
         ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
         QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
@@ -4982,8 +5078,8 @@ private slots:
         PageItem page;page.setParentItem(window.contentItem());page.setController(&reader);page.setPageIndex(0);
         page.setRasterScale(scale);page.setSize(QSizeF(w*scale,h*scale));window.show();
         QTRY_VERIFY_WITH_TIMEOUT(page.refined() && page.texturesReady(),10000);
-        const auto cached=reader.cachedPage(0,density);QVERIFY(!cached.isNull());
-        QString error;const auto native=reader.renderSource()->crop(0,QRectF(0,0,w,h),density,false,false,&error);
+        const auto cached=reader.cachedPage(0,density,false,page.screenText());QVERIFY(!cached.isNull());
+        QString error;const auto native=reader.renderSource()->crop(0,QRectF(0,0,w,h),density,false,false,&error,nullptr,page.screenText());
         QVERIFY2(!native.isNull(),qPrintable(error));QCOMPARE(cached,native);
         QTest::qWait(100);const auto scene=window.grabWindow();QVERIFY(!scene.isNull());
         double difference=0;quint64 channels=0;

@@ -48,10 +48,10 @@ use std::{
     ptr, slice,
 };
 
-/// Version of the Qt boundary, including shared citation-card headings.
+/// Version of the Qt boundary, including explicit opaque screen text rendering.
 #[unsafe(no_mangle)]
 pub extern "C" fn lyra_reader_desktop_abi_version() -> u32 {
-    26
+    27
 }
 
 /// Worker-only immutable capture for an independent term popover.
@@ -954,6 +954,7 @@ pub unsafe extern "C" fn lyra_reader_desktop_render_region(
     height: f64,
     annotated: bool,
     transparent: bool,
+    screen_text: bool,
     output: *mut Bitmap,
     error: *mut Buffer,
 ) -> bool {
@@ -963,13 +964,15 @@ pub unsafe extern "C" fn lyra_reader_desktop_render_region(
             if output.is_null() {
                 return Err("output bitmap is null".into());
             }
-            let image = source.render(
-                page,
-                scale,
-                lyra_reader_core::Rect::new(x, y, width, height),
-                annotated,
-                transparent,
-            )?;
+            let region = lyra_reader_core::Rect::new(x, y, width, height);
+            let image = if screen_text {
+                if transparent {
+                    return Err("Screen text requires an opaque destination".into());
+                }
+                source.render_screen(page, scale, region, annotated)?
+            } else {
+                source.render(page, scale, region, annotated, transparent)?
+            };
             output.write(Bitmap {
                 width: image.width_px,
                 height: image.height_px,
@@ -1627,7 +1630,7 @@ mod tests {
 
     #[test]
     fn image_byte_boundary_rejects_null_handles_and_reports_its_version() {
-        assert_eq!(lyra_reader_desktop_abi_version(), 26);
+        assert_eq!(lyra_reader_desktop_abi_version(), 27);
         assert_eq!(
             lyra_reader_desktop_zoom_preset_inset_pt(),
             lyra_reader_session::ZOOM_PRESET_INSET_PT

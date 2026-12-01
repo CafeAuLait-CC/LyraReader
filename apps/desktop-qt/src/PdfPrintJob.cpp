@@ -77,7 +77,7 @@ public:
             Band result;LyraReaderBitmap bitmap{};LyraReaderBuffer error{};
             auto reservation=RenderBudget::reserve(RenderBudget::Kind::Resident,RenderBudget::maximumJobBytes);
             if(!reservation){result.pressure=true;return result;}
-            if(!lyra_reader_desktop_render_region(snapshot.get(),page,300.0/72.0,0,y,width,bandHeight,true,false,&bitmap,&error)) {
+            if(!lyra_reader_desktop_render_region(snapshot.get(),page,300.0/72.0,0,y,width,bandHeight,true,false,false,&bitmap,&error)) {
                 result.error=takeError(error);return result;
             }
             if(bitmap.width==0 || bitmap.height==0 || bitmap.stride<bitmap.width*4 || bitmap.pixels.len<std::size_t(bitmap.stride)*bitmap.height) {

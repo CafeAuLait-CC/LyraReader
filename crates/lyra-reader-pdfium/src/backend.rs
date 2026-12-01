@@ -969,15 +969,16 @@ impl PdfiumBackend {
         for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.copy_from_slice(&background);
         }
-        let mut bitmap =
-            PdfBitmap::from_bytes(width_px, height_px, PdfBitmapFormat::BGRA, &mut pixels)
-                .map_err(|error| {
-                    LyraReaderError::new(
-                        ErrorCode::RenderFailed,
-                        "could not allocate a tile bitmap",
-                    )
-                    .with_detail(format!("{error}"))
-                })?;
+        let mut bitmap = PdfBitmap::from_bytes(
+            width_px,
+            height_px,
+            raster_bitmap_format(request),
+            &mut pixels,
+        )
+        .map_err(|error| {
+            LyraReaderError::new(ErrorCode::RenderFailed, "could not allocate a tile bitmap")
+                .with_detail(format!("{error}"))
+        })?;
 
         page.render_into_bitmap_with_config(&mut bitmap, &config)
             .map_err(|error| {
@@ -993,7 +994,7 @@ impl PdfiumBackend {
                     ))
             })?;
 
-        Ok(tile_from_bitmap(&bitmap))
+        Ok(tile_from_bitmap(&bitmap, request))
     }
 }
 
@@ -1287,7 +1288,7 @@ impl DocumentBackend for PdfiumBackend {
                 ))
         })?;
 
-        let mut tile = tile_from_bitmap(&bitmap);
+        let mut tile = tile_from_bitmap(&bitmap, request);
         self.paint_link_borders(&page, request, &mut tile)?;
         Ok(tile)
     }
@@ -1326,10 +1327,17 @@ pub(crate) fn page_geometry(page: &PdfPage<'_>) -> PageGeometry {
     PageGeometry::new(media, crop, rotation, 1.0)
 }
 
-/// Builds the render configuration shared by the whole-page and tile paths.
-///
-/// The caller adds the target size (whole-page path) or a matrix and clip (tile path);
-/// the two are mutually exclusive in pdfium-render.
+// LCD text needs an opaque destination: PDFium deliberately uses gray coverage on BGRA.
+// Keep alpha-bearing crops and the default/export path unchanged.
+fn raster_bitmap_format(request: &RasterRequest) -> PdfBitmapFormat {
+    if request.flags.lcd_text && request.background[3] == 255 {
+        PdfBitmapFormat::BGRx
+    } else {
+        PdfBitmapFormat::BGRA
+    }
+}
+
+/// Shared whole-page/tile configuration; the caller adds either target size or matrix/clip.
 fn render_config(request: &RasterRequest) -> PdfRenderConfig {
     let [r, g, b, a] = request.background;
     PdfRenderConfig::new()
@@ -1337,18 +1345,18 @@ fn render_config(request: &RasterRequest) -> PdfRenderConfig {
         // conversion. `pdfium-render` defaults to `FPDF_REVERSE_BYTE_ORDER`, which would
         // hand us RGBA instead — hence the explicit `false`. The byte order is pinned by
         // the `rasterize_keeps_native_bgra_channel_order` test.
-        .set_format(PdfBitmapFormat::BGRA)
+        .set_format(raster_bitmap_format(request))
         .set_reverse_byte_order(false)
         .render_annotations(true)
         .render_form_data(request.flags.annotations)
-        .use_lcd_text_rendering(request.flags.lcd_text)
+        .use_lcd_text_rendering(request.flags.lcd_text && request.background[3] == 255)
         .limit_render_image_cache_size(request.flags.limit_image_cache)
         .clear_before_rendering(true)
         .set_clear_color(PdfColor::new(r, g, b, a))
 }
 
 /// Copies a PDFium bitmap into our own buffer.
-fn tile_from_bitmap(bitmap: &PdfBitmap) -> RasterTile {
+fn tile_from_bitmap(bitmap: &PdfBitmap, request: &RasterRequest) -> RasterTile {
     let width = bitmap.width();
     let height = bitmap.height();
     let stride = usize::try_from(width).unwrap_or(0) * 4;
@@ -1359,6 +1367,14 @@ fn tile_from_bitmap(bitmap: &PdfBitmap) -> RasterTile {
         // Defensive: a short buffer would otherwise be interpreted as a partially
         // transparent tile further down the pipeline.
         pixels.resize(expected, 0);
+    }
+
+    if raster_bitmap_format(request) == PdfBitmapFormat::BGRx {
+        // BGRx's unused byte is not alpha. Publish the same opaque BGRA contract as all
+        // other callers, without swapping or filtering the LCD color channels.
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
     }
 
     RasterTile {
@@ -2624,6 +2640,65 @@ mod tests {
             .filter(|pixel| pixel[0] < 128 && pixel[1] < 128 && pixel[2] < 128)
             .count();
         assert!(dark > 0, "the tile looks empty");
+    }
+
+    #[test]
+    fn opaque_lcd_text_preserves_subpixels_and_the_bgra_contract() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let backend = PdfiumBackend::open(&crate::test_support::fixture("text-page.pdf"), None)
+            .expect("open fixture");
+        for region in [None, Some(Rect::new(0.0, 0.0, 595.0, 842.0))] {
+            let mut request = RasterRequest::full_page(PageIndex(0), 1.49);
+            request.region = region;
+            let gray = backend.rasterize(&request).expect("gray raster");
+            request.flags.lcd_text = true;
+            let lcd = backend.rasterize(&request).expect("opaque LCD raster");
+            assert_eq!(lcd.format, RasterFormat::Bgra8Premultiplied);
+            assert_eq!(lcd.size, gray.size);
+            let subpixels = gray
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(lcd.pixels.as_chunks::<4>().0.iter())
+                .filter(|(gray, lcd)| {
+                    gray[0] == gray[1]
+                        && gray[1] == gray[2]
+                        && lcd[..3].iter().max().expect("three channels")
+                            - lcd[..3].iter().min().expect("three channels")
+                            > 8
+                })
+                .count();
+            assert!(
+                subpixels > 100,
+                "LCD was lost on an alpha bitmap: {subpixels}"
+            );
+            assert!(lcd.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+            let offset = (302.0 * 1.49) as usize * lcd.stride + (420.0 * 1.49) as usize * 4;
+            assert_eq!(
+                &lcd.pixels[offset..offset + 4],
+                &gray.pixels[offset..offset + 4]
+            );
+            // Transparent figure crops keep coverage; an LCD request cannot turn paper opaque.
+            request.background = [0, 0, 0, 0];
+            let transparent_lcd = backend
+                .rasterize(&request)
+                .expect("transparent LCD request");
+            request.flags.lcd_text = false;
+            let transparent_gray = backend.rasterize(&request).expect("transparent crop");
+            assert_eq!(transparent_lcd.pixels, transparent_gray.pixels);
+            assert!(
+                transparent_gray
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[3] == 0)
+            );
+        }
     }
 
     #[test]
