@@ -14266,6 +14266,36 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     // MARK: - Tabs
 
+    /// Shows the existing Home surface without closing the reader's document tabs.
+    public func showHome() {
+        if deferContentTransition({ [weak self] in self?.showHome() }) { return }
+        showFileImporter = false
+        guard let document else { return }
+        // Direct opens (such as the launch hook) may not have a tab yet. Give the document
+        // an owner before parking it so its reading position and drafts remain reachable.
+        if activeTabIndex == nil, let url = pageEditSession?.originalURL ?? document.url {
+            tabs.append(OpenTab(url: url, title: document.title, scrollYPt: scrollYPt))
+            activeTabIndex = tabs.count - 1
+        }
+        finishRegionCardsForDocumentSwitch(reason: "Home opened. The region conversation was moved to Region questions.")
+        guard let previous = prepareActiveDocumentForReplacement() else { return }
+        retain(previous)
+        closeAllSecondaryRows()
+        inPlaceTranslation.suspend()
+        resetDocumentState()
+        // The retained snapshot owns these drafts and working files until its tab is selected.
+        pageEditSession = nil
+        pageEditPendingOperations = []
+        pageEditIsApplied = false
+        annotationCacheIsDirty = false
+        annotationCleanSnapshot = nil
+        self.document = nil
+        activeTabIndex = nil
+        performancePanelVisible = false
+        statusMessage = "Drag in a PDF, or press ⌘O to open a document"
+        trimRetainedDocuments()
+    }
+
     /// Opens a document in a new tab and switches to it.
     ///
     /// The tab is only added when the document actually opens, so a failure leaves the tabs and

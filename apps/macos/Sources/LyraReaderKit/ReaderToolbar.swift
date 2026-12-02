@@ -65,12 +65,12 @@ public struct TabStrip: View {
                                     .frame(width: TabRowLayout.tabSpacing,
                                            height: TabRowLayout.height)
                             }
-                            Button { state.showFileImporter = true } label: { Image(systemName: "plus") }
+                            Button { state.showHome() } label: { Image(systemName: "plus") }
                                 .lyraToolStyle()
                                 .frame(width: TabRowLayout.plusButtonSize,
                                        height: TabRowLayout.plusButtonSize, alignment: .center)
-                                .help("Open a PDF in a new tab (⌘O)")
-                                .accessibilityLabel("Open PDF").id("new-tab")
+                                .help("New Tab")
+                                .accessibilityLabel("New Tab").id("new-tab")
                         }
                         .frame(height: TabRowLayout.height)
                         // The drag location is reported in the row's own content coordinates, so
