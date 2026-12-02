@@ -11,9 +11,64 @@ extension ReaderChecks {
     /// control or flattens the hierarchy fails here.
     @MainActor static func previewCitationCardChecks(root: URL) async throws {
         previewCitationTypographyChecks()
+        previewCitationTitleChecks()
         previewCitationHeaderChecks()
         try await previewCitationHeaderActionChecks(root: root)
-        print("PASS: citation card typography and reduced header")
+        print("PASS: citation card titles, typography and reduced header")
+    }
+
+    // MARK: - Paper titles
+
+    @MainActor static func previewCitationTitleChecks() {
+        let amass = "[7] N. Mahmood, N. Ghorbani, N. F. Troje, G. Pons-Moll, and M. J. Black, "
+            + "“AMASS: Archive of motion capture as surface shapes,” in Proceedings of the "
+            + "IEEE/CVF International Conference on Computer Vision (ICCV), 2019, pp. 5442–5451. → pages 2 48"
+        let title = "AMASS: Archive of motion capture as surface shapes"
+        let cases: [(String, String)] = [
+            (amass, title),
+            (amass.replacingOccurrences(of: "“", with: "\"")
+                .replacingOccurrences(of: "”", with: "\""), title),
+            (amass.replacingOccurrences(of: "motion capture", with: "motion\n capture"), title),
+            ("[7] N. Mahmood et al. “AMASS: Archive of motion capture as surface shapes.” ICCV, 2019.",
+             title + "."),
+            ("[1] A. Author, “AMASS,” Journal, 2019.", "AMASS"),
+            ("[1] A. Author, \"What moves? Learning in 3D,\" in Proceedings, 2024.",
+             "What moves? Learning in 3D"),
+            ("[1] A. Author, “Learning \"Motion\" with NeRF,” Journal, 2024.",
+             "Learning \"Motion\" with NeRF"),
+            ("[12] A. Author and B. Writer. A useful research title. Journal, 2024.",
+             "A useful research title."),
+            ("A. Author. Learning from motion, \"a study\" in 3D. Journal, 2024.",
+             "Learning from motion, \"a study\" in 3D.")
+        ]
+        for (citation, expected) in cases {
+            require(ReferencePreviewLayout.citationTitle(from: citation) == expected,
+                    "citation heading extracts the paper title: \(expected)")
+        }
+        for citation in ["Unstructured citation", "[1] A. Author, “Unclosed title, Journal, 2024.",
+                         "[1] A. Author, “ , ” Journal, 2024.",
+                         "[1] A. Author, “" + String(repeating: "A long title. ", count: 40) + "” Journal, 2024.",
+                         "[1] A. Author. In Proceedings of a Conference. 2024."] {
+            require(ReferencePreviewLayout.citationTitle(from: citation) == nil,
+                    "an entry without a clear title keeps the neutral heading")
+        }
+        let headings = [
+            (title, "AMASS: Archive of Motion Capture as Surface Shapes"),
+            ("Flow matching for generative modeling.", "Flow Matching for Generative Modeling."),
+            ("Learning with NeRF and iPhone: a study of 3D motion",
+             "Learning with NeRF and iPhone: A Study of 3D Motion"),
+            ("Motion-driven learning from 3D shapes", "Motion-Driven Learning from 3D Shapes")
+        ]
+        for (source, expected) in headings {
+            require(ReferencePreviewLayout.displayTitle(source) == expected,
+                    "title case preserves prepositions, acronyms and mixed-case names: \(expected)")
+        }
+        let model = ReferencePreviewModel()
+        model.update(entries: [.init(label: "7", text: amass)])
+        require(model.entries.first?.heading == "AMASS: Archive of Motion Capture as Surface Shapes",
+                "the citation card uses the extracted AMASS title instead of Reference")
+        require(model.entries.first?.text == amass,
+                "extracting a heading preserves the complete bibliography entry")
     }
 
     // MARK: - Typography
