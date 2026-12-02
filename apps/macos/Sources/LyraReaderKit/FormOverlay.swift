@@ -213,6 +213,7 @@ struct FormOverlay: View {
         .position(x: rect.midX, y: rect.midY)
         .contentShape(Rectangle())
         .onTapGesture { state.toggleFormCheckbox(field.id) }
+        .modifier(ReaderPointingHand())
         .help("\(field.displayName): \(checked ? "checked" : "unchecked")")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(field.displayName)
@@ -313,6 +314,7 @@ struct FormOverlay: View {
         .position(x: rect.midX, y: rect.midY)
         .contentShape(Rectangle())
         .onTapGesture { state.toggleFormChoiceMenu(field.id) }
+        .modifier(ReaderPointingHand())
         .help("\(field.kind.title): \(field.displayName)")
         .accessibilityElement(children: focused ? .contain : .ignore)
         .accessibilityLabel("\(field.kind.title) \(field.displayName)")

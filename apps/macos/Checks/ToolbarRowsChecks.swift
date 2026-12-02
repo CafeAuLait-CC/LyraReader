@@ -1261,6 +1261,15 @@ extension ReaderChecks {
         let wideToolbar = ReaderToolbarProbe.toolbarFrames(state: state, width: 1400)
         let defaultToolbar = ReaderToolbarProbe.toolbarFrames(state: state, width: 1200)
         let minimumToolbar = ReaderToolbarProbe.toolbarFrames(state: state, width: 900)
+        for (width, frames) in [(1400.0, wideToolbar), (1200.0, defaultToolbar), (900.0, minimumToolbar)] {
+            let divider = frame("toolbar.zoomDivider", frames, "primary toolbar")
+            let categories = frame("toolbar.categories", frames, "primary toolbar")
+            let search = frame("toolbar.search", frames, "primary toolbar")
+            require(abs(categories.midX - (divider.maxX + search.minX) / 2) < 1,
+                    "\(width) pt: primary tools centre between the zoom divider and search field")
+            require(categories.minX > divider.maxX && categories.maxX < search.minX,
+                    "\(width) pt: primary tools do not overlap zoom or search")
+        }
         print("TOOLBAR LABELS wide: \(wideToolbar.keys.sorted().filter { $0.contains("label") })")
         print("TOOLBAR LABELS 900: \(minimumToolbar.keys.sorted().filter { $0.contains("label") })")
         require(wideToolbar["toolbar.fillSign.label"] != nil,

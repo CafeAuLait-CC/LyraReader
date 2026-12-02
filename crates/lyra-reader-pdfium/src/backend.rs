@@ -1029,7 +1029,11 @@ impl DocumentBackend for PdfiumBackend {
             if !level_seen.insert(bookmark.clone()) {
                 break;
             }
-            if let Some(node) = outline_node(&bookmark, &mut visited) {
+            if let Some(node) = outline_node(
+                &bookmark,
+                self.document.as_ref().expect("live document"),
+                &mut visited,
+            ) {
                 nodes.push(node);
             }
             sibling = bookmark.next_sibling();
@@ -1570,12 +1574,12 @@ fn rect_from_quad(quad: PdfQuadPoints) -> Rect {
 
 /// One outline bookmark and its descendants.
 ///
-/// `pdfium-render`'s bookmark iterator walks the tree depth-first but does not say at which
-/// depth it is, and a flat list cannot be numbered (`1`, `1.1`, `1.1.1`). Recursing over
-/// `first_child`/`next_sibling` recovers the hierarchy. `visited` guards a malformed file whose
+/// `pdfium-render`'s bookmark iterator walks depth-first without reporting the depth.
+/// Recursing over `first_child`/`next_sibling` recovers the hierarchy. `visited` guards a malformed file whose
 /// bookmark graph loops; a duplicate node is skipped rather than repeated forever.
 fn outline_node<'a>(
     bookmark: &PdfBookmark<'a>,
+    document: &PdfDocument<'_>,
     visited: &mut std::collections::HashSet<PdfBookmark<'a>>,
 ) -> Option<OutlineNode> {
     if !visited.insert(bookmark.clone()) {
@@ -1584,10 +1588,25 @@ fn outline_node<'a>(
 
     // A bookmark without a resolvable page is still shown (its title is useful in the sidebar)
     // but cannot be navigated to. Its children still get their own pages and nesting.
-    let page = bookmark
-        .destination()
+    let destination = bookmark.destination();
+    let page = destination
+        .as_ref()
         .and_then(|destination| destination.page_index().ok())
         .map(|index| PageIndex(index.max(0) as u32));
+    let y_pt = destination
+        .and_then(|destination| destination.view_settings().ok())
+        .and_then(|settings| {
+            let landing = destination_landing(&settings);
+            let top = landing.top_y.filter(|top| top.is_finite())?;
+            let target = document
+                .pages()
+                .get(i32::try_from(page?.get()).ok()?)
+                .ok()?;
+            let geometry = page_geometry(&target);
+            let left = landing.left_x.unwrap_or(geometry.crop_box.origin.x);
+            let y = geometry.page_to_view(1.0).apply(Point::new(left, top)).y;
+            y.is_finite().then_some(y.max(0.0))
+        });
 
     let mut children = Vec::new();
     let mut child = bookmark.first_child();
@@ -1596,7 +1615,7 @@ fn outline_node<'a>(
         if !level_seen.insert(node.clone()) {
             break;
         }
-        if let Some(outline) = outline_node(&node, visited) {
+        if let Some(outline) = outline_node(&node, document, visited) {
             children.push(outline);
         }
         child = node.next_sibling();
@@ -1604,10 +1623,9 @@ fn outline_node<'a>(
 
     Some(OutlineNode {
         title: bookmark.title().unwrap_or_default(),
-        // TODO(T2.3): resolve the destination view mode (`FPDFDest_GetView`) so the
-        // sidebar can restore the exact scroll position, not just the page.
         dest: None,
         page,
+        y_pt,
         children,
     })
 }

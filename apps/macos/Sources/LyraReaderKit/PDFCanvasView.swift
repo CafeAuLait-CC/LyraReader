@@ -630,6 +630,7 @@ public final class MetalCanvasView: NSView {
         translationOverlays = commit.translationOverlays
         translationPaperColors = commit.translationPaperColors
         syncInteraction()
+        invalidatePDFCursorRects()
     }
     private var configuredPixelSize: CGSize = .zero
     private var configuredScale: CGFloat = 0
@@ -867,8 +868,27 @@ public final class MetalCanvasView: NSView {
         super.resetCursorRects()
         if regionSelectionArmed {
             addCursorRect(bounds, cursor: .crosshair)
+        } else {
+            for rect in pointingHandRects { addCursorRect(rect, cursor: .pointingHand) }
         }
     }
+
+    /// Native cursor rectangles follow the same zoom, centering and scroll transform as input.
+    /// AppKit restores the normal cursor on exit; no process-wide cursor stack is retained.
+    package var pointingHandRects: [CGRect] {
+        guard annotationTool == .select, !regionSelectionArmed, !fillSignPlacementPending,
+              zoom.isFinite, zoom > 0 else { return [] }
+        let offset = max(0, (bounds.width - contentWidthPt * zoom) / 2)
+        return (noteIconState?.pdfClickTargetRects ?? []).compactMap { rect in
+            let viewRect = CGRect(x: offset + rect.minX * zoom,
+                                  y: bounds.height - (rect.maxY - scrollYPt) * zoom,
+                                  width: rect.width * zoom, height: rect.height * zoom)
+                .intersection(bounds.intersection(visibleRect))
+            return viewRect.isNull || viewRect.isEmpty ? nil : viewRect
+        }
+    }
+
+    func invalidatePDFCursorRects() { window?.invalidateCursorRects(for: self) }
 
     public override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
@@ -2535,6 +2555,7 @@ public struct PDFCanvasView: NSViewRepresentable {
         view.onPlaceFillSign = onPlaceFillSign
         view.onCancelTool = onCancelTool
         view.pages = commit?.pages ?? pages
+        view.invalidatePDFCursorRects()
         // Drag & drop is rewired on every update: `connect` only assigns closures, and the
         // coordinator is the one long-lived object (it also serves the Dock and Finder paths).
         if let fileDrop { fileDrop.connect(view) }

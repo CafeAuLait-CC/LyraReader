@@ -93,7 +93,9 @@ struct ThumbnailDragOverlay: NSViewRepresentable {
 @MainActor
 final class ThumbnailDragHostView: NSView, NSDraggingSource {
     var pageCount = 0
-    var frames: [Int: CGRect] = [:]
+    var frames: [Int: CGRect] = [:] {
+        didSet { if frames != oldValue { window?.invalidateCursorRects(for: self) } }
+    }
     var dragBlock: (Int) -> ThumbnailDragBlockResolution = { _ in .refused(.noDocument) }
     var payloadIdentity: () -> ThumbnailDragIdentity?
     var dragImage: (Int, Int) -> NSImage?
@@ -110,6 +112,14 @@ final class ThumbnailDragHostView: NSView, NSDraggingSource {
     private var indicator: CGRect?
     private var activeBlock: ThumbnailDragBlock?
     private var autoscrollTimer: Timer?
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        for rect in frames.values {
+            let visible = rect.intersection(visibleRect)
+            if !visible.isNull, !visible.isEmpty { addCursorRect(visible, cursor: .pointingHand) }
+        }
+    }
 
     /// Visible-edge distance at which a drag starts scrolling the strip.
     private static let autoscrollEdgePt: CGFloat = 28

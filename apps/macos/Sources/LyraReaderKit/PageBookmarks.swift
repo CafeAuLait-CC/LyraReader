@@ -120,7 +120,7 @@ package final class PageBookmarkFlagView: NSView {
 }
 
 @MainActor
-private final class PageBookmarkButton: NSButton {
+private final class PageBookmarkButton: ReaderPointingButton {
     var bookmarked = false
     var activate: (() -> Void)?
     override init(frame: NSRect) {
