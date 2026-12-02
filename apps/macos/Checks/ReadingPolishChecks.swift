@@ -92,7 +92,7 @@ extension ReaderChecks {
         require(panel.level == parent.level,
                 "preview stays at its reader level (panel \(panel.level.rawValue), parent \(parent.level.rawValue))")
         require(!panel.isFloatingPanel, "preview is not an independent floating panel")
-        require(controller.model.entries.first?.heading == "Flow matching for generative modeling.",
+        require(controller.model.entries.first?.heading == "Flow Matching for Generative Modeling.",
                 "reference model preserves the clicked header and uses a title heading")
         panel.applyUserFrame(CGRect(x: 100, y: 100, width: 700, height: 600))
         state.openReferencePreview(page: 1, title: "[2]", from: "page 2", kind: .reference,

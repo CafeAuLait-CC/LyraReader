@@ -179,7 +179,8 @@ public enum ReferencePreviewLayout {
         max(80, panelWidthPt - textInsetPt)
     }
 
-    /// Extracts a title only when the entry has a clear author/title sentence boundary.
+    /// Uses an explicitly quoted title first, then a clear author/title sentence boundary.
+    /// Preserves the bibliography's casing, including acronyms and mixed-case paper names.
     /// Initials and common author suffixes do not split a sentence. Unstructured entries keep
     /// a neutral heading instead of inventing bibliographic metadata.
     public static func citationTitle(from raw: String) -> String? {
@@ -194,6 +195,18 @@ public enum ReferencePreviewLayout {
             if token.range(of: #"^(?:[A-Z]\.)*[A-Z]$"#, options: .regularExpression) != nil { return false }
             return true
         }
+        // IEEE entries separate the authors and title with a comma, so sentence boundaries
+        // cannot identify the title. The comma inside the closing quote belongs to the citation.
+        if let range = text.range(of: #"(?:,\s*|\.\s+)(?:“[^”]+”|"[^"]+")"#,
+                                  options: .regularExpression),
+           NSRange(range, in: text).location <= (boundaries.first?.range.location ?? ns.length) {
+            let quoted = text[range].drop { $0 != "“" && $0 != "\"" }
+            let title = quoted.dropFirst().dropLast()
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ",")))
+                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            guard !title.isEmpty, title.count <= 400 else { return nil }
+            return title
+        }
         guard boundaries.count >= 2 else { return nil }
         let start = boundaries[0].range.location + 1
         let end = boundaries[1].range.location + 1
@@ -202,6 +215,34 @@ public enum ReferencePreviewLayout {
         guard title.split(whereSeparator: \.isWhitespace).count >= 3, title.count <= 400,
               !title.lowercased().hasPrefix("in "), !title.lowercased().hasPrefix("proceedings ") else { return nil }
         return title
+    }
+
+    /// Title case for the heading only; the full citation retains the bibliography's text.
+    /// Common English minor words stay lowercase. Acronyms and mixed-case names stay intact.
+    public static func displayTitle(_ title: String) -> String {
+        let minorWords: Set<String> = [
+            "a", "an", "the", "and", "but", "or", "nor", "as", "at", "by", "for", "from", "in", "into",
+            "of", "on", "onto", "per", "to", "via", "with", "without", "over", "under", "between", "among",
+            "about", "against", "before", "after", "during", "through", "within", "upon"
+        ]
+        var heading = ""
+        var end = title.startIndex
+        title.enumerateSubstrings(in: title.startIndex..<title.endIndex, options: .byWords) { word, range, _, _ in
+            guard let word else { return }
+            let separator = title[end..<range.lowerBound]
+            let beginsTitle = end == title.startIndex || separator.contains(":")
+            heading += separator
+            if word.dropFirst().contains(where: \.isUppercase) {
+                heading += word
+            } else if minorWords.contains(word.lowercased()), !beginsTitle {
+                heading += word.lowercased()
+            } else {
+                heading += word.prefix(1).uppercased() + word.dropFirst()
+            }
+            end = range.upperBound
+        }
+        heading += title[end...]
+        return heading
     }
 
     /// Height of `text` wrapped to `widthPt`, in points.
@@ -314,7 +355,9 @@ public final class ReferencePreviewModel: ObservableObject {
         public let id: Int
         public let label: String
         public let text: String
-        public var heading: String { ReferencePreviewLayout.citationTitle(from: text) ?? "Reference" }
+        public var heading: String {
+            ReferencePreviewLayout.citationTitle(from: text).map(ReferencePreviewLayout.displayTitle) ?? "Reference"
+        }
         /// Page the entry is on, when clicking its label should preview that page.
         public let page: Int?
         public let region: CGRect?
