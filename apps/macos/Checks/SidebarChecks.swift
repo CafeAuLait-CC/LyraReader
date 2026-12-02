@@ -1,46 +1,64 @@
-import LyraReaderKit
+@testable import LyraReaderKit
 import Foundation
 
 extension ReaderChecks {
-    /// The outline fixture's real hierarchy: `depth` has to survive the backend, because the
-    /// numbering (`1`, `1.1`, `1.1.1`) and the indentation are both functions of it.
-    @MainActor static func outlineNumberingChecks(url: URL) async throws {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            print("INFO: skipping outline numbering (no outlined fixture at \(url.path))")
-            return
-        }
+    /// Read real PDF hierarchy, then exercise disclosure without inventing chapter numbers.
+    @MainActor static func outlineNavigationChecks(url: URL) async throws {
         let state = AppState(engine: try RustEngine())
-        state.setViewportSize(CGSize(width: 700, height: 500))
-        state.open(url: url)
+        state.setViewportSize(CGSize(width: 700, height: 260))
+        require(state.open(url: url), "the outline fixture opens")
         try await eventually("the three-level outline is read", { state.outline.count == 8 })
+        let rows = OutlineNavigation.rows(for: state.outline)
+        require(rows.map(\.depth) == [0, 1, 2, 0, 1, 2, 1, 0], "PDF outline nesting survives the backend")
+        require(rows.map(\.entry.title) == ["Chapter One", "Background", "Prior work", "Chapter Two",
+                                               "Method", "Detail", "Setup", "Chapter Three"],
+                "outline titles remain exactly as supplied by the PDF")
+        require(rows[3].entry.page == nil && rows[4].parentID == 3,
+                "a heading without a page keeps its children")
+        require(OutlineNavigation.visibleRows(rows, expanded: []).map(\.id) == [0, 3, 7],
+                "the default outline shows only first-level headings")
+        require(OutlineNavigation.visibleRows(rows, expanded: [0]).map(\.id) == [0, 1, 3, 7],
+                "expanding a root shows its immediate children only")
+        require(OutlineNavigation.visibleRows(rows, expanded: [0, 1]).map(\.id) == [0, 1, 2, 3, 7],
+                "a second disclosure expands the next level independently")
+        require(OutlineNavigation.visibleRows(rows, expanded: [1]).map(\.id) == [0, 3, 7],
+                "collapsing a parent hides every descendant")
+        require(OutlineNavigation.visibleActiveRow(2, rows: rows,
+                    visible: OutlineNavigation.visibleRows(rows, expanded: [])) == 0,
+                "a hidden current subsection highlights its visible root without expanding it")
+        require(OutlineNavigation.visibleActiveRow(2, rows: rows,
+                    visible: OutlineNavigation.visibleRows(rows, expanded: [0])) == 1,
+                "current-section feedback uses the nearest visible ancestor")
 
-        let rows = OutlineNumbering.rows(for: state.outline)
-        require(
-            rows.map(\.number) == ["1", "1.1", "1.1.1", "2", "2.1", "2.1.1", "2.2", "3"],
-            "section numbers follow depth, including the section with no page ("
-                + "\(rows.map(\.number)))"
-        )
-        require(
-            rows.map(\.depth) == [0, 1, 2, 0, 1, 2, 1, 0],
-            "the three levels arrive as three depths, got \(rows.map(\.depth))"
-        )
-        require(
-            rows.map(\.entry.title) == [
-                "Chapter One", "Background", "Prior work",
-                "Chapter Two", "Method", "Detail", "Setup", "Chapter Three",
-            ],
-            "the outline is flattened depth-first in document order"
-        )
-        require(rows[3].entry.page == nil,
-                "the section without a destination is still in the outline")
-        require(rows[4].depth == 1 && rows[5].depth == 2,
-                "its children are indented under it, not promoted to top level")
-        // 10 pt per level, down from 14: the user asked for a tighter outline whose left edge
-        // sits closer to the sidebar, with hierarchy carried by indentation alone.
-        require(rows[0].indentPt == 0 && rows[1].indentPt == 10 && rows[2].indentPt == 20,
-                "indentation follows depth by one step per level")
-        require(rows[2].entry.page == 1 && rows[7].entry.page == 2,
-                "the page targets survive the hierarchy walk")
+        let positioned = url.deletingLastPathComponent().appendingPathComponent("outline-positions.pdf")
+        require(state.open(url: positioned), "the positioned outline fixture opens")
+        try await eventually("positioned destinations reach the shell", { state.outline.count == 6 })
+        let positionedRows = OutlineNavigation.rows(for: state.outline)
+        require(OutlineNavigation.activeRow(in: positionedRows, page: 0, yPt: 0) == 0,
+                "the first section is highlighted before its heading reaches the viewport edge")
+        require(state.outline[1].title == "1 Introduction" && state.outline[1].yPt == 192,
+                "original chapter numbering and /XYZ page-local height are preserved")
+        require(state.outline[2].yPt == 342 && state.outline[3].yPt == 492,
+                "nested headings on one page retain distinct destinations")
+        require(state.outline.last?.yPt == nil, "page-only destinations have no invented height")
+        func active() -> Int? {
+            let point = state.outlineReadingPosition
+            return OutlineNavigation.activeRow(in: positionedRows, page: point.page, yPt: point.yPt)
+        }
+        state.scroll(byScreenPoints: 210 * state.zoomFactor)
+        require(active() == 1, "PDF scrolling highlights Introduction at its actual page position")
+        state.scroll(byScreenPoints: 160 * state.zoomFactor)
+        require(active() == 2, "scrolling within the same page advances to Motivation")
+        state.scroll(byScreenPoints: 160 * state.zoomFactor)
+        require(active() == 3, "scrolling further advances to the third-level heading")
+        state.scroll(byScreenPoints: -330 * state.zoomFactor)
+        require(active() == 1, "scrolling backwards restores the earlier section highlight")
+        require(OutlineNavigation.visibleRows(positionedRows, expanded: []).count == 3,
+                "tracking reading progress never expands a collapsed branch")
+        state.gotoOutlineEntry(state.outline[2])
+        require(abs(state.outlineReadingPosition.yPt - state.documentInsetPt - 342) < 3,
+                "clicking an outline target lands at the heading, not just the page top")
+        print("Outline hierarchy and live-position checks passed")
     }
 
     /// `/IRT` replies on a committed fixture: nesting, cross-page replies, a hidden parent, an

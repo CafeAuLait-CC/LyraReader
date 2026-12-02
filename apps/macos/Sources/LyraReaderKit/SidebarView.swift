@@ -146,7 +146,7 @@ public struct SidebarView: View {
                                 .foregroundStyle(page + 1 == state.currentPage ? .primary : .secondary)
                         }
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.plain).modifier(ReaderPointingHand())
                     // The cell is the demand: request its own page (plus the prefetch rows) when
                     // it appears, and again when a document/scale change invalidated every
                     // thumbnail while the cell stayed mounted. The strip no longer rasterizes
@@ -410,40 +410,8 @@ public struct SidebarView: View {
             if state.outline.isEmpty {
                 emptyState("No outline", "list.bullet.indent")
             } else {
-                let rows = OutlineNumbering.rows(for: state.outline)
-                List(rows) { row in
-                    Button {
-                        state.gotoOutlineEntry(row.entry)
-                    } label: {
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(row.number)
-                                .font(.caption2)
-                                .monospacedDigit()
-                                .foregroundStyle(LyraReaderTheme.textSecondary)
-                                .frame(minWidth: 18, alignment: .trailing)
-                            Text(row.entry.title)
-                                .lineLimit(2)
-                                // One size at every level: the number already carries the
-                                // hierarchy, and shrinking nested titles made deep sections hard
-                                // to read in a narrow sidebar.
-                                .font(.callout)
-                            Spacer(minLength: 0)
-                            if let page = row.entry.page {
-                                Text("\(page + 1)")
-                                    .font(.caption2)
-                                    .monospacedDigit()
-                                    .foregroundStyle(LyraReaderTheme.textSecondary)
-                            }
-                        }
-                        .padding(.leading, row.indentPt)
-                        // The sidebar list inset plus a 24 pt number column left the outline
-                        // about 35 pt from the edge; the user asked for it to sit closer.
-                        .listRowInsets(EdgeInsets(top: 1, leading: 0, bottom: 1, trailing: 4))
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .listStyle(.sidebar)
+                OutlineSidebar(state: state)
+                    .id(state.document?.id)
             }
         }
     }
@@ -582,7 +550,7 @@ public struct SidebarView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(LyraReaderTheme.panelBg).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).modifier(ReaderPointingHand())
         .accessibilityValue(collapsedAnnotationPages.contains(page.id) ? "Collapsed" : "Expanded")
         .overlay(alignment: .bottom) { LyraReaderTheme.separator.frame(height: 1) }
     }
@@ -597,14 +565,14 @@ public struct SidebarView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityLabel(passage.text)
+            }.buttonStyle(.plain).modifier(ReaderPointingHand()).accessibilityLabel(passage.text)
             ForEach(passage.marks.filter { !$0.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { mark in
                 Button { state.openPassageNote(mark.source) } label: {
                     Text(mark.note).font(.system(size: 12))
                         .foregroundStyle(LyraReaderTheme.noteFg)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(7)
                         .background(LyraReaderTheme.noteBg, in: RoundedRectangle(cornerRadius: 3))
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).modifier(ReaderPointingHand())
             }
             let authors = Array(Set(passage.marks.compactMap(\.author))).sorted().joined(separator: ", ")
             let date = passage.marks.compactMap(\.date).first ?? ""
@@ -686,7 +654,7 @@ public struct SidebarView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).modifier(ReaderPointingHand())
         // Reply selection belongs to the reply row even when navigation targets its parent.
         .background(state.selectedDocumentAnnotationID == row.annotation.id ? LyraReaderTheme.selectedBg : .clear)
         .contextMenu {
@@ -748,12 +716,12 @@ public struct SidebarView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).modifier(ReaderPointingHand())
 
             Button { state.removeAnnotation(annotation.id) } label: {
                 Image(systemName: "trash").font(.caption)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).modifier(ReaderPointingHand())
             .help("Delete annotation")
         }
         .padding(12)
@@ -864,7 +832,7 @@ private struct BookmarkSidebarRow: View {
                     }
                     Spacer(minLength: 0)
                 }.frame(maxWidth: .infinity, alignment: .leading)
-            }.buttonStyle(.plain).help("Jump to this bookmark")
+            }.buttonStyle(.plain).modifier(ReaderPointingHand()).help("Jump to this bookmark")
             LyraReaderMenu(title: "Bookmark options", items: [
                 LyraReaderMenuItem("Rename…", icon: "pencil") { editing = true },
                 LyraReaderMenuItem("Remove Bookmark", icon: "trash") { state.removeBookmark(bookmark.id) },

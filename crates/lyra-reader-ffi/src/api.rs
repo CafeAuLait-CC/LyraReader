@@ -7684,7 +7684,7 @@ fn flatten_outline(
             page: node.page.map(|page| page.get()),
             depth,
             bookmark_id: None,
-            y_pt: None,
+            y_pt: node.y_pt,
             is_bookmark_subtree: false,
         });
         flatten_outline(&node.children, depth + 1, out);

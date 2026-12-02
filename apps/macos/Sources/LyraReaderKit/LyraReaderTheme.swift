@@ -27,8 +27,8 @@ public enum LyraReaderTheme {
         guard let highlight else {
             let base = color(darkPaper ? noteBackground.dark : noteBackground.light)
             let ink = color(darkPaper ? noteForeground.dark : noteForeground.light)
-            // A small ink tint preserves hover/open feedback within the same note palette.
-            let amount: CGFloat = switch state { case .normal: 0; case .hovered: 0.06; case .active: 0.12 }
+            // Give the small marker a visible colour change without moving its silhouette.
+            let amount: CGFloat = switch state { case .normal: 0; case .hovered: 0.24; case .active: 0.36 }
             let paper = NSColor(
                 srgbRed: base.redComponent * (1 - amount) + ink.redComponent * amount,
                 green: base.greenComponent * (1 - amount) + ink.greenComponent * amount,
@@ -56,10 +56,18 @@ public enum LyraReaderTheme {
         // A neutral light base keeps pale pink/blue highlights from inheriting the ordinary
         // sticker's yellow cast. Its brightness still follows the existing hover/open palette.
         let neutral = max(base.paper.redComponent, base.paper.greenComponent, base.paper.blueComponent)
-        let paper = NSColor(
+        let tintedPaper = NSColor(
             srgbRed: (darkPaper ? base.paper.redComponent : neutral) * (1 - amount) + CGFloat(highlight.red) / 255 * amount,
             green: (darkPaper ? base.paper.greenComponent : neutral) * (1 - amount) + CGFloat(highlight.green) / 255 * amount,
             blue: (darkPaper ? base.paper.blueComponent : neutral) * (1 - amount) + CGFloat(highlight.blue) / 255 * amount, alpha: 1)
+        // The pastel tint otherwise washes out the very small change in the base palette.
+        // Deepen coloured markers on light paper; lift them on dark paper to retain contrast.
+        let feedback: CGFloat = switch state { case .normal: 0; case .hovered: 0.18; case .active: 0.28 }
+        let target: CGFloat = darkPaper ? 1 : 0
+        let paper = NSColor(
+            srgbRed: tintedPaper.redComponent * (1 - feedback) + target * feedback,
+            green: tintedPaper.greenComponent * (1 - feedback) + target * feedback,
+            blue: tintedPaper.blueComponent * (1 - feedback) + target * feedback, alpha: 1)
         let fold = NSColor(srgbRed: paper.redComponent * 0.86,
                            green: paper.greenComponent * 0.86, blue: paper.blueComponent * 0.86, alpha: 1)
         return (paper, fold, base.ink)
@@ -206,6 +214,7 @@ struct LyraReaderToolStyle: ButtonStyle {
                     in: RoundedRectangle(cornerRadius: 6))
                 .contentShape(RoundedRectangle(cornerRadius: 6))
                 .onHover { hovered = $0 }
+                .modifier(ReaderPointingHand(enabled: enabled))
         }
     }
 }

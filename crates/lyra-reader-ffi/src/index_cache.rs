@@ -109,7 +109,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Full-name author lists ending before the title now retain single- and two-author
 /// entries whose publication year follows the title. Rebuild older indexes so missing
 /// or merged entries cannot keep author-year citation previews unresolved.
-pub(crate) const FORMAT_VERSION: u32 = 7;
+///
+/// # 8
+///
+/// Outline destinations retain their page-local height for navigation and live section
+/// tracking. Older records only carry a page, so rebuild them from the PDF's destinations.
+pub(crate) const FORMAT_VERSION: u32 = 8;
 
 /// Tag that identifies our index cache (a JSON file at the right name is not enough).
 pub(crate) const KIND: &str = "lyra-reader-document-index";

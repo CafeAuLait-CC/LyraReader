@@ -420,9 +420,9 @@ final class TranslationChipView: NSView {
     var onCancel: (() -> Void)?
     var onDisclose: (() -> Void)?
 
-    private let primary = NSButton()
-    private let cancel = NSButton()
-    private let disclose = NSButton()
+    private let primary = ReaderPointingButton()
+    private let cancel = ReaderPointingButton()
+    private let disclose = ReaderPointingButton()
     private var primaryAction: (() -> Void)?
     private var cancelAction: (() -> Void)?
     private var discloseAction: (() -> Void)?

@@ -1,44 +1,77 @@
 import Foundation
 import LyraReaderBindings
 
-/// A numbered sidebar row for one outline entry.
-///
-/// The hierarchy is carried by `OutlineEntry.depth`, flattening included. Numbering is
-/// deliberately computed here rather than in the reader: it is a presentation decision, and the
-/// fixture's three-level tree is the only input it gets.
-public enum OutlineNumbering {
+/// Hierarchy and reading-position matching for the PDF's own outline titles.
+public enum OutlineNavigation {
     public struct Row: Identifiable {
-        /// Position in the flattened outline, which is stable for one document.
         public let id: Int
         public let entry: OutlineEntry
-        /// `1`, `1.1`, `1.1.1`, … according to depth.
-        public let number: String
-
-        public var depth: Int { Int(entry.depth) }
-        /// Indentation in points. One step per level, including for an entry with no page.
-        public var indentPt: CGFloat { CGFloat(depth) * 10 }
+        public let parentID: Int?
+        public let hasChildren: Bool
+        public let depth: Int
+        public var indentPt: CGFloat { CGFloat(depth) * 12 }
     }
 
-    /// Numbers a depth-first, flat outline: `1`, `1.1`, `1.1.1`, then `2`, `2.1`, …
-    ///
-    /// A new entry at depth `d` increments the counter for that level and resets every deeper
-    /// counter, so a section without a page still consumes its number and its children still
-    /// number under it. A malformed jump from depth 0 to 2 fills the gap with zeroes rather than
-    /// guessing a parent that was never in the list.
     public static func rows(for entries: [OutlineEntry]) -> [Row] {
-        var counters: [Int] = []
+        var parents: [(id: Int, depth: Int)] = []
         return entries.enumerated().map { index, entry in
-            let depth = max(0, Int(entry.depth))
-            while counters.count <= depth {
-                counters.append(0)
-            }
-            counters[depth] += 1
-            if counters.count > depth + 1 {
-                counters.removeSubrange((depth + 1)...)
-            }
-            let number = counters.map(String.init).joined(separator: ".")
-            return Row(id: index, entry: entry, number: number)
+            let depth = max(0, entry.depth)
+            while let last = parents.last, last.depth >= depth { parents.removeLast() }
+            let row = Row(id: index, entry: entry, parentID: parents.last?.id,
+                          hasChildren: index + 1 < entries.count && entries[index + 1].depth > depth,
+                          depth: parents.count)
+            parents.append((index, depth))
+            return row
         }
+    }
+
+    public static func ancestors(of id: Int, in rows: [Row]) -> [Int] {
+        var result: [Int] = []
+        var parent = rows.indices.contains(id) ? rows[id].parentID : nil
+        while let id = parent {
+            result.append(id)
+            parent = rows[id].parentID
+        }
+        return result.reversed()
+    }
+
+    /// Only immediate children of expanded rows appear. Empty expansion shows roots only.
+    public static func visibleRows(_ rows: [Row], expanded: Set<Int>) -> [Row] {
+        var visible: Set<Int> = []
+        return rows.filter { row in
+            let shown = row.parentID.map { visible.contains($0) && expanded.contains($0) } ?? true
+            if shown { visible.insert(row.id) }
+            return shown
+        }
+    }
+
+    /// The latest heading at or above the reading position. Equal destinations keep the
+    /// first heading, since the PDF supplies no position to distinguish its descendants.
+    public static func activeRow(in rows: [Row], page: Int, yPt: CGFloat) -> Int? {
+        var best: (id: Int, page: Int, y: CGFloat)?
+        var firstOnPage: (id: Int, y: CGFloat)?
+        for row in rows {
+            guard !row.entry.isBookmarkSubtree, row.entry.bookmarkID == nil,
+                  let targetPage = row.entry.page, targetPage >= 0 else { continue }
+            let targetY = row.entry.yPt.flatMap { $0.isFinite ? CGFloat(max(0, $0)) : nil } ?? 0
+            if targetPage == page, firstOnPage == nil || targetY < firstOnPage!.y {
+                firstOnPage = (row.id, targetY)
+            }
+            guard targetPage < page || (targetPage == page && targetY <= yPt + 2) else { continue }
+            if best == nil || targetPage > best!.page || (targetPage == best!.page && targetY > best!.y) {
+                best = (row.id, targetPage, targetY)
+            }
+        }
+        // The first heading already describes the page when its destination sits just below
+        // the initial viewport edge. Do not select a future page or displace an earlier section.
+        return best?.id ?? firstOnPage?.id
+    }
+
+    public static func visibleActiveRow(_ activeID: Int?, rows: [Row], visible: [Row]) -> Int? {
+        guard let activeID else { return nil }
+        let visibleIDs = Set(visible.map(\.id))
+        return ([activeID] + ancestors(of: activeID, in: rows).reversed())
+            .first { visibleIDs.contains($0) }
     }
 }
 
