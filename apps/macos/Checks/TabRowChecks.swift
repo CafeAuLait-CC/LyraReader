@@ -280,13 +280,35 @@ extension ReaderChecks {
         require(!state.canvasPages.isEmpty, "the switch does not leave a blank canvas")
         require(state.scrollYPt == scrollA,
                 "the switch restores the first tab's scroll offset exactly")
+        // The + action parks the active document on Home instead of presenting an importer.
+        let tabIDs = state.tabs.map(\.id)
+        state.showHome()
+        require(state.document == nil && state.activeTabIndex == nil && !state.showFileImporter,
+                "the tab add action shows Home without opening the file picker")
+        require(state.tabs.map(\.id) == tabIDs && state.canvasPages.isEmpty,
+                "Home keeps the existing tabs and clears the document canvas")
+        let retainedOnHome = state.retainedDocumentCount
+        state.showHome()
+        require(state.retainedDocumentCount == retainedOnHome && state.tabs.map(\.id) == tabIDs,
+                "opening Home again does not duplicate tabs or retained documents")
+        state.selectTab(0)
+        require(state.document?.url == a && state.scrollYPt == scrollA,
+                "returning from Home restores the document and exact reading position")
+        require(state.openRequestCount == requestsBeforeSwitch
+                    && engine.documentOpenCount == opensBeforeSwitch
+                    && Set(state.canvasPages.map(\.image.generation)) == rasterA,
+                "returning from Home reuses the retained document and its raster")
+
         let indexAfterSwitch = try fileManager.attributesOfItem(atPath: indexURLB.path)
         require(indexAfterSwitch[.systemFileNumber] as? NSNumber
                     == indexAfterFirstWrite[.systemFileNumber] as? NSNumber,
                 "switching tabs does not write a second index cache for the retained document")
 
         // 3. Visit a third tab and come back: still no open, still the same raster and position.
+        state.showHome()
         state.newTab(url: c)
+        require(state.tabs.count == 3 && state.activeTabIndex == 2 && state.document?.url == c,
+                "opening a PDF from Home adds a tab while preserving the existing ones")
         try await eventually("the third tab rasterizes", {
             state.document?.url == c && !state.canvasPages.isEmpty
         })
@@ -381,6 +403,14 @@ extension ReaderChecks {
         require(annotationState.annotationWriteCount == writesBeforeSwitch,
                 "switching tabs does not rewrite the annotation cache")
 
+        annotationState.showHome()
+        require(!annotationState.hasUnsavedDocumentChanges && annotationState.tabHasUnsavedChanges(0),
+                "Home is clean while the retained tab keeps its unsaved annotations")
+        annotationState.selectTab(0)
+        require(annotationState.annotations.first?.note == "survives a tab switch"
+                    && annotationState.hasUnsavedDocumentChanges,
+                "annotations and their dirty state survive a visit to Home")
+
         // 7. A pending page-edit session survives a tab switch, and the tab comes back on its
         //    working revision rather than the original file.
         let pages = try copyFixture("multipage.pdf", to: "pages.pdf")
@@ -405,8 +435,25 @@ extension ReaderChecks {
                 "the tab returns to its working revision, not the original file")
         require(pageState.pageEditPendingOperations.count == 1,
                 "the staged operation is still listed after the switch")
+        pageState.showHome()
+        require(pageState.document == nil && !pageState.pageEditSessionActive
+                    && !pageState.hasUnsavedDocumentChanges && pageState.tabHasUnsavedChanges(0),
+                "Home parks pending page edits in their original tab")
+        pageState.selectTab(0)
+        require(pageState.document?.url == revisionURL && pageState.pageEditSessionActive
+                    && pageState.pageEditPendingOperations.count == 1,
+                "returning from Home restores the working revision and pending page edit")
         pageState.discardPageEdits()
 
-        print("PASS: tab row layout, resize stability and document retention")
+        let directState = AppState(engine: MockEngine())
+        require(directState.open(url: a), "the direct-open Home fixture loads")
+        directState.showHome()
+        require(directState.document == nil && directState.tabs.count == 1,
+                "Home retains a directly opened document as a reachable tab")
+        directState.selectTab(0)
+        require(directState.document?.url == a,
+                "the directly opened document is reachable again after Home")
+
+        print("PASS: tab row layout, resize stability, Home and document retention")
     }
 }

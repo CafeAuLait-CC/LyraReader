@@ -5230,6 +5230,31 @@ private slots:
         QCOMPARE(location.toMap().value("anchor").toMap().value("page").toInt(),1);QVERIFY(qAbs(location.toMap().value("anchor").toMap().value("y").toDouble()-160.)<2.);
     }
 
+    void upstreamOutlinePositionsReachTheExistingQtNavigation() {
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+        window->resize(1100,780);window->setProperty("reduceMotion",true);
+        view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/outline-positions.pdf"));
+        auto *reader=view.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()==3 && !reader->loading() && !reader->pendingCommands());
+        QTRY_COMPARE(reader->data().value("outline").toList().size(),6);
+        const auto entries=reader->data().value("outline").toList();
+        QCOMPARE(entries[1].toMap().value("y_pt").toDouble(),192.);
+        QCOMPARE(entries[2].toMap().value("y_pt").toDouble(),342.);
+        QCOMPARE(entries[3].toMap().value("y_pt").toDouble(),492.);
+        QVERIFY(entries[5].toMap().value("y_pt").isNull());
+        QVERIFY(QMetaObject::invokeMethod(window,"showSidebar",Q_ARG(QVariant,"outline")));
+        QVERIFY(settleReaderViewport(window));window->setProperty("fitting",false);window->setProperty("zoom",2.);
+        QVERIFY(settleReaderViewport(window));
+        auto *outline=visualItem(window->contentItem(),"outlineSidebar");QVERIFY(outline);
+        auto *row=visualItem(outline,"outlineRow2");QVERIFY(row);
+        QVERIFY(QMetaObject::invokeMethod(row,"clicked"));QVERIFY(settleReaderViewport(window));
+        QVariant location;
+        QVERIFY(QMetaObject::invokeMethod(window,"currentNavigationLocation",Q_RETURN_ARG(QVariant,location)));
+        const auto anchor=location.toMap().value("anchor").toMap();
+        QCOMPARE(anchor.value("page").toInt(),entries[2].toMap().value("page").toInt());
+        QVERIFY2(qAbs(anchor.value("y").toDouble()-342.)<2.,qPrintable(QString::number(anchor.value("y").toDouble())));
+    }
+
     void outlineNumberingKeepsMissingDestinationsAndDepthGaps() {
         QFile script(":/qml/ReaderLogic.js");QVERIFY(script.open(QIODevice::ReadOnly));auto code=script.readAll();code=code.mid(code.indexOf('\n')+1);QJSEngine engine;QVERIFY(!engine.evaluate(QString::fromUtf8(code)).isError());
         auto input=engine.evaluate("[{title:'First',depth:0,page:0,y_pt:12},{title:'No parent',depth:2,page:null,y_pt:null},{title:'Second',depth:0,page:2,y_pt:160}]");

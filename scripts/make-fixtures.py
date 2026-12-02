@@ -265,7 +265,10 @@ def outline_objects(
                 )
             page = item.get("page")
             if page is not None:
-                body += f" /Dest [{page_object_ids[page]} 0 R /Fit]"
+                if "top" in item:
+                    body += f" /Dest [{page_object_ids[page]} 0 R /XYZ 0 {item['top']} null]"
+                else:
+                    body += f" /Dest [{page_object_ids[page]} 0 R /Fit]"
             body += " >>"
             bodies.append(body.encode("ascii"))
             emit(children, node_id)
@@ -3039,7 +3042,7 @@ def main() -> int:
     print(f"  {path}  ({path.stat().st_size} bytes, {len(replies_pages)} page(s))")
 
     # 9) An outline three levels deep, with a top-level section that has children but no page of
-    #    its own. The sidebar numbers the hierarchy (`1`, `1.1`, `1.1.1`) and indents by depth;
+    #    its own. The sidebar folds the hierarchy and indents children by depth;
     #    the nesting is only testable if the fixture's /Outlines tree survives PDFium intact.
     outline_pages = [
         (
@@ -3096,6 +3099,22 @@ def main() -> int:
     path = out_dir / "outlined.pdf"
     path.write_bytes(build_pdf(outline_pages, outline=outline))
     print(f"  {path}  ({path.stat().st_size} bytes, {len(outline_pages)} page(s), 8 outline entries)")
+
+    # Outline position tracking distinguishes headings on one page; source titles keep
+    # their own numbering, while page-only destinations still have no invented Y value.
+    position_outline = [
+        {"title": "Abstract", "page": 0, "top": 800},
+        {"title": "1 Introduction", "page": 0, "top": 650, "children": [
+            {"title": "1.1 Motivation", "page": 0, "top": 500, "children": [
+                {"title": "1.1.1 Detail", "page": 0, "top": 350},
+            ]},
+            {"title": "1.2 Background", "page": 1, "top": 700},
+        ]},
+        {"title": "2 Results", "page": 2},
+    ]
+    path = out_dir / "outline-positions.pdf"
+    path.write_bytes(build_pdf(outline_pages, outline=position_outline))
+    print(f"  {path}  ({path.stat().st_size} bytes, positioned outline destinations)")
 
     # 10) Metadata fixtures. `metadata-embedded.pdf` has both `/Info` and XMP (XMP wins);
     #     `metadata-info.pdf` has only `/Info` (the first-page title must not win);

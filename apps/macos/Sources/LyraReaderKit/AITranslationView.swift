@@ -229,7 +229,7 @@ struct AITranslationBlocks: View {
                                 Text(String(format: aiReadingLabel("p. %d"), block.page))
                             }.buttonStyle(.plain).foregroundStyle(LyraReaderTheme.accent)
                                 .overlay(AITranslationControlProbe(id: "result-page-\(recordID ?? "active")-\(index)", clickable: true))
-                                .modifier(TranslationPointingHand())
+                                .modifier(ReaderPointingHand())
                             Spacer(minLength: 0)
                             if last {
                                 if collapsed && hasMore && (footerDisclosure || block.translation.isEmpty) { footerMore }
@@ -260,7 +260,7 @@ struct AITranslationBlocks: View {
             Button(aiReadingLabel("More")) { expanded = true }
                 .font(.caption).buttonStyle(.plain).foregroundStyle(LyraReaderTheme.accent)
                 .overlay(AITranslationControlProbe(id: "result-more-\(recordID)", clickable: true))
-                .modifier(TranslationPointingHand())
+                .modifier(ReaderPointingHand())
         }
     }
     @ViewBuilder private func preview<Content: View>(inlineControls: Bool, additionalContent: Bool,
@@ -278,12 +278,12 @@ struct AITranslationBlocks: View {
                     Button(aiReadingLabel("Less")) { expanded = false; onCollapse?() }
                         .accessibilityValue(aiReadingLabel("Expanded"))
                         .overlay(AITranslationControlProbe(id: "result-more-\(recordID)", clickable: true))
-                        .modifier(TranslationPointingHand())
+                        .modifier(ReaderPointingHand())
                 }
                 if let onRetry {
                     Button(action: onRetry) { Label(aiReadingLabel("Retry"), systemImage: "arrow.clockwise") }
                         .disabled(retryDisabled).overlay(AITranslationControlProbe(id: "result-retry-\(recordID)", clickable: !retryDisabled))
-                        .modifier(TranslationPointingHand(enabled: !retryDisabled))
+                        .modifier(ReaderPointingHand(enabled: !retryDisabled))
                 }
             }.font(.caption).foregroundStyle(LyraReaderTheme.accent).buttonStyle(.plain)
         }
@@ -324,26 +324,6 @@ final class AITranslationControlMarker: NSView {
         if clickable { addCursorRect(bounds, cursor: .pointingHand) }
     }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
-}
-/// Track the button itself so the cursor overlay cannot consume its click.
-struct TranslationPointingHand: ViewModifier {
-    var enabled = true
-    @State private var holdsCursor = false
-    func body(content: Content) -> some View {
-        content.onContinuousHover { phase in
-            switch phase {
-            case .active:
-                guard enabled else { return }
-                if !holdsCursor { NSCursor.pointingHand.push(); holdsCursor = true }
-                NSCursor.pointingHand.set()
-            case .ended: releaseCursor()
-            }
-        }.onChange(of: enabled) { _, value in if !value { releaseCursor() } }
-            .onDisappear(perform: releaseCursor)
-    }
-    private func releaseCursor() {
-        if holdsCursor { NSCursor.pop(); holdsCursor = false }
-    }
 }
 struct AITranslationControlProbe: NSViewRepresentable {
     let id: String

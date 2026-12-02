@@ -64,6 +64,28 @@ extension ReaderChecks {
                 "the upper-right margin is transparent, with no unread indicator")
         require(render(inline: true).bgra != normal.bgra,
                 "inline text comments remain distinguishable from ordinary sticky notes")
+        // Measure a solid paper pixel, not antialiased edges: even pale coloured badges need
+        // visible feedback at their real 24 pt size in both paper appearances.
+        func brightness(_ image: PageImage) -> Double {
+            let pixels = rgba(cgImage(image))
+            let offset = (27 * 48 + 12) * 4
+            return Double(pixels[offset]) * 0.2126 + Double(pixels[offset + 1]) * 0.7152
+                + Double(pixels[offset + 2]) * 0.0722
+        }
+        for tint in [AnnotationColor(red: 255, green: 190, blue: 225, alpha: 128),
+                     AnnotationColor(red: 180, green: 220, blue: 255, alpha: 128),
+                     AnnotationColor(red: 255, green: 128, blue: 0, alpha: 128)] {
+            let normal = brightness(render(inline: true, tint: tint))
+            let hover = brightness(render(.hovered, inline: true, tint: tint))
+            let active = brightness(render(.active, inline: true, tint: tint))
+            require(normal - hover >= 30 && hover - active >= 12,
+                    "coloured note markers visibly deepen on hover and deepen again when opened")
+            require(brightness(render(.hovered, .night, inline: true, tint: tint))
+                        - brightness(render(.normal, .night, inline: true, tint: tint)) >= 25,
+                    "coloured markers retain visible feedback on dark paper")
+        }
+        require(brightness(normal) - brightness(hovered) >= 30,
+                "ordinary note markers also have a visible hover change")
         let orange = AnnotationColor(red: 255, green: 128, blue: 0, alpha: 102)
         for paper in PaperAppearance.allCases {
             for state in [NoteGlyph.State.normal, .hovered, .active] {
@@ -100,6 +122,8 @@ extension ReaderChecks {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             for (name, image) in [("hover", hovered), ("active", active), ("night", dark),
                                   ("inline", render(inline: true)), ("inline-orange", render(inline: true, tint: orange)),
+                                  ("inline-hover", render(.hovered, inline: true)),
+                                  ("inline-orange-hover", render(.hovered, inline: true, tint: orange)),
                                   ("16", render(size: 16))] {
                 let png = NSBitmapImageRep(cgImage: cgImage(image)).representation(using: .png, properties: [:])!
                 try png.write(to: folder.appendingPathComponent("note-icon-\(name).png"))

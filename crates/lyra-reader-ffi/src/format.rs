@@ -22,7 +22,7 @@
 /// Conservative paper-title heading; the complete citation remains unchanged.
 #[uniffi::export]
 pub fn reference_preview_title(raw: String) -> Option<String> {
-    lyra_reader_text::reference_preview_title(&raw).map(str::to_owned)
+    lyra_reader_text::reference_preview_title(&raw).map(std::borrow::Cow::into_owned)
 }
 
 /// `Page 3`, `Pages 1-3`, `Pages 1, 3, 5` for 1-based pages.

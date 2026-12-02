@@ -15,7 +15,7 @@ under *Directory layout*). What ships here is the code, the scripts, the fixture
 ## Status
 
 Working today: reading with sharp GPU page rendering and deep-zoom tiles, selection and search, tabs and
-independent windows, an outline with numbering, annotated thumbnails and reply threads, highlight /
+independent windows, a collapsible outline with live section tracking, annotated thumbnails and reply threads, highlight /
 underline / strikethrough / ink / shapes / sticky notes / text boxes / stamps and image signatures, all of
 them written back into the PDF, staged page editing with undo, merge and split, forms, redaction that removes
 content, printing, bookmarks, citation / figure / table previews, paper metadata with BibTeX, annotation
@@ -234,7 +234,7 @@ The Linux branch is not yet a release or a claim of full feature parity.
 - **Read**: GPU-composited pages at the display's true resolution, tile pyramid for deep zoom, facing pages,
   page gap, calibrated zoom (Actual Size / Fit Width / Fit Page), independent windows. View → Paper Appearance
   offers four fixed presets: light Original Colours, light Warm Paper, and dark Night Reading with dark or white paper.
-- **Navigate**: outline with section numbers and levels, thumbnails that show the file's own annotations,
+- **Navigate**: collapsible outline with the PDF's original titles and live section highlighting, thumbnails that show the file's own annotations,
   document-wide search, per-window Back/Forward across preview jumps.
 - **Annotate**: four sliding tool rows — Annotate (markup / pen / placement), Edit (content tools), Fill & Sign
   (text, signature, date, checkmark, cross, stamp, image) and Export — with a right-hand inspector that appears only

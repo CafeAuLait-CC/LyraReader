@@ -49,7 +49,7 @@ struct TranslationInlinePreview<Content: View>: View {
                         .buttonStyle(.plain).frame(width: rect.width, height: rect.height)
                         .accessibilityLabel(aiReadingLabel("Less")).accessibilityValue(aiReadingLabel("Expanded"))
                         .overlay(AITranslationControlProbe(id: moreID, clickable: true))
-                        .modifier(TranslationPointingHand())
+                        .modifier(ReaderPointingHand())
                         .offset(x: rect.minX, y: rect.minY)
                 }
                 if collapsed && hasMore && lines.measured && !needsFooter {
@@ -61,7 +61,7 @@ struct TranslationInlinePreview<Content: View>: View {
                                 .accessibilityValue(aiReadingLabel("Collapsed"))
                                 .accessibilityIdentifier(moreID == "excerpt-more" ? "translation-excerpt-more" : moreID)
                                 .overlay(AITranslationControlProbe(id: moreID, clickable: true))
-                                .modifier(TranslationPointingHand())
+                                .modifier(ReaderPointingHand())
                         }.fixedSize()
                     }.font(.system(size: 11)).foregroundStyle(LyraReaderTheme.accent).buttonStyle(.plain)
                 }

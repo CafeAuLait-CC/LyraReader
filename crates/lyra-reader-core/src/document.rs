@@ -92,6 +92,8 @@ pub struct OutlineNode {
     pub dest: Option<Destination>,
     /// Page this node maps to (resolved from the destination, so the sidebar can follow the highlight).
     pub page: Option<PageIndex>,
+    /// Destination Y in page-local view points (top-left origin), when specified.
+    pub y_pt: Option<f64>,
     pub children: Vec<OutlineNode>,
 }
 

@@ -2989,7 +2989,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// Citations per page and the document's reference list.
-    private var citationsByPage: [Int: [Citation]] = [:]
+    private var citationsByPage: [Int: [Citation]] = [:] {
+        didSet { attachedCanvas?.invalidatePDFCursorRects() }
+    }
     /// The fetch of one page's citations, kept so a click made while it is still running can wait
     /// for it instead of paying for a second read of the page (see `startCitationLoad`).
     private var citationLoads: [Int: Task<[Citation]?, Never>] = [:]
@@ -3025,9 +3027,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// the mention says *what* was referenced (and where the pointer has to be), the caption
     /// record says *where it is*. Both are view-state-free, so they live here rather than in
     /// the panel.
-    private var captionMentionsByPage: [Int: [CaptionMention]] = [:]
+    private var captionMentionsByPage: [Int: [CaptionMention]] = [:] {
+        didSet { attachedCanvas?.invalidatePDFCursorRects() }
+    }
     private var captionMentionsInFlight: Set<Int> = []
-    @Published public private(set) var figures: [Figure] = []
+    @Published public private(set) var figures: [Figure] = [] {
+        didSet { attachedCanvas?.invalidatePDFCursorRects() }
+    }
     private var figuresLoadCompleted = false
     /// Set when the cooperative figure scan completed (not merely started), so a tab switch
     /// during the scan cannot leave a restored tab believing it has the full caption index.
@@ -3050,7 +3056,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     private var documentEpoch: UInt64 = 0
 
     /// Links per page, fetched once and kept.
-    private var linkCache: [Int: [DocumentLink]] = [:]
+    private var linkCache: [Int: [DocumentLink]] = [:] {
+        didSet { attachedCanvas?.invalidatePDFCursorRects() }
+    }
     private var linksInFlight: Set<Int> = []
 
     /// One tab. The document itself lives in the tab-retention cache below; a tab whose document
@@ -14055,6 +14063,51 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         linkHit(at: point)?.link
     }
 
+    /// Cached click targets in display-content points. This is read-only: hovering never
+    /// opens a preview, follows a URL or starts another index scan.
+    var pdfClickTargetRects: [CGRect] {
+        guard annotationTool == .select, !regionSelectionArmed, !contentEditEnabled,
+              !hasPendingFillSignPlacement else { return [] }
+        var result: [CGRect] = []
+        for segment in canvasPageSegments {
+            let page = segment.index
+            var boxes: [CGRect] = (linkCache[page] ?? []).compactMap { link in
+                let scheme = link.uri.flatMap { URL(string: $0)?.scheme?.lowercased() }
+                let supportedURL = scheme.map { ["http", "https", "mailto"].contains($0) } ?? false
+                guard link.page != nil || supportedURL else { return nil }
+                return CGRect(x: link.xPt, y: link.yPt, width: link.widthPt, height: link.heightPt)
+            }
+            boxes += (citationsByPage[page] ?? []).map {
+                CGRect(x: $0.xPt, y: $0.yPt, width: $0.widthPt, height: $0.heightPt)
+            }
+            boxes += (captionMentionsByPage[page] ?? []).filter { mention in
+                figures.contains { $0.kind == mention.kind && $0.label == mention.label }
+            }.map { CGRect(x: $0.xPt, y: $0.yPt, width: $0.widthPt, height: $0.heightPt) }
+            boxes += ownInlineNoteMarkers.filter { $0.page == page }.map { noteHitRect($0.rect) }
+            boxes += inlineNoteMarkers.filter { $0.page == page }.map { noteHitRect($0.rect) }
+            boxes += annotations.filter { $0.page == page && $0.kind == .stickyNote }
+                .compactMap { $0.shapeRect.map(noteHitRect) }
+            boxes += documentAnnotations.filter { annotation in
+                annotation.page == page && annotation.visible
+                    && (annotation.drawing == .noteIcon || annotation.drawing == .freeText)
+                    && (!annotation.isReply || !documentAnnotations.contains { $0.id == annotation.parentID })
+            }.compactMap { annotation in
+                guard let box = annotation.boxes.first else { return nil }
+                return noteHitRect(CGRect(x: box.xPt, y: box.yPt, width: box.widthPt, height: box.heightPt))
+            }
+            // A torn page has two source segments; never register a target in the card gap.
+            let source = CGRect(x: 0, y: segment.sourceTopPt,
+                                width: segment.widthPt, height: segment.heightPt)
+            for box in boxes {
+                let clipped = box.intersection(source)
+                guard !clipped.isNull, !clipped.isEmpty else { continue }
+                result.append(clipped.offsetBy(dx: segment.leftPt,
+                                                dy: segment.topPt - segment.sourceTopPt))
+            }
+        }
+        return result
+    }
+
     /// The index of the page under a content-space point.
     ///
     /// The page-level context-menu commands act on a page, not on a character or a link, and the
@@ -14223,6 +14276,36 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     // MARK: - Tabs
+
+    /// Shows the existing Home surface without closing the reader's document tabs.
+    public func showHome() {
+        if deferContentTransition({ [weak self] in self?.showHome() }) { return }
+        showFileImporter = false
+        guard let document else { return }
+        // Direct opens (such as the launch hook) may not have a tab yet. Give the document
+        // an owner before parking it so its reading position and drafts remain reachable.
+        if activeTabIndex == nil, let url = pageEditSession?.originalURL ?? document.url {
+            tabs.append(OpenTab(url: url, title: document.title, scrollYPt: scrollYPt))
+            activeTabIndex = tabs.count - 1
+        }
+        finishRegionCardsForDocumentSwitch(reason: "Home opened. The region conversation was moved to Region questions.")
+        guard let previous = prepareActiveDocumentForReplacement() else { return }
+        retain(previous)
+        closeAllSecondaryRows()
+        inPlaceTranslation.suspend()
+        resetDocumentState()
+        // The retained snapshot owns these drafts and working files until its tab is selected.
+        pageEditSession = nil
+        pageEditPendingOperations = []
+        pageEditIsApplied = false
+        annotationCacheIsDirty = false
+        annotationCleanSnapshot = nil
+        self.document = nil
+        activeTabIndex = nil
+        performancePanelVisible = false
+        statusMessage = "Drag in a PDF, or press ⌘O to open a document"
+        trimRetainedDocuments()
+    }
 
     /// Opens a document in a new tab and switches to it.
     ///

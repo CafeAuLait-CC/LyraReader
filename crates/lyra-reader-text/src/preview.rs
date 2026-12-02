@@ -5,6 +5,7 @@
 //! a neutral UI heading, and their complete original text remains available for copying.
 
 use crate::is_swift_whitespace_or_newline;
+use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 
 // Unicode 16.0 decimal-digit (Nd) blocks, each containing ten consecutive scalars. The old
@@ -56,17 +57,52 @@ fn initials(token: &str) -> bool {
         })
 }
 
-/// A title only when two sentence boundaries clearly delimit it, preserving the source bytes.
+/// A clearly quoted title, otherwise a title delimited by two sentence boundaries.
+/// Unquoted titles borrow the source bytes. Quoted titles normalize wrapping whitespace
+/// only for the disposable display heading; the complete bibliography entry stays intact.
 ///
 /// Author initials and the existing Foundation rule's common suffixes do not split a sentence.
 /// The 400-character limit counts extended grapheme clusters, matching Swift `String.count`.
 /// A 16 KiB UTF-8 ceiling also rejects pathological combining sequences before serialization.
 /// The input is borrowed and scanned before any output allocation; file-controlled length does
 /// not become an intermediate list of all punctuation matches.
-pub fn reference_preview_title(raw: &str) -> Option<&str> {
+pub fn reference_preview_title(raw: &str) -> Option<Cow<'_, str>> {
     let text = without_numeric_label(raw);
     let mut first = None;
     for (offset, character) in text.char_indices() {
+        // IEEE author/title separators precede the first real sentence boundary. Once
+        // a normal title has begun, its own quoted words must not replace that title.
+        if first.is_none() && matches!(character, ',' | '.') {
+            let suffix = &text[offset + character.len_utf8()..];
+            let candidate = suffix.trim_start_matches(char::is_whitespace);
+            let separated = character == ',' || candidate.len() < suffix.len();
+            let quoted = candidate
+                .strip_prefix('“')
+                .map(|s| (s, '”'))
+                .or_else(|| candidate.strip_prefix('"').map(|s| (s, '"')));
+            if let Some((inside, close)) = quoted.filter(|_| separated) {
+                // An unclosed first title is ambiguous. Stop instead of repeatedly
+                // rescanning the remaining entry for later opening quotes.
+                let end = inside.find(close)?;
+                let title = inside[..end].trim_matches(|ch: char| {
+                    ch == ',' || is_swift_whitespace_or_newline(ch as u32)
+                });
+                if title.is_empty()
+                    || title.len() > MAX_TITLE_BYTES
+                    || title.graphemes(true).take(401).count() > 400
+                {
+                    return None;
+                }
+                let mut heading = String::with_capacity(title.len());
+                for word in title.split_whitespace() {
+                    if !heading.is_empty() {
+                        heading.push(' ');
+                    }
+                    heading.push_str(word);
+                }
+                return (!heading.is_empty()).then_some(Cow::Owned(heading));
+            }
+        }
         if !matches!(character, '.' | '!' | '?') {
             continue;
         }
@@ -108,7 +144,7 @@ pub fn reference_preview_title(raw: &str) -> Option<&str> {
             .flat_map(char::to_lowercase)
             .collect();
         return (!prefix.starts_with("in ") && !prefix.starts_with("proceedings "))
-            .then_some(title);
+            .then_some(Cow::Borrowed(title));
     }
     None
 }
@@ -163,8 +199,47 @@ mod tests {
                 Some("A useful research title."),
             ),
         ] {
-            assert_eq!(reference_preview_title(raw), title, "{raw:?}");
+            assert_eq!(reference_preview_title(raw).as_deref(), title, "{raw:?}");
         }
+    }
+
+    #[test]
+    fn upstream_quoted_preview_titles_preserve_the_full_entry() {
+        for (raw, expected) in [
+            (
+                "[7] N. Mahmood et al., “AMASS: Archive of motion\n capture as surface shapes,” in ICCV, 2019.",
+                Some("AMASS: Archive of motion capture as surface shapes"),
+            ),
+            (
+                "[1] A. Author, \"What moves? Learning in 3D,\" in Proceedings, 2024.",
+                Some("What moves? Learning in 3D"),
+            ),
+            (
+                "[1] A. Author, “Learning \"Motion\" with NeRF,” Journal, 2024.",
+                Some("Learning \"Motion\" with NeRF"),
+            ),
+            ("[1] A. Author, “AMASS,” Journal, 2019.", Some("AMASS")),
+            (
+                "[7] N. Mahmood et al. “AMASS: Archive of motion capture as surface shapes.” ICCV, 2019.",
+                Some("AMASS: Archive of motion capture as surface shapes."),
+            ),
+            (
+                "A. Author. Learning from motion, \"a study\" in 3D. Journal, 2024.",
+                Some("Learning from motion, \"a study\" in 3D."),
+            ),
+            ("[1] A. Author, “Unclosed title, Journal, 2024.", None),
+            (
+                "A. Author, “Unclosed, \"Later proper title,\" Journal.",
+                None,
+            ),
+            ("[1] A. Author, “ , ” Journal, 2024.", None),
+        ] {
+            let original = raw.to_owned();
+            assert_eq!(reference_preview_title(raw).as_deref(), expected, "{raw:?}");
+            assert_eq!(raw, original);
+        }
+        let oversized = format!("A. Author, “{},” Journal.", "x".repeat(401));
+        assert_eq!(reference_preview_title(&oversized), None);
     }
 
     #[test]
@@ -173,7 +248,10 @@ mod tests {
         let title = format!("A title {}.", cluster.repeat(391));
         assert_eq!(title.graphemes(true).count(), 400);
         let raw = format!("A. Author. {title} Venue.");
-        assert_eq!(reference_preview_title(&raw), Some(title.as_str()));
+        assert_eq!(
+            reference_preview_title(&raw).as_deref(),
+            Some(title.as_str())
+        );
         let long = format!("A. Author. A title {}. Venue.", cluster.repeat(392));
         assert_eq!(reference_preview_title(&long), None);
         let joined = format!("A. Author. A title {}. Venue.", "👩‍🔬".repeat(391));

@@ -322,16 +322,21 @@ extension ReaderChecks {
                     expect(hit?.mouseDownCanMoveWindow != true,
                            "the gap after scrolled tab \(index) must not be a window-background view; got \(hitDescription(hit))")
                 }
-                // The plus button is on screen after the scroll; it still opens the importer
-                // without starting a window drag.
+                // The plus button is on screen after the scroll; it opens Home without
+                // starting a window drag or presenting the system file picker.
                 state.showFileImporter = false
                 let scrolledPlus = plusRect(scrolledFrames.last!)
                 if scrolledPlus.midX <= stripEnd {
+                    let tabsBeforeHome = state.tabs.map(\.id)
+                    expect(state.document != nil && state.activeTabIndex != nil,
+                           "a document is active before pressing the scrolled + button")
                     let plusResult = press(window, at: NSPoint(x: scrolledPlus.midX, y: scrolledRow.midY))
                     expect(plusResult.drags == 0 && plusResult.hook == 0,
-                           "the scrolled + button opens the importer without a window drag")
-                    expect(state.showFileImporter, "the scrolled + button still opens the importer")
-                    state.showFileImporter = false
+                           "the scrolled + button opens Home without a window drag")
+                    expect(state.document == nil && state.activeTabIndex == nil && !state.showFileImporter,
+                           "the scrolled + button shows Home without opening the importer")
+                    expect(state.tabs.map(\.id) == tabsBeforeHome,
+                           "the scrolled + button preserves the open tabs")
                 }
                 // The last tab's trailing 4 pt inset is only visible once the strip is scrolled;
                 // it must start the tab drag, not the window drag.
@@ -361,17 +366,21 @@ extension ReaderChecks {
                 }
             }
 
-            // The + button: a real press opens the importer and never moves the window. In the
+            // The + button: a real press opens Home and never moves the window. In the
             // 8-tab case this is checked after scrolling, where the button is on screen.
             if tabCount != 8 {
                 state.showFileImporter = false
+                let tabsBeforeHome = state.tabs.map(\.id)
+                expect(state.document != nil && state.activeTabIndex != nil,
+                       "a document is active before pressing + (tabs=\(tabCount))")
                 let plusPoint = NSPoint(x: plus.midX, y: plus.midY)
                 let plusResult = press(window, at: plusPoint)
                 expect(plusResult.drags == 0 && plusResult.hook == 0,
                        "a press on the + button does not start a window drag (tabs=\(tabCount))")
-                expect(state.showFileImporter,
-                       "a window-dispatched click on the + button opens the importer (tabs=\(tabCount))")
-                state.showFileImporter = false
+                expect(state.document == nil && state.activeTabIndex == nil && !state.showFileImporter,
+                       "a window-dispatched click on + shows Home without opening the importer (tabs=\(tabCount))")
+                expect(state.tabs.map(\.id) == tabsBeforeHome,
+                       "a window-dispatched click on + preserves the open tabs (tabs=\(tabCount))")
             }
 
             // The close button is a real SwiftUI control above the tab input: a window-dispatched

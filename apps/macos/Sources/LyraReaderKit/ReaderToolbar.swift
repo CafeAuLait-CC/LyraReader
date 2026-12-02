@@ -65,12 +65,12 @@ public struct TabStrip: View {
                                     .frame(width: TabRowLayout.tabSpacing,
                                            height: TabRowLayout.height)
                             }
-                            Button { state.showFileImporter = true } label: { Image(systemName: "plus") }
+                            Button { state.showHome() } label: { Image(systemName: "plus") }
                                 .lyraToolStyle()
                                 .frame(width: TabRowLayout.plusButtonSize,
                                        height: TabRowLayout.plusButtonSize, alignment: .center)
-                                .help("Open a PDF in a new tab (⌘O)")
-                                .accessibilityLabel("Open PDF").id("new-tab")
+                                .help("New Tab")
+                                .accessibilityLabel("New Tab").id("new-tab")
                         }
                         .frame(height: TabRowLayout.height)
                         // The drag location is reported in the row's own content coordinates, so
@@ -265,7 +265,23 @@ struct ReaderToolbar: View {
                 }
                 tool("Zoom in (⌘+)", "plus") { state.zoomIn() }
             }.disabled(state.pageOverviewVisible)
-            separator
+            LyraReaderTheme.separator.frame(width: 1, height: 22)
+                .background(AnnotationToolbarFrameReader(id: "toolbar.zoomDivider"))
+                .padding(.leading, 4)
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                categories(compact: compact)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .background(AnnotationToolbarFrameReader(id: "toolbar.categories"))
+                Spacer(minLength: 0)
+            }
+            search(compact: compact)
+        }
+    }
+
+    /// Centre between the zoom divider and search field, independently of either sidebar.
+    private func categories(compact: Bool) -> some View {
+        HStack(spacing: compact ? 3 : 7) {
             // Annotate is a mode toggle, not a menu: the icon and label are the whole button,
             // and the label is its last content (no trailing chevron, like Lyra).
             Button { state.toggleAnnotationTools() } label: {
@@ -350,8 +366,6 @@ struct ReaderToolbar: View {
             .accessibilityValue(state.aiToolsVisible ? "Expanded" : "Collapsed")
             .keyboardShortcut("a", modifiers: [.command, .shift])
             .background(AnnotationToolbarFrameReader(id: "toolbar.lyra"))
-            Spacer(minLength: 4)
-            search(compact: compact)
         }
     }
 
@@ -385,6 +399,7 @@ struct ReaderToolbar: View {
         .frame(width: compact ? 140 : 190, height: 32)
         .background(LyraReaderTheme.fieldBg, in: RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LyraReaderTheme.controlBorder, lineWidth: 0.5))
+        .background(AnnotationToolbarFrameReader(id: "toolbar.search"))
     }
 
     private var separator: some View { LyraReaderTheme.separator.frame(width: 1, height: 22).padding(.horizontal, 4) }

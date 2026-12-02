@@ -171,6 +171,15 @@ struct ReaderChecks {
             try await annotationThreadInteractionChecks(root: fastRoot)
             return
         }
+        if CommandLine.arguments.contains("--check-outline") {
+            try await outlineNavigationChecks(url: fastRoot.appendingPathComponent("tests/fixtures/outlined.pdf"))
+            try await outlineSidebarChecks(root: fastRoot)
+            return
+        }
+        if CommandLine.arguments.contains("--check-pdf-pointer") {
+            try await pdfPointerChecks(root: fastRoot)
+            return
+        }
         if CommandLine.arguments.contains("--check-note-icon") {
             try await noteIconChecks(root: fastRoot)
             return
@@ -978,6 +987,7 @@ struct ReaderChecks {
             ("interaction", {
                 try await interactionChecks(url: a)
             }),
+            ("pdf-pointer", { try await pdfPointerChecks(root: root) }),
             ("click-intent", {
                 try await clickIntentChecks(
                     url: root.appendingPathComponent("tests/fixtures/two-column-references.pdf"))
@@ -1174,9 +1184,10 @@ struct ReaderChecks {
                 try await thumbnailAnnotationChecks(
                     url: root.appendingPathComponent("tests/fixtures/annotated-appearance.pdf"))
             }),
-            ("outline-numbering", {
-                try await outlineNumberingChecks(
+            ("outline-navigation", {
+                try await outlineNavigationChecks(
                     url: root.appendingPathComponent("tests/fixtures/outlined.pdf"))
+                try await outlineSidebarChecks(root: root)
             }),
             ("bookmarks", {
                 try await bookmarkChecks(url: a)

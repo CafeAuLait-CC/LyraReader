@@ -661,3 +661,41 @@ impl Drop for ReadOnlyDir {
         }
     }
 }
+
+#[test]
+fn positioned_outline_destinations_survive_cache_and_rebuild_page_only_indexes() {
+    let name = "positioned_outline_destinations_survive_cache_and_rebuild_page_only_indexes";
+    if !cache_test::isolated(name) || !lyra_reader_pdfium::is_available() {
+        return;
+    }
+    let (_directory, path) = copy_named_fixture("outline-positions", "outline-positions.pdf");
+    let (engine, document) = open(&path);
+    let fresh = snapshot(&document);
+    assert_eq!(fresh.outline.len(), 6);
+    assert_eq!(fresh.outline[1].title, "1 Introduction");
+    assert_eq!(fresh.outline[1].y_pt, Some(192.0));
+    assert_eq!(fresh.outline[2].y_pt, Some(342.0));
+    assert_eq!(fresh.outline[3].y_pt, Some(492.0));
+    assert_eq!(fresh.outline[5].y_pt, None);
+    drop(document);
+    let warm = engine
+        .open_document(path.display().to_string(), None)
+        .unwrap();
+    assert_eq!(warm.index_cache_report().outcome, IndexCacheOutcome::Hit);
+    assert_eq!(warm.outline().unwrap(), fresh.outline);
+    drop(warm);
+
+    let cache_file = cache_path(&path);
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&fs::read(&cache_file).unwrap()).unwrap();
+    old["format_version"] = 7.into();
+    for entry in old["outline"].as_array_mut().unwrap() {
+        entry["y_pt"] = serde_json::Value::Null;
+    }
+    fs::write(&cache_file, serde_json::to_vec(&old).unwrap()).unwrap();
+    let rebuilt = engine
+        .open_document(path.display().to_string(), None)
+        .unwrap();
+    assert_ne!(rebuilt.index_cache_report().outcome, IndexCacheOutcome::Hit);
+    assert_eq!(rebuilt.outline().unwrap(), fresh.outline);
+}
