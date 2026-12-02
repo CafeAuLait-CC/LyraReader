@@ -1302,6 +1302,9 @@ ApplicationWindow {
         navigate(page, y);
         return true;
     }
+    function outlineReadingPosition() {
+        return {page:currentPage,y:canvas.pageOffset(currentPage)};
+    }
     function currentNavigationLocation() {
         const anchor=canvas.viewportAnchor(0);
         return {

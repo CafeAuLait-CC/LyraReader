@@ -56,6 +56,7 @@
 #include <QDesktopServices>
 #include <QSignalBlocker>
 #include <QSignalSpy>
+#include <QAbstractItemModelTester>
 #include <QQmlApplicationEngine>
 #include <QQmlError>
 #include <QQmlContext>
@@ -5194,40 +5195,79 @@ private slots:
         NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(900,750);window->setProperty("appearance",appearance);window->setProperty("reduceMotion",true);
         view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/outlined.pdf"));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->loading() && !reader->pendingCommands());
         QVERIFY(QMetaObject::invokeMethod(window,"showSidebar",Q_ARG(QVariant,"outline")));QVERIFY(settleReaderViewport(window));
-        auto *outline=visualItem(window->contentItem(),"outlineSidebar");QVERIFY(outline);QTRY_COMPARE(outline->property("count").toInt(),8);
-        QQmlExpression rows(QQmlEngine::contextForObject(outline),outline,"model.map(function(row){return row.number;}).join(',')");
-        QCOMPARE(rows.evaluate().toString(),QString("1,1.1,1.1.1,2,2.1,2.1.1,2.2,3"));QVERIFY(!rows.hasError());
+        auto *outline=visualItem(window->contentItem(),"outlineSidebar");QVERIFY(outline);QTRY_COMPARE(outline->property("count").toInt(),3);
+        auto *model=qobject_cast<OutlineSidebarModel *>(reader->outlineModel());QVERIFY(model);
+        for(int id:{0,1,3,4}){QVERIFY(model->toggle(id));QCoreApplication::processEvents();}
+        QTRY_COMPARE(outline->property("count").toInt(),8);
         const QStringList titles{"Chapter One","Background","Prior work","Chapter Two","Method","Detail","Setup","Chapter Three"};
         auto *colors=window->property("colors").value<QObject *>();QVERIFY(colors);
         for(int i=0;i<8;++i) {
-            auto *row=visualItem(outline,"outlineRow"+QString::number(i));QVERIFY(row);auto *title=visualItem(row,"outlineTitle"+QString::number(i));auto *number=visualItem(row,"outlineNumber"+QString::number(i));auto *page=visualItem(row,"outlinePage"+QString::number(i));QVERIFY(title && number && page);
-            QCOMPARE(title->property("text").toString(),titles[i]);QCOMPARE(title->property("maximumLineCount").toInt(),2);QCOMPARE(QQmlProperty(title,"font.pixelSize").read().toInt(),13);
-            QCOMPARE(row->property("leftPadding").toDouble(),8.+reader->data().value("outline").toList()[i].toMap().value("depth").toInt()*10);
-            QVERIFY(row->height()<42);QVERIFY(number->width()>=18);QVERIFY(title->x()>=number->x()+number->width()+5.9);
+            QQuickItem *row=nullptr;QTRY_VERIFY((row=visualItem(outline,"outlineRow"+QString::number(i))));auto *title=visualItem(row,"outlineTitle"+QString::number(i));auto *target=visualItem(row,"outlineTarget"+QString::number(i));auto *page=visualItem(row,"outlinePage"+QString::number(i));QVERIFY(title && target && page);
+            QVERIFY(!visualItem(row,"outlineNumber"+QString::number(i)));QCOMPARE(title->property("text").toString(),titles[i]);QCOMPARE(QQmlProperty(title,"font.pixelSize").read().toInt(),14);QCOMPARE(QQmlProperty(page,"font.pixelSize").read().toInt(),12);
+            QCOMPARE(row->property("depth").toInt(),reader->data().value("outline").toList()[i].toMap().value("depth").toInt());QVERIFY(row->height()>=36);
+            QCOMPARE(target->mapToItem(row,QPointF()).x(),31.+row->property("depth").toInt()*12);
             const auto entry=reader->data().value("outline").toList()[i].toMap();QCOMPARE(page->property("visible").toBool(),!entry.value("page").isNull());
-            auto *accessible=QAccessible::queryAccessibleInterface(row);QVERIFY(accessible);QVERIFY(accessible->text(QAccessible::Name).contains(titles[i]));
+            auto *accessible=QAccessible::queryAccessibleInterface(target);QVERIFY(accessible);QCOMPARE(accessible->role(),QAccessible::TreeItem);QVERIFY(accessible->text(QAccessible::Name).contains(titles[i]));
         }
-        auto *header=visualItem(outline,"outlineRow3"),*detail=visualItem(outline,"outlineRow5");QVERIFY(header && detail);const auto oldPage=window->property("currentPage");
-        window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);header->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);QCOMPARE(window->property("currentPage"),oldPage);
-        auto *background=detail->property("background").value<QQuickItem *>();QVERIFY(background);detail->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(detail->hasActiveFocus());QCOMPARE(QQmlProperty(background,"border.width").read().toInt(),2);
+        auto *header=visualItem(outline,"outlineTarget3");QVERIFY(header);const auto oldPage=window->property("currentPage");
+        window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);header->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(header->hasActiveFocus());QTest::keyClick(window,Qt::Key_Space);QCOMPARE(window->property("currentPage"),oldPage);QTRY_COMPARE(outline->property("count").toInt(),5);
+        QVERIFY(model->toggle(3));QTRY_COMPARE(outline->property("count").toInt(),8);QVERIFY(settleReaderViewport(window));
+        QPointer<QQuickItem> detail;QTRY_VERIFY((detail=visualItem(outline,"outlineTarget5")) && detail->isVisible());
+        auto *background=detail->property("background").value<QQuickItem *>();QVERIFY(background);detail->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY2(detail && detail->hasActiveFocus(),qPrintable(window->activeFocusItem()?window->activeFocusItem()->objectName():QString("no active item")));QCOMPARE(QQmlProperty(background,"border.width").read().toInt(),2);
         QTest::keyPress(window,Qt::Key_Space);QCOMPARE(background->property("color").value<QColor>(),colors->property("pressedBg").value<QColor>());QTest::keyRelease(window,Qt::Key_Space);QTRY_COMPARE(window->property("currentPage").toInt(),2);
         QTest::mouseMove(window,QPoint(5,5),20);QCOMPARE(background->property("color").value<QColor>(),QColor("transparent"));
-        QTest::mouseMove(window,detail->mapToScene(QPointF(detail->width()/2,detail->height()/2)).toPoint(),20);QTRY_VERIFY(detail->property("hovered").toBool());QCOMPARE(background->property("color").value<QColor>(),colors->property("hoverBg").value<QColor>());
         const auto evidence=qEnvironmentVariable("LYRA_READER_TOOLBAR_EVIDENCE");if(!evidence.isEmpty())QVERIFY(window->grabWindow().save(evidence+"-outline-"+appearance+".png"));
         const QString longTitle="A long <b>literal title</b> with several sections and paragraphs that must remain readable without moving the target page outside a narrow sidebar";
-        QVERIFY(QQmlProperty(outline,"model").write(QVariantList{QVariantMap{{"title",longTitle},{"number","1.2.3"},{"indent",20},{"depth",2},{"page",1},{"y_pt",160.}}}));
+        model->setEntries({QVariantMap{{"title",longTitle},{"depth",0},{"page",1},{"y_pt",160.}}});
         for(int width:{700,1100}) {
-            window->setWidth(width);QVERIFY(settleReaderViewport(window));QQuickItem *row=nullptr,*title=nullptr,*number=nullptr,*page=nullptr;
-            QTRY_VERIFY((row=visualItem(outline,"outlineRow0")) && (title=visualItem(row,"outlineTitle0")) && (number=visualItem(row,"outlineNumber0")) && (page=visualItem(row,"outlinePage0")));
-            QTRY_COMPARE(qRound(row->width()),width<850 ? 210 : 250);QTRY_VERIFY(title->property("truncated").toBool());QVERIFY(title->property("lineCount").toInt()<=2);QCOMPARE(title->property("text").toString(),longTitle);QCOMPARE(title->property("textFormat").toInt(),int(Qt::PlainText));
-            QVERIFY(title->width()>30);QVERIFY(page->x()>=title->x()+title->width()+5.9);
-            QTRY_VERIFY2(page->mapToItem(row,QPointF(page->width(),0)).x()<=row->width()-row->property("rightPadding").toDouble()+.1,qPrintable(QString("Page right %1 outside row %2").arg(page->mapToItem(row,QPointF(page->width(),0)).x()).arg(row->width())));
-            QTRY_VERIFY(qAbs(number->y()+number->baselineOffset()-title->y()-title->baselineOffset())<.1);QTRY_VERIFY(qAbs(page->y()+page->baselineOffset()-title->y()-title->baselineOffset())<.1);
+            window->setWidth(width);QVERIFY(settleReaderViewport(window));QQuickItem *row=nullptr,*title=nullptr,*page=nullptr;
+            QTRY_VERIFY((row=visualItem(outline,"outlineRow0")) && (title=visualItem(row,"outlineTitle0")) && (page=visualItem(row,"outlinePage0")));
+            QTRY_COMPARE(qRound(row->width()),width<850 ? 210 : 250);QTRY_VERIFY(title->property("lineCount").toInt()>2);QVERIFY(!title->property("truncated").toBool());QCOMPARE(title->property("text").toString(),longTitle);QCOMPARE(title->property("textFormat").toInt(),int(Qt::PlainText));
+            QVERIFY(title->width()>30);QVERIFY(page->x()>=title->x()+title->width()+7.9);
+            QTRY_VERIFY(page->mapToItem(row,QPointF(page->width(),0)).x()<=row->width()-15.9);
+            QTRY_VERIFY(qAbs(page->y()+page->baselineOffset()-title->y()-title->baselineOffset())<.1);
         }
         if(!evidence.isEmpty())QVERIFY(window->grabWindow().save(evidence+"-outline-long-"+appearance+".png"));
-        auto *row=visualItem(outline,"outlineRow0");QVERIFY(row);row->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);QTRY_COMPARE(window->property("currentPage").toInt(),1);
+        auto *target=visualItem(outline,"outlineTarget0");QVERIFY(target);target->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);QTRY_COMPARE(window->property("currentPage").toInt(),1);
         QVariant location;QVERIFY(QMetaObject::invokeMethod(window,"currentNavigationLocation",Q_RETURN_ARG(QVariant,location)));
         QCOMPARE(location.toMap().value("anchor").toMap().value("page").toInt(),1);QVERIFY(qAbs(location.toMap().value("anchor").toMap().value("y").toDouble()-160.)<2.);
+    }
+
+    void outlineDisclosureAndReadingHighlightFollowTheNativeBaseline() {
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+        window->resize(1100,780);window->setProperty("reduceMotion",true);
+        view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/outline-positions.pdf"));
+        auto *reader=view.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()==3 && !reader->loading() && !reader->pendingCommands());
+        QVERIFY(QMetaObject::invokeMethod(window,"showSidebar",Q_ARG(QVariant,"outline")));
+        QVERIFY(settleReaderViewport(window));window->setProperty("fitting",false);window->setProperty("zoom",2.);
+        QVERIFY(settleReaderViewport(window));auto *outline=visualItem(window->contentItem(),"outlineSidebar");QVERIFY(outline);
+        QTRY_COMPARE(outline->property("count").toInt(),3);
+        QVERIFY(!visualItem(outline,"outlineNumber1"));
+        auto *first=visualItem(outline,"outlineDisclosure1");QVERIFY(first);
+        QVERIFY(QMetaObject::invokeMethod(first,"clicked"));QTRY_COMPARE(outline->property("count").toInt(),5);
+        QQuickItem *second=nullptr;QTRY_VERIFY((second=visualItem(outline,"outlineDisclosure2")));
+        QVERIFY(QMetaObject::invokeMethod(second,"clicked"));QTRY_COMPARE(outline->property("count").toInt(),6);
+        auto *target=visualItem(outline,"outlineTarget2");QVERIFY(target);
+        QVERIFY(QMetaObject::invokeMethod(target,"clicked"));QVERIFY(settleReaderViewport(window));
+        auto *model=reader->property("outlineModel").value<QObject *>();QVERIFY(model);
+        QTRY_COMPARE(model->property("currentEntry").toInt(),2);
+        auto *pages=visualItem(window->contentItem(),"pageList");QVERIFY(pages);
+        QVERIFY(QQmlProperty(pages,"contentY").write(pages->property("contentY").toDouble()+300.));
+        QVERIFY(settleReaderViewport(window));QTRY_COMPARE(model->property("currentEntry").toInt(),3);
+        first=visualItem(outline,"outlineDisclosure1");QVERIFY(first);
+        QVERIFY(QMetaObject::invokeMethod(first,"clicked"));QTRY_COMPARE(outline->property("count").toInt(),3);
+        QTRY_COMPARE(model->property("currentEntry").toInt(),1);
+        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,480)));
+        QVERIFY(settleReaderViewport(window));QCOMPARE(outline->property("count").toInt(),3);
+        QTRY_COMPARE(model->property("currentEntry").toInt(),1);
+        const auto evidence=qEnvironmentVariable("LYRA_READER_TOOLBAR_EVIDENCE");
+        if(!evidence.isEmpty()) {
+            QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));
+            QTRY_COMPARE(model->property("currentEntry").toInt(),0);QTRY_COMPARE(outline->property("count").toInt(),3);
+            auto *page=visualItem(window->contentItem(),"pdfPage0");QVERIFY(page);QTRY_VERIFY(page->property("texturesReady").toBool());
+            QVERIFY(window->grabWindow().save(evidence+"-outline-current.png"));
+        }
     }
 
     void upstreamOutlinePositionsReachTheExistingQtNavigation() {
@@ -5246,7 +5286,8 @@ private slots:
         QVERIFY(settleReaderViewport(window));window->setProperty("fitting",false);window->setProperty("zoom",2.);
         QVERIFY(settleReaderViewport(window));
         auto *outline=visualItem(window->contentItem(),"outlineSidebar");QVERIFY(outline);
-        auto *row=visualItem(outline,"outlineRow2");QVERIFY(row);
+        auto *disclosure=visualItem(outline,"outlineDisclosure1");QVERIFY(disclosure);QVERIFY(QMetaObject::invokeMethod(disclosure,"clicked"));
+        QQuickItem *row=nullptr;QTRY_VERIFY((row=visualItem(outline,"outlineTarget2")));
         QVERIFY(QMetaObject::invokeMethod(row,"clicked"));QVERIFY(settleReaderViewport(window));
         QVariant location;
         QVERIFY(QMetaObject::invokeMethod(window,"currentNavigationLocation",Q_RETURN_ARG(QVariant,location)));
@@ -5255,12 +5296,60 @@ private slots:
         QVERIFY2(qAbs(anchor.value("y").toDouble()-342.)<2.,qPrintable(QString::number(anchor.value("y").toDouble())));
     }
 
-    void outlineNumberingKeepsMissingDestinationsAndDepthGaps() {
-        QFile script(":/qml/ReaderLogic.js");QVERIFY(script.open(QIODevice::ReadOnly));auto code=script.readAll();code=code.mid(code.indexOf('\n')+1);QJSEngine engine;QVERIFY(!engine.evaluate(QString::fromUtf8(code)).isError());
-        auto input=engine.evaluate("[{title:'First',depth:0,page:0,y_pt:12},{title:'No parent',depth:2,page:null,y_pt:null},{title:'Second',depth:0,page:2,y_pt:160}]");
-        auto result=engine.globalObject().property("outlineRows").call({input});QVERIFY(!result.isError());const auto rows=result.toVariant().toList();QCOMPARE(rows.size(),3);
-        QCOMPARE(rows[0].toMap().value("number").toString(),QString("1"));QCOMPARE(rows[1].toMap().value("number").toString(),QString("1.0.1"));QCOMPARE(rows[1].toMap().value("indent").toInt(),20);QVERIFY(rows[1].toMap().value("page").isNull());QCOMPARE(rows[2].toMap().value("number").toString(),QString("2"));QCOMPARE(rows[2].toMap().value("y_pt").toDouble(),160.);
-        QVERIFY(input.property(0).property("number").isUndefined());QCOMPARE(input.property(0).property("y_pt").toNumber(),12.);
+    void outlineModelPreservesSourceHierarchyAndMatchesVisibleAncestors() {
+        OutlineSidebarModel model;QAbstractItemModelTester tester(&model,QAbstractItemModelTester::FailureReportingMode::QtTest);
+        const QVariantList entries{
+            QVariantMap{{"title","Unnumbered root"},{"depth",0},{"page",0},{"y_pt",120.}},
+            QVariantMap{{"title","No destination"},{"depth",2}},
+            QVariantMap{{"title","Nested section"},{"depth",100},{"page",0},{"y_pt",240.}},
+            QVariantMap{{"title","Same destination"},{"depth",2},{"page",0},{"y_pt",240.}},
+            QVariantMap{{"title","Saved bookmark"},{"depth",0},{"page",0},{"y_pt",300.},{"bookmark_id","saved"}},
+            QVariantMap{{"title","Bookmark subtree"},{"depth",0},{"page",0},{"y_pt",320.},{"is_bookmark_subtree",true}},
+            QVariantMap{{"title","Later chapter"},{"depth",0},{"page",2},{"y_pt",std::numeric_limits<double>::quiet_NaN()}},
+            QVariantMap{{"title","Invalid destination"},{"depth",-1},{"page",-1}}};
+        const auto source=entries;model.setEntries(entries);QCOMPARE(entries,source);QCOMPARE(model.rowCount(),5);QCOMPARE(model.entryForRow(1),4);QCOMPARE(model.currentEntry(),-1);
+        model.setPosition(0,0);QCOMPARE(model.activeEntry(),0);QCOMPARE(model.currentEntry(),0);
+        QVERIFY(model.toggle(0));QCOMPARE(model.rowCount(),7);QCOMPARE(model.data(model.index(1),OutlineSidebarModel::Title).toString(),QString("No destination"));QVERIFY(!model.entry(1).value("navigable").toBool());
+        QVERIFY(model.toggle(1));QCOMPARE(model.rowCount(),8);QCOMPARE(model.data(model.index(2),OutlineSidebarModel::Depth).toInt(),2);
+        model.setPosition(0,237.9);QCOMPARE(model.activeEntry(),0);model.setPosition(0,238.);QCOMPARE(model.activeEntry(),2);QCOMPARE(model.currentEntry(),2);
+        model.setPosition(0,400);QCOMPARE(model.activeEntry(),2);QVERIFY(model.toggle(0));QCOMPARE(model.currentEntry(),0);QCOMPARE(model.rowCount(),5);
+        const auto revision=model.revision();model.setEntries(entries);QCOMPARE(model.revision(),revision);QCOMPARE(model.rowCount(),5);
+        QVERIFY(model.toggle(0));QCOMPARE(model.rowCount(),8);QCOMPARE(model.currentEntry(),2);QVERIFY(model.entry(1).value("expanded").toBool());
+        model.setPosition(1,0);QCOMPARE(model.activeEntry(),2);model.setPosition(2,0);QCOMPARE(model.activeEntry(),6);QCOMPARE(model.entry(6).value("y").toDouble(),0.);
+        model.setPosition(-1,0);QCOMPARE(model.currentEntry(),-1);model.setPosition(0,std::numeric_limits<double>::infinity());QCOMPARE(model.currentEntry(),-1);
+        model.setEntries({});QCOMPARE(model.rowCount(),0);QCOMPARE(model.currentEntry(),-1);QVERIFY(!model.toggle(-1));QVERIFY(model.entry(900).isEmpty());
+        model.setEntries({QVariantMap{{"title","Future"},{"page",2},{"y_pt",200.}}});model.setPosition(1,900);QCOMPARE(model.currentEntry(),-1);model.setPosition(2,0);QCOMPARE(model.currentEntry(),0);
+    }
+
+    void outlinePresentationBoundsDoNotAlterSourceTitles() {
+        OutlineSidebarModel model;QAbstractItemModelTester tester(&model,QAbstractItemModelTester::FailureReportingMode::QtTest);
+        const QString title=QString(4095,QChar('x'))+QString::fromUcs4(U"😀")+"tail";
+        const QVariantList source{QVariantMap{{"title",title},{"page",0}}};model.setEntries(source);QVERIFY(!model.notice().isEmpty());
+        const auto shown=model.data(model.index(0),OutlineSidebarModel::Title).toString();QCOMPARE(shown.size(),4096);QVERIFY(shown.endsWith(QChar(0x2026)));QVERIFY(!shown[4094].isHighSurrogate());QCOMPARE(source[0].toMap().value("title").toString(),title);
+        QVariantList large;large.reserve(65537);for(int i=0;i<65537;++i)large.append(QVariantMap{{"title","Heading"},{"page",0}});
+        model.setEntries(large);QCOMPARE(model.rowCount(),0);QVERIFY(model.notice().contains("too large"));QVERIFY(!model.toggle(0));
+        model.setEntries({QVariantMap{{"title","Normal"},{"page",0}}});QCOMPARE(model.rowCount(),1);QVERIFY(model.notice().isEmpty());
+    }
+
+    void outlineKeyboardDisclosureAndTabOwnershipRejectStaleActions() {
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign).*"));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(1100,780);window->setProperty("reduceMotion",true);
+        view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/outline-positions.pdf"));auto *first=view.workspace.activeReader();QTRY_VERIFY(first->pageCount()==3 && !first->loading() && !first->pendingCommands());
+        QVERIFY(QMetaObject::invokeMethod(window,"showSidebar",Q_ARG(QVariant,"outline")));QVERIFY(settleReaderViewport(window));auto *outline=visualItem(window->contentItem(),"outlineSidebar");QVERIFY(outline);
+        window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);auto *target=visualItem(outline,"outlineTarget1");QVERIFY(target);target->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(target->hasActiveFocus());
+        QTest::keyClick(window,Qt::Key_Right);QTRY_COMPARE(outline->property("count").toInt(),5);QTRY_VERIFY(target->hasActiveFocus());QTest::keyClick(window,Qt::Key_Right);
+        QQuickItem *child=nullptr;QTRY_VERIFY((child=visualItem(outline,"outlineTarget2")) && child->hasActiveFocus());QTest::keyClick(window,Qt::Key_Right);QTRY_COMPARE(outline->property("count").toInt(),6);
+        QTest::keyClick(window,Qt::Key_Down);QQuickItem *grandchild=nullptr;QTRY_VERIFY((grandchild=visualItem(outline,"outlineTarget3")) && grandchild->hasActiveFocus());QTest::keyClick(window,Qt::Key_Left);QTRY_VERIFY(child->hasActiveFocus());QTest::keyClick(window,Qt::Key_Left);QTRY_COMPARE(outline->property("count").toInt(),5);
+        QTRY_VERIFY(child->hasActiveFocus());QTest::keyClick(window,Qt::Key_Return);QVERIFY(settleReaderViewport(window));
+        QVariant location;QVERIFY(QMetaObject::invokeMethod(window,"currentNavigationLocation",Q_RETURN_ARG(QVariant,location)));QVERIFY(qAbs(location.toMap().value("anchor").toMap().value("y").toDouble()-342.)<2.);
+        QTest::keyClick(window,Qt::Key_Home);QTRY_VERIFY(visualItem(outline,"outlineTarget0")->hasActiveFocus());QTest::keyClick(window,Qt::Key_End);QTRY_VERIFY(visualItem(outline,"outlineTarget5")->hasActiveFocus());
+        QVariant ticket;QVERIFY(QMetaObject::invokeMethod(outline,"context",Q_RETURN_ARG(QVariant,ticket),Q_ARG(QVariant,5)));
+        view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/outlined.pdf"));auto *second=view.workspace.activeReader();QVERIFY(first!=second);QTRY_VERIFY(second->pageCount()==3 && !second->loading() && !second->pendingCommands());QVERIFY(settleReaderViewport(window));QTRY_COMPARE(outline->property("count").toInt(),3);
+        QVERIFY(QMetaObject::invokeMethod(outline,"activate",Q_ARG(QVariant,ticket)));QCOMPARE(window->property("currentPage").toInt(),0);
+        view.workspace.selectTab(0);QTRY_COMPARE(view.workspace.activeReader(),first);QVERIFY(settleReaderViewport(window));QTRY_COMPARE(outline->property("count").toInt(),5);
+        const auto firstModel=qobject_cast<OutlineSidebarModel *>(first->outlineModel());QVERIFY(firstModel);QVERIFY(firstModel->entry(1).value("expanded").toBool());QVERIFY(!firstModel->entry(2).value("expanded").toBool());
+        const auto generation=first->documentGeneration();first->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/outline-positions.pdf"));QTRY_VERIFY(first->documentGeneration()!=generation && first->pageCount()==3 && !first->loading() && !first->pendingCommands());QVERIFY(settleReaderViewport(window));QTRY_COMPARE(outline->property("count").toInt(),3);
+        QVERIFY(QMetaObject::invokeMethod(outline,"activate",Q_ARG(QVariant,ticket)));QCOMPARE(window->property("currentPage").toInt(),0);
     }
 
     void annotationColourMenuKeepsMacExpandedFeedback_data() {
@@ -5977,7 +6066,9 @@ LyraMenu {
             for(int i=0;i<40;++i)rows.append(QVariantMap{{"title",QString("Public synthetic row %1").arg(i)},
                 {"number",QString::number(i+1)},
                 {"snippet","A public synthetic search result with text that can wrap."},{"page",i%9},{"depth",0}});
-            QVERIFY(QQmlProperty::write(viewport,"model",rows));
+            if(panel=="outline") {
+                auto *model=qobject_cast<OutlineSidebarModel *>(reader->outlineModel());QVERIFY(model);model->setEntries(rows);
+            } else QVERIFY(QQmlProperty::write(viewport,"model",rows));
         }
         QTRY_VERIFY(viewport->property("contentHeight").toDouble()>viewport->height()+200);
         auto *drawer=visualItem(view.window->contentItem(),panel=="search"?"searchSidebarDrawer":"leftSidebarDrawer");QVERIFY(drawer);

@@ -95,6 +95,8 @@ struct CommandResult { QVariant result; QString error; std::shared_ptr<NativeRas
 
 ReaderController::ReaderController(QObject *parent) : QObject(parent),m_cachePrefix(QUuid::createUuid().toString()+QLatin1Char('/')),m_mutations(std::make_shared<CommandQueue>()) {
     summaryHistoryObservers().append(this);
+    connect(this,&ReaderController::dataChanged,this,[this]{m_outlineModel.setEntries(m_data.value(QStringLiteral("outline")).toList());});
+    connect(this,&ReaderController::documentReset,this,[this]{m_outlineModel.setEntries({});});
     initAi();initPassages();
     connect(this,&ReaderController::dataChanged,this,&ReaderController::unsavedChangesChanged);
     connect(this,&ReaderController::noteDraftsChanged,this,&ReaderController::unsavedChangesChanged);

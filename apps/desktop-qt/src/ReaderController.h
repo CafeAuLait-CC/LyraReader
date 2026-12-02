@@ -1,6 +1,7 @@
 #pragma once
 #include "lyra_reader_desktop.h"
 #include "RasterJobs.h"
+#include "OutlineSidebarModel.h"
 #include <QRectF>
 #include <QImage>
 #include <QObject>
@@ -70,6 +71,7 @@ class ReaderController : public QObject {
     Q_PROPERTY(qulonglong documentGeneration READ documentGeneration NOTIFY documentChanged)
     Q_PROPERTY(QVariantMap summaryBatchState READ summaryBatchState NOTIFY aiStateChanged)
     Q_PROPERTY(QVariantMap data READ data NOTIFY dataChanged)
+    Q_PROPERTY(QAbstractItemModel *outlineModel READ outlineModel CONSTANT)
     Q_PROPERTY(QVariantMap metadataDraft READ metadataDraft WRITE setMetadataDraft NOTIFY metadataDraftChanged)
     Q_PROPERTY(QVariantMap documentPropertiesDraft READ documentPropertiesDraft WRITE setDocumentPropertiesDraft NOTIFY documentPropertiesDraftChanged)
     Q_PROPERTY(QVariantMap annotationPassages READ annotationPassages NOTIFY annotationPassagesChanged)
@@ -203,6 +205,7 @@ public:
     bool hasUnsavedChanges()const;
     qulonglong editRevision()const{return m_mutationSequence;}
     qulonglong documentGeneration()const{return m_generation;}
+    QAbstractItemModel *outlineModel(){return &m_outlineModel;}
     Q_INVOKABLE void setNoteDraft(const QString &id,const QString &text){m_noteDrafts.insert(id,text);emit noteDraftsChanged();}
     Q_INVOKABLE void clearNoteDraft(const QString &id){if(m_noteDrafts.remove(id))emit noteDraftsChanged();}
     QVariantMap data() const { return m_data; }
@@ -491,6 +494,7 @@ private:
     QVariantList m_layoutRows;
     double m_documentWidth = 0;
     double m_documentHeight = 0;
+    OutlineSidebarModel m_outlineModel{this};
     QVariantMap m_data, m_textPages, m_noteDrafts, m_editDrafts, m_metadataDraft, m_documentPropertiesDraft;
     QSet<int> m_textPending;
     int m_pendingCommands = 0;
