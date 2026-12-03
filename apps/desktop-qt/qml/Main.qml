@@ -564,6 +564,7 @@ ApplicationWindow {
     readonly property bool pageEditsPending: !!markState.page_pending
     property bool pageEditBusy: false
     property var selectedPages: []
+    property var pageSelectionAnchor: null
     property int pendingPage: 0
     property var pendingPageSelection: []
     property string paperAppearance: session ? session.preference("paper", "original") : "original"
@@ -637,6 +638,7 @@ ApplicationWindow {
         previousReader = currentReader;
         selectedAnnotation = null;
         selectedPages = [];
+        pageSelectionAnchor = null;
         annotationDraft = null;
         pendingTextMarkup = null;
         redactionDraft = null;
@@ -702,7 +704,7 @@ ApplicationWindow {
     function saveReadingPosition() {
         positionTimer.stop();
         if(!session || currentReader.pageCount<=0)return;
-        const targets={pageSelection:selectedPages.slice(),pageSelectionDocument:String(currentReader.fileUrl)};
+        const targets={pageSelection:selectedPages.slice(),pageSelectionAnchor:pageSelectionAnchor,pageSelectionDocument:String(currentReader.fileUrl)};
         if(positionRestoring || canvas.paperPlanning) {
             // Preserve the last stable viewport, but never lose an explicit page
             // target while a document switch is waiting for layout or paper motion.
@@ -717,6 +719,7 @@ ApplicationWindow {
                 fitPreset: fitPreset,
                 fitting: fitting,
                 pageSelection: targets.pageSelection,
+                pageSelectionAnchor: targets.pageSelectionAnchor,
                 pageSelectionDocument: targets.pageSelectionDocument,
                 layout: layoutMode,
                 gap: pageGap
@@ -1126,12 +1129,17 @@ ApplicationWindow {
             && state.pageSelectionDocument===String(currentReader.fileUrl)
             && restored.every(function(page){return Number.isInteger(page) && page>=0 && page<currentReader.pageCount;})
             && new Set(restored).size===restored.length);
-        selectedPages=valid && restored!==null ? restored : [];
-        if(!valid)operationStatus=qsTr("Saved page selection could not be restored. Select pages again before editing.");
+        const anchor=state.pageSelectionAnchor;
+        const anchorValid=anchor===undefined || anchor===null || (valid && restored!==null
+            && Number.isInteger(anchor) && anchor>=0 && anchor<currentReader.pageCount);
+        selectedPages=valid && anchorValid && restored!==null ? restored : [];
+        pageSelectionAnchor=valid && anchorValid && anchor!==undefined ? anchor : null;
+        if(!valid || !anchorValid)operationStatus=qsTr("Saved page selection could not be restored. Select pages again before editing.");
         const recovered = currentReader.data.recovery ? currentReader.data.recovery.location : null;
         if (recovered && recovered.page !== undefined) {
             pendingPosition.page = recovered.page;
             selectedPages = recovered.selection || [];
+            pageSelectionAnchor = selectedPages.length ? selectedPages[0] : null;
             delete pendingPosition.offset;
             delete pendingPosition.viewportAnchor;
             delete pendingPosition.documentX;
@@ -1787,25 +1795,15 @@ ApplicationWindow {
         flushErase();
     }
     function selectPage(index, modifiers) {
-        if (modifiers & Qt.ShiftModifier) {
-            const first = Math.min(currentPage, index), last = Math.max(currentPage, index);
-            const pages = [];
-            for (let p = first; p <= last; ++p)
-                pages.push(p);
-            selectedPages = pages;
-        } else if (modifiers & Qt.ControlModifier) {
-            const pages = selectedPages.slice();
-            const at = pages.indexOf(index);
-            if (at >= 0)
-                pages.splice(at, 1);
-            else
-                pages.push(index);
-            selectedPages = pages.sort(function (a, b) {
-                return a - b;
-            });
-        } else
-            selectedPages = [index];
-        currentPage = index;
+        const intent=modifiers & Qt.ShiftModifier ? 2 : modifiers & Qt.ControlModifier ? 1 : 0;
+        const result=currentReader.updatePageSelection(selectedPages,pageSelectionAnchor,index,intent);
+        if(result.error){operationStatus=result.error;return false;}
+        selectedPages=Array.prototype.slice.call(result.pages);
+        pageSelectionAnchor=result.anchor;
+        return true;
+    }
+    function activateThumbnail(index,modifiers) {
+        if(selectPage(index,modifiers) && !(modifiers & (Qt.ShiftModifier | Qt.ControlModifier)))navigate(index);
     }
     function pageOperation(operation) {
         if(placedTextController.deferAction(function(){root.pageOperation(operation);}))return;
@@ -3209,7 +3207,7 @@ ApplicationWindow {
             ++root.positionRestoreEpoch;
             root.positionRestoring = true;
             root.selection = null;
-            root.selectedPages = [];
+            root.selectedPages = [];root.pageSelectionAnchor=null;
             root.selectedAnnotation = null;
             root.selectedSidebarAnnotationID = "";
             root.annotationDraft = null;
@@ -3279,6 +3277,7 @@ ApplicationWindow {
                     }).filter(function (p) {
                         return p !== null && p !== undefined;
                     }) : [page]);
+                    root.pageSelectionAnchor=root.selectedPages.length ? root.selectedPages[0] : null;
                     root.pendingPosition = op === "document_save" && root.pendingSavePosition && root.pendingSavePosition.reader === currentReader ? root.pendingSavePosition.position : {
                         page: result.report && result.report.inserted_page !== null && result.report.inserted_page !== undefined ? result.report.inserted_page : page,
                         zoom: root.zoom,

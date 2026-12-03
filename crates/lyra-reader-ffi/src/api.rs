@@ -1213,6 +1213,50 @@ pub fn selection_copy_text(text: String) -> String {
     lyra_reader_text::normalize_copied_text(&text)
 }
 
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum PageSelectionIntent {
+    Replace,
+    Toggle,
+    Extend,
+}
+
+#[derive(Clone, Debug, serde::Serialize, uniffi::Record)]
+pub struct PageSelectionState {
+    pub pages: Vec<u32>,
+    pub anchor: Option<u32>,
+}
+
+#[uniffi::export]
+pub fn page_selection_limit() -> u64 {
+    lyra_reader_session::page_selection::PAGE_SELECTION_LIMIT as u64
+}
+
+/// Update explicit edit targets without navigating or opening any document.
+#[uniffi::export]
+pub fn update_page_selection(
+    page_count: u32,
+    selection: PageSelectionState,
+    page: u32,
+    intent: PageSelectionIntent,
+) -> Result<PageSelectionState, LyraReaderFfiError> {
+    use lyra_reader_session::page_selection as policy;
+    let result = policy::update_page_selection(
+        page_count,
+        &selection.pages,
+        selection.anchor,
+        page,
+        match intent {
+            PageSelectionIntent::Replace => policy::PageSelectionIntent::Replace,
+            PageSelectionIntent::Toggle => policy::PageSelectionIntent::Toggle,
+            PageSelectionIntent::Extend => policy::PageSelectionIntent::Extend,
+        },
+    )?;
+    Ok(PageSelectionState {
+        pages: result.pages,
+        anchor: result.anchor,
+    })
+}
+
 /// `Page 3`, `Pages 1-3`, `Pages 1, 3, 5` (1-based, sorted and de-duplicated).
 #[uniffi::export]
 pub fn page_label(pages: Vec<u32>) -> String {

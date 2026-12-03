@@ -2,7 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 
-inline constexpr std::uint32_t LYRA_READER_DESKTOP_ABI_VERSION = 27;
+inline constexpr std::uint32_t LYRA_READER_DESKTOP_ABI_VERSION = 28;
 
 // Owned Rust allocations: free each Buffer exactly once using buffer_free.
 // Output buffers must be zero initialized; calls do not free previous contents.
@@ -165,6 +165,18 @@ LyraReaderSelectionStatus lyra_reader_desktop_selection_rects(const LyraReaderDe
 void lyra_reader_desktop_selection_rects_free(LyraReaderSelectionRects batch);
 std::size_t lyra_reader_desktop_selection_copy_limit();
 bool lyra_reader_desktop_selection_copy_text(const std::uint8_t *text,std::size_t text_len,
+    LyraReaderBuffer *output,LyraReaderBuffer *error);
+// Pure control input, no document/PDFium work. Intent: 0 replace, 1 toggle, 2 extend.
+// Output is the shared typed state's JSON (pages, nullable anchor), freed with buffer_free.
+// Request/array remain live; output/error are distinct aligned writable empty buffers.
+struct LyraReaderPageSelectionRequest {
+    std::uint32_t page_count, page, intent;
+    std::int64_t anchor;
+    const std::uint32_t *selected;
+    std::size_t selected_len;
+};
+std::size_t lyra_reader_desktop_page_selection_limit();
+bool lyra_reader_desktop_page_selection_update(const LyraReaderPageSelectionRequest *,
     LyraReaderBuffer *output,LyraReaderBuffer *error);
 // One detached, immutable crop pair; all dimensions are checked before allocating.
 // Each output owns pixels freed once with buffer_free. Null/aliased/misaligned outputs fail.

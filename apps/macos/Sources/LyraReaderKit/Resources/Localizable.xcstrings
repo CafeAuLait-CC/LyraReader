@@ -2369,6 +2369,38 @@
           }
         }
       }
+    },
+    "Select a smaller range of pages.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a smaller range of pages."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请选择较小的页面范围。"
+          }
+        }
+      }
+    },
+    "The page selection belongs to a different document revision.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The page selection belongs to a different document revision."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选页面属于文档的其他修订版本。"
+          }
+        }
+      }
     }
   }
 }

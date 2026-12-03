@@ -11376,18 +11376,28 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     public func selectPage(_ page: Int, extending: Bool, toggling: Bool) {
         guard let pageCount = document?.pageCount, page >= 0, page < pageCount else { return }
-        if extending, let anchor = pageSelectionAnchor {
-            pageSelection.formUnion(anchor <= page ? anchor...page : page...anchor)
-        } else if toggling {
-            if pageSelection.contains(page) {
-                pageSelection.remove(page)
-            } else {
-                pageSelection.insert(page)
-            }
-            pageSelectionAnchor = page
-        } else {
-            pageSelection = [page]
-            pageSelectionAnchor = page
+        guard UInt64(pageSelection.count) <= pageSelectionLimit() else {
+            present(message: String(localized: "Select a smaller range of pages."), severity: .recoverable)
+            return
+        }
+        guard let count = UInt32(exactly: pageCount),
+              pageSelection.allSatisfy({ $0 >= 0 && $0 < pageCount }),
+              pageSelectionAnchor.map({ $0 >= 0 && $0 < pageCount }) ?? true else {
+            present(message: String(localized: "The page selection belongs to a different document revision."), severity: .recoverable)
+            return
+        }
+        do {
+            // The bounds above prove every native index is representable in the shared DTO.
+            let result = try updatePageSelection(
+                pageCount: count,
+                selection: PageSelectionState(pages: pageSelection.map { UInt32($0) },
+                                              anchor: pageSelectionAnchor.map { UInt32($0) }),
+                page: UInt32(page), intent: extending && pageSelectionAnchor != nil ? .extend : toggling ? .toggle : .replace)
+            pageSelection = Set(result.pages.map { Int($0) })
+            pageSelectionAnchor = result.anchor.map { Int($0) }
+        } catch {
+            present(error)
+            return
         }
         statusMessage = pageSelection.count <= 1
             ? "Page \(page + 1) selected · ⌘-click to add pages, shift-click for a range"

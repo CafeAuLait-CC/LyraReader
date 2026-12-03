@@ -278,9 +278,15 @@ Pane {
                             color: thumbnail.highlighted ? app.colors.textPrimary : app.colors.textTertiary
                         }
                     }
-                    onClicked: {
-                        app.selectPage(index, Qt.NoModifier);
-                        app.navigate(index);
+                    onClicked: app.activateThumbnail(index,Qt.NoModifier)
+                    MouseArea {
+                        anchors.fill:parent
+                        acceptedButtons:Qt.LeftButton
+                        cursorShape:Qt.PointingHandCursor
+                        onClicked:function(mouse) {
+                            thumbnail.forceActiveFocus(Qt.MouseFocusReason);
+                            app.activateThumbnail(thumbnail.index,mouse.modifiers);
+                        }
                     }
                 }
             }

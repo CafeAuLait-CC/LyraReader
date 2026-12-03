@@ -140,7 +140,7 @@ Item {
                 activeFocusOnTab: GridView.isCurrentItem
                 function choosePage(modifiers) {
                     grid.currentIndex = index;
-                    app.selectPage(index, modifiers);
+                    app.activateThumbnail(index, modifiers);
                 }
                 Accessible.role: Accessible.ListItem
                 Accessible.name: qsTr("Overview page %1").arg(index + 1)
@@ -221,7 +221,7 @@ Item {
                             if (active) {
                                 overview.draggingPage = cell.index;
                                 if (app.selectedPages.indexOf(cell.index) < 0)
-                                    app.selectedPages = [cell.index];
+                                    app.selectPage(cell.index,Qt.NoModifier);
                             } else if (overview.draggingPage >= 0) {
                                 if (overview.dropIndex >= 0)
                                     app.movePages(overview.dropIndex);

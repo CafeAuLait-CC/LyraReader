@@ -485,6 +485,7 @@ QVariantMap WorkspaceController::viewState(ReaderController *reader) const {
     QSettings settings;
     auto position=settings.value(positionKey(reader)).toMap();
     position.remove(QStringLiteral("pageSelection"));
+    position.remove(QStringLiteral("pageSelectionAnchor"));
     position.remove(QStringLiteral("pageSelectionDocument"));
     return position;
 }
@@ -497,6 +498,7 @@ void WorkspaceController::saveViewState(ReaderController *reader, const QVariant
         // Page-operation targets belong to the live tab snapshot. A fresh reader
         // restores its reading position without inheriting another tab's targets.
         position.remove(QStringLiteral("pageSelection"));
+        position.remove(QStringLiteral("pageSelectionAnchor"));
         position.remove(QStringLiteral("pageSelectionDocument"));
         settings.setValue(positionKey(reader),position);
     }

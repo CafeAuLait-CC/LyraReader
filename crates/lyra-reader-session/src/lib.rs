@@ -13,6 +13,7 @@ pub mod command;
 pub mod ink;
 pub mod layout;
 pub mod navigation;
+pub mod page_selection;
 pub mod paper;
 pub mod paper_document;
 pub mod viewport;
