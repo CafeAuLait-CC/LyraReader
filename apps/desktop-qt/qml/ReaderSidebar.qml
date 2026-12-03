@@ -204,6 +204,7 @@ Pane {
                     positionViewAtIndex(currentIndex, ListView.Contain)
                 ScrollBar.vertical: AiReadingScrollBar {id: thumbnailBar}
                 delegate: ItemDelegate {
+                    ReadingPointingHand {}
                     id: thumbnail
                     activeFocusOnTab: true
                     Accessible.onPressAction: if (enabled && visible)
@@ -294,6 +295,7 @@ Pane {
                 model: app.bookmarks
                 ScrollBar.vertical: ScrollBar {}
                 delegate: ItemDelegate {
+                    ReadingPointingHand {}
                     id: bookmarkRow
                     required property var modelData
                     required property int index
@@ -420,6 +422,7 @@ Pane {
                 model: sidebarPanel.annotationRows
                 section.property: "sectionKey"
                 section.delegate: Button {
+                    ReadingPointingHand {}
                     id:pageHeader
                     required property string section
                     objectName:"annotationPageHeader_"+section
@@ -447,6 +450,7 @@ Pane {
                 }
                 ScrollBar.vertical: ScrollBar {}
                 delegate: ItemDelegate {
+                    ReadingPointingHand {}
                     id:annotationRow
                     required property var modelData
                     readonly property var annotation: modelData.annotation
@@ -540,6 +544,7 @@ Pane {
                         Repeater {
                             model:annotationRow.groupNotes
                             delegate:Button {
+                                ReadingPointingHand {}
                                 id:passageNote
                                 required property var modelData
                                 objectName:"annotationPassageNote_"+modelData.source.annotation.id
@@ -570,6 +575,7 @@ Pane {
                             Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:10;color:app.colors.warningFg
                         }
                         ToolButton {
+                            ReadingPointingHand {}
                             objectName:"annotationFullContext_"+annotation.id
                             visible:!!passage && (!annotationRow.group || groupText.clipped || !!groupText.warning);text:qsTr("Full context…")
                             Accessible.name:qsTr("Full annotation context on page %1").arg(annotation.page+1)

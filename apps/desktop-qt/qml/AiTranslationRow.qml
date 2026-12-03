@@ -68,6 +68,7 @@ Item {
             font.pixelSize: 12
         }
         ToolButton {
+            ReadingPointingHand {}
             visible: !row.entry && !!row.task.entryErrors[row.recordId]
             text: qsTr("Reload saved result")
             onClicked: row.task.needEntry(row.recordId, true)
@@ -111,6 +112,7 @@ Item {
                 }
             }
             ToolButton {
+                ReadingPointingHand {}
                 id: originalDisclosure
                 objectName: originalPreview.footerNeeded ? "aiTranslationOriginalMore" + row.index : ""
                 visible: originalPreview.footerNeeded
@@ -147,6 +149,7 @@ Item {
             visible: !!row.entry
             Layout.fillWidth: true
             ToolButton {
+                ReadingPointingHand {}
                 objectName: "aiTranslationPage" + row.index
                 visible: row.page > 0
                 text: qsTr("p. %1").arg(row.page)
@@ -156,6 +159,7 @@ Item {
             }
             Item { Layout.fillWidth: true }
             ToolButton {
+                ReadingPointingHand {}
                 id: disclosure
                 objectName: answerPreview.footerNeeded ? "aiTranslationMore" + row.index : ""
                 visible: answerPreview.footerNeeded

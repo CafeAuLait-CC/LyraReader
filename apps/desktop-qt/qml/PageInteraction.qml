@@ -8,6 +8,31 @@ Item {
     required property var app
     required property int page
     property var paperMap: null
+    property rect visibleRegion: paperMap ? paperMap.visibleRegion : Qt.rect(0,0,width/app.zoom,height/app.zoom)
+    readonly property bool readingPointerEnabled: app.annotationTool === "select" && !app.regionSelecting
+        && app.secondaryRow !== "edit" && !(app.secondaryRow === "fill" && app.fillTool.length)
+    ReadingTargets {
+        id: readingTargets
+        objectName: "readingTargets" + annotationLayer.page
+        reader: app.currentReader
+        page: annotationLayer.page
+        active: annotationLayer.visible && app.visible && !app.overviewVisible && !app.textViewVisible
+            && annotationLayer.visibleRegion.width > 0 && annotationLayer.visibleRegion.height > 0
+            && annotationLayer.visibleRegion.x < annotationLayer.width/app.zoom
+            && annotationLayer.visibleRegion.y < annotationLayer.height/app.zoom
+            && annotationLayer.visibleRegion.x + annotationLayer.visibleRegion.width > 0
+            && annotationLayer.visibleRegion.y + annotationLayer.visibleRegion.height > 0
+    }
+    readonly property bool overReadingTarget: {
+        const revision=readingTargets.revision, p=noteHoverPosition;
+        if(!readingPointerEnabled || !p)return false;
+        if(readingTargets.contains(p.x,p.y) || app.noteMarkerAt(page,p.x,p.y))return true;
+        return app.annotations.some(function(a) {
+            const r=a.rect;
+            return a.page===page && a.visible && (a.kind==="stickyNote" || a.kind==="textBox") && r
+                && p.x>=r.x && p.y>=r.y && p.x<=r.x+r.width && p.y<=r.y+r.height;
+        });
+    }
     property alias focusTarget: pointer
     readonly property bool paperActive: !!paperMap && paperMap.paperGeometryActive
     readonly property var noteHoverPosition: {
@@ -87,7 +112,7 @@ Item {
         objectName: "pdfPointer"
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        cursorShape: app.regionSelecting || (app.secondaryRow==="fill" && app.fillTool.length) ? Qt.CrossCursor : app.annotationTool === "select" || ["highlight", "underline", "strikeout"].indexOf(app.annotationTool) >= 0 ? Qt.IBeamCursor : Qt.CrossCursor
+        cursorShape: annotationLayer.overReadingTarget ? Qt.PointingHandCursor : app.regionSelecting || (app.secondaryRow==="fill" && app.fillTool.length) ? Qt.CrossCursor : app.annotationTool === "select" || ["highlight", "underline", "strikeout"].indexOf(app.annotationTool) >= 0 ? Qt.IBeamCursor : Qt.CrossCursor
         hoverEnabled: true
         property int start: -1
         property real pressX: 0

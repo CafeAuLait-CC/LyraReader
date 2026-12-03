@@ -203,6 +203,7 @@ Item {
                     }
                     MouseArea {
                         anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
                         onClicked: function (mouse) {
                             cell.forceActiveFocus();
                             cell.choosePage(mouse.modifiers);

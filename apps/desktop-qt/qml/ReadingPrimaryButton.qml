@@ -3,6 +3,7 @@ import QtQuick.Controls
 
 Button {
     id: control
+    ReadingPointingHand {}
     required property var app
     implicitHeight: 32
     font.pixelSize: 13

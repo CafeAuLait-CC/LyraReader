@@ -85,6 +85,7 @@ Item {
                 }
             }
             CheckBox {
+                ReadingPointingHand {}
                 objectName: "formCheck_" + widget.field.id + "_" + widget.modelData.index
                 visible: widget.field.kind === "checkBox"
                 anchors.fill: parent
@@ -124,6 +125,7 @@ Item {
                 })
             }
             RadioButton {
+                ReadingPointingHand {}
                 objectName: "formRadio_" + widget.field.id + "_" + widget.modelData.index
                 visible: widget.field.kind === "radio"
                 anchors.fill: parent
@@ -160,6 +162,7 @@ Item {
                 onClicked: selectField()
             }
             ComboBox {
+                ReadingPointingHand {}
                 objectName: "formChoice_" + widget.field.id + "_" + widget.modelData.index
                 anchors.fill: parent
                 visible: widget.field.kind === "comboBox" || widget.field.kind === "listBox"

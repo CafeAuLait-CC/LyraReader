@@ -87,7 +87,7 @@ Item {
                 Accessible.description: preview.collapsed ? qsTr("Collapsed") : qsTr("Expanded")
                 background: Rectangle { color: "transparent"; border.width: action.visualFocus ? 2 : 0; border.color: preview.app.colors.focusRing; radius: 2 }
                 onClicked: preview.activated()
-                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                ReadingPointingHand {}
             }
         }
     }

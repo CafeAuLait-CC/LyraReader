@@ -13,6 +13,7 @@
 #include "CropItem.h"
 #include "ContentDragItem.h"
 #include "ReaderController.h"
+#include "ReadingTargets.h"
 #include "WorkspaceController.h"
 #include "ReaderWindowFactory.h"
 #include "RenderTrace.h"
@@ -82,6 +83,7 @@ int main(int argc, char **argv) {
     qmlRegisterType<ReadingScrollMemory>("LyraReader",1,0,"ReadingScrollMemory");
     qmlRegisterType<ReadingMarkdown>("LyraReader",1,0,"ReadingMarkdown");
     qmlRegisterType<ReadingTextGeometry>("LyraReader",1,0,"ReadingTextGeometry");
+    qmlRegisterType<ReadingTargets>("LyraReader",1,0,"ReadingTargets");
     qmlRegisterType<AnnotationPassageText>("LyraReader",1,0,"AnnotationPassageText");
     qmlRegisterType<ReadingSourceHighlight>("LyraReader",1,0,"ReadingSourceHighlight");
     qmlRegisterType<AuditController>("LyraReader",1,0,"AuditController");

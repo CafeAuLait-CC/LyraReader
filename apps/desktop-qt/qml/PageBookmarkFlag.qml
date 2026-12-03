@@ -77,6 +77,7 @@ Item {
     HoverHandler { id: hover }
     ToolButton {
         id: button
+        ReadingPointingHand {}
         objectName: "pageBookmarkButton" + flag.page
         x: 28
         width: 22

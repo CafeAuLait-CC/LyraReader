@@ -4,6 +4,7 @@
 #include "DisplayCalibration.h"
 #include "WindowGeometryActivity.h"
 #include "ReadingTextGeometry.h"
+#include "ReadingTargets.h"
 #include "AnnotationPassageText.h"
 #include "ReadingMarkdown.h"
 #include "ReadingScrollMemory.h"
@@ -206,6 +207,7 @@ static void registerReaderTypes() {
     qmlRegisterType<ReadingScrollMemory>("LyraReader",1,0,"ReadingScrollMemory");
     qmlRegisterType<ReadingMarkdown>("LyraReader",1,0,"ReadingMarkdown");
     qmlRegisterType<ReadingTextGeometry>("LyraReader",1,0,"ReadingTextGeometry");
+    qmlRegisterType<ReadingTargets>("LyraReader",1,0,"ReadingTargets");
     qmlRegisterType<AnnotationPassageText>("LyraReader",1,0,"AnnotationPassageText");
     qmlRegisterType<ReadingSourceHighlight>("LyraReader",1,0,"ReadingSourceHighlight");
     qmlRegisterType<AuditController>("LyraReader",1,0,"AuditController");
@@ -4338,8 +4340,8 @@ private slots:
         QVERIFY(QFile::copy(root+"/tests/fixtures/narrative-citation.pdf",narrative));
         QVERIFY(QFile::copy(root+"/tests/fixtures/booktabs-bounds.pdf",figures));
         QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",longer));
-        NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(narrative));
-        auto *reader=view.workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),2,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        WorkspaceController workspace;workspace.openFile(QUrl::fromLocalFile(narrative));
+        auto *reader=workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),2,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         const auto source=reader->renderSource();QVERIFY(source);HeldRasterAdmission held;QVERIFY(held.ticket);
         auto cancelled=std::make_shared<std::atomic_bool>(false);
         auto waiting=QtConcurrent::run([source,cancelled]{QString error;const auto records=source->query({{"op","references"}},&error,cancelled);return QVariantMap{{"error",error},{"records",records}};});
@@ -4352,11 +4354,11 @@ private slots:
         const auto steps=source->indexStatistics().value("referenceSteps").toULongLong();QVERIFY(steps>1);
         reader->submit("references");QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         QCOMPARE(source->indexStatistics().value("referenceSteps").toULongLong(),steps);
-        view.workspace.openFile(QUrl::fromLocalFile(figures));reader=view.workspace.activeReader();
+        workspace.openFile(QUrl::fromLocalFile(figures));reader=workspace.activeReader();
         QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),3,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         reader->submit("figures");QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         QVERIFY(reader->data().value("figures").toList().size()>=2);
-        view.workspace.openFile(QUrl::fromLocalFile(longer));reader=view.workspace.activeReader();
+        workspace.openFile(QUrl::fromLocalFile(longer));reader=workspace.activeReader();
         QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),9,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         const auto nine=reader->renderSource();HeldRasterAdmission second;QVERIFY(second.ticket);
         reader->submit("figures");QTRY_VERIFY(nine->indexStatistics().value("rasterDeferrals").toULongLong()>0);
@@ -4453,7 +4455,9 @@ private slots:
     void indexQueriesCancelOnTabSwitchTabCloseAndGlobalQuit() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/index-close.pdf";
         QVERIFY(QFile::copy(root+"/tests/fixtures/narrative-citation.pdf",path));
-        NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(path));
+        NativeCorpus::Viewer view;QVERIFY(view.window);
+        // Keep explicit cancellation cold; visible-page prewarming has separate cursor checks.
+        view.window->hide();view.workspace.openFile(QUrl::fromLocalFile(path));
         auto *reader=view.workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),2,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         const auto source=reader->renderSource();HeldRasterAdmission held;QVERIFY(held.ticket);
         reader->submit("references");view.workspace.newTab();
@@ -4472,9 +4476,9 @@ private slots:
     void previewIndexesShareTheFrozenSourceAndKeepIndependentCancellation() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/preview-index.pdf",other=scratch.path()+"/other.pdf";
         QVERIFY(QFile::copy(root+"/tests/fixtures/narrative-citation.pdf",path));QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",other));
-        NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+        WorkspaceController workspace;workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();
         QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),2,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        const auto source=reader->renderSource();auto *preview=view.workspace.preview();const double y=reader->pages().first().toMap().value("height").toDouble()-694;
+        const auto source=reader->renderSource();auto *preview=workspace.preview();const double y=reader->pages().first().toMap().value("height").toDouble()-694;
         HeldRasterAdmission held;QVERIFY(held.ticket);preview->openAt(reader,0,144,y,320,200,1);
         QTRY_VERIFY(source->indexStatistics().value("rasterDeferrals").toULongLong()>0);preview->close();
         QTRY_VERIFY(source->indexStatistics().value("cancelledQueries").toULongLong()>0);QVERIFY(!preview->visible() && !preview->loading());held.release();
@@ -7064,13 +7068,13 @@ LyraMenu {
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,text->mapToScene(QPointF(text->width()/2,text->height()/2)).toPoint());QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
         QInputMethodEvent input;input.setCommitString(QString::fromUtf8("Linux 中文"));QCoreApplication::sendEvent(text,&input);
         QTRY_COMPARE(reader->editDrafts().value("forms").toMap().value(textField.value("id").toString()).toMap().value("text").toString(),QString::fromUtf8("Linux 中文"));
-        auto *check=visualItem(window->contentItem(),"formCheck_"+checkField.value("id").toString()+"_0");QVERIFY(check);reveal(check);QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,check->mapToScene(QPointF(check->width()/2,check->height()/2)).toPoint());
+        auto *check=visualItem(window->contentItem(),"formCheck_"+checkField.value("id").toString()+"_0");QVERIFY(check);reveal(check);QTest::mouseMove(window,check->mapToScene(check->boundingRect().center()).toPoint());QTRY_COMPARE(window->cursor().shape(),Qt::PointingHandCursor);QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,check->mapToScene(QPointF(check->width()/2,check->height()/2)).toPoint());
         QTRY_COMPARE(reader->editDrafts().value("forms").toMap().value(checkField.value("id").toString()).toMap().value("checked").toBool(),!checkField.value("checked").toBool());
         auto *checkAction=QAccessible::queryAccessibleInterface(check)->actionInterface();QVERIFY(checkAction);
         checkAction->doAction(QAccessibleActionInterface::toggleAction());QTRY_VERIFY(!reader->editDrafts().value("forms").toMap().contains(checkField.value("id").toString()));
         checkAction->doAction(QAccessibleActionInterface::pressAction());QTRY_VERIFY(reader->editDrafts().value("forms").toMap().contains(checkField.value("id").toString()));QVERIFY(check->property("checked").toBool()==!checkField.value("checked").toBool());
         const int radioTarget=radioField.value("selected").toList().isEmpty() || radioField.value("selected").toList().first().toInt()!=1 ? 1 : 0;
-        auto *radio=visualItem(window->contentItem(),"formRadio_"+radioField.value("id").toString()+"_"+QString::number(radioTarget));QVERIFY(radio);reveal(radio);QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,radio->mapToScene(QPointF(radio->width()/2,radio->height()/2)).toPoint());
+        auto *radio=visualItem(window->contentItem(),"formRadio_"+radioField.value("id").toString()+"_"+QString::number(radioTarget));QVERIFY(radio);reveal(radio);QTest::mouseMove(window,radio->mapToScene(radio->boundingRect().center()).toPoint());QTRY_COMPARE(window->cursor().shape(),Qt::PointingHandCursor);QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,radio->mapToScene(QPointF(radio->width()/2,radio->height()/2)).toPoint());
         QTRY_VERIFY(reader->editDrafts().value("forms").toMap().contains(radioField.value("id").toString()));
         QCOMPARE(reader->editDrafts().value("forms").toMap().value(radioField.value("id").toString()).toMap().value("selected").toInt(),radioTarget);
         QVERIFY(radio->property("checked").toBool());auto *firstRadio=visualItem(window->contentItem(),"formRadio_"+radioField.value("id").toString()+"_"+QString::number(1-radioTarget));QVERIFY(firstRadio);QVERIFY(!firstRadio->property("checked").toBool());
@@ -12136,6 +12140,102 @@ QtObject {
             }
         }
     }
+    void readingTargetsPrepareOnlyOnDemandAndHoverUsesNoEngineQueries_data() {
+        QTest::addColumn<QString>("fixture");
+        for(const auto &name:{QString("narrative-citation.pdf"),QString("cross-references.pdf"),QString("link-borders.pdf")})QTest::newRow(qPrintable(name))<<name;
+    }
+    void readingTargetsPrepareOnlyOnDemandAndHoverUsesNoEngineQueries() {
+        QFETCH(QString,fixture);QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath(fixture);QVERIFY(QFile::copy(root+"/tests/fixtures/"+fixture,path));
+        ReaderController reader;reader.openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(reader.pageCount()>0 && !reader.loading() && !reader.pendingCommands());
+        const auto source=reader.renderSource();QVERIFY(source);const auto initial=source->indexStatistics();
+        ReadingTargets targets;targets.setReader(&reader);targets.setPage(0);
+        QVERIFY(!targets.busy());QVERIFY(!targets.contains(100,100));QCOMPARE(source->indexStatistics(),initial);
+        targets.setActive(true);QTRY_VERIFY_WITH_TIMEOUT(!targets.busy(),15000);QVERIFY2(targets.error().isEmpty(),qPrintable(targets.error()));QVERIFY(targets.targetCount()>0);
+        reader.submit("page_targets",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
+        const auto model=reader.data().value("page_targets").toMap();bool found=false;
+        for(const auto &kind:{QString("links"),QString("citations"),QString("mentions")})for(const auto &v:model.value(kind).toList()) {
+            const auto r=v.toMap();const QPointF p(r.value("x_pt").toDouble()+r.value("width_pt").toDouble()/2,r.value("y_pt").toDouble()+r.value("height_pt").toDouble()/2);
+            if(targets.contains(p.x(),p.y()))found=true;
+        }
+        QVERIFY(found);const auto prepared=source->indexStatistics(),counts=targets.statistics();
+        for(int i=0;i<4096;++i)(void)targets.contains(i%600,i%790);
+        QVERIFY(!targets.contains(std::numeric_limits<double>::quiet_NaN(),0));QVERIFY(!targets.contains(0,std::numeric_limits<double>::infinity()));QVERIFY(!targets.contains(-10,-10));
+        QCOMPARE(source->indexStatistics(),prepared);QCOMPARE(targets.statistics(),counts);QCOMPARE(counts.value("requests").toULongLong(),qulonglong(1));
+        targets.setActive(false);QCOMPARE(targets.targetCount(),0);QVERIFY(!targets.contains(100,100));QCOMPARE(source->indexStatistics(),prepared);
+    }
+    void readingTargetWorkersBoundAdmissionCancelAndRetireWithoutTheirReader() {
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("cold.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/narrative-citation.pdf",path));
+        auto *reader=new ReaderController;reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(reader->pageCount()==2 && !reader->loading() && !reader->pendingCommands());const auto source=reader->renderSource();
+        HeldRasterAdmission held;QVERIFY(held.ticket);QList<ReadingTargets *> targets;ReadingTargets *retained=nullptr;
+        const auto cleanup=qScopeGuard([&]{qDeleteAll(targets);delete retained;delete reader;});
+        for(int i=0;i<24;++i){auto *t=new ReadingTargets;t->setReader(reader);t->setPage(0);t->setActive(true);targets.append(t);}
+        retained=targets.takeLast();QTRY_VERIFY(retained->statistics().value("queuedPages").toInt()>0);const auto count=retained->statistics();QVERIFY(count.value("queuedPages").toInt()<=count.value("queueLimit").toInt());QVERIFY(count.value("queuedPages").toInt()>0);
+        QTRY_VERIFY(source->indexStatistics().value("rasterDeferrals").toULongLong()>0);
+        qDeleteAll(targets);targets.clear();
+        delete reader;reader=nullptr;QVERIFY(!retained->reader());QVERIFY(!retained->busy());QCOMPARE(retained->targetCount(),0);
+        QTRY_COMPARE_WITH_TIMEOUT(retained->statistics().value("queuedPages").toInt(),0,10000);QVERIFY(source->indexStatistics().value("cancelledQueries").toULongLong()>0);held.release();
+        ReaderController replacement;replacement.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));QTRY_VERIFY(replacement.pageCount()==1 && !replacement.loading() && !replacement.pendingCommands());
+        retained->setReader(&replacement);QTRY_VERIFY_WITH_TIMEOUT(!retained->busy(),10000);QVERIFY(retained->error().isEmpty());QCOMPARE(retained->targetCount(),0);delete retained;retained=nullptr;
+    }
+    void readingTargetsInvalidateOnSameUrlReopenAndWorkingRevision() {
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("reopen.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/narrative-citation.pdf",path));
+        ReaderController reader;reader.openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(reader.pageCount()==2 && !reader.loading() && !reader.pendingCommands());
+        ReadingTargets targets;targets.setReader(&reader);targets.setPage(0);targets.setActive(true);QTRY_VERIFY_WITH_TIMEOUT(!targets.busy(),15000);QVERIFY(targets.targetCount()>0);
+        const auto first=targets.revision();reader.submit("page_stage",{{"operation",QVariantMap{{"Rotate",QVariantMap{{"pages",QVariantList{0}},{"quarter_turns",1}}}}}});QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,15000);
+        QVERIFY2(reader.error().isEmpty(),qPrintable(reader.error()));QTRY_VERIFY_WITH_TIMEOUT(!targets.busy(),15000);QVERIFY(targets.revision()>first);
+        reader.submit("document_discard");QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,15000);QTRY_VERIFY_WITH_TIMEOUT(!targets.busy(),15000);
+        const auto previous=reader.renderSource();reader.openFile(QUrl::fromLocalFile(path));QCOMPARE(targets.targetCount(),0);QTRY_VERIFY(reader.pageCount()==2 && !reader.loading() && !reader.pendingCommands());
+        QTRY_VERIFY_WITH_TIMEOUT(!targets.busy(),15000);QVERIFY(reader.renderSource()!=previous);QVERIFY(targets.error().isEmpty());QVERIFY(targets.targetCount()>0);
+    }
+    void readerCursorUsesCachedTargetsAndExcludesArmedToolsAndPaperGaps() {
+        QTest::failOnWarning(QRegularExpression(QStringLiteral(".*(TypeError:|Binding loop|ReferenceError:).*")));
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("cursor.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/narrative-citation.pdf",path));
+        NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->resize(1200,900);window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);
+        view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==2 && !reader->loading() && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
+        reader->submit("page_targets",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        const auto citations=reader->data().value("page_targets").toMap().value("citations").toList();QVERIFY(!citations.isEmpty());const auto r=citations.first().toMap();
+        const QRectF box(r.value("x_pt").toDouble(),r.value("y_pt").toDouble(),r.value("width_pt").toDouble(),r.value("height_pt").toDouble());QVERIFY(!box.isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,qMax(0.0,box.y()-80))));QVERIFY(settleReaderViewport(window));
+        auto *sheet=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(sheet);auto *pointer=visualItem(sheet->parentItem(),"pdfPointer");QVERIFY(pointer);
+        auto *targets=pointer->parentItem()->findChild<ReadingTargets *>("readingTargets0");QVERIFY(targets);QTRY_VERIFY_WITH_TIMEOUT(!targets->busy() && targets->targetCount()>0,15000);
+        const auto z=window->property("zoom").toDouble();const auto point=[&](double extra=0){return pointer->mapToScene(QPointF(box.center().x()*z,(box.center().y()+extra)*z)).toPoint();};
+        QTest::mouseMove(window,point());QTRY_COMPARE(pointer->property("cursorShape").toInt(),int(Qt::PointingHandCursor));QTRY_COMPARE(window->cursor().shape(),Qt::PointingHandCursor);
+        const auto stats=reader->renderSource()->indexStatistics(),requests=targets->statistics();
+        QTest::mouseMove(window,point()+QPoint(2,0));QTest::qWait(30);QCOMPARE(reader->renderSource()->indexStatistics(),stats);QCOMPARE(targets->statistics(),requests);QVERIFY(!view.workspace.preview()->visible());
+        for(const auto &tool:{QString("ink"),QString("highlight")}){window->setProperty("annotationTool",tool);QTRY_VERIFY(pointer->property("cursorShape").toInt()!=int(Qt::PointingHandCursor));window->setProperty("annotationTool","select");QTRY_COMPARE(pointer->property("cursorShape").toInt(),int(Qt::PointingHandCursor));}
+        window->setProperty("regionSelecting",true);QTRY_COMPARE(pointer->property("cursorShape").toInt(),int(Qt::CrossCursor));window->setProperty("regionSelecting",false);
+        window->setProperty("secondaryRow","edit");QTRY_VERIFY(pointer->property("cursorShape").toInt()!=int(Qt::PointingHandCursor));window->setProperty("secondaryRow","");
+        window->setProperty("secondaryRow","fill");window->setProperty("fillTool","check");QTRY_COMPARE(pointer->property("cursorShape").toInt(),int(Qt::CrossCursor));window->setProperty("fillTool","");window->setProperty("secondaryRow","");
+        const double split=qMax(1.0,box.top()-20);QVERIFY(sheet->configurePaper(reader->pages().first().toMap().value("height").toDouble(),split,80));
+        const auto gap=pointer->mapToScene(QPointF(box.center().x()*z,(split+40)*z)).toPoint();QTest::mouseMove(window,gap);QTRY_VERIFY(pointer->property("cursorShape").toInt()!=int(Qt::PointingHandCursor));
+        QTest::mouseMove(window,point(80));QTRY_COMPARE(pointer->property("cursorShape").toInt(),int(Qt::PointingHandCursor));sheet->clearPaperGeometry();
+        QVERIFY(QQmlProperty::write(targets,"active",false));QTest::mouseMove(window,point());QTRY_VERIFY(pointer->property("cursorShape").toInt()!=int(Qt::PointingHandCursor));
+        targets->setActive(true);QTRY_COMPARE_WITH_TIMEOUT(pointer->property("cursorShape").toInt(),int(Qt::PointingHandCursor),15000);
+        const auto before=targets->statistics();QTest::qWait(100);QCOMPARE(targets->statistics(),before);QVERIFY(!view.workspace.preview()->visible());QCOMPARE(reader->pendingCommands(),0);
+    }
+    void passivePointingHandsKeepReadingControlsEnabledAndKeyboardOperable_data() {
+        QTest::addColumn<QString>("kind");
+        for(const auto &kind:{QString("primary"),QString("translation-toggle"),QString("translation-disclosure"),QString("translation-cancel")})QTest::newRow(qPrintable(kind))<<kind;
+    }
+    void passivePointingHandsKeepReadingControlsEnabledAndKeyboardOperable() {
+        QFETCH(QString,kind);NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);
+        const bool primary=kind=="primary";QQmlComponent component(&view.engine,QUrl(primary?"qrc:/qml/ReadingPrimaryButton.qml":"qrc:/qml/TranslationChip.qml"));
+        QScopedPointer<QObject> object(component.createWithInitialProperties({{"app",QVariant::fromValue(window)}}));QVERIFY2(object,qPrintable(component.errorString()));
+        auto *host=qobject_cast<QQuickItem *>(object.data());QVERIFY(host);host->setParentItem(window->contentItem());host->setPosition({80,250});host->setZ(1000);
+        QQuickItem *button=host;QByteArray signal="clicked()";
+        if(primary){host->setWidth(140);host->setHeight(32);host->setProperty("text","A native primary action");}
+        else {
+            if(kind=="translation-cancel"){host->setProperty("phase","translating");button=visualItem(host,"translationCancel");signal="cancelRequested()";}
+            else if(kind=="translation-disclosure"){host->setProperty("clipped",true);button=visualItem(host,"translationDisclosure");signal="disclosureRequested()";}
+            else{button=visualItem(host,"translationPrimary");signal="toggleRequested()";}
+        }
+        QVERIFY(button && button->isVisible() && button->isEnabled());const auto point=button->mapToScene(button->boundingRect().center()).toPoint();QSignalSpy clicks(object.data(),QByteArray("2")+signal);QVERIFY(clicks.isValid());
+        QTest::mouseMove(window,QPoint(5,5));QTest::mouseMove(window,point);QTRY_COMPARE(window->cursor().shape(),Qt::PointingHandCursor);
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point);QCOMPARE(clicks.count(),1);
+        button->setEnabled(false);QTRY_COMPARE(window->cursor().shape(),Qt::ArrowCursor);QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point);QCOMPARE(clicks.count(),1);
+        button->setEnabled(true);QTest::mouseMove(window,QPoint(5,5));QTest::mouseMove(window,point);QTRY_COMPARE(window->cursor().shape(),Qt::PointingHandCursor);
+        button->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);QCOMPARE(clicks.count(),2);QTest::mouseMove(window,QPoint(5,5));QTRY_COMPARE(window->cursor().shape(),Qt::ArrowCursor);
+    }
     void commonToolbarButtonsUseAnEnabledOnlyPointingHandWithoutConsumingClicks() {
         NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);
         auto *button=visualItem(window->contentItem(),"openPdfTabButton");QVERIFY(button);const auto center=button->mapToScene(QPointF(button->width()/2,button->height()/2)).toPoint();
@@ -12201,6 +12301,7 @@ QtObject {
         QTRY_VERIFY(!badge->property("hovered").toBool());
         QTest::mouseMove(window, center);
         QTRY_VERIFY_WITH_TIMEOUT(badge->property("hovered").toBool(), 2000);
+        QTRY_COMPARE(window->cursor().shape(),Qt::PointingHandCursor);
         QTest::mouseMove(window, QPoint(5, 5));
         QTRY_VERIFY(!badge->property("hovered").toBool());
         const QVariant selection = window->property("selectedAnnotation");

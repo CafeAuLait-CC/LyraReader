@@ -53,6 +53,7 @@ Rectangle {
         font: primary.font
     }
     Controls.ToolButton {
+        ReadingPointingHand {}
         id: primary
         objectName: "translationPrimary"
         x: 7
@@ -89,6 +90,7 @@ Rectangle {
         onClicked: if(chip.stage==="failed")chip.retryRequested();else chip.toggleRequested()
     }
     Controls.ToolButton {
+        ReadingPointingHand {}
         id: cancel
         objectName:"translationCancel"
         x:primary.x+primary.width+3;y:1;width:16;height:20;padding:0
@@ -106,6 +108,7 @@ Rectangle {
         onClicked:chip.cancelRequested()
     }
     Controls.ToolButton {
+        ReadingPointingHand {}
         id: disclose
         objectName: "translationDisclosure"
         x: primary.x + primary.width + 3
