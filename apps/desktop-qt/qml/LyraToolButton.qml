@@ -12,6 +12,7 @@ ToolButton {
     implicitWidth: display === AbstractButton.IconOnly ? (fitLabel ? 34 : 32) : fitLabel ? labelledWidth : implicitContentWidth + 18
     implicitHeight: 32
     hoverEnabled: true
+    HoverHandler { enabled: control.enabled; cursorShape: Qt.PointingHandCursor }
     padding: 7
     display: AbstractButton.IconOnly
     Binding { target: control; property: "font.pixelSize"; value: control.mainLabel ? 14 : 12; when: control.fitLabel || control.mainLabel }

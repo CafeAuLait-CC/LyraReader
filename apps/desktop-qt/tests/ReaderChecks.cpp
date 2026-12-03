@@ -12041,7 +12041,7 @@ QtObject {
         const auto colors=object->property("colors").value<QJSValue>().toVariant().toMap();
         const QColor base(darkPaper ? "#463126" : "#FFF0E6");
         const QColor ink(darkPaper ? "#F3BD94" : "#8A4C26");
-        const double amount=state*.06;
+        const double amount=QList<double>{0,.24,.36}[state];
         const auto mixed=QColor::fromRgbF(base.redF()*(1-amount)+ink.redF()*amount,
                                         base.greenF()*(1-amount)+ink.greenF()*amount,
                                         base.blueF()*(1-amount)+ink.blueF()*amount,1);
@@ -12051,9 +12051,9 @@ QtObject {
         QCOMPARE(surface.alpha(),255);
         QCOMPARE(colors.value("fold").value<QColor>(),surface);
         QCOMPARE(colors.value("ink").value<QColor>(),ink);
-        // Frozen highlight-tint samples from the pre-migration production palette.
-        const QStringList inlinePaper=darkPaper ? QStringList{"#3D4769","#444C6B","#494E69"}
-                                               : QStringList{"#A7BCF9","#A4B8F5","#A1B6F3"};
+        // Frozen sRGB samples from the native hover/open feedback policy.
+        const QStringList inlinePaper=darkPaper ? QStringList{"#3D4769","#656C85","#7C8093"}
+                                               : QStringList{"#A7BCF9","#8697C9","#7483AF"};
         const QStringList inlineInk=darkPaper ? QStringList{"#C1AB7F","#D3BC8C","#E7C07B"}
                                              : QStringList{"#857252","#79613A","#735423"};
         const auto inlineValues=object->property("inlineColors").value<QJSValue>().toVariant().toMap();
@@ -12114,10 +12114,36 @@ QtObject {
         badge->setProperty("nightPaper",false);badge->setProperty("active",true);
         badge->setProperty("inlineComment",true);badge->setProperty("highlight",QColor::fromRgbF(.2,.4,1,.01));auto translucent=capture();QCOMPARE(sample(translucent,6,14).alpha(),255);
         badge->setProperty("highlight",QColor::fromRgbF(.2,.4,1,1));QCOMPARE(capture(),translucent);
-        const auto dots=sample(translucent,8.375,9.875);QVERIFY(dots.red()<sample(translucent,6,14).red()-20);
-        badge->setProperty("nightPaper",true);auto night=capture();QVERIFY(sample(night,6,14).red()<120);QCOMPARE(sample(night,6,14).alpha(),255);
+        const auto luminance=[](const QColor &c){return c.red()*.2126+c.green()*.7152+c.blue()*.0722;};
+        const auto dots=sample(translucent,8.375,9.875);QVERIFY(luminance(dots)<luminance(sample(translucent,6,14))-20);
+        badge->setProperty("nightPaper",true);auto night=capture();QVERIFY(qAbs(sample(night,6,14).red()-124)<=1);QCOMPARE(sample(night,6,14).alpha(),255);
         item->setWidth(2400);item->setHeight(2400);QCoreApplication::processEvents();QCOMPARE(canvas->property("canvasSize").toSizeF(),QSizeF(192,192));
         item->setWidth(64);item->setHeight(64);
+        QTest::mouseMove(view.window,QPoint(view.window->width()-20,view.window->height()-20));
+        const QList<QColor> tints{QColor::fromRgb(255,190,225,128),QColor::fromRgb(180,220,255,128),QColor::fromRgb(255,128,0,128)};
+        const auto brightness=[&](const QImage &image){const auto c=sample(image,6,14);return c.red()*.2126+c.green()*.7152+c.blue()*.0722;};
+        for(bool darkPaper:{false,true})for(int tint=-1;tint<tints.size();++tint) {
+            badge->setProperty("nightPaper",darkPaper);badge->setProperty("inlineComment",tint>=0);if(tint>=0)badge->setProperty("highlight",tints[tint]);
+            badge->setProperty("active",false);badge->setProperty("canvasHovered",false);const auto resting=capture();QVERIFY(!resting.isNull());
+            badge->setProperty("canvasHovered",true);const auto over=capture();QVERIFY(!over.isNull());
+            badge->setProperty("active",true);const auto opened=capture();QVERIFY(!opened.isNull());
+            const double direction=darkPaper?1:-1;
+            QVERIFY2(direction*(brightness(over)-brightness(resting))>=(darkPaper?25:30),"The small note marker must visibly change on hover in both paper appearances");
+            QVERIFY2(direction*(brightness(opened)-brightness(over))>=12,"An open note needs a second visible feedback step");
+            QCOMPARE(opened.size(),resting.size());QCOMPARE(over.size(),resting.size());
+            for(int y=0;y<resting.height();++y)for(int x=0;x<resting.width();++x) {
+                QCOMPARE(over.pixelColor(x,y).alpha(),resting.pixelColor(x,y).alpha());QCOMPARE(opened.pixelColor(x,y).alpha(),resting.pixelColor(x,y).alpha());
+            }
+        }
+    }
+    void commonToolbarButtonsUseAnEnabledOnlyPointingHandWithoutConsumingClicks() {
+        NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);
+        auto *button=visualItem(window->contentItem(),"openPdfTabButton");QVERIFY(button);const auto center=button->mapToScene(QPointF(button->width()/2,button->height()/2)).toPoint();
+        QTest::mouseMove(window,QPoint(5,5));QTest::mouseMove(window,center);QTRY_VERIFY(button->property("hovered").toBool());QTRY_COMPARE(window->cursor().shape(),Qt::PointingHandCursor);
+        QSignalSpy clicks(button,SIGNAL(clicked()));QVERIFY(clicks.isValid());QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,center);QCOMPARE(clicks.count(),1);
+        button->setEnabled(false);QTRY_COMPARE(window->cursor().shape(),Qt::ArrowCursor);QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,center);QCOMPARE(clicks.count(),1);
+        button->setEnabled(true);QTest::mouseMove(window,QPoint(5,5));QTest::mouseMove(window,center);QTRY_COMPARE(window->cursor().shape(),Qt::PointingHandCursor);
+        QTest::mouseMove(window,QPoint(5,5));QTRY_COMPARE(window->cursor().shape(),Qt::ArrowCursor);
     }
     void noteBadgesFollowTheReaderCanvasPointer_data() {
         QTest::addColumn<QString>("fixture");

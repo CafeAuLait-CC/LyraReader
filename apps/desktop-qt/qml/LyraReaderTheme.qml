@@ -71,7 +71,7 @@ QtObject {
         if (highlight === null) {
             const base = nightPaper ? noteBgDark : noteBgLight;
             const ink = nightPaper ? noteFgDark : noteFgLight;
-            const amount = state * .06;
+            const amount = [0, .24, .36][state];
             const paper = Qt.rgba(base.r * (1 - amount) + ink.r * amount,
                                   base.g * (1 - amount) + ink.g * amount,
                                   base.b * (1 - amount) + ink.b * amount, 1);
@@ -87,6 +87,12 @@ QtObject {
             paper = Qt.rgba((nightPaper ? paper.r : neutral) * (1 - amount) + highlight.r * amount,
                             (nightPaper ? paper.g : neutral) * (1 - amount) + highlight.g * amount,
                             (nightPaper ? paper.b : neutral) * (1 - amount) + highlight.b * amount, 1);
+            // Small tinted markers need a distinct hover/open step without changing
+            // the markup's stored color, opacity or the artwork's silhouette.
+            const feedback = [0, .18, .28][state], target = nightPaper ? 1 : 0;
+            paper = Qt.rgba(paper.r * (1 - feedback) + target * feedback,
+                            paper.g * (1 - feedback) + target * feedback,
+                            paper.b * (1 - feedback) + target * feedback, 1);
             fold = Qt.rgba(paper.r * .86, paper.g * .86, paper.b * .86, 1);
         }
         return {paper: paper, fold: fold, ink: Qt.color(values[2])};
