@@ -26,7 +26,7 @@ impl From<PlanRect> for Rect {
         }
     }
 }
-/// Density kind 0 is an explicit tier, kind 1 is a surface scale/pixel budget.
+/// Density kind 0 is a tier, 1 a legacy surface bucket, 2 a budgeted exact surface.
 /// Reserved must remain zero. All geometry is page-local top-left PDF points.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -116,6 +116,10 @@ pub fn query(requests: &[Request]) -> Result<Vec<PagePlan>, String> {
                     required_scale: p.required_scale,
                     resident_bytes: p.resident_bytes,
                 },
+                2 => grid::Density::SurfaceExact {
+                    required_scale: p.required_scale,
+                    resident_bytes: p.resident_bytes,
+                },
                 _ => return Err("Unknown tile density mode".to_string()),
             };
             Ok(grid::GridPageRequest {
@@ -175,6 +179,23 @@ pub(crate) mod tests {
         }
     }
     #[test]
+    fn exact_surface_mode_is_distinct_and_rejects_invalid_density() {
+        let mut r = request();
+        r.density_kind = 2;
+        r.required_scale = 3.6576;
+        r.resident_bytes = 64 * 1024 * 1024;
+        let exact = query(&[r]).unwrap();
+        assert_eq!(exact[0].scale, 3.6576);
+        r.density_kind = 1;
+        assert_eq!(query(&[r]).unwrap()[0].scale, 4.0);
+        r.density_kind = 2;
+        r.required_scale = f64::NAN;
+        assert!(query(&[r]).is_err());
+        r.required_scale = 3.6576;
+        r.resident_bytes = 0;
+        assert!(query(&[r]).is_err());
+    }
+    #[test]
     fn mixed_page_batch_preserves_tiers_and_rejects_partial_success() {
         let first = request();
         let mut second = first;
@@ -187,7 +208,7 @@ pub(crate) mod tests {
         second.width = f64::NAN;
         assert!(query(&[first, second]).is_err());
         second = first;
-        second.density_kind = 2;
+        second.density_kind = 3;
         assert!(query(&[second]).is_err());
         second = first;
         second.reserved = 1;

@@ -2,7 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 
-inline constexpr std::uint32_t LYRA_READER_DESKTOP_ABI_VERSION = 28;
+inline constexpr std::uint32_t LYRA_READER_DESKTOP_ABI_VERSION = 29;
 
 // Owned Rust allocations: free each Buffer exactly once using buffer_free.
 // Output buffers must be zero initialized; calls do not free previous contents.
@@ -93,6 +93,7 @@ struct LyraReaderPagePlan {
 };
 struct LyraReaderTilePlanBatch {LyraReaderPagePlan *plans;std::size_t len;};
 // Density kind 0=tier,1=surface scale/budget; reserved must be zero.
+// Density kind: 0 explicit tier, 1 legacy surface bucket, 2 budgeted exact surface.
 struct LyraReaderTilePlanRequest {
     std::uint32_t page,density_kind;std::int32_t tier;std::uint32_t reserved;
     double width,height;LyraReaderTileRect visible;double required_scale;

@@ -98,6 +98,7 @@ private:
     double effectiveScale() const;
     double fallbackScale() const;
     bool needsTiles() const;
+    bool hasScreenPixelAxes() const;
     void resetImages(bool keepRevision=false);
     void prepareRevision(bool preserveViewport);
     void retireRevision();

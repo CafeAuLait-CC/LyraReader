@@ -114,6 +114,12 @@ pub enum Density {
         required_scale: f64,
         resident_bytes: u64,
     },
+    /// Preserve actual device density while the visible tiles fit this surface.
+    /// Budget pressure falls back through existing tiers; old Surface is unchanged.
+    SurfaceExact {
+        required_scale: f64,
+        resident_bytes: u64,
+    },
 }
 /// Page-local top-left geometry in PDF points; density is relative to 72 dpi.
 #[derive(Clone, Copy, Debug)]
@@ -175,9 +181,13 @@ fn plan_page(request: &GridPageRequest) -> Result<GridPagePlan, GridError> {
     {
         return Err(GridError::InvalidGeometry);
     }
-    let (mut tier, budget) = match request.density {
-        Density::Tier(tier) => (tier.clamp(MIN_DENSITY_TIER, MAX_DENSITY_TIER), None),
+    let (mut tier, budget, exact_scale) = match request.density {
+        Density::Tier(tier) => (tier.clamp(MIN_DENSITY_TIER, MAX_DENSITY_TIER), None, None),
         Density::Surface {
+            required_scale,
+            resident_bytes,
+        }
+        | Density::SurfaceExact {
             required_scale,
             resident_bytes,
         } => {
@@ -194,32 +204,66 @@ fn plan_page(request: &GridPageRequest) -> Result<GridPagePlan, GridError> {
             (
                 tier,
                 Some(resident_bytes - resident_bytes.min(4 * 1024 * 1024).min(resident_bytes / 4)),
+                matches!(request.density, Density::SurfaceExact { .. }).then_some(
+                    required_scale.clamp(
+                        density_scale(MIN_DENSITY_TIER),
+                        density_scale(MAX_DENSITY_TIER),
+                    ),
+                ),
             )
         }
+    };
+    let scale_at = |tier| {
+        exact_scale.map_or_else(
+            || density_scale(tier),
+            |scale| scale.min(density_scale(tier)),
+        )
     };
     let view = clipped(r, request.width, request.height);
     if r.width <= 0.0 || r.height <= 0.0 || view.width <= 0.0 || view.height <= 0.0 {
         return Ok(GridPagePlan {
             page: request.page,
             tier,
-            scale: density_scale(tier),
+            scale: scale_at(tier),
             tiles: vec![],
         });
     }
-    // Keep the existing per-surface pixel reserve before applying the page's tile cap.
-    if let Some(bytes) = budget {
+    if exact_scale.is_some() {
+        // A different density changes grid phase, so a coarser grid need not have
+        // fewer visible cells. Recheck both caps on every candidate, before allocation.
+        loop {
+            let count = visible_count(view, 512.0 / scale_at(tier));
+            let over_budget =
+                budget.is_some_and(|bytes| count * 515.0 * 515.0 * 4.0 > bytes as f64);
+            if count <= MAX_PAGE_TILES as f64 && !over_budget {
+                break;
+            }
+            if tier == MIN_DENSITY_TIER {
+                return Err(if over_budget {
+                    GridError::InvalidBudget
+                } else {
+                    GridError::TooManyTiles
+                });
+            }
+            tier -= 1;
+        }
+    } else {
+        // Keep the existing per-surface pixel reserve before applying the page's tile cap.
+        if let Some(bytes) = budget {
+            while tier > MIN_DENSITY_TIER
+                && visible_count(view, 512.0 / density_scale(tier)) * 515.0 * 515.0 * 4.0
+                    > bytes as f64
+            {
+                tier -= 1;
+            }
+        }
         while tier > MIN_DENSITY_TIER
-            && visible_count(view, 512.0 / density_scale(tier)) * 515.0 * 515.0 * 4.0 > bytes as f64
+            && visible_count(view, 512.0 / density_scale(tier)) > MAX_PAGE_TILES as f64
         {
             tier -= 1;
         }
     }
-    while tier > MIN_DENSITY_TIER
-        && visible_count(view, 512.0 / density_scale(tier)) > MAX_PAGE_TILES as f64
-    {
-        tier -= 1;
-    }
-    let scale = density_scale(tier);
+    let scale = scale_at(tier);
     let edge = 512.0 / scale;
     let x = axis_span(
         view.x,
@@ -306,6 +350,110 @@ mod tests {
             visible: PlanRect::new(0.0, 0.0, 256.0, 256.0),
             density: Density::Tier(4),
         }
+    }
+    #[test]
+    fn exact_surface_keeps_actual_density_and_preserves_legacy_buckets() {
+        let mut r = request();
+        r.visible = PlanRect::new(80.0, 100.0, 220.0, 180.0);
+        for required in [0.01, 0.7, 1.49, 3.61, 3.6576, 3.69, 127.99, 256.0] {
+            r.visible = PlanRect::new(
+                0.0,
+                0.0,
+                (220.0_f64 / required).min(r.width),
+                (180.0_f64 / required).min(r.height),
+            );
+            r.density = Density::SurfaceExact {
+                required_scale: required,
+                resident_bytes: 192 * 1024 * 1024,
+            };
+            let p = plan_density_batch(&[r]).unwrap().remove(0);
+            assert_eq!(
+                p.scale,
+                required.clamp(
+                    density_scale(MIN_DENSITY_TIER),
+                    density_scale(MAX_DENSITY_TIER)
+                )
+            );
+            assert!(!p.tiles.is_empty() && p.tiles.len() <= MAX_PAGE_TILES);
+            for t in p.tiles {
+                assert!(
+                    t.render.width * p.scale <= 514.000001
+                        && t.render.height * p.scale <= 514.000001
+                );
+                assert!(t.render.x <= t.target.x && t.render.y <= t.target.y);
+                assert!(
+                    t.render.max_x() + 1e-9 >= t.target.max_x()
+                        && t.render.max_y() + 1e-9 >= t.target.max_y()
+                );
+            }
+        }
+        r.density = Density::Surface {
+            required_scale: 3.61,
+            resident_bytes: 192 * 1024 * 1024,
+        };
+        assert_eq!(plan_density_batch(&[r]).unwrap()[0].scale, 4.0);
+    }
+    #[test]
+    fn exact_surface_rechecks_budget_and_grid_phase_before_enumeration() {
+        let mut r = request();
+        for scale in [0.7, 1.01, 1.49, 3.61, 4.378351700468261, 8.1, 127.0] {
+            for bytes in [2, 4, 16, 64] {
+                for (x, y, w, h) in [
+                    (0.0, 0.0, 595.0, 842.0),
+                    (127.9, 191.8, 267.0, 316.0),
+                    (511.0, 791.0, 83.0, 50.0),
+                ] {
+                    r.visible = PlanRect::new(x, y, w, h);
+                    let resident = bytes * 1024 * 1024;
+                    r.density = Density::SurfaceExact {
+                        required_scale: scale,
+                        resident_bytes: resident,
+                    };
+                    let p = plan_density_batch(&[r]).unwrap().remove(0);
+                    let reserve = resident.min(4 * 1024 * 1024).min(resident / 4);
+                    assert!(p.scale <= scale && p.tiles.len() <= MAX_PAGE_TILES);
+                    assert!(p.tiles.len() as u64 * 515 * 515 * 4 <= resident - reserve);
+                    let mut covered = 0.0;
+                    for t in &p.tiles {
+                        let a = clipped(
+                            PlanRect::new(
+                                t.target.x.max(x),
+                                t.target.y.max(y),
+                                (t.target.max_x().min(x + w) - t.target.x.max(x)).max(0.0),
+                                (t.target.max_y().min(y + h) - t.target.y.max(y)).max(0.0),
+                            ),
+                            r.width,
+                            r.height,
+                        );
+                        if a.width > 0.0 && a.height > 0.0 {
+                            covered += a.width * a.height;
+                        }
+                    }
+                    assert!(
+                        (covered - w * h).abs() < 1e-6 * w * h,
+                        "scale={scale} budget={bytes} coverage={covered}"
+                    );
+                }
+            }
+        }
+        for bad in [f64::NAN, f64::INFINITY, 0.0, -1.0] {
+            r.density = Density::SurfaceExact {
+                required_scale: bad,
+                resident_bytes: 16 * 1024 * 1024,
+            };
+            assert_eq!(plan_density_batch(&[r]), Err(GridError::InvalidGeometry));
+        }
+        r.density = Density::SurfaceExact {
+            required_scale: 1.0,
+            resident_bytes: 0,
+        };
+        assert_eq!(plan_density_batch(&[r]), Err(GridError::InvalidBudget));
+        r.density = Density::SurfaceExact {
+            required_scale: 1.0,
+            resident_bytes: 2 * 1024 * 1024,
+        };
+        r.visible = PlanRect::new(1000.0, 0.0, 10.0, 10.0);
+        assert!(plan_density_batch(&[r]).unwrap()[0].tiles.is_empty());
     }
     #[test]
     fn half_open_boundaries_and_legacy_edges_are_explicit() {

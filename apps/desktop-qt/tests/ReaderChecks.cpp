@@ -14604,6 +14604,89 @@ QtObject {
         window.hide();window.releaseResources();page.setController(nullptr);QTRY_COMPARE_WITH_TIMEOUT(RenderBudget::statistics().value("textureBytes").toLongLong(),0,10000);
         QVERIFY(source.open(QIODevice::ReadOnly));QCOMPARE(source.readAll(),originalPdf);
     }
+    void exactTilesPreserveLcdInkAtFractionalScenePlacement() {
+        ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
+        QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
+        QQuickWindow window;window.resize(1080,720);window.setColor(Qt::white);
+        const auto size=reader.pages().first().toMap();const double density=3.61,zoom=density/window.effectiveDevicePixelRatio();
+        const QRectF visible(0,0,(window.width()-32)/zoom,(window.height()-32)/zoom);
+        PageItem page;page.setParentItem(window.contentItem());page.setPosition(QPointF(13.375,19.625));
+        page.setController(&reader);page.setPageIndex(0);page.setSize(QSizeF(size.value("width").toDouble()*zoom,size.value("height").toDouble()*zoom));
+        page.setRasterScale(zoom);page.setTilesEnabled(true);page.setVisibleRegion(visible);window.show();
+        QTRY_VERIFY_WITH_TIMEOUT(page.refined() && page.texturesReady() && page.loadedTileCount()>1,15000);
+        QVERIFY(settleRasterWork(&reader));
+        const auto plan=reader.requestTilesForSurface(990,0,density,64*1024*1024,visible,{},true);
+        const auto release=qScopeGuard([&]{reader.clearRasterDemand(990);});QVERIFY(plan.accepted);QVERIFY(!plan.tiles.isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(reader.pendingRasters(),0,10000);QTest::qWait(70);
+        const auto scene=window.grabWindow();QVERIFY(!scene.isNull());const auto pageOrigin=page.mapToScene(QPointF(0,0))*window.effectiveDevicePixelRatio();
+        int subpixels=0,inkTiles=0;double worstMean=0;
+        for(const auto &tile:plan.tiles) {
+            QCOMPARE(tile.scale,density);QVERIFY(tile.screenText);
+            const auto cached=reader.cachedTile(tile.key);QVERIFY(!cached.isNull());
+            QString error;const auto native=reader.renderSource()->crop(0,tile.render,density,false,false,&error,nullptr,true);
+            QVERIFY2(error.isEmpty(),qPrintable(error));QCOMPARE(cached,native);
+            const auto gray=reader.renderSource()->crop(0,tile.render,density,false,false,&error);
+            QVERIFY2(error.isEmpty(),qPrintable(error));QCOMPARE(gray.size(),native.size());
+            for(int y=0;y<native.height();++y)for(int x=0;x<native.width();++x){const auto c=native.pixelColor(x,y),g=gray.pixelColor(x,y);QCOMPARE(c.alpha(),255);if(g.red()==g.green() && g.green()==g.blue() && std::max({c.red(),c.green(),c.blue()})-std::min({c.red(),c.green(),c.blue()})>8)++subpixels;}
+            const auto origin=pageOrigin+tile.render.topLeft()*density;
+            const QRect interior(qCeil((tile.target.x()-tile.render.x())*density)+2,qCeil((tile.target.y()-tile.render.y())*density)+2,qFloor(tile.target.width()*density)-4,qFloor(tile.target.height()*density)-4);
+            double best=1e9;quint64 used=0;
+            for(int oy=-1;oy<=1;++oy)for(int ox=-1;ox<=1;++ox) {
+                const int dx=qRound(origin.x())+ox,dy=qRound(origin.y())+oy;double sum=0;quint64 channels=0;
+                for(int y=qMax(2,interior.top());y<=qMin(native.height()-3,interior.bottom());++y)
+                    for(int x=qMax(2,interior.left());x<=qMin(native.width()-3,interior.right());++x) {
+                        if(x+dx<2 || y+dy<2 || x+dx>=scene.width()-2 || y+dy>=scene.height()-2)continue;
+                        const auto a=native.pixelColor(x,y),b=scene.pixelColor(x+dx,y+dy);
+                        if(a.red()>245 && a.green()>245 && a.blue()>245 && b.red()>245 && b.green()>245 && b.blue()>245)continue;
+                        sum+=qAbs(a.red()-b.red())+qAbs(a.green()-b.green())+qAbs(a.blue()-b.blue());channels+=3;
+                    }
+                if(channels>300 && sum/channels<best){best=sum/channels;used=channels;}
+            }
+            if(used){++inkTiles;worstMean=qMax(worstMean,best);}
+        }
+        qInfo()<<"Exact-tile native ink MAE"<<worstMean<<"ink tiles"<<inkTiles<<"LCD pixels"<<subpixels;
+        QVERIFY(subpixels>100);QVERIFY(inkTiles>0);
+        QVERIFY2(worstMean<.4,qPrintable(QString("Exact tile texels were filtered again: %1").arg(worstMean)));
+        const auto completed=reader.completedRasters();for(const auto &mode:{"warm","night","original"}){page.setPaperAppearance(mode);QTest::qWait(60);QVERIFY(page.refined() && page.texturesReady());QCOMPARE(reader.completedRasters(),completed);}
+    }
+    void sameTierExactTilesKeepPreviousPixelsUntilReplacement() {
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);
+        QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=window->property("session").value<WorkspaceController *>();
+        const auto path=scratch.filePath("same-tier.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();
+        QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());window->setProperty("fitting",false);window->setProperty("zoom",3.61/window->effectiveDevicePixelRatio());QVERIFY(settleReaderViewport(window));
+        auto *page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady() && page->loadedTileCount()>1,15000);QVERIFY(settleRasterWork(reader));
+        std::vector<std::unique_ptr<HeldRasterAdmission>> blocked;
+        for(int i=0;i<RasterJobs::maximumQueued;++i){auto slot=std::make_unique<HeldRasterAdmission>();QVERIFY(slot->ticket);blocked.push_back(std::move(slot));}
+        window->setProperty("zoom",3.69/window->effectiveDevicePixelRatio());
+        QTRY_COMPARE_WITH_TIMEOUT(page->loadedTileCount(),0,5000);QVERIFY(!page->refined());auto mark=capture.mark();window->update();
+        const auto previous=[](const QJsonObject &r){if(r.value("kind")!="content")return false;for(const auto &p:r.value("page_sources").toArray())for(const auto &q:p.toObject().value("quads").toArray())if(q.toObject().value("source")=="previous-tile")return !r.value("sharp").toBool();return false;};
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,previous),5000);blocked.clear();mark=capture.mark();
+        QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady(),15000);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[](const QJsonObject &r){if(r.value("kind")!="content" || !r.value("sharp").toBool())return false;for(const auto &p:r.value("page_sources").toArray())for(const auto &q:p.toObject().value("quads").toArray())if(q.toObject().value("source")=="previous-tile")return false;return true;}),5000);
+        QVERIFY(window->close());QTRY_VERIFY(window.isNull());const auto parsed=capture.analyze(root,scratch.path());QVERIFY2(parsed.first==0,parsed.second.constData());
+    }
+    void surfacePlansSeparateExactDensityFromQuarterOctaveCacheKeys() {
+        ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
+        QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
+        QTRY_VERIFY(RasterJobs::statistics().value("queued").toInt()==0 && RasterJobs::statistics().value("running").toInt()==0);
+        std::vector<RasterJobs::Handle> admissions;while(auto ticket=RasterJobs::enqueue())admissions.push_back(ticket);
+        const auto release=qScopeGuard([&]{reader.clearRasterDemand(989);for(auto &ticket:admissions){RasterJobs::Run run(ticket);}});
+        const QRectF visible(80,100,220,180);
+        const auto first=reader.requestTilesForSurface(989,0,3.61,64*1024*1024,visible,{});
+        const auto second=reader.requestTilesForSurface(989,0,3.69,64*1024*1024,visible,{});
+        QVERIFY(first.accepted && second.accepted);QVERIFY(!first.tiles.isEmpty() && !second.tiles.isEmpty());
+        QCOMPARE(first.tiles.first().level,second.tiles.first().level);
+        QCOMPARE(first.tiles.first().scale,3.61);QCOMPARE(second.tiles.first().scale,3.69);
+        QSet<QString> keys;for(const auto &t:first.tiles)keys.insert(t.key);
+        for(const auto &t:second.tiles)QVERIFY(!keys.contains(t.key));
+        const auto lcd=reader.requestTilesForSurface(989,0,3.61,64*1024*1024,visible,{},true);
+        QVERIFY(lcd.accepted);for(const auto &t:lcd.tiles){QVERIFY(t.screenText);QVERIFY(!keys.contains(t.key));}
+        const auto coarse=reader.requestTilesForSurface(989,0,3.61,2*1024*1024,visible,{},true);
+        QVERIFY(coarse.accepted);for(const auto &t:coarse.tiles){QVERIFY(t.scale<3.61);QVERIFY(!t.screenText);}
+        const auto repeated=reader.requestTilesForSurface(989,0,3.61,64*1024*1024,visible,{});
+        QCOMPARE(repeated.tiles.size(),first.tiles.size());
+        for(qsizetype i=0;i<first.tiles.size();++i)QCOMPARE(repeated.tiles[i].key,first.tiles[i].key);
+    }
     void surfaceDensityPlansKeepTheResidentBudgetAndReportRejection() {
         ReaderController reader;reader.openFile(QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf"));QTRY_VERIFY(reader.pageCount()==9 && !reader.loading() && reader.pendingCommands()==0);
         QTRY_VERIFY(RasterJobs::statistics().value("queued").toInt()==0 && RasterJobs::statistics().value("running").toInt()==0);

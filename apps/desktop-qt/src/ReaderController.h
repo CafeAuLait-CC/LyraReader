@@ -20,6 +20,7 @@ struct TileSpec {
     int page=0,level=0,column=0,row=0;
     double scale=1;
     QRectF target,render;
+    bool screenText=false;
 };
 
 struct TilePlanResult {QList<TileSpec> tiles;bool accepted=false;};
@@ -269,7 +270,7 @@ public:
     QList<TileSpec> requestTiles(quintptr consumer,int page,int level,const QRectF &visible,const QSet<QString> &retained);
     void clearTileDemand(quintptr consumer);
     QImage cachedTile(const QString &key)const;
-    TilePlanResult requestTilesForSurface(quintptr consumer,int page,double requiredScale,qint64 residentBytes,const QRectF &visible,const QSet<QString> &retained);
+    TilePlanResult requestTilesForSurface(quintptr consumer,int page,double requiredScale,qint64 residentBytes,const QRectF &visible,const QSet<QString> &retained,bool screenText=false);
     static int cpuCacheKiB();
     static QString rasterKey(int page, double scale,bool embedded=false,bool screenText=false);
 signals:
@@ -322,7 +323,7 @@ private:
     QHash<int,qint64> m_passageFrameBytes;
     qint64 m_passageBytes=0;
     int m_passageRunning=0;
-    TilePlanResult requestPlannedTiles(quintptr consumer,int page,const LyraReaderTilePlanRequest &density,const QRectF &visible,const QSet<QString> &retained);
+    TilePlanResult requestPlannedTiles(quintptr consumer,int page,const LyraReaderTilePlanRequest &density,const QRectF &visible,const QSet<QString> &retained,bool screenText=false);
     void setRasterSource(std::shared_ptr<NativeRasterSource> source);
     QString backdropKey(int page)const;
     QString m_contentSourceKey;

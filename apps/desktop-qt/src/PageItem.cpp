@@ -272,11 +272,18 @@ bool PageItem::needsTiles() const {
     const double pixels=page.value(QStringLiteral("width")).toDouble()*page.value(QStringLiteral("height")).toDouble()*std::pow(effectiveScale(),2);
     return m_targetBytes>=2*1024*1024 && pixels>qMin<double>(3*1024*1024,m_targetBytes/8.0);
 }
+bool PageItem::hasScreenPixelAxes() const {
+    // RasterScale already expresses page points per logical pixel. An additional
+    // item/ancestor transform must not rotate, mirror or scale LCD color coverage.
+    const auto origin=mapToScene(QPointF(0,0));
+    const auto x=mapToScene(QPointF(1,0))-origin,y=mapToScene(QPointF(0,1))-origin;
+    return qAbs(x.x()-1)<1e-7 && qAbs(x.y())<1e-7 && qAbs(y.x())<1e-7 && qAbs(y.y()-1)<1e-7;
+}
 bool PageItem::screenText() const {
     // LCD coverage is meaningful only for an opaque page at its
-    // exact physical density. Reduced thumbnails, coarse fallbacks and tile LODs
-    // keep grayscale so subsequent resampling cannot smear subpixel fringes.
-    return !m_embedded && !needsTiles()
+    // exact physical density. Reduced thumbnails and coarse fallbacks stay gray;
+    // exact visible tiles choose this mode independently after shared planning.
+    return !m_embedded && !needsTiles() && hasScreenPixelAxes()
         && qAbs(fallbackScale()-effectiveScale())<1e-9;
 }
 double PageItem::fallbackScale() const {
@@ -358,13 +365,15 @@ void PageItem::request() {
     if(m_rasterDemandPaused)return;
     syncBudget();if(!demandVisible())return;
     if(needsTiles()) {
-        const auto plan=m_controller->requestTilesForSurface(quintptr(this),m_page,effectiveScale(),m_targetBytes,m_visibleRegion,QSet<QString>(m_tileImages.keyBegin(),m_tileImages.keyEnd()));
+        const auto plan=m_controller->requestTilesForSurface(quintptr(this),m_page,effectiveScale(),m_targetBytes,m_visibleRegion,QSet<QString>(m_tileImages.keyBegin(),m_tileImages.keyEnd()),hasScreenPixelAxes());
         // A rejected plan is not an empty, completed demand. Keep any old image
         // available while the Reader reports the failure, without claiming refinement.
         if(!plan.accepted){retireRevision();m_demandCurrent=false;setRefined(false);refresh();return;}
         const auto &next=plan.tiles;
         const int level=next.isEmpty()?m_level:next.first().level;
-        if(level!=m_level) {
+        const bool changedDensity=!m_tiles.isEmpty() && !next.isEmpty()
+            && (m_tiles.first().scale!=next.first().scale || m_tiles.first().screenText!=next.first().screenText);
+        if(level!=m_level || changedDensity) {
             m_previousTiles.clear();m_previousImages.clear();qsizetype retained=0;
             for(const auto &tile:m_tiles)if(tile.target.intersects(m_visibleRegion) && m_tileImages.contains(tile.key)) {
                 const auto image=m_tileImages.value(tile.key);

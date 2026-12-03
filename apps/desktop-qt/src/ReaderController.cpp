@@ -775,11 +775,11 @@ void ReaderController::clearRasterDemand(quintptr consumer){m_pageDemand.remove(
 QList<TileSpec> ReaderController::requestTiles(quintptr consumer,int page,int level,const QRectF &visible,const QSet<QString> &retained) {
     LyraReaderTilePlanRequest density{};density.tier=level;return requestPlannedTiles(consumer,page,density,visible,retained).tiles;
 }
-TilePlanResult ReaderController::requestTilesForSurface(quintptr consumer,int page,double scale,qint64 bytes,const QRectF &visible,const QSet<QString> &retained) {
+TilePlanResult ReaderController::requestTilesForSurface(quintptr consumer,int page,double scale,qint64 bytes,const QRectF &visible,const QSet<QString> &retained,bool screenText) {
     if(bytes<0){clearTileDemand(consumer);setError(tr("The surface pixel budget is invalid."));return {};}
-    LyraReaderTilePlanRequest density{};density.density_kind=1;density.required_scale=scale;density.resident_bytes=std::uint64_t(bytes);return requestPlannedTiles(consumer,page,density,visible,retained);
+    LyraReaderTilePlanRequest density{};density.density_kind=2;density.required_scale=scale;density.resident_bytes=std::uint64_t(bytes);return requestPlannedTiles(consumer,page,density,visible,retained,screenText);
 }
-TilePlanResult ReaderController::requestPlannedTiles(quintptr consumer,int page,const LyraReaderTilePlanRequest &density,const QRectF &visible,const QSet<QString> &retained) {
+TilePlanResult ReaderController::requestPlannedTiles(quintptr consumer,int page,const LyraReaderTilePlanRequest &density,const QRectF &visible,const QSet<QString> &retained,bool screenText) {
     if(!m_source || page<0 || page>=pageCount() || visible.isEmpty() || !std::isfinite(visible.x()) || !std::isfinite(visible.y()) || !std::isfinite(visible.width()) || !std::isfinite(visible.height())){clearTileDemand(consumer);return {};}
     const auto dimensions=m_pages.at(page).toMap();
     auto request=density;request.page=std::uint32_t(page);request.width=dimensions.value("width").toDouble();request.height=dimensions.value("height").toDouble();request.visible={visible.x(),visible.y(),visible.width(),visible.height()};
@@ -793,16 +793,23 @@ TilePlanResult ReaderController::requestPlannedTiles(quintptr consumer,int page,
     if(output.len!=1 || !output.plans){clearTileDemand(consumer);setError(tr("The tile planner returned an invalid batch."));return {};}
     const auto &plan=output.plans[0];const int level=plan.tier;const double scale=plan.scale;
     if(plan.page!=std::uint32_t(page) || level< -24 || level>28 || !std::isfinite(scale) || scale<=0 || plan.tile_count>96){clearTileDemand(consumer);setError(tr("The tile planner returned an invalid batch."));return {};}
+    // Subpixel coverage is retained only at actual device density. Coarse budget
+    // fallbacks and legacy explicit tiers stay gray; their pixels will be resampled.
+    const bool exactScreenText=screenText && density.density_kind==2 && scale==density.required_scale;
     QList<TileSpec> result;result.reserve(qsizetype(plan.tile_count));
     const auto decode=[](const LyraReaderTileRect &r){return QRectF(r.x,r.y,r.width,r.height);};
     const auto finite=[](const QRectF &r){return std::isfinite(r.x()) && std::isfinite(r.y()) && std::isfinite(r.width()) && std::isfinite(r.height()) && r.width()>0 && r.height()>0;};
     for(std::size_t i=0;i<plan.tile_count;++i){const auto &t=plan.tiles[i];const auto target=decode(t.target),render=decode(t.render);
         if(t.column>2147483645u || t.row>2147483645u || !finite(target) || !finite(render)){clearTileDemand(consumer);setError(tr("The tile planner returned invalid tile geometry."));return {};}
-        const int column=int(t.column),row=int(t.row);const auto key=QStringLiteral("tile:%1:%2:%3:%4").arg(page).arg(level).arg(column).arg(row);result.append({key,page,level,column,row,scale,target,render});
+        const int column=int(t.column),row=int(t.row);
+        const auto key=density.density_kind==2
+            ? QStringLiteral("tile-exact:%1:%2:%3:%4:%5:%6").arg(page).arg(level).arg(column).arg(row).arg(QString::number(scale,'g',17)).arg(exactScreenText?"lcd":"gray")
+            : QStringLiteral("tile:%1:%2:%3:%4").arg(page).arg(level).arg(column).arg(row);
+        result.append({key,page,level,column,row,scale,target,render,exactScreenText});
     }
     QSet<QString> wanted;for(const auto &tile:result)wanted.insert(tile.key);
     m_tileDemand.insert(consumer,wanted);pruneTileRequests();
-    for(const auto &tile:result)if(!retained.contains(tile.key))enqueue({page,scale,tile.key,false,true,tile.render,1});
+    for(const auto &tile:result)if(!retained.contains(tile.key))enqueue({page,scale,tile.key,false,true,tile.render,1,tile.screenText});
     startNextRaster();return {result,true};
 }
 
