@@ -6,7 +6,6 @@ ColumnLayout {
     id: chrome
     objectName: "readerChrome"
     required property var app
-    property real readingCenter: width / 2
     readonly property bool menuOpen: viewMenu.visible || zoomMenu.visible || moreMenu.visible
     readonly property bool tabDragActive: !!tabStrip.tabDrag
     readonly property string nativeTabMime: "application/x-lyrareader-tab"
@@ -475,7 +474,20 @@ ColumnLayout {
                 }
             }
             Item {
+                Layout.preferredWidth: 5
+                Layout.preferredHeight: 22
+                Rectangle {
+                    id: zoomDivider
+                    objectName: "primaryZoomDivider"
+                    anchors.right: parent.right
+                    width: 1
+                    height: parent.height
+                    color: app.colors.separator
+                }
+            }
+            Item {
                 id: categorySpace
+                objectName: "primaryCategorySpace"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 5 * 34 + 4 * categoryTools.spacing
                 implicitHeight: 32
@@ -485,7 +497,11 @@ ColumnLayout {
                     spacing: app.width < 1000 ? 3 : 7
                     readonly property bool compact: labelledWidth > categorySpace.width
                     readonly property real labelledWidth: annotateButton.labelledWidth + editButton.labelledWidth + fillButton.labelledWidth + exportButton.labelledWidth + lyraButton.labelledWidth + 4 * spacing
-                    x: Math.max(0, Math.min(categorySpace.width - width, chrome.readingCenter - categorySpace.mapToItem(chrome, 0, 0).x - width / 2))
+                    // Equal outer-row spacing cancels at the two boundaries. The
+                    // search control's local x includes the native command menu.
+                    // Read it directly so menu/notice changes update the binding.
+                    x: Math.max(0, Math.min(categorySpace.width - width,
+                        (categorySpace.width + (searchField.visible ? searchField.x : searchButton.x) - width) / 2))
                     anchors.verticalCenter: parent.verticalCenter
                     LyraToolButton {
                         id: annotateButton
@@ -646,6 +662,7 @@ ColumnLayout {
                     }
                 }
                 LyraToolButton {
+                    id: searchButton
                     objectName:"searchButton"
                     visible:app.width<850
                     symbol:"search";text:qsTr("Search document (Ctrl+F)")

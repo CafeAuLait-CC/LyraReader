@@ -5526,6 +5526,32 @@ private slots:
         const auto capture=qEnvironmentVariable("LYRA_READER_TOOLBAR_EVIDENCE");if(!capture.isEmpty())QVERIFY(window->grabWindow().save(capture+"-bookmark-error-bounds.png"));QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!editor->property("visible").toBool());QVERIFY(!reader->hasUnsavedChanges());
     }
 
+    void primaryCategoriesDoNotFollowDocumentDrawers() {
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign).*"));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(2000,900);window->setProperty("reduceMotion",true);
+        view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
+        auto *categories=visualItem(window->contentItem(),"primaryCategoryTools");QVERIFY(categories);
+        const auto center=[&]{return categories->mapToScene(QPointF(categories->width()/2,0)).x();};const auto initial=center();
+        for(const auto &state:{QPair<bool,bool>{false,false},{true,true},{false,true},{true,false}}) {
+            window->setProperty("sidebarVisible",state.first);window->setProperty("searchVisible",state.second);QVERIFY(settleReaderViewport(window));
+            QTRY_VERIFY2(qAbs(center()-initial)<1.01,qPrintable(QString("Category center moved from %1 to %2 with document drawers").arg(initial).arg(center())));
+        }
+    }
+
+    void primaryCategoryBoundsFollowZoomDividerAndSearch() {
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign).*"));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->setProperty("reduceMotion",true);
+        view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
+        for(int width:{700,849,850,999,1000,1200,1600,2000}) {
+            window->resize(width,850);QVERIFY(settleReaderViewport(window));
+            auto *categories=visualItem(window->contentItem(),"primaryCategoryTools"),*space=visualItem(window->contentItem(),"primaryCategorySpace"),*divider=visualItem(window->contentItem(),"primaryZoomDivider"),*search=visualItem(window->contentItem(),width<850?"searchButton":"searchField");QVERIFY(categories && space && divider && search && search->isVisible());
+            const auto actual=categories->mapRectToScene(categories->boundingRect()),available=space->mapRectToScene(space->boundingRect());
+            QVERIFY(actual.left()>=available.left()-.5 && actual.right()<=available.right()+.5);
+            const auto center=(divider->mapToScene(QPointF(divider->width(),0)).x()+search->mapToScene(QPointF()).x())/2;
+            if(center-actual.width()/2>=available.left() && center+actual.width()/2<=available.right())QVERIFY2(qAbs(center-actual.center().x())<1.01,qPrintable(QString("Width %1: category %2 vs divider/search %3").arg(width).arg(actual.center().x()).arg(center)));
+        }
+    }
+
     void toolbarHierarchyAndLyraToolsMatchMac() {
         QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:).*"));
         NativeCorpus::Viewer view;QVERIFY(view.window);
@@ -5557,9 +5583,10 @@ private slots:
                 const auto font=qvariant_cast<QFont>(button->property("font"));QCOMPARE(font.pixelSize(),12);QCOMPARE(font.weight(),QFont::Normal);
             }
             if(width==1600) {
-                const auto center=reading->mapToScene(QPointF(reading->width()/2,0)).x();
+                auto *divider=visualItem(view.window->contentItem(),"primaryZoomDivider"),*search=visualItem(view.window->contentItem(),"searchField");QVERIFY(divider && search);
+                const auto center=(divider->mapToScene(QPointF(divider->width(),0)).x()+search->mapToScene(QPointF()).x())/2;
                 const auto actual=categories->mapToScene(QPointF(categories->width()/2,0)).x();
-                QVERIFY2(qAbs(center-actual)<1.01,qPrintable(QString("Toolbar center %1, reader center %2").arg(actual).arg(center)));
+                QVERIFY2(qAbs(center-actual)<1.01,qPrintable(QString("Toolbar center %1, divider/search center %2").arg(actual).arg(center)));
                 const auto capture=qEnvironmentVariable("LYRA_READER_TOOLBAR_EVIDENCE");
                 if(!capture.isEmpty())QVERIFY(view.window->grabWindow().save(capture+".png"));
             }
