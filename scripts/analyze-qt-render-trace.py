@@ -86,16 +86,48 @@ def load(log):
     return records
 
 
-def content_key(record):
+def instance_id(record):
     instance = record.get('instance')
     if not isinstance(instance, str) or not instance or len(instance) > 128:
         raise ValueError('content/frame instance must be a nonempty, bounded string')
-    return instance, integer(record.get('content_seq'), 'content_seq', 1)
+    return instance
+
+
+def content_key(record):
+    return instance_id(record), integer(record.get('content_seq'), 'content_seq', 1)
+
+
+def check_zoom(value, name):
+    # Older traces omit zoom; a standalone auxiliary can explicitly lack it.
+    if value is not None and finite(value, name) <= 0:
+        raise ValueError(f'{name} must be positive or unavailable')
+
+
+def check_wheel(record):
+    instance = instance_id(record)
+    finite(record.get('time'), 'input-wheel.time')
+    sequence = integer(record.get('input_seq'), 'input_seq', 1)
+    position = record.get('position')
+    if not isinstance(position, list) or len(position) != 2 or any(
+            type(v) not in (int, float) or not math.isfinite(v) for v in position):
+        raise ValueError('wheel position requires two finite scene coordinates')
+    for name in ('pixel_delta', 'angle_delta'):
+        delta = record.get(name)
+        if not isinstance(delta, list) or len(delta) != 2:
+            raise ValueError(f'{name} requires two integer components')
+        for component in delta:
+            integer(component, name, -2**31, 2**31-1)
+    integer(record.get('modifiers'), 'modifiers', 0, 2**32-1)
+    for name in ('phase', 'device_type', 'source'):
+        integer(record.get(name), name, 0, 2**31-1)
+    check_zoom(record.get('zoom_before'), 'zoom_before')
+    return instance, sequence
 
 
 def check_content(record):
     key = content_key(record)
     finite(record.get('time'), 'content.time')
+    check_zoom(record.get('zoom'), 'content.zoom')
     integer(record.get('epoch'), 'epoch', 1)
     surface = record.get('surface')
     if not isinstance(surface, dict):
@@ -174,11 +206,22 @@ def summarize(records):
         issues.append('misplaced trace-start')
     if any(r.get('kind') in ('trace-gap', 'trace-error') or r.get('dropped_records', 0) for r in records):
         issues.append('diagnostic records were lost or recording failed')
-    contents = {}
+    contents, wheel_keys, wheels = {}, set(), {}
     for record in records:
         finite(record.get('time'), 'record.time')
         if 'dropped_records' in record:
             integer(record['dropped_records'], 'dropped_records')
+        if record.get('kind') == 'input-wheel':
+            key = check_wheel(record)
+            if key in wheel_keys:
+                raise ValueError('duplicate wheel input sequence')
+            wheel_keys.add(key)
+            # Record arrival, not application handling or causal presentation.
+            # Keep only the bounded diagnostic fields, never arbitrary payloads.
+            fields = ('kind', 'time', 'instance', 'input_seq', 'position',
+                      'pixel_delta', 'angle_delta', 'modifiers', 'phase',
+                      'device_type', 'source', 'zoom_before')
+            wheels.setdefault(key[0], []).append({name: record.get(name) for name in fields})
         if record.get('kind') == 'content':
             key = check_content(record)
             if key in contents:
@@ -213,7 +256,7 @@ def summarize(records):
         if identity in associations and associations[identity] != key:
             raise ValueError('one scene frame refers to different content commits')
         associations[identity] = key
-        for name in ('epoch', 'anchor_page', 'anchor_source', 'page_quads', 'anchor_page_quads', 'paper_quads', 'tile_quads', 'content_pages', 'surface', 'offset_pt', 'mode', 'geometry_unsupported', 'truncated'):
+        for name in ('epoch', 'anchor_page', 'anchor_source', 'page_quads', 'anchor_page_quads', 'paper_quads', 'tile_quads', 'content_pages', 'surface', 'offset_pt', 'zoom', 'mode', 'geometry_unsupported', 'truncated'):
             if record.get(name) != content.get(name):
                 raise ValueError(f'frame {name} differs from its frozen content stamp')
         frames.append(record)
@@ -225,7 +268,7 @@ def summarize(records):
     if any(observed != STAGES for observed in stages.values()):
         issues.append('some scene frames are missing a queue or submission callback')
     instances = {}
-    for instance in sorted({key[0] for key in contents}):
+    for instance in sorted({key[0] for key in contents} | set(wheels)):
         selected = sorted((r for r in frames if r['instance'] == instance), key=lambda r: r['time'])
         queued = [r for r in selected if r['stage'] == 'scene-queued']
         submitted = [r for r in selected if r['stage'] == 'scene-submitted']
@@ -245,6 +288,7 @@ def summarize(records):
                     for key, r in contents.items() if key[0] == instance}
         instances[instance] = {'scene_queued': len(queued), 'scene_submitted': len(submitted),
                                'surfaces': list(surfaces.values()),
+                               'wheel_arrivals': sorted(wheels.get(instance, []), key=lambda r: r['time']),
                                'queue_interval_ms': _common.stats(intervals), 'epochs': epochs}
     return {'schema_version': 1, 'complete': not issues, 'issues': sorted(set(issues)),
             'capture_boundaries': [{name: r.get(name) for name in ('time', 'instance', 'stage', 'reason')}

@@ -59,6 +59,44 @@ def capture(*records, pair_stages=True):
 
 
 class QtTraceTests(unittest.TestCase):
+    def test_wheel_arrivals_remain_input_evidence_without_claiming_handling(self):
+        commit = content()
+        wheel = {'kind': 'input-wheel', 'time': .8, 'instance': 'one',
+                 'input_seq': 1, 'position': [120.25, 300.5],
+                 'pixel_delta': [0, 0], 'angle_delta': [0, -120],
+                 'modifiers': 0, 'phase': 0, 'device_type': 1,
+                 'source': 0, 'zoom_before': 1.49}
+        result = trace.summarize(capture(wheel, commit, frame(commit)))
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['instances']['one']['wheel_arrivals'], [wheel])
+        self.assertNotIn('handled', result['instances']['one']['wheel_arrivals'][0])
+        self.assertIsNone(result['presented_fps'])
+
+    def test_invalid_or_duplicate_wheel_arrivals_are_rejected(self):
+        commit = content()
+        wheel = {'kind': 'input-wheel', 'time': .8, 'instance': 'one',
+                 'input_seq': 1, 'position': [120.25, 300.5],
+                 'pixel_delta': [0, 0], 'angle_delta': [0, -120],
+                 'modifiers': 0, 'phase': 0, 'device_type': 1,
+                 'source': 0, 'zoom_before': 1.49}
+        for patch in [{'position': [float('nan'), 0]}, {'angle_delta': [0, 1.5]},
+                      {'input_seq': 0}, {'modifiers': -1}, {'zoom_before': 0}]:
+            bad = wheel | patch
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                trace.summarize(capture(bad, commit, frame(commit)))
+        with self.assertRaisesRegex(ValueError, 'duplicate'):
+            trace.summarize(capture(wheel, wheel, commit, frame(commit)))
+
+    def test_zoom_is_frozen_with_a_scene_and_old_traces_remain_readable(self):
+        legacy = content()
+        self.assertTrue(trace.summarize(capture(legacy, frame(legacy)))['complete'])
+        commit = content() | {'zoom': 1.49}
+        event = frame(commit) | {'zoom': 1.49}
+        self.assertTrue(trace.summarize(capture(commit, event))['complete'])
+        event['zoom'] = 2
+        with self.assertRaisesRegex(ValueError, 'zoom'):
+            trace.summarize(capture(commit, event))
+
     def test_mid_frame_attachment_boundary_is_visible_and_has_no_fabricated_frame(self):
         commit = content()
         boundary = {'kind': 'trace-boundary', 'time': .5, 'instance': 'one',

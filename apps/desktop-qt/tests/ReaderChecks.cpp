@@ -1568,6 +1568,28 @@ private slots:
         for(auto *entry:source->findChildren<QObject *>("moveTabDestination")){auto *label=entry->property("contentItem").value<QQuickItem *>();QVERIFY(label);QCOMPARE(label->property("textFormat").toInt(),int(Qt::PlainText));QCOMPARE(label->property("elide").toInt(),int(Qt::ElideMiddle));QTRY_VERIFY(label->property("truncated").toBool());QCOMPARE(entry->property("destinationDescription").toString(),entry->property("text").toString()+"\n1 tab");}
         QVERIFY(menu->property("width").toDouble()<=source->width()-20);QTest::qWait(30);const auto shot=qEnvironmentVariable("LYRA_READER_DESTINATION_MENU_SNAPSHOT");if(!shot.isEmpty())QVERIFY(source->grabWindow().save(shot+"-"+theme+".png"));
     }
+    void renderTraceObservesWheelArrivalWithoutTakingTheEvent() {
+        NativeCorpus::Viewer view;QVERIFY(view.window);
+        view.workspace.openFile(QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf"));
+        auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==9 && !reader->pendingCommands());
+        QVERIFY(settleReaderViewport(view.window));
+        QVERIFY(QMetaObject::invokeMethod(view.window,"navigate",Q_ARG(QVariant,3),Q_ARG(QVariant,100)));
+        QVERIFY(settleReaderViewport(view.window));
+        TraceCapture capture;QVERIFY(RenderTrace::Window::attach(view.window,capture.sink));
+        auto *list=visualItem(view.window->contentItem(),"pageList");QVERIFY(list);
+        const auto point=list->mapToScene(QPointF(list->width()/2,list->height()/2));
+        const auto position=[&]{return list->property("contentY").toDouble()-list->property("originY").toDouble();};
+        const auto before=position(),zoom=view.window->property("zoom").toDouble();
+        QWheelEvent wheel(point,view.window->mapToGlobal(point.toPoint()),{},QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QGuiApplication::sendEvent(view.window,&wheel);
+        QTRY_VERIFY(position()>before+1);QCOMPARE(view.window->property("zoom").toDouble(),zoom);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[&](const QJsonObject &r){return r.value("kind")=="input-wheel" && r.value("input_seq").toInt()==1 && r.value("angle_delta").toArray()==QJsonArray({0,-120}) && r.value("pixel_delta").toArray()==QJsonArray({0,0}) && r.value("position").toArray()==QJsonArray({point.x(),point.y()}) && r.value("zoom_before").toDouble()==zoom && !r.contains("handled");}),3000);
+        QWheelEvent precise(point,view.window->mapToGlobal(point.toPoint()),QPoint(0,9),{},Qt::NoButton,Qt::ControlModifier,Qt::ScrollUpdate,false);
+        QGuiApplication::sendEvent(view.window,&precise);
+        QTRY_VERIFY(view.window->property("zoom").toDouble()>zoom);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[](const QJsonObject &r){return r.value("kind")=="input-wheel" && r.value("input_seq").toInt()==2 && r.value("modifiers").toInt()==int(Qt::ControlModifier) && r.value("pixel_delta").toArray()==QJsonArray({0,9});}),3000);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[](const QJsonObject &r){return r.value("kind")=="content" && r.value("zoom").isDouble() && r.value("zoom").toDouble()>0;}),3000);
+    }
     void renderTraceRecordsAdmittedTexturesInsteadOfCpuReadiness() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("Private-document-title-for-trace.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         const auto baseline=RenderBudget::statistics();auto pressure=RenderBudget::reserve(RenderBudget::Kind::Texture,RenderBudget::textureLimit-baseline.value("textureBytes").toLongLong());QVERIFY(pressure);

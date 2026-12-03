@@ -57,6 +57,8 @@ public:
     ~Window()override;
     std::shared_ptr<Sink> sink()const;
     QString instanceId()const;
+protected:
+    bool eventFilter(QObject *watched,QEvent *event) override;
 private:
     struct State;
     explicit Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &parentInstance={});

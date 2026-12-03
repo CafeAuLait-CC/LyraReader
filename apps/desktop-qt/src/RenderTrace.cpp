@@ -11,6 +11,7 @@
 #include <QThread>
 #include <QTransform>
 #include <QUuid>
+#include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
 #include <chrono>
@@ -135,7 +136,7 @@ struct Window::State {
     std::atomic<bool> active{true};
     std::shared_ptr<Sink> sink;
     QString instance=QUuid::createUuid().toString(QUuid::WithoutBraces),parentInstance,diagnostic;
-    quint64 contentSeq=0,frameSeq=0,epoch=0,generation=0,revision=0;
+    quint64 contentSeq=0,frameSeq=0,inputSeq=0,epoch=0,generation=0,revision=0;
     QPointer<ReaderController> reader;
     QJsonObject latest,frozen;
     QList<std::weak_ptr<SceneState>> scenes;
@@ -180,7 +181,7 @@ QJsonObject frame(const QJsonObject &content,const QString &instance,quint64 fra
     QJsonObject result{{"kind","frame"},{"time",now()},{"instance",instance},{"frame_seq",qint64(frameSeq)},
         {"stage",stage},{"presented",false},{"presented_time","unavailable"},
         {"presented_reason","Qt scene callbacks do not expose compositor presentation timestamps."}};
-    for(const auto *key:{"content_seq","epoch","anchor_page","anchor_source","page_quads","anchor_page_quads","paper_quads","tile_quads","content_pages","surface","offset_pt","mode","window_role","parent_instance","geometry_unsupported","truncated"})
+    for(const auto *key:{"content_seq","epoch","anchor_page","anchor_source","page_quads","anchor_page_quads","paper_quads","tile_quads","content_pages","surface","offset_pt","zoom","mode","window_role","parent_instance","geometry_unsupported","truncated"})
         if(content.contains(QLatin1String(key)))result.insert(QLatin1String(key),content.value(QLatin1String(key)));
     if(content.isEmpty())result.insert(QStringLiteral("unattributed"),true);
     return result;
@@ -202,6 +203,26 @@ void Window::inherit(QQuickWindow *window) {
 }
 std::shared_ptr<Sink> Window::sink()const{return m_state->sink;}
 QString Window::instanceId()const{return m_state->instance;}
+bool Window::eventFilter(QObject *watched,QEvent *event) {
+    if(watched!=m_window.data() || event->type()!=QEvent::Wheel || !m_state->active)return false;
+    // This GUI-thread, opt-in observer records arrival before Quick routes the event.
+    // It neither accepts it nor reads text, keyboard input or process memory.
+    const auto *wheel=static_cast<QWheelEvent *>(event);
+    quint64 sequence=0;
+    {
+        std::lock_guard lock(m_state->mutex);
+        if(!increment(m_state->inputSeq)){m_state->diagnostic=QStringLiteral("Render trace input sequence exhausted.");m_state->active=false;return false;}
+        sequence=m_state->inputSeq;
+    }
+    bool known=false;const auto zoom=m_window->property("zoom").toDouble(&known);
+    const auto position=wheel->position();const auto pixels=wheel->pixelDelta(),angles=wheel->angleDelta();
+    m_state->sink->record({{"kind","input-wheel"},{"time",now()},{"instance",m_state->instance},{"input_seq",qint64(sequence)},
+        {"position",QJsonArray{position.x(),position.y()}},{"pixel_delta",QJsonArray{pixels.x(),pixels.y()}},{"angle_delta",QJsonArray{angles.x(),angles.y()}},
+        {"modifiers",qint64(quint32(wheel->modifiers().toInt()))},{"phase",int(wheel->phase())},
+        {"device_type",wheel->device()?int(wheel->device()->type()):0},{"source",int(wheel->source())},
+        {"zoom_before",known && std::isfinite(zoom) && zoom>0?QJsonValue(zoom):QJsonValue(QJsonValue::Null)}});
+    return false;
+}
 void Window::captureGui() {
     if(!m_window)return;
     State::Gui gui;const bool preview=m_window->objectName()==QStringLiteral("pdfPreviewWindow");
@@ -224,6 +245,7 @@ void Window::captureGui() {
 }
 Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &parentInstance):QObject(window),m_window(window),m_state(std::make_shared<State>()) {
     setObjectName(QStringLiteral("lyraRenderTraceObserver"));m_state->sink=std::move(sink);m_state->parentInstance=parentInstance;window->setProperty("lyraRenderTraceEnabled",true);
+    window->installEventFilter(this);
     for(auto *item:PageItem::traceItems(window))item->setSceneTraceEnabled(!item->embeddedAnnotations());
     captureGui();
     m_connections.append(connect(window,&QQuickWindow::afterAnimating,this,&Window::captureGui));
@@ -279,7 +301,7 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
             }
             event={{"kind","content"},{"time",now()},{"instance",state->instance},{"content_seq",qint64(state->contentSeq)},{"epoch",qint64(state->epoch)},
                 {"document_generation",qint64(generation)},{"edit_revision",qint64(revision)},{"page_count",reader?reader->pageCount():0},{"anchor_page",anchor},{"anchor_source",anchor>=0?sources.value(anchor,QStringLiteral("none")):QStringLiteral("unavailable")},
-                {"context_mismatch",!contextMatches},{"offset_pt",gui.offsetKnown?QJsonValue(gui.offset):QJsonValue(QJsonValue::Null)},{"mode",gui.mode},{"window_role",gui.role},{"parent_instance",state->parentInstance},
+                {"context_mismatch",!contextMatches},{"offset_pt",gui.offsetKnown?QJsonValue(gui.offset):QJsonValue(QJsonValue::Null)},{"zoom",gui.zoom>0?QJsonValue(gui.zoom):QJsonValue(QJsonValue::Null)},{"mode",gui.mode},{"window_role",gui.role},{"parent_instance",state->parentInstance},
                 {"pages",pages},{"sources",labels},{"content_pages",contentPages},{"page_sources",details},{"sharp",paperQuads>0 && allSharp && contextMatches && !unsupported && !truncated && !duplicate},
                 {"page_quads",pageQuads},{"paper_quads",paperQuads},{"tile_quads",tileQuads},{"anchor_page_quads",anchor>=0?anchorQuads:0},
                 {"geometry_unsupported",unsupported},{"truncated",truncated},{"duplicate_page_items",duplicate},
@@ -330,6 +352,6 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
 }
 Window::~Window() {
     m_state->active=false;for(const auto &connection:m_connections)QObject::disconnect(connection);
-    if(m_window){m_window->setProperty("lyraRenderTraceEnabled",false);for(auto *item:PageItem::traceItems(m_window))item->setSceneTraceEnabled(false);}
+    if(m_window){m_window->removeEventFilter(this);m_window->setProperty("lyraRenderTraceEnabled",false);for(auto *item:PageItem::traceItems(m_window))item->setSceneTraceEnabled(false);}
 }
 }
