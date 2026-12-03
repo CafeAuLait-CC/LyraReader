@@ -36,6 +36,8 @@ def frame(commit, sequence=1, time=1.1, stage='scene-queued'):
     result = {key: copy.deepcopy(commit[key]) for key in fields}
     result.update(kind='frame', frame_seq=sequence, time=time, stage=stage,
                   presented=False, presented_time='unavailable')
+    if 'work' in commit:
+        result['work'] = copy.deepcopy(commit['work'])
     return result
 
 
@@ -59,6 +61,41 @@ def capture(*records, pair_stages=True):
 
 
 class QtTraceTests(unittest.TestCase):
+
+    def test_work_counts_are_typed_optional_and_frozen(self):
+        commit = content()
+        legacy = trace.summarize(capture(commit,frame(commit)))['instances']['one']['work_observations']
+        self.assertIsNone(legacy['observed_max_raster_running'])
+        work = {'sample_time':.9,'raster_running':1,'raster_queued':2,
+                'interactive_running':1,'interactive_queued':1,'raster_completed':10,
+                'raster_cancelled':3,'maximum_running':2,'maximum_queued':32,
+                'reader_pending_rasters':2,'reader_pending_commands':0}
+        commit['work'] = work
+        result = trace.summarize(capture(commit,frame(commit)))
+        observed = result['instances']['one']['work_observations']
+        self.assertEqual(observed['observed_max_raster_running'],1)
+        self.assertEqual(observed['observed_max_reader_pending_rasters'],2)
+        self.assertEqual(observed['reader_raster_drained_sample_count'],0)
+        for patch in [{'raster_running':3},{'raster_queued':33},{'raster_queued':True},
+                      {'interactive_running':2},{'interactive_queued':3},
+                      {'raster_cancelled':11},{'reader_pending_rasters':-1},
+                      {'sample_time':1.1},{'maximum_running':0},{'reader_pending_commands':None}]:
+            bad=copy.deepcopy(commit);bad['work'].update(patch)
+            with self.subTest(patch=patch),self.assertRaises(ValueError):
+                trace.summarize(capture(bad,frame(bad)))
+        bad=copy.deepcopy(commit);del bad['work']['reader_pending_rasters']
+        with self.assertRaisesRegex(ValueError,'explicit'):
+            trace.summarize(capture(bad,frame(bad)))
+        wrong=frame(commit);wrong['work']['raster_queued']=0
+        with self.assertRaisesRegex(ValueError,'frozen'):
+            trace.summarize(capture(commit,wrong))
+        commit['work']=work | {'reader_pending_rasters':None,'reader_pending_commands':None}
+        observed=trace.summarize(capture(commit,frame(commit)))['instances']['one']['work_observations']
+        self.assertIsNone(observed['observed_max_reader_pending_rasters'])
+        self.assertIsNone(observed['reader_raster_drained_sample_count'])
+        commit['work']=None
+        self.assertTrue(trace.summarize(capture(commit,frame(commit)))['complete'])
+
     def test_keyboard_focus_is_optional_for_legacy_but_typed_when_recorded(self):
         commit = content()
         wheel = {'kind': 'input-wheel', 'time': .8, 'instance': 'one',

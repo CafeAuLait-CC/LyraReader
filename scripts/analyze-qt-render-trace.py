@@ -163,6 +163,32 @@ def contains(outer, inner):
         inner[1]+inner[3] <= outer[1]+outer[3]+tolerance)
 
 
+def check_work(record):
+    work = record.get('work')
+    if work is None:
+        return
+    if not isinstance(work, dict):
+        raise ValueError('work counters must be an object or explicitly unavailable')
+    sampled = finite(work.get('sample_time'), 'work.sample_time')
+    if sampled > record['time']:
+        raise ValueError('work sample is newer than its content stamp')
+    maximum_running = integer(work.get('maximum_running'), 'maximum_running', 1, 2**20)
+    maximum_queued = integer(work.get('maximum_queued'), 'maximum_queued', 1, 2**20)
+    running = integer(work.get('raster_running'), 'raster_running', 0, maximum_running)
+    queued = integer(work.get('raster_queued'), 'raster_queued', 0, maximum_queued)
+    integer(work.get('interactive_running'), 'interactive_running', 0, running)
+    integer(work.get('interactive_queued'), 'interactive_queued', 0, queued)
+    completed = integer(work.get('raster_completed'), 'raster_completed')
+    integer(work.get('raster_cancelled'), 'raster_cancelled', 0, completed)
+    for name in ('reader_pending_rasters', 'reader_pending_commands'):
+        if name not in work:
+            raise ValueError('reader work availability must be explicit')
+        if work[name] is not None:
+            integer(work[name], name, 0, 2**31-1)
+    if (work['reader_pending_rasters'] is None) != (work['reader_pending_commands'] is None):
+        raise ValueError('reader work availability must match its owner')
+
+
 def check_content(record):
     key = content_key(record)
     finite(record.get('time'), 'content.time')
@@ -180,6 +206,7 @@ def check_content(record):
         raise ValueError('surface exposure must be explicit')
     if 'keyboard_active' in surface and type(surface['keyboard_active']) is not bool:
         raise ValueError('surface keyboard focus must be a boolean when recorded')
+    check_work(record)
     page_count = integer(record.get('page_count'), 'page_count', 0, 2**32-1)
     pages, sources = record.get('pages'), record.get('sources')
     if not isinstance(pages, list) or len(pages) > 512 or not isinstance(sources, list) or len(pages) != len(sources):
@@ -306,7 +333,7 @@ def summarize(records):
         if identity in associations and associations[identity] != key:
             raise ValueError('one scene frame refers to different content commits')
         associations[identity] = key
-        for name in ('epoch', 'anchor_page', 'anchor_source', 'page_quads', 'anchor_page_quads', 'paper_quads', 'tile_quads', 'content_pages', 'surface', 'offset_pt', 'zoom', 'mode', 'geometry_unsupported', 'truncated'):
+        for name in ('epoch', 'anchor_page', 'anchor_source', 'page_quads', 'anchor_page_quads', 'paper_quads', 'tile_quads', 'content_pages', 'surface', 'offset_pt', 'zoom', 'mode', 'geometry_unsupported', 'truncated', 'work'):
             if record.get(name) != content.get(name):
                 raise ValueError(f'frame {name} differs from its frozen content stamp')
         frames.append(record)
@@ -336,10 +363,20 @@ def summarize(records):
                            'scene_paper_only_to_content_ms': (first['time']-paper['time'])*1000 if first and paper and paper['time'] <= first['time'] else None})
         surfaces = {json.dumps(r['surface'], sort_keys=True): r['surface']
                     for key, r in contents.items() if key[0] == instance}
+        work = [r['work'] for key, r in contents.items() if key[0] == instance and isinstance(r.get('work'), dict)]
+        reader_work = [r for r in work if r.get('reader_pending_rasters') is not None]
+        work_summary = {
+            'sampled_content_count': len(work), 'known_reader_count': len(reader_work),
+            'observed_max_raster_running': max((r['raster_running'] for r in work), default=None),
+            'observed_max_raster_queued': max((r['raster_queued'] for r in work), default=None),
+            'observed_max_reader_pending_rasters': max((r['reader_pending_rasters'] for r in reader_work), default=None),
+            'reader_raster_drained_sample_count': sum(r['reader_pending_rasters'] == 0 for r in reader_work) if reader_work else None,
+            'scope': 'GUI-captured task lifetimes/requests; workers include lock waits and cancelled work, not PDFium parallel CPU execution or all-process idle.'}
         instances[instance] = {'scene_queued': len(queued), 'scene_submitted': len(submitted),
                                'surfaces': list(surfaces.values()),
                                'wheel_arrivals': sorted(wheels.get(instance, []), key=lambda r: r['time']),
                                'native_gesture_arrivals': sorted(gestures.get(instance, []), key=lambda r: r['time']),
+                               'work_observations': work_summary,
                                'queue_interval_ms': _common.stats(intervals), 'epochs': epochs}
     return {'schema_version': 1, 'complete': not issues, 'issues': sorted(set(issues)),
             'capture_boundaries': [{name: r.get(name) for name in ('time', 'instance', 'stage', 'reason')}

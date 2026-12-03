@@ -130,7 +130,10 @@ struct Window::State {
         QPointer<ReaderController> reader;
         int anchor=-1;
         double zoom=0,offset=0;
-        bool offsetKnown=false,keyboardActive=false;
+        bool offsetKnown=false,keyboardActive=false,workKnown=false;
+        RasterJobs::LiveCounts work;
+        int readerRasters=-1,readerCommands=-1;
+        double workTime=0;
         QString mode=QStringLiteral("unavailable"),role=QStringLiteral("standalone");
     } gui;
     mutable std::mutex mutex;
@@ -182,7 +185,7 @@ QJsonObject frame(const QJsonObject &content,const QString &instance,quint64 fra
     QJsonObject result{{"kind","frame"},{"time",now()},{"instance",instance},{"frame_seq",qint64(frameSeq)},
         {"stage",stage},{"presented",false},{"presented_time","unavailable"},
         {"presented_reason","Qt scene callbacks do not expose compositor presentation timestamps."}};
-    for(const auto *key:{"content_seq","epoch","anchor_page","anchor_source","page_quads","anchor_page_quads","paper_quads","tile_quads","content_pages","surface","offset_pt","zoom","mode","window_role","parent_instance","geometry_unsupported","truncated"})
+    for(const auto *key:{"content_seq","epoch","anchor_page","anchor_source","page_quads","anchor_page_quads","paper_quads","tile_quads","content_pages","surface","offset_pt","zoom","mode","window_role","parent_instance","geometry_unsupported","truncated","work"})
         if(content.contains(QLatin1String(key)))result.insert(QLatin1String(key),content.value(QLatin1String(key)));
     if(content.isEmpty())result.insert(QStringLiteral("unattributed"),true);
     return result;
@@ -252,6 +255,11 @@ void Window::captureGui() {
             gui.offset=(y-origin)/gui.zoom;gui.offsetKnown=yKnown && originKnown && std::isfinite(gui.offset);
         }
     }
+    // GUI-adjacent task counters, not process memory or PDFium CPU timing.
+    // Global workers may change between this lock snapshot and the reader getters.
+    gui.work=RasterJobs::liveCounts();
+    if(gui.reader){gui.readerRasters=gui.reader->pendingRasters();gui.readerCommands=gui.reader->pendingCommands();}
+    gui.workTime=now();gui.workKnown=true;
     std::lock_guard lock(m_state->mutex);m_state->gui=gui;
 }
 Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &parentInstance):QObject(window),m_window(window),m_state(std::make_shared<State>()) {
@@ -302,6 +310,13 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
         const auto generation=reader?reader->documentGeneration():0,revision=reader?reader->editRevision():0;
         QJsonArray pages,labels,contentPages;for(auto it=sources.cbegin();it!=sources.cend();++it){pages.append(it.key());labels.append(it.value());}
         QList<int> visible=nonempty.values();std::sort(visible.begin(),visible.end());for(auto page:visible)contentPages.append(page);
+        const QJsonValue work=gui.workKnown ? QJsonValue(QJsonObject{
+            {"sample_time",gui.workTime},{"raster_running",gui.work.running},{"raster_queued",gui.work.queued},
+            {"interactive_running",gui.work.interactiveRunning},{"interactive_queued",gui.work.interactiveQueued},
+            {"raster_completed",gui.work.completed},{"raster_cancelled",gui.work.cancelled},
+            {"maximum_running",RasterJobs::maximumRunning},{"maximum_queued",RasterJobs::maximumQueued},
+            {"reader_pending_rasters",gui.readerRasters>=0?QJsonValue(gui.readerRasters):QJsonValue(QJsonValue::Null)},
+            {"reader_pending_commands",gui.readerCommands>=0?QJsonValue(gui.readerCommands):QJsonValue(QJsonValue::Null)}}) : QJsonValue(QJsonValue::Null);
         QJsonObject event;
         {
             std::lock_guard lock(state->mutex);
@@ -312,7 +327,7 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
             }
             event={{"kind","content"},{"time",now()},{"instance",state->instance},{"content_seq",qint64(state->contentSeq)},{"epoch",qint64(state->epoch)},
                 {"document_generation",qint64(generation)},{"edit_revision",qint64(revision)},{"page_count",reader?reader->pageCount():0},{"anchor_page",anchor},{"anchor_source",anchor>=0?sources.value(anchor,QStringLiteral("none")):QStringLiteral("unavailable")},
-                {"context_mismatch",!contextMatches},{"offset_pt",gui.offsetKnown?QJsonValue(gui.offset):QJsonValue(QJsonValue::Null)},{"zoom",gui.zoom>0?QJsonValue(gui.zoom):QJsonValue(QJsonValue::Null)},{"mode",gui.mode},{"window_role",gui.role},{"parent_instance",state->parentInstance},
+                {"context_mismatch",!contextMatches},{"offset_pt",gui.offsetKnown?QJsonValue(gui.offset):QJsonValue(QJsonValue::Null)},{"zoom",gui.zoom>0?QJsonValue(gui.zoom):QJsonValue(QJsonValue::Null)},{"mode",gui.mode},{"work",work},{"window_role",gui.role},{"parent_instance",state->parentInstance},
                 {"pages",pages},{"sources",labels},{"content_pages",contentPages},{"page_sources",details},{"sharp",paperQuads>0 && allSharp && contextMatches && !unsupported && !truncated && !duplicate},
                 {"page_quads",pageQuads},{"paper_quads",paperQuads},{"tile_quads",tileQuads},{"anchor_page_quads",anchor>=0?anchorQuads:0},
                 {"geometry_unsupported",unsupported},{"truncated",truncated},{"duplicate_page_items",duplicate},

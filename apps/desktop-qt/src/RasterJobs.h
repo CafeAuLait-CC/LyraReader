@@ -21,6 +21,12 @@ using Handle=std::shared_ptr<Ticket>;
 QThreadPool *pool();
 Handle enqueue(Work work=Work::Interactive);
 void cancel(const Handle &ticket);
+// Admission/task lifetime counters only: no process sampling or job submission.
+struct LiveCounts {
+    int running=0,queued=0,interactiveRunning=0,interactiveQueued=0;
+    qint64 completed=0,cancelled=0;
+};
+LiveCounts liveCounts();
 QVariantMap statistics();
 bool foregroundBusy();
 class Run {

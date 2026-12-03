@@ -1598,6 +1598,19 @@ private slots:
         for(auto *entry:source->findChildren<QObject *>("moveTabDestination")){auto *label=entry->property("contentItem").value<QQuickItem *>();QVERIFY(label);QCOMPARE(label->property("textFormat").toInt(),int(Qt::PlainText));QCOMPARE(label->property("elide").toInt(),int(Qt::ElideMiddle));QTRY_VERIFY(label->property("truncated").toBool());QCOMPARE(entry->property("destinationDescription").toString(),entry->property("text").toString()+"\n1 tab");}
         QVERIFY(menu->property("width").toDouble()<=source->width()-20);QTest::qWait(30);const auto shot=qEnvironmentVariable("LYRA_READER_DESTINATION_MENU_SNAPSHOT");if(!shot.isEmpty())QVERIFY(source->grabWindow().save(shot+"-"+theme+".png"));
     }
+    void renderTraceRecordsWorkCountsWithoutSchedulingReaderRasters() {
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("work-counts.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
+        ReaderWindowFactory windows;QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=window->property("session").value<WorkspaceController *>();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();
+        QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));QVERIFY(settleRasterWork(reader));
+        QTRY_VERIFY(RasterJobs::statistics().value("queued").toInt()==0 && RasterJobs::statistics().value("running").toInt()==0);
+        const auto completed=reader->completedRasters();const auto globalCompleted=RasterJobs::statistics().value("completed").toLongLong();
+        auto held=std::make_unique<HeldRasterAdmission>();QVERIFY(held->ticket);TraceCapture capture;QVERIFY(RenderTrace::Window::attach(window,capture.sink));window->update();
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[](const QJsonObject &r){if(r.value("kind")!="content" || !r.value("work").isObject())return false;const auto w=r.value("work").toObject();return w.value("raster_queued").toInt()>=1 && w.value("interactive_queued").toInt()>=1 && w.value("maximum_running").toInt()==RasterJobs::maximumRunning && w.value("maximum_queued").toInt()==RasterJobs::maximumQueued && w.value("reader_pending_rasters").toInt(-1)==0 && w.value("reader_pending_commands").toInt(-1)==0 && w.value("sample_time").toDouble()>0 && w.value("sample_time").toDouble()<=r.value("time").toDouble();}),3000);
+        QCOMPARE(reader->completedRasters(),completed);held.reset();const auto mark=capture.mark();window->update();
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[&](const QJsonObject &r){if(r.value("kind")!="content")return false;const auto w=r.value("work").toObject();return !w.isEmpty() && w.value("raster_queued").toInt(-1)==0 && w.value("raster_running").toInt(-1)==0 && w.value("raster_completed").toInteger()>=globalCompleted+1;}),3000);
+        QCOMPARE(reader->completedRasters(),completed);QVERIFY(window->close());QTRY_VERIFY(window.isNull());
+        const auto parsed=capture.analyze(root,scratch.path());QVERIFY2(parsed.first==0,parsed.second.constData());
+    }
     void renderTraceObservesWheelArrivalWithoutTakingTheEvent() {
         NativeCorpus::Viewer view;QVERIFY(view.window);
         view.workspace.openFile(QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf"));

@@ -59,6 +59,10 @@ RasterJobs::Run::~Run() {
     if(m_ticket->cancelled.load())++s.cancelled;
     sample(s.work,now()-m_started);
 }
+RasterJobs::LiveCounts RasterJobs::liveCounts() {
+    auto &s=state();std::lock_guard lock(s.mutex);
+    return {s.active,s.queued,s.activeInteractive,s.queuedInteractive,s.done,s.cancelled};
+}
 QVariantMap RasterJobs::statistics() {
     auto &s=state();std::lock_guard lock(s.mutex);
     return {{"running",s.active},{"queued",s.queued},{"peakRunning",s.peak},{"peakQueued",s.peakQueued},{"completed",s.done},{"cancelled",s.cancelled},
