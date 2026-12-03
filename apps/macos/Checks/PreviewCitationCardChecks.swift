@@ -60,7 +60,9 @@ extension ReaderChecks {
             ("Motion-driven learning from 3D shapes", "Motion-Driven Learning from 3D Shapes")
         ]
         for (source, expected) in headings {
-            require(ReferencePreviewLayout.displayTitle(source) == expected,
+            let headingModel = ReferencePreviewModel()
+            headingModel.update(entries: [.init(label: "1", text: "[1] A. Author, “\(source)” Journal, 2024.")])
+            require(headingModel.entries.first?.heading == expected,
                     "title case preserves prepositions, acronyms and mixed-case names: \(expected)")
         }
         let model = ReferencePreviewModel()

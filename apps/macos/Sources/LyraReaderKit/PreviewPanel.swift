@@ -189,34 +189,6 @@ public enum ReferencePreviewLayout {
 
     }
 
-    /// Title case for the heading only; the full citation retains the bibliography's text.
-    /// Common English minor words stay lowercase. Acronyms and mixed-case names stay intact.
-    public static func displayTitle(_ title: String) -> String {
-        let minorWords: Set<String> = [
-            "a", "an", "the", "and", "but", "or", "nor", "as", "at", "by", "for", "from", "in", "into",
-            "of", "on", "onto", "per", "to", "via", "with", "without", "over", "under", "between", "among",
-            "about", "against", "before", "after", "during", "through", "within", "upon"
-        ]
-        var heading = ""
-        var end = title.startIndex
-        title.enumerateSubstrings(in: title.startIndex..<title.endIndex, options: .byWords) { word, range, _, _ in
-            guard let word else { return }
-            let separator = title[end..<range.lowerBound]
-            let beginsTitle = end == title.startIndex || separator.contains(":")
-            heading += separator
-            if word.dropFirst().contains(where: \.isUppercase) {
-                heading += word
-            } else if minorWords.contains(word.lowercased()), !beginsTitle {
-                heading += word.lowercased()
-            } else {
-                heading += word.prefix(1).uppercased() + word.dropFirst()
-            }
-            end = range.upperBound
-        }
-        heading += title[end...]
-        return heading
-    }
-
     /// Height of `text` wrapped to `widthPt`, in points.
     ///
     /// The caller passes the size and weight the view actually draws: a 14 pt semibold title
@@ -328,7 +300,7 @@ public final class ReferencePreviewModel: ObservableObject {
         public let label: String
         public let text: String
         public var heading: String {
-            ReferencePreviewLayout.citationTitle(from: text).map(ReferencePreviewLayout.displayTitle) ?? "Reference"
+            referencePreviewHeading(raw: text) ?? "Reference"
         }
         /// Page the entry is on, when clicking its label should preview that page.
         public let page: Int?

@@ -149,9 +149,117 @@ pub fn reference_preview_title(raw: &str) -> Option<Cow<'_, str>> {
     None
 }
 
+/// Title-cased preview heading using the existing native citation-card policy.
+/// Extraction remains separate: callers needing the original title bytes still use
+/// `reference_preview_title`. This presentation string never rewrites the reference.
+pub fn reference_preview_heading(raw: &str) -> Option<String> {
+    reference_preview_title(raw).map(|title| format_reference_title(&title))
+}
+
+fn format_reference_title(title: &str) -> String {
+    // The sole production caller extracts a title first, enforcing the 400-grapheme
+    // and 16 KiB limits above before this output or any per-word case mapping allocates.
+    const MINOR_WORDS: &[&str] = &[
+        "a", "an", "the", "and", "but", "or", "nor", "as", "at", "by", "for", "from", "in", "into",
+        "of", "on", "onto", "per", "to", "via", "with", "without", "over", "under", "between",
+        "among", "about", "against", "before", "after", "during", "through", "within", "upon",
+    ];
+    let mut heading = String::with_capacity(title.len());
+    let mut end = 0;
+    for (start, word) in title.unicode_word_indices() {
+        let separator = &title[end..start];
+        let begins_title = end == 0 || separator.contains(':');
+        heading.push_str(separator);
+        let first_end = word
+            .grapheme_indices(true)
+            .nth(1)
+            .map_or(word.len(), |(offset, _)| offset);
+        let (first, rest) = word.split_at(first_end);
+        if rest.chars().any(char::is_uppercase) {
+            heading.push_str(word);
+        } else {
+            let lower = word.to_lowercase();
+            if !begins_title && MINOR_WORDS.contains(&lower.as_str()) {
+                heading.push_str(&lower);
+            } else {
+                heading.push_str(&first.to_uppercase());
+                heading.push_str(rest);
+            }
+        }
+        end = start + word.len();
+    }
+    heading.push_str(&title[end..]);
+    heading
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn frozen_native_title_case_preserves_names_and_separators() {
+        for (source, expected) in [
+            (
+                "AMASS: Archive of motion capture as surface shapes",
+                "AMASS: Archive of Motion Capture as Surface Shapes",
+            ),
+            (
+                "Flow matching for generative modeling.",
+                "Flow Matching for Generative Modeling.",
+            ),
+            (
+                "Learning with NeRF and iPhone: a study of 3D motion",
+                "Learning with NeRF and iPhone: A Study of 3D Motion",
+            ),
+            (
+                "Motion-driven learning from 3D shapes",
+                "Motion-Driven Learning from 3D Shapes",
+            ),
+            (
+                "the state-of-the-art in learning",
+                "The State-of-the-Art in Learning",
+            ),
+            (
+                "déjà vu: a study of β-motion",
+                "Déjà Vu: A Study of Β-Motion",
+            ),
+            (
+                "e\u{301}tude with iOS and GPT-4",
+                "E\u{301}tude with iOS and GPT-4",
+            ),
+            (
+                "研究与学习: a study with NeRF",
+                "研究与学习: A Study with NeRF",
+            ),
+            (
+                "  motion\nwith\tNeRF: a  study  ",
+                "  Motion\nwith\tNeRF: A  Study  ",
+            ),
+            ("Motion and THE", "Motion and THE"),
+        ] {
+            assert_eq!(format_reference_title(source), expected, "{source:?}");
+        }
+    }
+
+    #[test]
+    fn heading_uses_the_existing_extraction_limits_and_keeps_the_raw_title_api() {
+        let raw = "[7] A. Author, “AMASS: Archive of motion capture as surface shapes,” in Proceedings, 2024.\r\n";
+        assert_eq!(
+            reference_preview_heading(raw).as_deref(),
+            Some("AMASS: Archive of Motion Capture as Surface Shapes")
+        );
+        assert_eq!(
+            reference_preview_title(raw).as_deref(),
+            Some("AMASS: Archive of motion capture as surface shapes")
+        );
+        for raw in [
+            "Unstructured citation".to_owned(),
+            format!("A. Author, “{}” Venue.", "x".repeat(401)),
+            format!("A. Author, “a{}” Venue.", "\u{301}".repeat(MAX_TITLE_BYTES)),
+        ] {
+            assert_eq!(reference_preview_heading(&raw), None);
+        }
+    }
 
     #[test]
     fn frozen_native_citation_headings() {

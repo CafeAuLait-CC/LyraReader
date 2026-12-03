@@ -14317,7 +14317,13 @@ QtObject {
         QCOMPARE(preview->model().value("kind").toString(),QString("reference"));
         QCOMPARE(preview->model().value("entries").toList().size(),group.value("labels").toList().size());
         QCOMPARE(preview->model().value("page").toInt(),1); // The bibliography, not the source citation page.
-        for(const auto &entry:preview->model().value("entries").toList())QVERIFY(!entry.toMap().value("text").toString().isEmpty());
+        const QMap<QString,QString> headings{{"1","A First Work on Motion."},{"2","A Second Work on Shape."},{"3","A Third Work on Light."},{"4","A Fourth Work on Sound."},{"5","A Fifth Work on Colour."},{"6","A Sixth Work on Texture."},{"7","A Seventh Work on Flow."},{"8","An Eighth Work on Depth."},{"9","A Ninth Work on Edges."},{"10","A Tenth Work on Style."},{"11","An Eleventh Work on Shape."},{"12","The Cited Baseline Method."},{"13","A Thirteenth Work on Pose."},{"14","A Final Work on Motion."}};
+        const auto entries=preview->model().value("entries").toList();
+        for(const auto &entry:entries) {
+            const auto row=entry.toMap();QVERIFY(!row.value("text").toString().isEmpty());QVERIFY(headings.contains(row.value("label").toString()));QCOMPARE(row.value("heading").toString(),headings.value(row.value("label").toString()));
+            QVERIFY(!row.value("text").toString().contains(row.value("heading").toString()));
+        }
+        QQuickItem *heading=nullptr;QTRY_VERIFY((heading=visualItem(window->contentItem(),"referenceEntryHeading0")));QCOMPARE(heading->property("text").toString(),entries.first().toMap().value("heading").toString());QVERIFY(visibleReadOnlyText(window->contentItem(),entries.first().toMap().value("text").toString()));
         QCOMPARE(window->property("pageList").value<QObject *>()->property("contentY").toDouble(),offset);
         auto *status=window->findChild<QObject *>("operationStatusLabel");QVERIFY(status);window->setProperty("operationStatus","Earlier export completed");
         preview->togglePin();const auto pinned=preview->model();preview->openAt(reader,0,10,10,100,100,1);QCOMPARE(preview->model(),pinned);

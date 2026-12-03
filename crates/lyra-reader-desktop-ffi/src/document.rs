@@ -300,7 +300,7 @@ pub(super) fn reference_preview_value(resolved: Vec<ResolvedReference>) -> Resul
     // Decorate only the disposable preview response, never the index/cache record format.
     let mut rows = Vec::with_capacity(resolved.len());
     for entry in resolved {
-        let heading = lyra_reader_text::reference_preview_title(&entry.reference.text);
+        let heading = lyra_reader_text::reference_preview_heading(&entry.reference.text);
         let mut row = serde_json::to_value(&entry).map_err(|error| error.to_string())?;
         let reference = row
             .get_mut("reference")
@@ -1878,7 +1878,7 @@ mod tests {
         let mut preview = reference_preview_value(vec![resolved.clone()]).unwrap();
         assert_eq!(
             preview[0]["reference"]["heading"],
-            "A useful research title."
+            "A Useful Research Title."
         );
         assert_eq!(preview[0]["reference"]["text"], text);
         preview[0]["reference"]
