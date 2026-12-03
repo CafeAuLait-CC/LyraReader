@@ -1469,6 +1469,36 @@ private slots:
 
         workspace.newTab();QPointer<ReaderController> closedTab=reader;workspace.closeTab(0);QTRY_VERIFY_WITH_TIMEOUT(closedTab.isNull(),10000);QVERIFY(auxiliary->isVisible());QCOMPARE(frozen->pageCount(),3);QVERIFY(QMetaObject::invokeMethod(auxiliary,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTRY_COMPARE(auxiliary->property("page").toInt(),0);QTRY_VERIFY_WITH_TIMEOUT(frozen->textPages().contains("0"),10000);std::weak_ptr<NativeRasterSource> lifetime=frozen->renderSource();window->hide();QTRY_VERIFY_WITH_TIMEOUT(auxiliary.isNull(),10000);QTRY_VERIFY_WITH_TIMEOUT(lifetime.expired(),10000);
     }
+    void pdfPreviewWheelZoomKeepsTheScrolledPoint() {
+        NativeCorpus::Viewer readerView;auto *window=readerView.window;QVERIFY(window);
+        readerView.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/numeric-citations.pdf"));
+        auto *reader=readerView.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()==2 && !reader->loading() && !reader->pendingCommands());
+        QVERIFY(settleReaderViewport(window));reader->submit("citations",{{"page",0}});
+        QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        const auto citations=reader->data().value("citations").toList();QVERIFY(!citations.isEmpty());
+        const auto hit=citations.first().toMap();auto *preview=readerView.workspace.preview();
+        preview->openAt(reader,0,hit.value("x_pt").toDouble()+hit.value("width_pt").toDouble()/2,
+                        hit.value("y_pt").toDouble()+hit.value("height_pt").toDouble()/2,320,200,1);
+        QTRY_VERIFY_WITH_TIMEOUT(preview->visible(),10000);preview->openWindow();
+        QPointer<QQuickWindow> auxiliary=window->findChild<QQuickWindow *>("pdfPreviewWindow");QVERIFY(auxiliary);
+        QTRY_VERIFY(auxiliary->isVisible());QTest::qWait(100);
+        auto *pdf=visualItem(auxiliary->contentItem(),"pdfPreviewPage");
+        auto *viewport=visualItem(auxiliary->contentItem(),"pdfPreviewViewport");QVERIFY(pdf && viewport);
+        auxiliary->setProperty("fitting",false);
+        QVERIFY(QMetaObject::invokeMethod(auxiliary,"changeZoom",Q_ARG(QVariant,3.),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        QTest::qWait(100);viewport->setProperty("contentX",300.);viewport->setProperty("contentY",700.);
+        const QPointF anchor(viewport->width()/2,viewport->height()/2);
+        const auto original=pdf->mapFromItem(viewport,anchor)/auxiliary->property("zoom").toDouble();
+        const auto point=viewport->mapToScene(anchor);
+        QWheelEvent event(point,auxiliary->mapToGlobal(point.toPoint()),{},QPoint(0,120),
+                          Qt::NoButton,Qt::ControlModifier,Qt::NoScrollPhase,false);
+        QGuiApplication::sendEvent(auxiliary,&event);
+        QTRY_VERIFY(auxiliary->property("zoom").toDouble()>3.);QTest::qWait(100);
+        const auto actual=pdf->mapFromItem(viewport,anchor)/auxiliary->property("zoom").toDouble();
+        QVERIFY2(QLineF(original,actual).length()<.5,qPrintable(QString("Preview wheel anchor drift: %1 pt").arg(QLineF(original,actual).length())));
+        QVERIFY(auxiliary->close());QTRY_VERIFY(auxiliary.isNull());
+    }
     void independentPdfPreviewsKeepOwnersDarkNarrowLayoutAndClosePendingReads() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/auxiliary-lifetime.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/numeric-citations.pdf",path));
         WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),2,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
@@ -4797,6 +4827,35 @@ private slots:
             if(!legacy)QVERIFY(QLineF(savedPoint,page()->mapFromItem(view,QPointF(view->width()/2,180))/window->property("zoom").toDouble()).length()<0.5);
         }
     }
+    void viewportPolishKeepsAnExplicitFacingPage() {
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+        view.workspace.openFile(QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf"));
+        auto *reader=view.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());
+        QVERIFY(settleReaderViewport(window));
+        QVERIFY(QMetaObject::invokeMethod(window,"setPageLayout",Q_ARG(QVariant,"Facing")));
+        QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(settleReaderViewport(window));
+        QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,3.6),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        QVERIFY(settleReaderViewport(window));
+        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,6),Q_ARG(QVariant,150.)));
+        QCOMPARE(window->property("currentPage").toInt(),6);
+        auto *canvas=visualItem(window->contentItem(),"documentCanvas");QVERIFY(canvas);
+        // Width/panel polish can be queued after explicit navigation or a saved
+        // right-page restore, without a new reading gesture.
+        QVERIFY(QMetaObject::invokeMethod(canvas,"viewportChanged"));
+        QVERIFY(QMetaObject::invokeMethod(canvas,"settleViewport"));
+        QCOMPARE(window->property("currentPage").toInt(),6);
+        QVERIFY(settleReaderViewport(window));
+        QCOMPARE(window->property("currentPage").toInt(),6);
+        QVERIFY(QMetaObject::invokeMethod(window,"saveReadingPosition"));
+        QCOMPARE(view.workspace.viewState(reader).value("page").toInt(),6);
+        QCOMPARE(view.workspace.viewState(reader).value("viewportAnchor").toMap().value("page").toInt(),5);
+        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        window->setProperty("currentPage",6);
+        QVERIFY(QMetaObject::invokeMethod(canvas,"viewportChanged"));
+        QVERIFY(QMetaObject::invokeMethod(canvas,"settleViewport"));
+        QCOMPARE(window->property("currentPage").toInt(),0);
+    }
     void pageOverviewSupportsAccessibleSelectionAndKeyboardReading() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto file=scratch.path()+"/overview.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",file));
         WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);
@@ -5167,6 +5226,62 @@ private slots:
         const auto oldZoom=view.window->property("zoom").toDouble();
         wheel({},QPoint(0,120),Qt::ControlModifier);
         QTRY_VERIFY(view.window->property("zoom").toDouble()>oldZoom);
+    }
+    void pointerZoomPreservesThePointOnLateVirtualRows_data() {
+        QTest::addColumn<bool>("facing");QTest::addColumn<bool>("pinch");
+        QTest::newRow("continuous-wheel")<<false<<false;
+        QTest::newRow("facing-wheel")<<true<<false;
+        QTest::newRow("continuous-pinch")<<false<<true;
+        QTest::newRow("facing-pinch")<<true<<true;
+    }
+    void pointerZoomPreservesThePointOnLateVirtualRows() {
+        QFETCH(bool,facing);QFETCH(bool,pinch);
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:).*"));
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());
+        const auto path=scratch.filePath("wheel-anchor.pdf");
+        QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",path));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+        window->resize(1693,1385);view.workspace.openFile(QUrl::fromLocalFile(path));
+        auto *reader=view.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());
+        QVERIFY(settleReaderViewport(window));
+        if(facing) {
+            QVERIFY(QMetaObject::invokeMethod(window,"setPageLayout",Q_ARG(QVariant,"Facing")));
+            QTRY_COMPARE(reader->pendingCommands(),0);
+        }
+        QVERIFY(QMetaObject::invokeMethod(window,"fitWidth"));
+        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,7),Q_ARG(QVariant,0)));
+        QVERIFY(settleReaderViewport(window));
+        auto *list=visualItem(window->contentItem(),"pageList");QVERIFY(list);
+        const auto page=[&]{return visualItem(window->contentItem(),"pdfPage7");};
+        QTRY_VERIFY_WITH_TIMEOUT(page() && page()->property("texturesReady").toBool(),10000);
+        const QPointF anchor=page()->mapToItem(list,QPointF(page()->width()*.55,page()->height()*.35)).toPoint();
+        QVERIFY(anchor.y()>0 && anchor.y()<list->height());
+        const auto original=page()->mapFromItem(list,anchor)/window->property("zoom").toDouble();
+        const auto point=list->mapToScene(anchor);
+        const auto oldZoom=window->property("zoom").toDouble();
+        if(pinch) {
+            // Exercise the native touchpad gesture path. A touchscreen first
+            // presses the annotation MouseArea and has a separate grab policy.
+            static auto *device=QTest::createTouchDevice(QInputDevice::DeviceType::TouchPad);
+            const auto gesture=[&](Qt::NativeGestureType type,double value) {
+                QNativeGestureEvent event(type,device,2,point,point,window->mapToGlobal(point.toPoint()),value,{});
+                QGuiApplication::sendEvent(window,&event);QTest::qWait(20);
+            };
+            gesture(Qt::BeginNativeGesture,0);
+            gesture(Qt::ZoomNativeGesture,.2);
+            gesture(Qt::ZoomNativeGesture,.2);
+            gesture(Qt::EndNativeGesture,0);
+        } else {
+            QWheelEvent event(point,window->mapToGlobal(point.toPoint()),{},QPoint(0,360),
+                              Qt::NoButton,Qt::ControlModifier,Qt::NoScrollPhase,false);
+            QGuiApplication::sendEvent(window,&event);
+        }
+        QTRY_VERIFY(window->property("zoom").toDouble()>oldZoom);
+        QVERIFY(settleReaderViewport(window));QVERIFY(page());
+        const auto actual=page()->mapFromItem(list,anchor)/window->property("zoom").toDouble();
+        QVERIFY2(QLineF(original,actual).length()<.5,qPrintable(QString("Pointer anchor moved %1 pt: (%2,%3) -> (%4,%5), page=%6")
+            .arg(QLineF(original,actual).length()).arg(original.x()).arg(original.y()).arg(actual.x()).arg(actual.y()).arg(window->property("currentPage").toInt())));
     }
     void toolbarFeedbackAndSelectedAccessibilityFollowMac_data() {
         QTest::addColumn<QString>("appearance");QTest::newRow("light")<<QString("light");QTest::newRow("dark")<<QString("dark");

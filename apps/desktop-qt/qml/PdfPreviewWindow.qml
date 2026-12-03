@@ -144,7 +144,11 @@ ApplicationWindow {
         ScrollBar.vertical:ScrollBar {}
         ScrollBar.horizontal:ScrollBar {}
         ReadingWheelHandler {
-            onZoomRequested:function(factor,x,y){preview.fitting=false;preview.changeZoom(preview.zoom*factor,x,y);}
+            id: previewWheel
+            onZoomRequested:function(factor,x,y){
+                const point=previewWheel.parent.mapToItem(view,Qt.point(x,y));
+                preview.fitting=false;preview.changeZoom(preview.zoom*factor,point.x,point.y);
+            }
             onScrollRequested:function(dx,dy) {
                 view.cancelFlick();
                 view.contentX=Math.max(0,Math.min(view.contentWidth-view.width,view.contentX-dx));

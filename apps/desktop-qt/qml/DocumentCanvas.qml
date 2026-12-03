@@ -222,31 +222,42 @@ Item {
         if(resizeReader!==app.currentReader || resizeEpoch!==app.positionRestoreEpoch || app.positionRestoring
                 || resizeRevision!==app.currentReader.data.document_revision || app.currentReader.loading
                 || app.textViewVisible || app.overviewVisible || !rows.length)return;
-        pageList.forceLayout();
-        if(changed) {
-            const row=rows[pageRows[resizePage]];
-            if(!row || !row.pages.length)return;
-            const left=Math.min.apply(null,row.pages.map(p=>p.left));
-            const right=Math.max.apply(null,row.pages.map(p=>p.left+p.width));
-            // A fractional pinch percentage rounds down only at the integer policy boundary;
-            // a returned integer still strictly exceeds the actual current percentage.
-            const target=app.currentReader.viewportFitPercent(Math.floor(app.zoomPercent),right-left,row.bottom-row.top,pageList.width-48,pageList.height,app.calibrationFactor);
-            const maintained=fitActive && app.currentReader.fitPercent(true,right-left,row.bottom-row.top,
-                pageList.width-48,pageList.height,app.calibrationFactor)===app.zoomPercent;
-            if((target>0 || maintained) && app.applyFit("page",resizePage)) {
-                app.operationStatus=qsTr("Fit page · %1%").arg(app.zoomPercent);
-                return;
+        const chosenPage=app.currentPage;
+        const prior=positioning;positioning=true;
+        try {
+            pageList.forceLayout();
+            if(changed) {
+                const row=rows[pageRows[resizePage]];
+                if(!row || !row.pages.length)return;
+                const left=Math.min.apply(null,row.pages.map(p=>p.left));
+                const right=Math.max.apply(null,row.pages.map(p=>p.left+p.width));
+                // A fractional pinch percentage rounds down only at the integer policy boundary;
+                // a returned integer still strictly exceeds the actual current percentage.
+                const target=app.currentReader.viewportFitPercent(Math.floor(app.zoomPercent),right-left,row.bottom-row.top,pageList.width-48,pageList.height,app.calibrationFactor);
+                const maintained=fitActive && app.currentReader.fitPercent(true,right-left,row.bottom-row.top,
+                    pageList.width-48,pageList.height,app.calibrationFactor)===app.zoomPercent;
+                if((target>0 || maintained) && app.applyFit("page",resizePage)) {
+                    app.operationStatus=qsTr("Fit page · %1%").arg(app.zoomPercent);
+                    return;
+                }
+                if(fitActive) {
+                    const anchor=viewportAnchor(0);
+                    app.currentReader.clearFitPageSpacing();pageList.forceLayout();
+                    restoreViewportAnchor(anchor,0);
+                }
             }
-            if(fitActive) {
-                const anchor=viewportAnchor(0);
-                app.currentReader.clearFitPageSpacing();pageList.forceLayout();
-                restoreViewportAnchor(anchor,0);
-            }
-        }
-        pageList.contentY=clampY(pageList.contentY);
-        const x=app.currentReader.clampScroll(pageList.contentX,pageList.contentWidth,pageList.width);
-        if(Number.isFinite(x))pageList.contentX=x;
-        app.updateCurrentPage();app.schedulePositionSave();
+            pageList.contentY=clampY(pageList.contentY);
+            const x=app.currentReader.clampScroll(pageList.contentX,pageList.contentWidth,pageList.width);
+            if(Number.isFinite(x))pageList.contentX=x;
+        } finally {positioning=prior;}
+        // Viewport polish is not a reading gesture. Keep an explicit right-page
+        // target while it is still visible, including late startup width changes.
+        const frame=pageFrame(chosenPage,placementEpoch);
+        if(frame && frame.x<pageList.width && frame.x+frame.width>0
+                && frame.y<pageList.height && frame.y+frame.height>0)
+            app.currentPage=chosenPage;
+        else app.updateCurrentPage();
+        app.schedulePositionSave();
     }
     Timer {id:viewportSettle;interval:0;onTriggered:canvas.settleViewport()}
     // ListView may move its origin when earlier, uninstantiated rows change size.
@@ -578,10 +589,14 @@ Item {
             }
         }
         ReadingWheelHandler {
+            id: readingWheel
             scrollEnabled: pageList.interactive
             onZoomRequested: function (factor, x, y) {
+                // Flickable reparents handlers into its scrolling contentItem.
+                // Convert their local point before applying a viewport anchor.
+                const point=readingWheel.parent.mapToItem(pageList,Qt.point(x,y));
                 app.fitting = false;
-                app.changeZoom(app.zoom * factor, x, y);
+                app.changeZoom(app.zoom * factor, point.x, point.y);
             }
             onScrollRequested: function (dx, dy) {
                 pageList.cancelFlick();
@@ -593,12 +608,14 @@ Item {
             }
         }
         PinchHandler {
+            id: readingPinch
             target: null
             property real previousScale: 1
             onActiveChanged: previousScale = 1
             onActiveScaleChanged: if (active) {
+                const point=readingPinch.parent.mapToItem(pageList,centroid.position);
                 app.fitting = false;
-                app.changeZoom(app.zoom * activeScale / previousScale, centroid.position.x, centroid.position.y);
+                app.changeZoom(app.zoom * activeScale / previousScale, point.x, point.y);
                 previousScale = activeScale;
             }
         }
