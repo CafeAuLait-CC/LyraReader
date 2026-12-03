@@ -1718,10 +1718,11 @@ private slots:
         QVERIFY(window->close());QTRY_VERIFY(window.isNull());const auto parsed=capture.analyze(root,scratch.path());QVERIFY2(parsed.first==0,parsed.second.constData());
     }
     void renderTraceDoesNotCountAStagingRevisionAsCommittedContent() {
-        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=window->property("session").value<WorkspaceController *>();const auto path=scratch.filePath("revision.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto before=original.readAll();original.close();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);window->setProperty("fitting",false);window->setProperty("zoom",3.0);QVERIFY(settleReaderViewport(window));auto *page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady() && page->loadedTileCount()>1,15000);QVERIFY(settleRasterWork(reader));reader->submit("content_objects",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);const auto objects=reader->data().value("content_objects").toMap();const auto items=objects.value("items").toList();QVERIFY(!items.isEmpty());
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);window->resize(1800,1400);auto *workspace=window->property("session").value<WorkspaceController *>();const auto path=scratch.filePath("revision.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto before=original.readAll();original.close();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);window->setProperty("fitting",false);window->setProperty("zoom",3.0);QVERIFY(settleReaderViewport(window));auto *page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady() && page->loadedTileCount()>4,15000);QVERIFY(settleRasterWork(reader));qInfo()<<"Staging initial tile count"<<page->loadedTileCount();reader->submit("content_objects",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);const auto objects=reader->data().value("content_objects").toMap();const auto items=objects.value("items").toList();QVERIFY(!items.isEmpty());
+        // Demand must exceed one worker group so the first completion is truly partial.
         std::vector<std::unique_ptr<HeldRasterAdmission>> blocked;const auto hold=[&]{for(int i=0;i<RasterJobs::maximumQueued;++i){auto slot=std::make_unique<HeldRasterAdmission>();if(!slot->ticket)return false;blocked.push_back(std::move(slot));}return true;};QVERIFY(hold());auto mark=capture.mark();const auto generation=reader->documentGeneration();reader->submit("content_stage",{{"page",0},{"command",QVariantMap{{"Delete",QVariantMap{{"revision",objects.value("revision")},{"target",items.first().toMap().value("id")}}}}}});QTRY_VERIFY_WITH_TIMEOUT(!reader->pendingCommands() && reader->documentGeneration()!=generation,15000);QVERIFY(page->revisionFallbackActive());
         const auto previous=[](const QJsonObject &r){if(r.value("kind")!="content")return false;const auto pages=r.value("page_sources").toArray();if(pages.size()!=1)return false;const auto p=pages.first().toObject();if(!p.value("revision_fallback").toBool() || p.value("source_epoch")==p.value("desired_source_epoch") || p.value("quads").toArray().isEmpty())return false;for(const auto &q:p.value("quads").toArray())if(!q.toObject().value("source").toString().startsWith("previous-"))return false;return !r.value("sharp").toBool();};
-        QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,previous),10000);bool partial=false;const auto stopAfterFirst=[&]{if(!partial)partial=hold();};const auto tile=connect(reader,&ReaderController::tileReady,window,[&](int p){if(p==0)stopAfterFirst();}),base=connect(reader,&ReaderController::pageReady,window,[&](int p,double){if(p==0)stopAfterFirst();});mark=capture.mark();blocked.clear();QTRY_VERIFY_WITH_TIMEOUT(partial,10000);QVERIFY(page->revisionFallbackActive());QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,previous),10000);disconnect(tile);disconnect(base);blocked.clear();mark=capture.mark();QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady() && !page->revisionFallbackActive(),15000);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,previous),10000);bool partial=false;const auto stopAfterFirst=[&]{if(!partial)partial=hold();};const auto tile=connect(reader,&ReaderController::tileReady,window,[&](int p){if(p==0)stopAfterFirst();}),base=connect(reader,&ReaderController::pageReady,window,[&](int p,double){if(p==0)stopAfterFirst();});mark=capture.mark();blocked.clear();QTRY_VERIFY_WITH_TIMEOUT(partial,10000);qInfo()<<"Staging after first notification: tiles"<<page->loadedTileCount()<<"refined"<<page->refined()<<"fallback"<<page->revisionFallbackActive();QVERIFY(page->revisionFallbackActive());QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,previous),10000);disconnect(tile);disconnect(base);blocked.clear();mark=capture.mark();QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady() && !page->revisionFallbackActive(),15000);
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[](const QJsonObject &r){if(r.value("kind")!="content" || !r.value("sharp").toBool())return false;const auto p=r.value("page_sources").toArray();return !p.isEmpty() && !p.first().toObject().value("revision_fallback").toBool();}),10000);
         reader->submit("document_discard");QTRY_VERIFY_WITH_TIMEOUT(!reader->pendingCommands() && !reader->hasUnsavedChanges(),15000);QVERIFY(original.open(QIODevice::ReadOnly));QCOMPARE(original.readAll(),before);original.close();QVERIFY(window->close());QTRY_VERIFY(window.isNull());const auto parsed=capture.analyze(root,scratch.path());QVERIFY2(parsed.first==0,parsed.second.constData());
     }
@@ -12114,20 +12115,20 @@ QtObject {
         QTRY_VERIFY(reader->pageCount()==1 && !reader->loading());QVERIFY(window->property("selectedSidebarAnnotationID").toString().isEmpty());
     }
     void sameLayoutContentRevisionsKeepAWholePageUntilReplacementIsReady_data() {
-        QTest::addColumn<QString>("layout");QTest::addColumn<QString>("edit");
-        for(const auto &layout:QStringList{"Continuous","Facing"})for(const auto &edit:QStringList{"delete","image","blackout","erase"})QTest::newRow(qPrintable(layout+"-"+edit))<<layout<<edit;
+        QTest::addColumn<QString>("layout");QTest::addColumn<QString>("edit");QTest::addColumn<bool>("checkPartial");
+        for(const auto &layout:QStringList{"Continuous","Facing"})for(const auto &edit:QStringList{"delete","image","blackout","erase"}) {QTest::newRow(qPrintable(layout+"-"+edit))<<layout<<edit<<true;QTest::newRow(qPrintable(layout+"-"+edit+"-single-group"))<<layout<<edit<<false;}
     }
     void sameLayoutContentRevisionsKeepAWholePageUntilReplacementIsReady() {
-        QFETCH(QString,layout);QFETCH(QString,edit);
+        QFETCH(QString,layout);QFETCH(QString,edit);QFETCH(bool,checkPartial);
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("revision-continuity.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         if(layout=="Facing") {QPdfWriter pdf(path);pdf.setResolution(72);pdf.setPageSize(QPageSize(QSizeF(500,600),QPageSize::Point));pdf.setPageMargins(QMarginsF(0,0,0,0));QPainter painter(&pdf);QVERIFY(painter.isActive());painter.setFont(QFont("DejaVu Sans",16));painter.drawText(QPointF(72,100),"LyraReader fixture title");QVERIFY(pdf.newPage());painter.drawText(QPointF(72,100),"Second facing page");QVERIFY(painter.end());}
         QFile originalFile(path);QVERIFY(originalFile.open(QIODevice::ReadOnly));const auto originalBytes=originalFile.readAll();originalFile.close();
-        NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->resize(1100,850);if(qEnvironmentVariableIsSet("LYRA_READER_REVISION_DARK_NARROW")){window->setProperty("appearance","dark");window->setProperty("paperAppearance","night");}view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+        NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->resize(checkPartial?QSize(1800,1400):QSize(1100,850));if(qEnvironmentVariableIsSet("LYRA_READER_REVISION_DARK_NARROW")){window->setProperty("appearance","dark");window->setProperty("paperAppearance","night");}view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==(layout=="Facing"?2:1) && !reader->loading() && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
         QVERIFY(QMetaObject::invokeMethod(window,"setPageLayout",Q_ARG(QVariant,layout)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(settleReaderViewport(window));
         QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,3.25),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));
         QPointer<PageItem> page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);
-        QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady(),15000);QVERIFY(settleRasterWork(reader));QVERIFY(page->loadedTileCount()>1);
+        QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady(),15000);QVERIFY(settleRasterWork(reader));QVERIFY(page->loadedTileCount()>(checkPartial?4:1));
         const auto capture=[&]{auto grab=page->grabToImage(QSize(300,400));if(!grab)return QImage{};QSignalSpy ready(grab.data(),&QQuickItemGrabResult::ready);if(ready.isEmpty() && !ready.wait(3000))return QImage{};return grab->image();};
         const auto saveImage=[&](const QImage &image,const QString &phase){const auto folder=qEnvironmentVariable("LYRA_READER_REVISION_SNAPSHOT_DIR");if(folder.isEmpty())return true;return QDir().mkpath(folder) && image.save(QDir(folder).filePath(layout.toLower()+"-"+edit+"-"+phase+".png"));};
         const auto before=capture();QVERIFY(!before.isNull());QVERIFY(saveImage(before,"before"));reader->submit("content_objects",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
@@ -12144,11 +12145,14 @@ QtObject {
         QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));QVERIFY(reader->documentGeneration()!=generation);
         QCOMPARE(reader->pages(),originalPages);QCOMPARE(reader->layoutRows(),originalRows);QCOMPARE(qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0")),page.data());QVERIFY(page->loaded());QVERIFY(page->revisionFallbackActive());QVERIFY(!page->refined());QVERIFY(!page->texturesReady());
         QCOMPARE(capture(),before);
-        bool heldPartial=false;
-        const auto partial=[&]{if(!heldPartial){heldPartial=hold();}};
-        const auto tile=connect(reader,&ReaderController::tileReady,window,[&](int p){if(p==0)partial();});const auto base=connect(reader,&ReaderController::pageReady,window,[&](int p,double){if(p==0)partial();});
-        blocked.clear();QTRY_VERIFY_WITH_TIMEOUT(heldPartial,10000);QVERIFY(!page->refined());QCOMPARE(capture(),before);QVERIFY(saveImage(capture(),"partial"));
-        disconnect(tile);disconnect(base);blocked.clear();
+        // Only a demand larger than one group has an observable partial phase.
+        if(checkPartial) {
+            bool heldPartial=false;
+            const auto partial=[&]{if(!heldPartial){heldPartial=hold();}};
+            const auto tile=connect(reader,&ReaderController::tileReady,window,[&](int p){if(p==0)partial();});const auto base=connect(reader,&ReaderController::pageReady,window,[&](int p,double){if(p==0)partial();});
+            blocked.clear();QTRY_VERIFY_WITH_TIMEOUT(heldPartial,10000);QVERIFY(!page->refined());QCOMPARE(capture(),before);QVERIFY(saveImage(capture(),"partial"));
+            disconnect(tile);disconnect(base);blocked.clear();
+        }else blocked.clear();
         QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady(),15000);const auto after=capture();QVERIFY(!after.isNull());QVERIFY(after!=before);QTRY_VERIFY(!page->revisionFallbackActive());QVERIFY(saveImage(after,"after"));
         // Exercise the actual row policy and shared transaction undo/redo, not a parallel history.
         QVERIFY(QMetaObject::invokeMethod(window,"setSecondaryRow",Q_ARG(QVariant,"edit"),Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
@@ -14655,6 +14659,83 @@ QtObject {
         QSignalSpy idleFrames(window,&QQuickWindow::frameSwapped);QTest::qWait(400);
         qInfo()<<"Settled virtual-page idle scene callbacks over400ms:"<<idleFrames.count();
         QVERIFY2(idleFrames.count()<=4,"Unloaded clipped rows kept the scene animating after visible pages settled");
+    }
+    void visibleTileWorkersAdvanceWithoutPerTileGuiHandoffs() {
+        ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
+        QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
+        QTRY_VERIFY(RasterJobs::liveCounts().running==0 && RasterJobs::liveCounts().queued==0);
+        const auto before=RasterJobs::liveCounts().completed;
+        const auto plan=reader.requestTilesForSurface(991,0,4.,64*1024*1024,QRectF(0,0,360,360),{});
+        QVERIFY(plan.accepted && plan.tiles.size()>=4);
+        // Deliberately do not pump GUI events: a small admitted tile group must
+        // finish on its worker even when the GUI is waiting for the next frame.
+        QElapsedTimer wait;wait.start();
+        while(RasterJobs::liveCounts().completed<before+4 && wait.elapsed()<3000)QTest::qSleep(5);
+        const auto completed=RasterJobs::liveCounts().completed-before;
+        QVERIFY2(completed==4,qPrintable(QString("Only %1 tiles completed without a GUI handoff").arg(completed)));
+        QVERIFY(reader.pendingRasters()>=4);
+        QTRY_COMPARE_WITH_TIMEOUT(reader.pendingRasters(),0,15000);
+        for(const auto &tile:plan.tiles)QVERIFY(!reader.cachedTile(tile.key).isNull());
+        QVERIFY(reader.error().isEmpty());reader.clearRasterDemand(991);
+    }
+    void cancellingAnAdmittedTileGroupDoesNotPublishOrStrandRequests() {
+        ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
+        QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
+        QTRY_VERIFY(RasterJobs::liveCounts().running==0 && RasterJobs::liveCounts().queued==0);
+        auto entered=std::make_shared<QSemaphore>(),release=std::make_shared<QSemaphore>();auto *pool=RasterJobs::pool();const int count=pool->maxThreadCount();
+        for(int i=0;i<count;++i)(void)QtConcurrent::run(pool,[entered,release]{entered->release();release->acquire();});
+        auto unblock=qScopeGuard([&]{release->release(count);pool->waitForDone(10000);});QTRY_COMPARE(entered->available(),count);
+        const auto plan=reader.requestTilesForSurface(992,0,4.,64*1024*1024,QRectF(0,0,360,360),{});QVERIFY(plan.accepted && plan.tiles.size()>=4);
+        QCOMPARE(RasterJobs::liveCounts().queued,4);const auto cancelled=RasterJobs::liveCounts().cancelled;
+        reader.clearRasterDemand(992);QCOMPARE(RasterJobs::liveCounts().interactiveQueued,0);QCOMPARE(reader.pendingRasters(),4);
+        release->release(count);unblock.dismiss();QTRY_COMPARE_WITH_TIMEOUT(reader.pendingRasters(),0,15000);
+        QTRY_COMPARE(RasterJobs::liveCounts().cancelled,cancelled+4);
+        for(const auto &tile:plan.tiles)QVERIFY(reader.cachedTile(tile.key).isNull());
+        const auto next=reader.requestTilesForSurface(992,0,3.7,64*1024*1024,QRectF(0,0,360,360),{});QVERIFY(next.accepted);
+        QTRY_COMPARE_WITH_TIMEOUT(reader.pendingRasters(),0,15000);for(const auto &tile:next.tiles)QVERIFY(!reader.cachedTile(tile.key).isNull());
+        QVERIFY(reader.error().isEmpty());reader.clearRasterDemand(992);
+    }
+    void lateTileGroupsRespectDocumentGenerationAndReaderClosure_data() {
+        QTest::addColumn<bool>("closeReader");QTest::newRow("document-replaced")<<false;QTest::newRow("reader-closed")<<true;
+    }
+    void lateTileGroupsRespectDocumentGenerationAndReaderClosure() {
+        QFETCH(bool,closeReader);auto reader=std::make_unique<ReaderController>();reader->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
+        QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
+        QTRY_VERIFY(RasterJobs::liveCounts().running==0 && RasterJobs::liveCounts().queued==0);
+        auto entered=std::make_shared<QSemaphore>(),release=std::make_shared<QSemaphore>();auto *pool=RasterJobs::pool();const int count=pool->maxThreadCount();
+        for(int i=0;i<count;++i)(void)QtConcurrent::run(pool,[entered,release]{entered->release();release->acquire();});
+        auto unblock=qScopeGuard([&]{release->release(count);pool->waitForDone(10000);});QTRY_COMPARE(entered->available(),count);
+        const auto plan=reader->requestTilesForSurface(993,0,4.,64*1024*1024,QRectF(0,0,360,360),{});QVERIFY(plan.accepted && plan.tiles.size()>=4);
+        QCOMPARE(RasterJobs::liveCounts().queued,4);const auto cancelled=RasterJobs::liveCounts().cancelled;
+        TilePlanResult replacement;
+        if(closeReader)reader.reset();
+        else {
+            const auto generation=reader->documentGeneration();reader->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/outlined.pdf"));
+            QTRY_VERIFY(reader->documentGeneration()!=generation && reader->pageCount()==3 && !reader->loading() && !reader->pendingCommands());
+            replacement=reader->requestTilesForSurface(993,0,3.7,64*1024*1024,QRectF(0,0,360,360),{});QVERIFY(replacement.accepted);
+        }
+        QCOMPARE(RasterJobs::liveCounts().interactiveQueued,0);release->release(count);unblock.dismiss();
+        QTRY_VERIFY_WITH_TIMEOUT(RasterJobs::liveCounts().cancelled>=cancelled+4,15000);
+        if(reader) {
+            QTRY_COMPARE_WITH_TIMEOUT(reader->pendingRasters(),0,15000);for(const auto &tile:plan.tiles)QVERIFY(reader->cachedTile(tile.key).isNull());
+            for(const auto &tile:replacement.tiles)QVERIFY(!reader->cachedTile(tile.key).isNull());QVERIFY(reader->error().isEmpty());reader->clearRasterDemand(993);
+        }
+        QTRY_VERIFY_WITH_TIMEOUT(RasterJobs::liveCounts().running==0 && RasterJobs::liveCounts().queued==0,15000);
+    }
+    void completedTileGroupsCannotPublishIntoAReplacementDocument() {
+        ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
+        QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
+        QTRY_VERIFY(RasterJobs::liveCounts().running==0 && RasterJobs::liveCounts().queued==0);
+        const auto completed=RasterJobs::liveCounts().completed;const auto discarded=reader.discardedRasters();
+        const auto plan=reader.requestTilesForSurface(994,0,4.,64*1024*1024,QRectF(0,0,360,360),{});QVERIFY(plan.accepted && plan.tiles.size()>=4);
+        QElapsedTimer wait;wait.start();while(RasterJobs::liveCounts().completed<completed+4 && wait.elapsed()<3000)QTest::qSleep(5);
+        QCOMPARE(RasterJobs::liveCounts().completed,completed+4);
+        // These results already exist, so cancelling tickets alone is insufficient.
+        // Change generation before the queued GUI completion is allowed to run.
+        reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/outlined.pdf"));
+        QTRY_VERIFY(reader.pageCount()==3 && !reader.loading() && !reader.pendingCommands() && reader.pendingRasters()==0);
+        QVERIFY(reader.discardedRasters()>=discarded+4);QCOMPARE(reader.completedRasters(),qulonglong(0));
+        for(const auto &tile:plan.tiles)QVERIFY(reader.cachedTile(tile.key).isNull());QVERIFY(reader.error().isEmpty());
     }
     void deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop_data() {
         QTest::addColumn<bool>("reduceMotion");QTest::addColumn<bool>("facing");

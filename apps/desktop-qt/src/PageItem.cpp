@@ -511,7 +511,11 @@ QSGNode *PageItem::updatePaintNode(QSGNode *old,UpdatePaintNodeData *) {
     if(root && m_sceneTrace && m_sceneTrace->enabled)root->publish(m_sceneTrace,ready,bool(m_revisionFrame && root->sourceEpoch==m_revisionFrame->sourceEpoch));
     if(ready) {
         std::lock_guard lock(m_frameMutex);
-        if(!m_acceptedFrame || root->acceptedDemandEpoch!=m_textureEpoch) {
+        // A late whole-page fallback can change the committed pixels after
+        // tiles are already refined. Freeze that latest base for the next revision.
+        if(!m_acceptedFrame || root->acceptedDemandEpoch!=m_textureEpoch
+            || m_acceptedFrame->image.pixels.cacheKey()!=m_image.pixels.cacheKey()
+            || m_acceptedFrame->imageSource!=m_imageSource) {
             auto frame=std::make_shared<RevisionFrame>();frame->image=m_image;frame->imageSource=m_imageSource;frame->tiles=m_tiles;frame->images=m_tileImages;frame->sourceEpoch=m_sourceEpoch;
             m_acceptedFrame=std::move(frame);root->acceptedDemandEpoch=m_textureEpoch;
         }

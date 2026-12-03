@@ -152,7 +152,7 @@ void ReaderController::abandonSummaryBatch(){
             qWarning()<<"lyra-reader-summary: cleanup cancellation failed:"<<QString::fromUtf8(reinterpret_cast<const char *>(error.data),qsizetype(error.len));
     });
 }
-void ReaderController::clearRasterCache(){RasterJobs::cancel(m_activeRaster);RasterCache::clearPrefix(m_cachePrefix);m_tileDemand.clear();m_pageDemand.clear();m_manualDemand.clear();}
+void ReaderController::clearRasterCache(){for(const auto &active:m_activeRasters)RasterJobs::cancel(active.ticket);RasterCache::clearPrefix(m_cachePrefix);m_tileDemand.clear();m_pageDemand.clear();m_manualDemand.clear();}
 int ReaderController::cpuCacheKiB(){return RasterCache::costKiB();}
 
 void ReaderController::setEditDraft(const QString &key,const QVariant &value) {
@@ -768,7 +768,7 @@ void ReaderController::pruneTileRequests() {
     for(auto it=m_requests.begin();it!=m_requests.end();) {
         if(!(it->tile?wanted:pages).contains(it->key)){m_pending.remove(it->key);it=m_requests.erase(it);}else ++it;
     }
-    if(m_activeRaster && !(m_activeRasterIsTile?wanted:pages).contains(m_activeRasterKey))RasterJobs::cancel(m_activeRaster);
+    for(const auto &active:m_activeRasters)if(!(active.tile?wanted:pages).contains(active.key))RasterJobs::cancel(active.ticket);
 }
 void ReaderController::clearTileDemand(quintptr consumer){m_tileDemand.remove(consumer);pruneTileRequests();}
 void ReaderController::clearRasterDemand(quintptr consumer){m_pageDemand.remove(consumer);clearTileDemand(consumer);}
@@ -815,73 +815,97 @@ TilePlanResult ReaderController::requestPlannedTiles(quintptr consumer,int page,
 
 void ReaderController::startNextRaster() {
     if(m_rendering || m_requests.isEmpty() || !m_source)return;
-    const auto work=m_requests.first().embedded ? RasterJobs::Work::Background : RasterJobs::Work::Interactive;
-    auto ticket=RasterJobs::enqueue(work);if(!ticket){
+    struct Task { Request request; RasterJobs::Handle ticket; bool annotated,retainBackdrop; };
+    struct Completion { Request request; RasterResult result; };
+    QList<Task> tasks;
+    const auto first=m_requests.first();
+    // A few same-page tiles can advance while the GUI waits for a scene frame.
+    // Keep individual admission/cancellation and release PDFium's lock per crop;
+    // whole-page and thumbnail work retain their single-request behavior.
+    const int limit=first.tile?4:1;
+    while(tasks.size()<limit && !m_requests.isEmpty()) {
+        const auto request=m_requests.first();
+        if(request.tile!=first.tile || request.page!=first.page || request.scale!=first.scale
+            || request.screenText!=first.screenText || request.priority!=first.priority)break;
+        auto ticket=RasterJobs::enqueue(request.embedded?RasterJobs::Work::Background:RasterJobs::Work::Interactive);
+        if(!ticket)break;
+        m_requests.removeFirst();
+        tasks.append({request,ticket,request.embedded || m_snapshotMode,
+            !request.tile && !request.embedded && !RasterCache::hasBackdrop(backdropKey(request.page))});
+        m_activeRasters.append({request.key,request.tile,ticket});
+    }
+    if(tasks.isEmpty()) {
         if(!m_rasterRetryQueued){m_rasterRetryQueued=true;QTimer::singleShot(100,this,[this]{m_rasterRetryQueued=false;startNextRaster();});}
         return;
     }
-    const auto request=m_requests.takeFirst();const auto generation=m_generation;const auto source=m_source;
-    // Preview snapshots have no annotation overlay: bake PDF-owned annotations into each
-    // raster without disabling PageItem's bounded tile path (the embedded-thumbnail flag).
-    const bool annotated=request.embedded || m_snapshotMode;
-    const bool retainBackdrop=!request.tile && !request.embedded && !RasterCache::hasBackdrop(backdropKey(request.page));
-    m_rendering=true;m_activeRaster=ticket;m_activeRasterKey=request.key;m_activeRasterIsTile=request.tile;
-    auto *watcher=new QFutureWatcher<RasterResult>(this);
-    connect(watcher,&QFutureWatcher<RasterResult>::finished,this,[this,watcher,request,generation]{
-        auto result=watcher->result();watcher->deleteLater();m_rendering=false;m_activeRaster.reset();
-        if(generation!=m_generation || result.cancelled){++m_discarded;if(generation==m_generation)m_pending.remove(request.key);}
-        else if(result.pressure) {
-            m_pending.remove(request.key);
-            emit rasterPressure(request.page);
-            QTimer::singleShot(100,this,[this,request,generation] {
-                if(generation!=m_generation)return;
-                bool wanted=!request.tile && (m_manualDemand.contains(request.key) || m_pageDemand.values().contains(request.key));
-                if(request.tile)for(const auto &keys:m_tileDemand)wanted=wanted || keys.contains(request.key);
-                if(wanted){enqueue(request);startNextRaster();}
-            });
-        }else {
-            m_pending.remove(request.key);
-            m_manualDemand.remove(request.key);
-            if(result.image.isNull()){m_failed.insert(request.key);setError(result.error);emit rasterFailed(request.page);}
-            else {
-                RasterCache::put(m_cachePrefix+request.key,result.image.pixels);++m_completed;
-                if(!result.backdrop.isNull())RasterCache::putBackdrop(backdropKey(request.page),result.backdrop);
-                if(request.tile)emit tileReady(request.page);
-                else {qInfo().nospace()<<"lyra-reader-qt-raster: page="<<request.page<<" requested="<<request.scale<<" actual="<<result.actualScale<<" bytes="<<result.image.pixels.sizeInBytes()<<" ms="<<result.elapsedMs<<" global-cache-kib="<<RasterCache::costKiB();emit pageReady(request.page,request.scale);}
+    const auto generation=m_generation;const auto source=m_source;m_rendering=true;
+    auto *watcher=new QFutureWatcher<QList<Completion>>(this);
+    connect(watcher,&QFutureWatcher<QList<Completion>>::finished,this,[this,watcher,generation]{
+        auto results=watcher->result();watcher->deleteLater();m_rendering=false;m_activeRasters.clear();QSet<int> readyPages;
+        for(auto &completion:results) {
+            const auto &request=completion.request;auto &result=completion.result;
+            if(generation!=m_generation || result.cancelled){++m_discarded;if(generation==m_generation)m_pending.remove(request.key);}
+            else if(result.pressure) {
+                m_pending.remove(request.key);
+                emit rasterPressure(request.page);
+                QTimer::singleShot(100,this,[this,request,generation] {
+                    if(generation!=m_generation)return;
+                    bool wanted=!request.tile && (m_manualDemand.contains(request.key) || m_pageDemand.values().contains(request.key));
+                    if(request.tile)for(const auto &keys:m_tileDemand)wanted=wanted || keys.contains(request.key);
+                    if(wanted){enqueue(request);startNextRaster();}
+                });
+            }else {
+                m_pending.remove(request.key);
+                m_manualDemand.remove(request.key);
+                if(result.image.isNull()){m_failed.insert(request.key);setError(result.error);emit rasterFailed(request.page);}
+                else {
+                    RasterCache::put(m_cachePrefix+request.key,result.image.pixels);++m_completed;
+                    if(!result.backdrop.isNull())RasterCache::putBackdrop(backdropKey(request.page),result.backdrop);
+                    if(request.tile)readyPages.insert(request.page);
+                    else {qInfo().nospace()<<"lyra-reader-qt-raster: page="<<request.page<<" requested="<<request.scale<<" actual="<<result.actualScale<<" bytes="<<result.image.pixels.sizeInBytes()<<" ms="<<result.elapsedMs<<" global-cache-kib="<<RasterCache::costKiB();emit pageReady(request.page,request.scale);}
+                }
             }
         }
+        if(generation==m_generation)for(int page:readyPages)emit tileReady(page);
         emit statisticsChanged();startNextRaster();
     });
-    watcher->setFuture(QtConcurrent::run(RasterJobs::pool(),[source,request,ticket,annotated,retainBackdrop]{
-        RasterJobs::Run run(ticket);RasterResult result;QElapsedTimer timer;timer.start();
-        if(ticket->cancelled.load()){result.cancelled=true;return result;}
-        auto reservation=RenderBudget::reserve(RenderBudget::Kind::Resident,RenderBudget::maximumJobBytes);
-        if(!reservation){result.pressure=true;return result;}
-        const double width=request.region.width()*request.scale,height=request.region.height()*request.scale;
-        const bool smallThumbnail=request.embedded && !request.tile && width<=512 && height<=1024;
-        // Match the Mac thumbnail path: PDFium's minimum-width stroke is
-        // integrated over a larger raster before reducing to display pixels.
-        const double renderScale=smallThumbnail?qMin(128.0,request.scale*4):request.scale;
-        auto image=source->crop(request.page,request.region,renderScale,annotated,false,&result.error,&result.actualScale,request.screenText);
-        if(smallThumbnail && !image.isNull() && result.actualScale>request.scale) {
-            const QSize target(qCeil(width),qCeil(height));
-            auto reducedCharge=RenderBudget::reserve(RenderBudget::Kind::Resident,qint64(target.width())*target.height()*4);
-            if(!reducedCharge){result.pressure=true;return result;}
-            auto reduced=image.scaled(target,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
-            if(reduced.isNull()){result.error=QStringLiteral("Could not reduce the page thumbnail.");return result;}
-            result.image=ResidentImage::publish(std::move(reducedCharge),std::move(reduced));
-            result.actualScale=request.scale;
-        } else if(!image.isNull()) {
-            result.image=ResidentImage::publish(std::move(reservation),std::move(image));
-        }
-        if(retainBackdrop && !result.image.isNull() && !ticket->cancelled.load()) {
-            // No extra PDFium work or GUI-thread downsampling. Reserve before allocating the
-            // bounded reduction; cache pressure may skip this optional history entry.
-            if(result.image.pixels.width()<=512 && result.image.pixels.height()<=1024)result.backdrop=result.image;
-            else if(auto charge=RenderBudget::reserve(RenderBudget::Kind::Resident,512LL*1024*4))
-                result.backdrop=ResidentImage::publish(std::move(charge),result.image.pixels.scaled(512,1024,Qt::KeepAspectRatio,Qt::SmoothTransformation));
-        }
-        if(ticket->cancelled.load()){result.image={};result.backdrop={};result.cancelled=true;}
-        result.elapsedMs=timer.elapsed();return result;
+    watcher->setFuture(QtConcurrent::run(RasterJobs::pool(),[source,tasks]{
+        const auto render=[source](const Task &task) {
+            const auto &request=task.request;const auto &ticket=task.ticket;
+            const bool annotated=task.annotated,retainBackdrop=task.retainBackdrop;
+            RasterJobs::Run run(ticket);RasterResult result;QElapsedTimer timer;timer.start();
+            if(ticket->cancelled.load()){result.cancelled=true;return result;}
+            auto reservation=RenderBudget::reserve(RenderBudget::Kind::Resident,RenderBudget::maximumJobBytes);
+            if(!reservation){result.pressure=true;return result;}
+            const double width=request.region.width()*request.scale,height=request.region.height()*request.scale;
+            const bool smallThumbnail=request.embedded && !request.tile && width<=512 && height<=1024;
+            // Match the Mac thumbnail path: PDFium's minimum-width stroke is
+            // integrated over a larger raster before reducing to display pixels.
+            const double renderScale=smallThumbnail?qMin(128.0,request.scale*4):request.scale;
+            auto image=source->crop(request.page,request.region,renderScale,annotated,false,&result.error,&result.actualScale,request.screenText);
+            if(smallThumbnail && !image.isNull() && result.actualScale>request.scale) {
+                const QSize target(qCeil(width),qCeil(height));
+                auto reducedCharge=RenderBudget::reserve(RenderBudget::Kind::Resident,qint64(target.width())*target.height()*4);
+                if(!reducedCharge){result.pressure=true;return result;}
+                auto reduced=image.scaled(target,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+                if(reduced.isNull()){result.error=QStringLiteral("Could not reduce the page thumbnail.");return result;}
+                result.image=ResidentImage::publish(std::move(reducedCharge),std::move(reduced));
+                result.actualScale=request.scale;
+            } else if(!image.isNull()) {
+                result.image=ResidentImage::publish(std::move(reservation),std::move(image));
+            }
+            if(retainBackdrop && !result.image.isNull() && !ticket->cancelled.load()) {
+                // No extra PDFium work or GUI-thread downsampling. Reserve before allocating the
+                // bounded reduction; cache pressure may skip this optional history entry.
+                if(result.image.pixels.width()<=512 && result.image.pixels.height()<=1024)result.backdrop=result.image;
+                else if(auto charge=RenderBudget::reserve(RenderBudget::Kind::Resident,512LL*1024*4))
+                    result.backdrop=ResidentImage::publish(std::move(charge),result.image.pixels.scaled(512,1024,Qt::KeepAspectRatio,Qt::SmoothTransformation));
+            }
+            if(ticket->cancelled.load()){result.image={};result.backdrop={};result.cancelled=true;}
+            result.elapsedMs=timer.elapsed();return result;
+        };
+        QList<Completion> results;results.reserve(tasks.size());
+        for(const auto &task:tasks)results.append({task.request,render(task)});
+        return results;
     }));
 }

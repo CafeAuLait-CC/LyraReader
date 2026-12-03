@@ -231,7 +231,7 @@ public:
     qulonglong completedRasters() const { return m_completed; }
     qulonglong tilePlanBatches()const{return m_tilePlanBatches;}
     qulonglong discardedRasters() const { return m_discarded; }
-    int pendingRasters() const { return int(m_requests.size()) + (m_rendering ? 1 : 0); }
+    int pendingRasters() const { return int(m_requests.size()+m_activeRasters.size()); }
     Q_INVOKABLE void openFile(const QUrl &url, const QString &password = {});
     Q_INVOKABLE void retryPassword(const QString &password);
     Q_INVOKABLE void dismissError();
@@ -488,9 +488,8 @@ private:
     QHash<quintptr,QSet<QString>> m_tileDemand;
     QHash<quintptr,QString> m_pageDemand;
     QSet<QString> m_manualDemand;
-    RasterJobs::Handle m_activeRaster;
-    QString m_activeRasterKey;
-    bool m_activeRasterIsTile=false;
+    struct ActiveRaster { QString key; bool tile; RasterJobs::Handle ticket; };
+    QList<ActiveRaster> m_activeRasters;
     QUrl m_lastUrl;
     QVariantList m_pages;
     QVariantList m_layoutRows;
