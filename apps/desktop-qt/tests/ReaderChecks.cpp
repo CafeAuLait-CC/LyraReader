@@ -5627,6 +5627,160 @@ private slots:
         QTRY_VERIFY(!reader->cachedPage(0,density,true).isNull());
         QVERIFY(!reader->hasUnsavedChanges());
     }
+    void tabAddReturnsHomeWithoutOpeningAFilePickerOrLosingTheReader() {
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+        view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));
+        auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
+        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,1),Q_ARG(QVariant,75)));QVERIFY(settleReaderViewport(window));
+        reader->setEditDraft("forms",QVariantMap{{"synthetic","Keep this tab's draft"}});
+        QVERIFY(QMetaObject::invokeMethod(window,"saveReadingPosition"));const auto position=view.workspace.viewState(reader);
+        const auto document=reader->documentHandle();const auto source=reader->renderSource();const auto generation=reader->documentGeneration();
+        const auto tabs=view.workspace.tabs();QSignalSpy reset(reader,&ReaderController::documentReset);
+        auto *add=visualItem(window->contentItem(),"openPdfTabButton");auto *picker=window->findChild<QObject *>("documentOpenDialog");QVERIFY(add && picker);
+        QVERIFY(QMetaObject::invokeMethod(add,"clicked"));
+        QVERIFY2(!picker->property("visible").toBool(),"New Tab returns Home; opening the picker remains an explicit Home/Open command");
+        QTRY_COMPARE(window->property("currentReader").value<ReaderController *>()->pageCount(),0);
+        QCOMPARE(view.workspace.activeIndex(),-1);QCOMPARE(view.workspace.tabs(),tabs);QCOMPARE(reset.count(),0);
+        QCOMPARE(reader->documentHandle(),document);QCOMPARE(reader->renderSource(),source);QCOMPARE(reader->documentGeneration(),generation);
+        QCOMPARE(reader->editDrafts().value("forms").toMap().value("synthetic").toString(),QString("Keep this tab's draft"));
+        auto *home=view.workspace.activeReader();QVERIFY(home!=reader);QVERIFY(!home->hasEditDrafts());
+        QVERIFY(QMetaObject::invokeMethod(add,"clicked"));QCOMPARE(view.workspace.activeReader(),home);QCOMPARE(view.workspace.tabs(),tabs);
+        QVERIFY(QMetaObject::invokeMethod(window,"selectReaderTab",Q_ARG(QVariant,0),Q_ARG(QVariant,false)));QCOMPARE(view.workspace.activeReader(),reader);QVERIFY(settleReaderViewport(window));
+        QCOMPARE(window->property("currentPage").toInt(),1);QVERIFY(qAbs(view.workspace.viewState(reader).value("offset").toDouble()-position.value("offset").toDouble())<3);
+        reader->setEditDraft("forms",{});
+    }
+    void homeAndTabsKeepPageOperationTargetsWithTheirReader_data() {
+        QTest::addColumn<bool>("restoring");QTest::newRow("settled")<<false;QTest::newRow("viewport-restoring")<<true;
+    }
+    void homeAndTabsKeepPageOperationTargetsWithTheirReader() {
+        QFETCH(bool,restoring);
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto firstPath=scratch.filePath("first.pdf"),secondPath=scratch.filePath("second.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",firstPath));QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",secondPath));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+        view.workspace.openFile(QUrl::fromLocalFile(firstPath));auto *first=view.workspace.activeReader();QTRY_VERIFY(first->pageCount()==3 && !first->pendingCommands());QVERIFY(settleReaderViewport(window));
+        QVERIFY(QMetaObject::invokeMethod(window,"saveReadingPosition"));auto priorViewport=view.workspace.viewState(first);
+        window->setProperty("selectedPages",QVariantList{0,2});
+        if(restoring)window->setProperty("positionRestoring",true);
+        QVERIFY(QMetaObject::invokeMethod(window,"showHome",Q_ARG(QVariant,false)));
+        if(restoring) {
+            auto preserved=view.workspace.viewState(first);preserved.remove("pageSelection");preserved.remove("pageSelectionDocument");priorViewport.remove("pageSelection");priorViewport.remove("pageSelectionDocument");QCOMPARE(preserved,priorViewport);
+        }
+        view.workspace.openFile(QUrl::fromLocalFile(secondPath));auto *second=view.workspace.activeReader();QTRY_VERIFY(second->pageCount()==1 && !second->pendingCommands());QVERIFY(settleReaderViewport(window));
+        QVERIFY2(window->property("selectedPages").toList().isEmpty(),"A new document must not inherit another tab's page-operation target");
+        QVERIFY(window->property("operationStatus").toString()!=QString("Drag in a PDF, or press Ctrl+O to open a document"));
+        window->setProperty("selectedPages",QVariantList{0});
+        QVERIFY(QMetaObject::invokeMethod(window,"showHome",Q_ARG(QVariant,false)));
+        view.workspace.selectTab(0);QVERIFY(settleReaderViewport(window));QCOMPARE(view.workspace.activeReader(),first);QCOMPARE(window->property("selectedPages").toList(),QVariantList({0,2}));
+        view.workspace.selectTab(1);QVERIFY(settleReaderViewport(window));QCOMPARE(view.workspace.activeReader(),second);QCOMPARE(window->property("selectedPages").toList(),QVariantList({0}));
+    }
+    void freshReadersRestorePositionWithoutInheritingPageOperationTargets() {
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("transient-page-targets.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+        NativeCorpus::Viewer first;QVERIFY(first.window);QSettings settings;const auto priorKeys=settings.allKeys();first.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=first.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());QVERIFY(settleReaderViewport(first.window));
+        QVERIFY(QMetaObject::invokeMethod(first.window,"navigate",Q_ARG(QVariant,1),Q_ARG(QVariant,50)));QVERIFY(settleReaderViewport(first.window));first.window->setProperty("selectedPages",QVariantList{0,2});QVERIFY(QMetaObject::invokeMethod(first.window,"saveReadingPosition"));
+        QCOMPARE(first.workspace.viewState(reader).value("pageSelection").toList(),QVariantList({0,2}));
+        QStringList positionKeys;for(const auto &key:settings.allKeys())if(key.startsWith("reader/positions/") && !priorKeys.contains(key))positionKeys.append(key);QCOMPARE(positionKeys.size(),1);
+        auto durable=settings.value(positionKeys.first()).toMap();QVERIFY(!durable.contains("pageSelection") && !durable.contains("pageSelectionDocument"));
+        // Previously written transient fields must not become a fresh reader's target.
+        durable.insert("pageSelection",QVariantList{0,2});durable.insert("pageSelectionDocument",reader->fileUrl().toString());settings.setValue(positionKeys.first(),durable);settings.sync();QCOMPARE(settings.status(),QSettings::NoError);
+        NativeCorpus::Viewer second;QVERIFY(second.window);second.workspace.openFile(QUrl::fromLocalFile(path));auto *fresh=second.workspace.activeReader();QTRY_VERIFY(fresh->pageCount()==3 && !fresh->pendingCommands());QVERIFY(settleReaderViewport(second.window));
+        QCOMPARE(second.window->property("currentPage").toInt(),1);QVERIFY(second.window->property("selectedPages").toList().isEmpty());QCOMPARE(first.window->property("selectedPages").toList(),QVariantList({0,2}));QVERIFY(!reader->hasUnsavedChanges() && !fresh->hasUnsavedChanges());
+    }
+    void savedPageOperationTargetsRejectInvalidOrForeignSettings_data() {
+        QTest::addColumn<QVariant>("pages");QTest::addColumn<bool>("sameDocument");QTest::addColumn<bool>("valid");
+        QTest::newRow("valid")<<QVariant(QVariantList{0,2})<<true<<true;
+        QTest::newRow("legacy")<<QVariant()<<true<<true;
+        QTest::newRow("wrong-type")<<QVariant(QString("0,2"))<<true<<false;
+        QTest::newRow("array-like-map")<<QVariant(QVariantMap{{"0",0},{"length",1}})<<true<<false;
+        QTest::newRow("outside")<<QVariant(QVariantList{0,3})<<true<<false;
+        QTest::newRow("fractional")<<QVariant(QVariantList{.5})<<true<<false;
+        QTest::newRow("duplicate")<<QVariant(QVariantList{1,1})<<true<<false;
+        QTest::newRow("other-document")<<QVariant(QVariantList{0})<<false<<false;
+    }
+    void savedPageOperationTargetsRejectInvalidOrForeignSettings() {
+        QFETCH(QVariant,pages);QFETCH(bool,sameDocument);QFETCH(bool,valid);
+        NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());QVERIFY(settleReaderViewport(view.window));
+        QVariantMap state{{"page",1},{"fitting",false},{"zoom",1},{"pageSelectionDocument",sameDocument?reader->fileUrl().toString():QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf").toString()}};
+        if(pages.isValid())state.insert("pageSelection",pages);
+        view.workspace.saveViewState(reader,state);view.window->setProperty("operationStatus",QString{});
+        QVERIFY(QMetaObject::invokeMethod(view.window,"restorePosition"));QVERIFY(settleReaderViewport(view.window));
+        QCOMPARE(view.window->property("selectedPages").toList(),valid && pages.isValid()?pages.toList():QVariantList{});
+        QCOMPARE(view.window->property("operationStatus").toString().contains("Saved page selection could not be restored"),!valid);
+        QVERIFY(!reader->hasUnsavedChanges());
+    }
+    void homeContentTransitionKeepsFailedAndLateDrafts_data() {
+        QTest::addColumn<QString>("route");
+        for(const auto *route:{"apply","failure","late"})QTest::newRow(route)<<QString::fromLatin1(route);
+    }
+    void homeContentTransitionKeepsFailedAndLateDrafts() {
+        QFETCH(QString,route);QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("home-content.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
+        QVERIFY(QMetaObject::invokeMethod(window,"setSecondaryRow",Q_ARG(QVariant,"edit"),Q_ARG(QVariant,false)));QTRY_COMPARE(reader->pendingCommands(),0);
+        QVariantMap item;for(const auto &value:reader->data().value("content_objects").toMap().value("items").toList())if(value.toMap().value("can_edit_text").toBool()){item=value.toMap();break;}QVERIFY(!item.isEmpty());
+        auto *editor=window->findChild<QObject *>("contentEditing");auto *add=visualItem(window->contentItem(),"openPdfTabButton");QVERIFY(editor && add);
+        QVERIFY(QMetaObject::invokeMethod(editor,"editText",Q_ARG(QVariant,item),Q_ARG(QVariant,0)));
+        QVERIFY(QMetaObject::invokeMethod(editor,"changeText",Q_ARG(QVariant,"Home keeps the edited text")));
+        const QVariant style=QVariantMap{{"font",route=="failure"?"NoSuchPdfFont":"Helvetica"},{"size",12}};
+        QVERIFY(QMetaObject::invokeMethod(editor,"changeStyle",Q_ARG(QVariant,style)));QVERIFY(reader->hasEditDrafts());
+        QVERIFY(QMetaObject::invokeMethod(add,"clicked"));QCOMPARE(view.workspace.activeReader(),reader);
+        if(route=="late")QVERIFY(QMetaObject::invokeMethod(editor,"changeText",Q_ARG(QVariant,"Late words remain in this tab")));
+        QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);
+        if(route=="apply") {
+            QTRY_COMPARE(view.workspace.activeIndex(),-1);QVERIFY(!reader->hasEditDrafts());QVERIFY(reader->hasUnsavedChanges());
+            view.workspace.selectTab(0);reader->requestText(0);QTRY_COMPARE(reader->pendingCommands(),0);
+            QVERIFY(reader->textPages().value("0").toMap().value("text").toString().contains("Home keeps the edited text"));
+        } else {
+            QCOMPARE(view.workspace.activeReader(),reader);QCOMPARE(window->property("secondaryRow").toString(),QString("edit"));QVERIFY(reader->hasEditDrafts());
+            const auto draft=reader->editDrafts().value("content").toMap();
+            QCOMPARE(draft.value("command").toMap().value("ReplaceText").toMap().value("text").toString(),route=="late"?QString("Late words remain in this tab"):QString("Home keeps the edited text"));
+            if(route=="failure")QVERIFY(!draft.value("error").toString().isEmpty());
+            else QVERIFY(!editor->property("canCommit").toBool());
+        }
+        QVERIFY(!window->findChild<QObject *>("documentOpenDialog")->property("visible").toBool());
+    }
+    void homeKeepsItsSurfaceWhileParkedTabsCloseAndOpen() {
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|ReferenceError:).*"));
+        NativeCorpus::Viewer view;QVERIFY(view.window);const auto first=QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"),second=QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf");
+        view.workspace.openFile(first);QPointer<ReaderController> reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());
+        QVERIFY(QMetaObject::invokeMethod(view.window,"showHome",Q_ARG(QVariant,false)));auto *home=view.workspace.activeReader();QVERIFY(home!=reader);
+        view.workspace.openFile(first);QCOMPARE(view.workspace.activeReader(),reader.data());QCOMPARE(view.workspace.tabs().size(),1);
+        QVERIFY(QMetaObject::invokeMethod(view.window,"showHome",Q_ARG(QVariant,false)));view.workspace.openFile(second);auto *other=view.workspace.activeReader();QTRY_VERIFY(other->pageCount()==3 && !other->pendingCommands());QCOMPARE(view.workspace.tabs().size(),2);
+        QVERIFY(QMetaObject::invokeMethod(view.window,"showHome",Q_ARG(QVariant,false)));QCOMPARE(view.workspace.activeReader(),home);
+        view.workspace.closeTab(0);QTRY_VERIFY(reader.isNull());QCOMPARE(view.workspace.activeIndex(),-1);QCOMPARE(view.workspace.activeReader(),home);QCOMPARE(view.workspace.tabs().size(),1);
+        view.workspace.closeTab(0);QCOMPARE(view.workspace.activeIndex(),-1);QVERIFY(view.workspace.tabs().isEmpty());QCOMPARE(view.workspace.activeReader(),home);
+        view.window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),view.window);QTRY_VERIFY(view.window->property("documentKeysEnabled").toBool());
+        QTest::keyClick(view.window,Qt::Key_Tab,Qt::ControlModifier);QTest::qWait(20);QCOMPARE(view.workspace.activeReader(),home);
+        for(double invalid:{std::numeric_limits<double>::quiet_NaN(),.5})QVERIFY(QMetaObject::invokeMethod(view.window,"selectReaderTab",Q_ARG(QVariant,invalid),Q_ARG(QVariant,false)));
+        view.workspace.openFile(first);QTRY_COMPARE(view.workspace.activeReader()->pageCount(),1);QCOMPARE(view.workspace.tabs().size(),1);QCOMPARE(view.workspace.activeIndex(),0);
+    }
+    void movingTabsToAndFromHomePreservesEveryDocumentOwner() {
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto first=scratch.filePath("source.pdf"),second=scratch.filePath("target.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",first));QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",second));
+        NativeCorpus::Viewer origin,target;QVERIFY(origin.window && target.window);origin.workspace.openFile(QUrl::fromLocalFile(first));target.workspace.openFile(QUrl::fromLocalFile(second));auto *reader=origin.workspace.activeReader();QPointer<ReaderController> parked=target.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()==1 && parked->pageCount()==3 && !reader->pendingCommands() && !parked->pendingCommands());QVERIFY(settleReaderViewport(origin.window));QVERIFY(settleReaderViewport(target.window));
+        QVERIFY(QMetaObject::invokeMethod(target.window,"showHome",Q_ARG(QVariant,false)));auto *home=target.workspace.activeReader();QCOMPARE(target.workspace.activeIndex(),-1);
+        const auto handle=parked->documentHandle();const auto reason=origin.workspace.transferActiveTabTo(&target.workspace);QVERIFY2(reason.isEmpty(),qPrintable(reason));
+        QCOMPARE(target.workspace.activeReader(),reader);QCOMPARE(target.workspace.tabs().size(),2);QVERIFY(parked);QCOMPARE(parked->documentHandle(),handle);
+        QVERIFY(QMetaObject::invokeMethod(target.window,"showHome",Q_ARG(QVariant,false)));QCOMPARE(target.workspace.activeReader(),home);
+        const auto back=target.workspace.transferTabTo(&origin.workspace,reader,nullptr);QVERIFY2(back.isEmpty(),qPrintable(back));QCOMPARE(target.workspace.activeReader(),home);QCOMPARE(target.workspace.activeIndex(),-1);QCOMPARE(target.workspace.tabs().size(),1);QCOMPARE(origin.workspace.activeReader(),reader);
+        QVERIFY(settleReaderViewport(origin.window));
+        const auto last=target.workspace.transferTabTo(&origin.workspace,parked,nullptr);QVERIFY2(last.isEmpty(),qPrintable(last));QVERIFY(target.workspace.tabs().isEmpty());QCOMPARE(target.workspace.activeReader(),home);QCOMPARE(target.workspace.activeIndex(),-1);QVERIFY(parked);
+    }
+    void homeRejectsReentrantReaderChanges() {
+        NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));QTRY_COMPARE(view.workspace.activeReader()->pageCount(),1);view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));QTRY_COMPARE(view.workspace.activeReader()->pageCount(),3);view.workspace.selectTab(0);
+        bool reentered=false;const auto connection=connect(&view.workspace,&WorkspaceController::activeReaderAboutToChange,this,[&]{if(!reentered){reentered=true;view.workspace.showHome();view.workspace.selectTab(1);}});
+        view.workspace.showHome();disconnect(connection);QVERIFY(reentered);QCOMPARE(view.workspace.activeIndex(),1);QCOMPARE(view.workspace.activeReader()->pageCount(),3);
+    }
+    void homeTransitionAllowsSynchronousWindowOwnerRetirement_data() {
+        QTest::addColumn<QString>("phase");QTest::newRow("preview")<<QString("preview");QTest::newRow("about-to-change")<<QString("about");
+    }
+    void homeTransitionAllowsSynchronousWindowOwnerRetirement() {
+        QFETCH(QString,phase);QPointer<WorkspaceController> owner(new WorkspaceController);
+        const auto cleanup=qScopeGuard([&]{if(owner)delete owner.data();});
+        owner->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));QTRY_VERIFY(owner->activeReader()->pageCount()==1 && !owner->activeReader()->pendingCommands());
+        const auto retire=[&]{delete owner.data();};
+        const auto connection=phase=="preview" ? connect(owner->preview(),&PreviewController::changed,this,retire)
+            : connect(owner,&WorkspaceController::activeReaderAboutToChange,this,retire);
+        owner->showHome();disconnect(connection);QVERIFY(owner.isNull());
+    }
     void tabAddButtonFollowsTheLastTabInScrollableContent() {
         NativeCorpus::Viewer view;QVERIFY(view.window);
         view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
@@ -5656,7 +5810,7 @@ private slots:
                     QTRY_VERIFY(add->mapRectToItem(strip,add->boundingRect()).right()<=strip->width()+1);
                 }
                 auto *accessible=QAccessible::queryAccessibleInterface(add);QVERIFY(accessible);
-                QVERIFY(accessible->text(QAccessible::Name).contains("Open PDF"));
+                QCOMPARE(accessible->text(QAccessible::Name),QString("New Tab"));
             }
         }
     }
@@ -9034,7 +9188,7 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
 
     void ownedWholeSummaryReviewKeepsTheAnalysisAndExactBody_data() {
         QTest::addColumn<QString>("route");
-        for(const auto *route:{"cancel","send","direct","input","policy","language","tab","hide","reopen","replacement","reentrant","window","provider-error","cache","credential","credential-cancel","credential-error","stop","hide-running"})
+        for(const auto *route:{"cancel","send","direct","input","policy","language","tab","home","home-running","hide","reopen","replacement","reentrant","window","provider-error","cache","credential","credential-cancel","credential-error","stop","hide-running"})
             QTest::newRow(route)<<QString::fromLatin1(route);
     }
     void ownedWholeSummaryReviewKeepsTheAnalysisAndExactBody() {
@@ -9044,7 +9198,7 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         saved.setValue("reader/preferences/aiReviewBeforeSending",route!="direct");saved.setValue("reader/preferences/reduceMotion",true);
         saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();
         MockChatServer server;QVERIFY(server.listen());
-        if(route=="stop" || route=="hide-running")server.responses.append({{MockChatServer::delta({{"content","PARTIAL_OWNED_SUMMARY"}}),QByteArray("data: [DONE]\n\n")},20,200,true});
+        if(route=="stop" || route=="hide-running" || route=="home-running")server.responses.append({{MockChatServer::delta({{"content","PARTIAL_OWNED_SUMMARY"}}),QByteArray("data: [DONE]\n\n")},20,200,true});
         else server.responses.append({{MockChatServer::delta({{"content","OWNED_SYNTHETIC_SUMMARY [p.1]"}}),QByteArray("data: [DONE]\n\n")},20,route=="provider-error"?500:200});
         QTemporaryDir scratch;const auto path=scratch.filePath("synthetic-owned-summary.pdf");
         QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
@@ -9125,6 +9279,7 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
         else if(route=="policy")QVERIFY(workspace.setAiReviewBeforeSending(false));
         else if(route=="language")QVERIFY(workspace.setAiOutputLanguage("German"));
         else if(route=="tab")workspace.newTab();
+        else if(route=="home")workspace.showHome();
         else if(route=="hide")QVERIFY(QMetaObject::invokeMethod(window,"showAiPanel",Q_ARG(QVariant,false)));
         else if(route=="reopen") {const auto generation=reader->documentGeneration();reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(reader->documentGeneration()!=generation && !reader->loading());}
         else if(route=="window") {QPointer<ReaderController> alive(reader);window->close();QTRY_VERIFY(!window->isVisible());if(!alive){QCOMPARE(server.requests.size(),0);return;}}
@@ -9138,11 +9293,12 @@ QtObject { property var value: P.sections(Array(300).fill("## Heading\ntext").jo
             const auto expected=plan.value("parts").toList().first().toMap().value("wire_body").toString().toUtf8();
             if(route!="direct") {QTRY_VERIFY(review->property("canSend").toBool());QVERIFY(QMetaObject::invokeMethod(review,"send"));}
             QTRY_COMPARE(server.requests.size(),1);
-            if(route=="stop" || route=="hide-running") {
+            if(route=="stop" || route=="hide-running" || route=="home-running") {
                 QTRY_VERIFY(reader->aiState().value("running").toBool());QTRY_VERIFY(reader->aiState().value("output").toString().contains("PARTIAL_OWNED_SUMMARY"));
                 QCOMPARE(reader->documentReading().value("summary_owner").toString(),plan.value("summary_review").toString());
                 QCOMPARE(server.requests.first().mid(server.requests.first().indexOf("\r\n\r\n")+4),expected);
-                if(route=="hide-running")QVERIFY(QMetaObject::invokeMethod(window,"showAiPanel",Q_ARG(QVariant,false)));
+                if(route=="home-running")workspace.showHome();
+                else if(route=="hide-running")QVERIFY(QMetaObject::invokeMethod(window,"showAiPanel",Q_ARG(QVariant,false)));
                 else QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));
                 QTRY_VERIFY(!reader->aiState().value("running").toBool());QTRY_COMPARE(reader->pendingCommands(),0);QTRY_COMPARE(server.activeConnections(),0);
                 QVERIFY(!reader->documentReading().value("ready").toBool());QVERIFY(reader->aiState().value("output").toString().contains("PARTIAL_OWNED_SUMMARY"));
@@ -14272,7 +14428,7 @@ QtObject {
         QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==2 && !reader->loading() && !reader->pendingCommands(),10000);QTRY_VERIFY(!window->property("positionRestoring").toBool());
         reader->submit("citations",{{"page",0}});QTRY_COMPARE(reader->pendingCommands(),0);const auto citations=reader->data().value("citations").toList();QCOMPARE(citations.size(),4);
         reader->submit("links",{{"page",0}});QTRY_COMPARE(reader->pendingCommands(),0);const auto links=reader->data().value("links").toList();QCOMPARE(links.size(),2);
-        const QStringList expectedTitles{"Prediction with a synthetic model.","An autonomous synthetic system.","Do synthetic models need observations.","An imitation baseline."};
+        const QStringList expectedTitles{"Prediction with a Synthetic Model.","An Autonomous Synthetic System.","Do Synthetic Models Need Observations.","An Imitation Baseline."};
         const QList<QStringList> expected{{"Hart 1951"},{"Reed 1988"},{"Quinn 2023","Lane 2024"},{"Vale 2010"}};auto *preview=view.workspace.preview();
         for(qsizetype i=0;i<citations.size();++i){
             const auto hit=citations[i].toMap();const auto x=hit.value("x_pt").toDouble()+hit.value("width_pt").toDouble()/2,y=hit.value("y_pt").toDouble()+hit.value("height_pt").toDouble()/2;

@@ -65,6 +65,7 @@ public:
                           QPointer<ReaderController> *emptySource=nullptr);
     Q_INVOKABLE void closeTab(int index, bool discardPending = false);
     Q_INVOKABLE void newTab();
+    Q_INVOKABLE void showHome();
     Q_INVOKABLE void requestQuit();
     Q_INVOKABLE void openInNewWindow(const QUrl &url, int page = 0, double y = 0);
     Q_INVOKABLE QVariantMap viewState(ReaderController *reader) const;
@@ -112,6 +113,7 @@ signals:
     void tabTransferFailed(const QString &reason);
     void tabTransferStateChanged();
 private:
+    ReaderController *createReader();
     ReaderController *appendTab(bool notify=true);
     void connectReader(ReaderController *reader);
     static QString readerTransferBlockReason(const ReaderController *reader,bool allowEmpty);
@@ -127,6 +129,9 @@ private:
     QVariantList m_recent;
     QHash<ReaderController *,QPair<qulonglong,int>> m_coverAttempts;
     int m_activeIndex = 0;
+    // Home is a window surface, not a document tab. Parked Readers keep all state.
+    ReaderController *m_homeReader = nullptr;
+    bool m_showingHome = false;
     PreviewController *m_preview = new PreviewController(this);
     CredentialStore *m_credentials=nullptr;
     ConnectionTestController *m_connectionTest=nullptr;

@@ -165,13 +165,17 @@ void WorkspaceController::connectReader(ReaderController *reader) {
         connect(reader,&QObject::destroyed,this,[this,reader]{m_coverAttempts.remove(reader);})
     });
 }
-ReaderController *WorkspaceController::appendTab(bool notify) {
+ReaderController *WorkspaceController::createReader() {
     auto *reader = new ReaderController(this);
     QQmlEngine::setObjectOwnership(reader,QQmlEngine::CppOwnership);
     const auto language=aiOutputLanguage();
     if(language.metaType()==QMetaType::fromType<QString>())reader->setDefaultAiOutputLanguage(language.toString());
-    m_tabs.append(reader);
     connectReader(reader);
+    return reader;
+}
+ReaderController *WorkspaceController::appendTab(bool notify) {
+    auto *reader=createReader();
+    m_tabs.append(reader);
     if(notify)emit tabsChanged();
     return reader;
 }
@@ -183,7 +187,7 @@ QVariantList WorkspaceController::tabs() const {
     });
     return result;
 }
-ReaderController *WorkspaceController::activeReader() const { return m_tabs.value(m_activeIndex); }
+ReaderController *WorkspaceController::activeReader() const { return m_activeIndex<0 ? m_homeReader : m_tabs.value(m_activeIndex); }
 void WorkspaceController::selectTab(int index) {
     if (m_tabTransfer || index < 0 || index >= m_tabs.size() || index == m_activeIndex) return;
     m_preview->close();
@@ -312,7 +316,7 @@ QString WorkspaceController::transferTabTo(WorkspaceController *target, ReaderCo
     const auto targetDocument=targetActive ? targetActive->documentHandle() : nullptr;
     const auto targetGeneration=targetActive ? targetActive->documentGeneration() : 0;
     const auto targetRevision=targetActive ? targetActive->editRevision() : 0;
-    const bool replaceEmpty=targetTabs.size()==1 && targetActive && !targetActive->pageCount() && targetActive->fileUrl().isEmpty() && !targetActive->hasAiUserState();
+    const bool replaceEmpty=targetTabs.size()==1 && targetTabs.first()==targetActive && targetActive && !targetActive->pageCount() && targetActive->fileUrl().isEmpty() && !targetActive->hasAiUserState();
     const auto unchanged=[&] {
         return source && destination && reader && sourceActive && targetActive && (!before || anchor) &&
             source->m_tabs==sourceTabs && destination->m_tabs==targetTabs && source->activeReader()==sourceActive && destination->activeReader()==targetActive &&
@@ -390,7 +394,7 @@ QString WorkspaceController::transferTabTo(WorkspaceController *target, ReaderCo
     if(replaceEmpty)for(const auto &connection:target->m_readerConnections.take(targetActive))QObject::disconnect(connection);
     const auto view=m_views.take(reader);
     m_tabs.removeAt(sourceIndex);
-    if(m_tabs.isEmpty()){auto *blank=appendTab(false);if(emptySource)*emptySource=blank;}
+    if(m_tabs.isEmpty() && oldIndex>=0){auto *blank=appendTab(false);if(emptySource)*emptySource=blank;}
     m_activeIndex=movingActive ? qBound(0,oldIndex,int(m_tabs.size())-1) : int(m_tabs.indexOf(sourceActive));
     if(replaceEmpty){target->m_views.remove(targetActive);target->m_tabs.clear();}
     const auto insertedAt=replaceEmpty ? 0 : destinationIndex;
@@ -415,6 +419,12 @@ void WorkspaceController::openFile(const QUrl &url) {
         if (m_tabs.at(i)->fileUrl().toLocalFile() == path) { selectTab(i); return; }
     }
     auto *reader = activeReader();
+    if(m_activeIndex<0) {
+        const auto empty=m_tabs.size()==1 ? m_tabs.first() : nullptr;
+        reader=empty && !empty->loading() && !empty->pageCount() && empty->fileUrl().isEmpty() && !empty->hasAiUserState() && !empty->hasUnsavedChanges()
+            ? empty : appendTab();
+        selectTab(int(m_tabs.indexOf(reader)));
+    }
     if (!reader || reader->loading() || reader->pageCount() || !reader->fileUrl().isEmpty()) {
         reader = appendTab();
         selectTab(int(m_tabs.size()) - 1);
@@ -430,6 +440,21 @@ void WorkspaceController::newTab() {
     appendTab();
     selectTab(int(m_tabs.size()) - 1);
 }
+void WorkspaceController::showHome() {
+    if(m_tabTransfer || m_showingHome || m_activeIndex<0 || !activeReader() || !activeReader()->pageCount())return;
+    if(!m_homeReader)m_homeReader=createReader();
+    QPointer<WorkspaceController> alive(this);
+    QPointer<ReaderController> previous(activeReader());
+    const auto generation=previous->documentGeneration();
+    m_showingHome=true;
+    const auto finish=qScopeGuard([alive]{if(alive)alive->m_showingHome=false;});
+    m_preview->close();
+    if(!alive || !previous || activeReader()!=previous || previous->documentGeneration()!=generation)return;
+    emit activeReaderAboutToChange();
+    if(!alive || !previous || activeReader()!=previous || previous->documentGeneration()!=generation)return;
+    m_activeIndex=-1;
+    emit activeReaderChanged();
+}
 void WorkspaceController::closeTab(int index, bool discardPending) {
     if (m_tabTransfer || index < 0 || index >= m_tabs.size()) return;
     auto *candidate=m_tabs.at(index);
@@ -441,15 +466,16 @@ void WorkspaceController::closeTab(int index, bool discardPending) {
         emit closeTabRequested(index);
         return;
     }
+    const bool onHome=m_activeIndex<0;
     if(candidate==activeReader())m_preview->close();
     emit activeReaderAboutToChange();
     auto *reader = m_tabs.takeAt(index);
     m_readerConnections.remove(reader);
     m_views.remove(reader);
     reader->deleteLater(); // Outstanding workers own their Rust handles independently.
-    if (m_tabs.isEmpty()) appendTab();
+    if (m_tabs.isEmpty() && !onHome) appendTab();
     if (index < m_activeIndex) --m_activeIndex;
-    m_activeIndex = qBound(0, m_activeIndex, int(m_tabs.size()) - 1);
+    m_activeIndex = onHome ? -1 : qBound(0, m_activeIndex, int(m_tabs.size()) - 1);
     emit tabsChanged();
     emit activeReaderChanged();
 }
@@ -457,14 +483,22 @@ void WorkspaceController::openInNewWindow(const QUrl &url,int page,double y) {em
 QVariantMap WorkspaceController::viewState(ReaderController *reader) const {
     if (m_views.contains(reader)) return m_views.value(reader);
     QSettings settings;
-    return settings.value(positionKey(reader)).toMap();
+    auto position=settings.value(positionKey(reader)).toMap();
+    position.remove(QStringLiteral("pageSelection"));
+    position.remove(QStringLiteral("pageSelectionDocument"));
+    return position;
 }
 void WorkspaceController::saveViewState(ReaderController *reader, const QVariantMap &state) {
     if (!reader) return;
     m_views.insert(reader,state);
     if (!reader->fileUrl().isEmpty()) {
         QSettings settings;
-        settings.setValue(positionKey(reader),state);
+        auto position=state;
+        // Page-operation targets belong to the live tab snapshot. A fresh reader
+        // restores its reading position without inheriting another tab's targets.
+        position.remove(QStringLiteral("pageSelection"));
+        position.remove(QStringLiteral("pageSelectionDocument"));
+        settings.setValue(positionKey(reader),position);
     }
 }
 void WorkspaceController::remember(ReaderController *reader) {

@@ -344,11 +344,22 @@ ApplicationWindow {
         if (value!=="edit") {contentController.tool="select";contentController.selected=null;contentController.inlineEditing=false;contentController.gesture=null;}
     }
     function selectReaderTab(index,force) {
-        if (!session || index<0 || index>=session.tabs.length) return;
+        if (!session || !Number.isInteger(index) || index<0 || index>=session.tabs.length) return;
         const target=session.tabs[index].reader;
         if(placedTextController.deferAction(function(){root.selectReaderTab(root.readerIndex(target),force);}))return;
         if (!force && secondaryRow==="edit" && contentController.deferAction({kind:"tab",reader:session.tabs[index].reader})) return;
         session.selectTab(index);
+    }
+    function showHome(force) {
+        if(!session || session.tabTransferInProgress || !currentReader.pageCount)return;
+        if(placedTextController.deferAction(function(){root.showHome(force);}))return;
+        if(!force && secondaryRow==="edit" && contentController.deferAction({kind:"home"}))return;
+        fileDialog.close();
+        session.showHome();
+        if(session.activeIndex!==-1)return;
+        setSecondaryRow("",true);
+        aiPanelVisible=false;overviewVisible=false;textViewVisible=false;
+        closeSearch();
     }
     signal tabReorderFinished(var owner)
     signal cancelTabReorder()
@@ -552,7 +563,7 @@ ApplicationWindow {
     property string exportKind: ""
     readonly property bool pageEditsPending: !!markState.page_pending
     property bool pageEditBusy: false
-    property var selectedPages: [0]
+    property var selectedPages: []
     property int pendingPage: 0
     property var pendingPageSelection: []
     property string paperAppearance: session ? session.preference("paper", "original") : "original"
@@ -625,6 +636,7 @@ ApplicationWindow {
         clearNavigation();
         previousReader = currentReader;
         selectedAnnotation = null;
+        selectedPages = [];
         annotationDraft = null;
         pendingTextMarkup = null;
         redactionDraft = null;
@@ -689,14 +701,23 @@ ApplicationWindow {
     }
     function saveReadingPosition() {
         positionTimer.stop();
-        if(canvas.paperPlanning)return;
-        if (session && currentReader.pageCount > 0 && !positionRestoring) {
+        if(!session || currentReader.pageCount<=0)return;
+        const targets={pageSelection:selectedPages.slice(),pageSelectionDocument:String(currentReader.fileUrl)};
+        if(positionRestoring || canvas.paperPlanning) {
+            // Preserve the last stable viewport, but never lose an explicit page
+            // target while a document switch is waiting for layout or paper motion.
+            session.saveViewState(currentReader,Object.assign({},session.viewState(currentReader),targets));
+            return;
+        }
+        {
             const state = {
                 page: currentPage,
                 zoom: zoom,
                 zoomPercent: zoomPercent,
                 fitPreset: fitPreset,
                 fitting: fitting,
+                pageSelection: targets.pageSelection,
+                pageSelectionDocument: targets.pageSelectionDocument,
                 layout: layoutMode,
                 gap: pageGap
             };
@@ -1093,6 +1114,20 @@ ApplicationWindow {
         ++positionRestoreEpoch;
         const state = session ? session.viewState(currentReader) : ({});
         pendingPosition = Object.assign({}, state);
+        // This explicit page-operation target belongs to its Reader, independently
+        // of the visible reading page. Legacy position records have no selection.
+        const pages=state.pageSelection;
+        // QVariantList reaches QML as an array-like sequence, not a JS Array.
+        // Check the sequence and bound its length before copying or iterating it.
+        const sequence=pages!==null && typeof pages==="object" && typeof pages.slice==="function"
+            && Number.isInteger(pages.length) && pages.length>=0 && pages.length<=currentReader.pageCount;
+        const restored=sequence ? Array.prototype.slice.call(pages) : null;
+        const valid=pages===undefined || (restored!==null
+            && state.pageSelectionDocument===String(currentReader.fileUrl)
+            && restored.every(function(page){return Number.isInteger(page) && page>=0 && page<currentReader.pageCount;})
+            && new Set(restored).size===restored.length);
+        selectedPages=valid && restored!==null ? restored : [];
+        if(!valid)operationStatus=qsTr("Saved page selection could not be restored. Select pages again before editing.");
         const recovered = currentReader.data.recovery ? currentReader.data.recovery.location : null;
         if (recovered && recovered.page !== undefined) {
             pendingPosition.page = recovered.page;
@@ -2538,7 +2573,7 @@ ApplicationWindow {
     Shortcut {
         enabled: root.documentKeysEnabled
         sequence: "Ctrl+Tab"
-        onActivated: if (root.session)
+        onActivated: if (root.session && root.session.tabs.length)
             root.selectReaderTab((root.session.activeIndex + 1) % root.session.tabs.length)
     }
     function focusSearch() {
@@ -3174,6 +3209,7 @@ ApplicationWindow {
             ++root.positionRestoreEpoch;
             root.positionRestoring = true;
             root.selection = null;
+            root.selectedPages = [];
             root.selectedAnnotation = null;
             root.selectedSidebarAnnotationID = "";
             root.annotationDraft = null;

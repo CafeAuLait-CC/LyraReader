@@ -90,9 +90,9 @@ ColumnLayout {
                         x: 4
                         anchors.verticalCenter: parent.verticalCenter
                         symbol: "plus"
-                        text: qsTr("Open PDF in a new tab (Ctrl+O)")
+                        text: qsTr("New Tab")
                         onActiveFocusChanged: if (activeFocus) tabStrip.positionViewAtEnd()
-                        onClicked: app.openDialog()
+                        onClicked: app.showHome(false)
                     }
                 }
                 property var tabDrag:null
