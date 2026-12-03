@@ -569,8 +569,10 @@ Item {
                     }
                     BusyIndicator {
                         anchors.centerIn: parent
-                        running: !pdfPage.loaded
-                        visible: running && (!canvas.paperActive || (pdfPage.visibleRegion.width>0 && pdfPage.visibleRegion.height>0))
+                        // Retained virtual rows can stay unloaded indefinitely outside
+                        // the source viewport. Their invisible spinner must not animate.
+                        visible: !pdfPage.loaded && pdfPage.rasterDemandVisible
+                        running: visible
                         width: 34
                         height: 34
                     }

@@ -14,6 +14,7 @@ class PageItem : public QQuickItem {
     Q_PROPERTY(double rasterScale READ rasterScale WRITE setRasterScale NOTIFY rasterScaleChanged)
     Q_PROPERTY(QString paperAppearance READ paperAppearance WRITE setPaperAppearance NOTIFY paperAppearanceChanged)
     Q_PROPERTY(bool loaded READ loaded NOTIFY loadedChanged)
+    Q_PROPERTY(bool rasterDemandVisible READ rasterDemandVisible NOTIFY rasterDemandVisibleChanged)
     Q_PROPERTY(bool embeddedAnnotations READ embeddedAnnotations WRITE setEmbeddedAnnotations NOTIFY embeddedAnnotationsChanged)
     Q_PROPERTY(bool tilesEnabled READ tilesEnabled WRITE setTilesEnabled NOTIFY tilesEnabledChanged)
     Q_PROPERTY(QRectF visibleRegion READ visibleRegion WRITE setVisibleRegion NOTIFY visibleRegionChanged)
@@ -38,6 +39,7 @@ public:
     QString paperAppearance() const {return m_paperAppearance;}
     bool loaded() const {return !m_image.isNull() || !m_tileImages.isEmpty() || bool(m_revisionFrame);}
     bool refined() const {return m_refined;}
+    bool rasterDemandVisible()const{return m_rasterDemandVisible;}
     bool backdropVisible()const{return m_usingBackdrop && !m_refined && !m_image.isNull();}
     int loadedTileCount() const {return int(m_tileImages.size());}
     bool screenText() const;
@@ -84,7 +86,7 @@ public:
 signals:
     void controllerChanged();void pageIndexChanged();void rasterScaleChanged();void loadedChanged();
     void paperAppearanceChanged();void embeddedAnnotationsChanged();void tilesEnabledChanged();
-    void visibleRegionChanged();void refinementChanged();
+    void visibleRegionChanged();void refinementChanged();void rasterDemandVisibleChanged();
     void resourceActiveChanged();
     void rasterDemandPausedChanged();
     void texturesReadyChanged();
@@ -108,6 +110,7 @@ private:
     void refresh();
     void setRefined(bool value);
     bool demandVisible()const;
+    bool refreshDemandVisibility();
     void syncBudget();
     void budgetChanged();
     QPointer<ReaderController> m_controller;
@@ -124,6 +127,7 @@ private:
     bool m_rasterDemandPaused=false;
     bool m_embedded=false,m_tilesEnabled=false,m_refined=false,m_demandCurrent=false;
     bool m_resourceActive=true;
+    bool m_rasterDemandVisible=false;
     bool m_usingBackdrop=false;
     bool m_traceBaseCurrent=false;
     std::shared_ptr<RenderTrace::SceneState> m_sceneTrace;

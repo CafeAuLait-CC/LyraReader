@@ -14604,6 +14604,45 @@ QtObject {
         window.hide();window.releaseResources();page.setController(nullptr);QTRY_COMPARE_WITH_TIMEOUT(RenderBudget::statistics().value("textureBytes").toLongLong(),0,10000);
         QVERIFY(source.open(QIODevice::ReadOnly));QCOMPARE(source.readAll(),originalPdf);
     }
+    void rasterVisibilityNotifiesForPausedBandsOwnersAndWindowVisibility() {
+        ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
+        QQuickWindow window;window.resize(480,640);PageItem page;page.setParentItem(window.contentItem());page.setRasterDemandPaused(true);
+        page.setController(&reader);page.setPageIndex(0);page.setSize(QSizeF(595,842));page.setTilesEnabled(true);page.setVisibleRegion(QRectF(0,0,300,400));
+        QSignalSpy visibility(&page,&PageItem::rasterDemandVisibleChanged);QVERIFY(!page.rasterDemandVisible());window.show();QTRY_VERIFY(page.rasterDemandVisible());QVERIFY(visibility.count()>0);
+        const auto completed=reader.completedRasters();int count=visibility.count();
+        page.setVisibleRegion(QRectF(0,1000,300,400));QVERIFY(!page.rasterDemandVisible());QCOMPARE(visibility.count(),count+1);
+        count=visibility.count();page.setVisibleRegion(QRectF(0,0,300,400));QVERIFY(page.rasterDemandVisible());QCOMPARE(visibility.count(),count+1);
+        page.setResourceActive(false);QVERIFY(!page.rasterDemandVisible());page.setResourceActive(true);QVERIFY(page.rasterDemandVisible());
+        window.hide();QTRY_VERIFY(!page.rasterDemandVisible());window.show();QTRY_VERIFY(page.rasterDemandVisible());
+        page.setController(nullptr);QVERIFY(!page.rasterDemandVisible());page.setController(&reader);QVERIFY(page.rasterDemandVisible());
+        page.setPageIndex(99);QVERIFY(!page.rasterDemandVisible());page.setPageIndex(0);QVERIFY(page.rasterDemandVisible());
+        QTest::qWait(150);QCOMPARE(reader.completedRasters(),completed);QCOMPARE(reader.pendingRasters(),0);
+    }
+    void retainedOffscreenPagesDoNotAnimateTheirLoadingIndicators() {
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("idle-pages.pdf");QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",path));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(1200,820);
+        view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());
+        window->setProperty("reduceMotion",true);window->setProperty("fitting",false);window->setProperty("zoom",1.0);QVERIFY(settleReaderViewport(window));
+        auto *list=visualItem(window->contentItem(),"pageList");QVERIFY(list);
+        window->setProperty("zoom",list->height()*1.2/reader->pages().first().toMap().value("height").toDouble());QVERIFY(settleReaderViewport(window));
+        QPointer<PageItem> offscreen;QTRY_VERIFY((offscreen=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage1"))));
+        const auto viewport=list->mapRectToScene(list->boundingRect());
+        QVERIFY(offscreen->mapRectToScene(offscreen->boundingRect()).intersected(viewport).isEmpty());QVERIFY(!offscreen->loaded());
+        QPointer<QQuickItem> indicator;
+        for(auto *child:offscreen->parentItem()->childItems())if(child->inherits("QQuickBusyIndicator")){indicator=child;break;}
+        QVERIFY(indicator);QTRY_VERIFY_WITH_TIMEOUT(!indicator->property("running").toBool(),3000);
+        QVERIFY(settleRasterWork(reader));
+        std::vector<std::unique_ptr<HeldRasterAdmission>> blocked;
+        for(int i=0;i<RasterJobs::maximumQueued;++i){auto slot=std::make_unique<HeldRasterAdmission>();QVERIFY(slot->ticket);blocked.push_back(std::move(slot));}
+        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,1),Q_ARG(QVariant,0)));
+        QTRY_COMPARE(window->property("currentPage").toInt(),1);QTRY_VERIFY(indicator && indicator->property("running").toBool());
+        blocked.clear();QTRY_VERIFY_WITH_TIMEOUT(offscreen && offscreen->loaded() && !indicator->property("running").toBool(),15000);
+        QVERIFY(settleRasterWork(reader));QTest::qWait(600);
+        QSignalSpy idleFrames(window,&QQuickWindow::frameSwapped);QTest::qWait(400);
+        qInfo()<<"Settled virtual-page idle scene callbacks over400ms:"<<idleFrames.count();
+        QVERIFY2(idleFrames.count()<=4,"Unloaded clipped rows kept the scene animating after visible pages settled");
+    }
     void exactTilesPreserveLcdInkAtFractionalScenePlacement() {
         ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
         QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());

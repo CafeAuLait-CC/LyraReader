@@ -84,9 +84,15 @@ bool PageItem::demandVisible()const {
     const auto page=m_controller->pages().at(m_page).toMap();
     return m_visibleRegion.intersects(QRectF(0,0,page.value("width").toDouble(),page.value("height").toDouble()));
 }
+bool PageItem::refreshDemandVisibility() {
+    const bool visible=demandVisible();
+    if(m_rasterDemandVisible!=visible){m_rasterDemandVisible=visible;emit rasterDemandVisibleChanged();}
+    return visible;
+}
 void PageItem::syncBudget() {
+    const bool visible=refreshDemandVisibility();
     if(m_rasterDemandPaused)return;
-    RenderBudget::instance()->setClient(this,demandVisible()?(m_tilesEnabled?16:1):0);
+    RenderBudget::instance()->setClient(this,visible?(m_tilesEnabled?16:1):0);
     const auto previous=m_targetBytes;m_targetBytes=RenderBudget::instance()->targetBytes(this);
     if(!m_targetBytes){if(loaded())resetImages();m_requestTimer.stop();return;}
     if(previous==m_targetBytes)return;
@@ -155,9 +161,9 @@ void PageItem::setController(ReaderController *controller) {
         m_connections.append(connect(controller,&ReaderController::rasterFailed,this,[this](int page){if(page==m_page)retireRevision();}));
         m_connections.append(connect(controller,&ReaderController::rasterPressure,this,[this](int page){if(page==m_page){clearAcceptedFrame();retireRevision();}}));
         m_connections.append(connect(controller,&ReaderController::documentReset,this,&PageItem::clearPaperGeometry));
-        m_connections.append(connect(controller,&ReaderController::documentChanged,this,[this]{m_requestTimer.start();}));
+        m_connections.append(connect(controller,&ReaderController::documentChanged,this,[this]{refreshDemandVisibility();m_requestTimer.start();}));
     }
-    m_requestTimer.start();update();emit controllerChanged();
+    refreshDemandVisibility();m_requestTimer.start();update();emit controllerChanged();
 }
 void PageItem::setPageIndex(int page) {if(m_page==page)return;resetImages();clearPaperGeometry();m_page=page;refresh();m_requestTimer.start();emit pageIndexChanged();}
 bool PageItem::configurePaper(double height,double split,double gap) {
@@ -257,7 +263,7 @@ void PageItem::setVisibleRegion(const QRectF &region) {
     if(m_visibleRegion==region)return;m_visibleRegion=region;m_demandCurrent=false;setRefined(false);
     // Geometry-only paper motion retains the current pixels and demand until the
     // final source band is known. Previously queued work may still finish normally.
-    if(m_rasterDemandPaused){update();emit visibleRegionChanged();return;}
+    if(m_rasterDemandPaused){refreshDemandVisibility();update();emit visibleRegionChanged();return;}
     syncBudget();
     if(!demandVisible()){resetImages();m_requestTimer.stop();}else {refresh();m_requestTimer.start(16);}emit visibleRegionChanged();
 }
