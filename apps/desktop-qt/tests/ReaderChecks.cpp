@@ -1610,15 +1610,39 @@ private slots:
         const auto point=list->mapToScene(QPointF(list->width()/2,list->height()/2));
         const auto position=[&]{return list->property("contentY").toDouble()-list->property("originY").toDouble();};
         const auto before=position(),zoom=view.window->property("zoom").toDouble();
+        const bool keyboardBefore=view.window->isActive();
         QWheelEvent wheel(point,view.window->mapToGlobal(point.toPoint()),{},QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
         QGuiApplication::sendEvent(view.window,&wheel);
         QTRY_VERIFY(position()>before+1);QCOMPARE(view.window->property("zoom").toDouble(),zoom);
-        QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[&](const QJsonObject &r){return r.value("kind")=="input-wheel" && r.value("input_seq").toInt()==1 && r.value("angle_delta").toArray()==QJsonArray({0,-120}) && r.value("pixel_delta").toArray()==QJsonArray({0,0}) && r.value("position").toArray()==QJsonArray({point.x(),point.y()}) && r.value("zoom_before").toDouble()==zoom && !r.contains("handled");}),3000);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[&](const QJsonObject &r){return r.value("kind")=="input-wheel" && r.value("input_seq").toInt()==1 && r.value("angle_delta").toArray()==QJsonArray({0,-120}) && r.value("pixel_delta").toArray()==QJsonArray({0,0}) && r.value("position").toArray()==QJsonArray({point.x(),point.y()}) && r.value("zoom_before").toDouble()==zoom && r.value("keyboard_active_before").isBool() && r.value("keyboard_active_before").toBool()==keyboardBefore && !r.contains("handled");}),3000);
         QWheelEvent precise(point,view.window->mapToGlobal(point.toPoint()),QPoint(0,9),{},Qt::NoButton,Qt::ControlModifier,Qt::ScrollUpdate,false);
         QGuiApplication::sendEvent(view.window,&precise);
         QTRY_VERIFY(view.window->property("zoom").toDouble()>zoom);
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[](const QJsonObject &r){return r.value("kind")=="input-wheel" && r.value("input_seq").toInt()==2 && r.value("modifiers").toInt()==int(Qt::ControlModifier) && r.value("pixel_delta").toArray()==QJsonArray({0,9});}),3000);
-        QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[](const QJsonObject &r){return r.value("kind")=="content" && r.value("zoom").isDouble() && r.value("zoom").toDouble()>0;}),3000);
+        static auto *device=QTest::createTouchDevice(QInputDevice::DeviceType::TouchPad);
+        const auto native=[&](Qt::NativeGestureType type,double value) {
+            QNativeGestureEvent event(type,device,2,point,point,view.window->mapToGlobal(point.toPoint()),value,{});
+            QGuiApplication::sendEvent(view.window,&event);QTest::qWait(20);
+        };
+        const auto beforeGesture=view.window->property("zoom").toDouble();
+        native(Qt::BeginNativeGesture,0);native(Qt::ZoomNativeGesture,.2);native(Qt::EndNativeGesture,0);
+        QTRY_VERIFY(view.window->property("zoom").toDouble()>beforeGesture);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[&](const QJsonObject &r){return r.value("kind")=="input-native-gesture"
+            && r.value("input_seq").toInt()==4 && r.value("gesture_type").toInt()==int(Qt::ZoomNativeGesture)
+            && r.value("finger_count").toInt()==2 && qAbs(r.value("value").toDouble()-.2)<1e-12
+            && r.value("position").toArray()==QJsonArray({point.x(),point.y()}) && r.value("keyboard_active_before").isBool()
+            && !r.contains("handled");}),3000);
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[](const QJsonObject &r){
+            if(r.value("kind")!="content" || !r.value("surface").toObject().value("keyboard_active").isBool())return false;
+            for(const auto &entry:r.value("page_sources").toArray()) {
+                const auto a=entry.toObject().value("item_rect").toArray(),p=entry.toObject().value("paper_rect").toArray();
+                if(a.size()!=4 || p.size()!=4)continue;
+                const QRectF item(a[0].toDouble(),a[1].toDouble(),a[2].toDouble(),a[3].toDouble());
+                const QRectF paper(p[0].toDouble(),p[1].toDouble(),p[2].toDouble(),p[3].toDouble());
+                if(item.height()>paper.height()+1 && item.adjusted(-1e-6,-1e-6,1e-6,1e-6).contains(paper))return true;
+            }
+            return false;
+        }),3000);
     }
     void renderTraceRecordsAdmittedTexturesInsteadOfCpuReadiness() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("Private-document-title-for-trace.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));

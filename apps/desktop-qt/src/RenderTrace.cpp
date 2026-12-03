@@ -12,6 +12,7 @@
 #include <QTransform>
 #include <QUuid>
 #include <QWheelEvent>
+#include <QNativeGestureEvent>
 #include <algorithm>
 #include <cmath>
 #include <chrono>
@@ -129,7 +130,7 @@ struct Window::State {
         QPointer<ReaderController> reader;
         int anchor=-1;
         double zoom=0,offset=0;
-        bool offsetKnown=false;
+        bool offsetKnown=false,keyboardActive=false;
         QString mode=QStringLiteral("unavailable"),role=QStringLiteral("standalone");
     } gui;
     mutable std::mutex mutex;
@@ -149,7 +150,7 @@ bool axisAligned(QQuickItem *item,QQuickWindow *window) {
     const bool axes=(qFuzzyIsNull(transform.m12()) && qFuzzyIsNull(transform.m21())) || (qFuzzyIsNull(transform.m11()) && qFuzzyIsNull(transform.m22()));
     return valid && transform.isAffine() && axes;
 }
-QRectF visiblePaper(PageItem *item,QQuickWindow *window,bool &unsupported) {
+QRectF visiblePaper(PageItem *item,QQuickWindow *window,bool &unsupported,QRectF &itemBounds) {
     if(!window->isVisible() || window->visibility()==QWindow::Minimized || !item->isVisible())return {};
     QRectF clip(0,0,window->width(),window->height());
     for(auto *parent=static_cast<QQuickItem *>(item);parent;parent=parent->parentItem()) {
@@ -163,7 +164,7 @@ QRectF visiblePaper(PageItem *item,QQuickWindow *window,bool &unsupported) {
     }
     if(!axisAligned(item,window)){unsupported=true;return {};}
     const auto bounds=item->mapRectToScene(item->boundingRect());if(!finite(bounds)){unsupported=true;return {};}
-    return clip.intersected(bounds);
+    itemBounds=bounds;return clip.intersected(bounds);
 }
 QString contentSource(const QSet<QString> &sources,bool sharp) {
     if(sources.isEmpty())return QStringLiteral("none");
@@ -204,10 +205,10 @@ void Window::inherit(QQuickWindow *window) {
 std::shared_ptr<Sink> Window::sink()const{return m_state->sink;}
 QString Window::instanceId()const{return m_state->instance;}
 bool Window::eventFilter(QObject *watched,QEvent *event) {
-    if(watched!=m_window.data() || event->type()!=QEvent::Wheel || !m_state->active)return false;
-    // This GUI-thread, opt-in observer records arrival before Quick routes the event.
-    // It neither accepts it nor reads text, keyboard input or process memory.
-    const auto *wheel=static_cast<QWheelEvent *>(event);
+    const bool isWheel=event->type()==QEvent::Wheel,isGesture=event->type()==QEvent::NativeGesture;
+    if(watched!=m_window.data() || (!isWheel && !isGesture) || !m_state->active)return false;
+    // GUI-thread arrival only. Never accept input or inspect text/keyboard payloads.
+    const auto *input=static_cast<QSinglePointEvent *>(event);
     quint64 sequence=0;
     {
         std::lock_guard lock(m_state->mutex);
@@ -215,17 +216,27 @@ bool Window::eventFilter(QObject *watched,QEvent *event) {
         sequence=m_state->inputSeq;
     }
     bool known=false;const auto zoom=m_window->property("zoom").toDouble(&known);
-    const auto position=wheel->position();const auto pixels=wheel->pixelDelta(),angles=wheel->angleDelta();
-    m_state->sink->record({{"kind","input-wheel"},{"time",now()},{"instance",m_state->instance},{"input_seq",qint64(sequence)},
-        {"position",QJsonArray{position.x(),position.y()}},{"pixel_delta",QJsonArray{pixels.x(),pixels.y()}},{"angle_delta",QJsonArray{angles.x(),angles.y()}},
-        {"modifiers",qint64(quint32(wheel->modifiers().toInt()))},{"phase",int(wheel->phase())},
-        {"device_type",wheel->device()?int(wheel->device()->type()):0},{"source",int(wheel->source())},
-        {"zoom_before",known && std::isfinite(zoom) && zoom>0?QJsonValue(zoom):QJsonValue(QJsonValue::Null)}});
-    return false;
+    const auto position=input->position();
+    QJsonObject record{{"kind",isWheel?QStringLiteral("input-wheel"):QStringLiteral("input-native-gesture")},
+        {"time",now()},{"instance",m_state->instance},{"input_seq",qint64(sequence)},
+        {"position",QJsonArray{position.x(),position.y()}},{"modifiers",qint64(quint32(input->modifiers().toInt()))},
+        {"device_type",input->device()?int(input->device()->type()):0},{"keyboard_active_before",m_window->isActive()},
+        {"zoom_before",known && std::isfinite(zoom) && zoom>0?QJsonValue(zoom):QJsonValue(QJsonValue::Null)}};
+    if(isWheel) {
+        const auto *wheel=static_cast<QWheelEvent *>(event);const auto pixels=wheel->pixelDelta(),angles=wheel->angleDelta();
+        record.insert("pixel_delta",QJsonArray{pixels.x(),pixels.y()});record.insert("angle_delta",QJsonArray{angles.x(),angles.y()});
+        record.insert("phase",int(wheel->phase()));record.insert("source",int(wheel->source()));
+    }else {
+        const auto *gesture=static_cast<QNativeGestureEvent *>(event);const auto delta=gesture->delta();
+        record.insert("gesture_type",int(gesture->gestureType()));record.insert("finger_count",gesture->fingerCount());
+        record.insert("value",gesture->value());record.insert("delta",QJsonArray{delta.x(),delta.y()});
+    }
+    m_state->sink->record(record);return false;
 }
+
 void Window::captureGui() {
     if(!m_window)return;
-    State::Gui gui;const bool preview=m_window->objectName()==QStringLiteral("pdfPreviewWindow");
+    State::Gui gui;gui.keyboardActive=m_window->isActive();const bool preview=m_window->objectName()==QStringLiteral("pdfPreviewWindow");
     gui.role=preview?QStringLiteral("pdf-preview"):m_window->objectName()==QStringLiteral("readerWindow")?QStringLiteral("reader"):QStringLiteral("standalone");
     // QML properties are evaluated only here on the GUI thread, never in render callbacks.
     const auto value=m_window->property(preview?"previewReader":"currentReader");
@@ -264,7 +275,7 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
                 scenes.append(scene);
             }
             if(item->embeddedAnnotations() || item->pageIndex()<0)continue;
-            const auto paper=visiblePaper(item,window,unsupported);if(paper.isEmpty())continue;
+            QRectF itemBounds;const auto paper=visiblePaper(item,window,unsupported,itemBounds);if(paper.isEmpty())continue;
             if(item->controller() && item->pageIndex()>=item->controller()->pageCount()){unsupported=true;continue;}
             if(paperQuads>=512 || pageQuads>=SceneState::maximumQuads){truncated=true;break;}
             if(!haveVisibleController){reader=item->controller();haveVisibleController=true;}
@@ -282,7 +293,7 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
             const bool sharp=count>0 && snapshot.complete && item->refined() && !snapshot.revision && snapshot.sourceEpoch==item->traceSourceEpoch();
             const auto source=contentSource(roles,sharp);if(sources.contains(page))duplicate=true;sources.insert(page,source);if(count)nonempty.insert(page);
             details.append(QJsonObject{{"page",page},{"source",source},{"source_epoch",qint64(snapshot.sourceEpoch)},{"desired_source_epoch",qint64(item->traceSourceEpoch())},
-                {"revision_fallback",snapshot.revision},{"sharp",sharp},{"paper_rect",rectangle(paper)},{"quads",quads}});
+                {"revision_fallback",snapshot.revision},{"sharp",sharp},{"paper_rect",rectangle(paper)},{"item_rect",rectangle(itemBounds)},{"quads",quads}});
             allSharp=allSharp && sharp;++paperQuads;
         }
         const bool contextMatches=!contextMismatch && reader==gui.reader;
@@ -307,7 +318,7 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
                 {"geometry_unsupported",unsupported},{"truncated",truncated},{"duplicate_page_items",duplicate},
                 {"quad_basis","clipped_scene_geometry_before_renderer_and_compositor_occlusion"},
                 {"coordinate_space","window_scene_logical_px"},
-                {"surface",QJsonObject{{"width",window->width()},{"height",window->height()},{"dpr",window->effectiveDevicePixelRatio()},{"graphics_api",int(window->rendererInterface()->graphicsApi())},{"exposed",window->isExposed()}}}};
+                {"surface",QJsonObject{{"width",window->width()},{"height",window->height()},{"dpr",window->effectiveDevicePixelRatio()},{"graphics_api",int(window->rendererInterface()->graphicsApi())},{"exposed",window->isExposed()},{"keyboard_active",gui.keyboardActive}}}};
             state->latest=event;state->scenes=std::move(scenes);
         }
         // Admission failures remain in the sink and are surfaced by GUI diagnostics;

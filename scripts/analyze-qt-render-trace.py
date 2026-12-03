@@ -103,25 +103,64 @@ def check_zoom(value, name):
         raise ValueError(f'{name} must be positive or unavailable')
 
 
-def check_wheel(record):
+def pair(value, name):
+    if not isinstance(value, list) or len(value) != 2 or any(
+            type(v) not in (int, float) or not math.isfinite(v) for v in value):
+        raise ValueError(f'{name} requires two finite components')
+    return value
+
+
+def check_input(record):
     instance = instance_id(record)
-    finite(record.get('time'), 'input-wheel.time')
+    finite(record.get('time'), 'input.time')
     sequence = integer(record.get('input_seq'), 'input_seq', 1)
-    position = record.get('position')
-    if not isinstance(position, list) or len(position) != 2 or any(
-            type(v) not in (int, float) or not math.isfinite(v) for v in position):
-        raise ValueError('wheel position requires two finite scene coordinates')
+    pair(record.get('position'), 'input.position')
+    integer(record.get('modifiers'), 'modifiers', 0, 2**32-1)
+    integer(record.get('device_type'), 'device_type', 0, 2**31-1)
+    if 'keyboard_active_before' in record and type(record['keyboard_active_before']) is not bool:
+        raise ValueError('input keyboard focus must be a boolean when recorded')
+    check_zoom(record.get('zoom_before'), 'zoom_before')
+    return instance, sequence
+
+
+def check_wheel(record):
+    key = check_input(record)
     for name in ('pixel_delta', 'angle_delta'):
         delta = record.get(name)
         if not isinstance(delta, list) or len(delta) != 2:
             raise ValueError(f'{name} requires two integer components')
         for component in delta:
             integer(component, name, -2**31, 2**31-1)
-    integer(record.get('modifiers'), 'modifiers', 0, 2**32-1)
-    for name in ('phase', 'device_type', 'source'):
+    for name in ('phase', 'source'):
         integer(record.get(name), name, 0, 2**31-1)
-    check_zoom(record.get('zoom_before'), 'zoom_before')
-    return instance, sequence
+    return key
+
+
+def check_native_gesture(record):
+    key = check_input(record)
+    integer(record.get('gesture_type'), 'gesture_type', 0, 2**31-1)
+    integer(record.get('finger_count'), 'finger_count', 0, 64)
+    value = record.get('value')
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise ValueError('native gesture value must be finite')
+    pair(record.get('delta'), 'native gesture delta')
+    return key
+
+
+def rectangle(value, name):
+    if not isinstance(value, list) or len(value) != 4 or any(
+            type(v) not in (int, float) or not math.isfinite(v) for v in value):
+        raise ValueError(f'{name} requires four finite coordinates')
+    if value[2] <= 0 or value[3] <= 0 or not math.isfinite(value[0]+value[2]) or not math.isfinite(value[1]+value[3]):
+        raise ValueError(f'{name} requires positive finite bounds')
+    return value
+
+
+def contains(outer, inner):
+    tolerance = 1e-6
+    return outer[0] <= inner[0]+tolerance and outer[1] <= inner[1]+tolerance and (
+        inner[0]+inner[2] <= outer[0]+outer[2]+tolerance and
+        inner[1]+inner[3] <= outer[1]+outer[3]+tolerance)
 
 
 def check_content(record):
@@ -139,6 +178,8 @@ def check_content(record):
     integer(surface.get('graphics_api'), 'surface.graphics_api', 0, 32)
     if type(surface.get('exposed')) is not bool:
         raise ValueError('surface exposure must be explicit')
+    if 'keyboard_active' in surface and type(surface['keyboard_active']) is not bool:
+        raise ValueError('surface keyboard focus must be a boolean when recorded')
     page_count = integer(record.get('page_count'), 'page_count', 0, 2**32-1)
     pages, sources = record.get('pages'), record.get('sources')
     if not isinstance(pages, list) or len(pages) > 512 or not isinstance(sources, list) or len(pages) != len(sources):
@@ -166,6 +207,11 @@ def check_content(record):
         if not isinstance(detail, dict):
             raise ValueError('page_sources entries must be objects')
         page = integer(detail.get('page'), 'page_sources.page', 0, page_count-1)
+        paper = rectangle(detail['paper_rect'], 'paper_rect') if 'paper_rect' in detail else None
+        if 'item_rect' in detail:
+            item = rectangle(detail['item_rect'], 'item_rect')
+            if paper is None or not contains(item, paper):
+                raise ValueError('unclipped item bounds must contain the visible paper')
         quads = detail.get('quads')
         if not isinstance(quads, list) or len(quads) > 4096-actual_count:
             raise ValueError('quads must be a bounded array')
@@ -206,22 +252,26 @@ def summarize(records):
         issues.append('misplaced trace-start')
     if any(r.get('kind') in ('trace-gap', 'trace-error') or r.get('dropped_records', 0) for r in records):
         issues.append('diagnostic records were lost or recording failed')
-    contents, wheel_keys, wheels = {}, set(), {}
+    contents, input_keys, wheels, gestures = {}, set(), {}, {}
     for record in records:
         finite(record.get('time'), 'record.time')
         if 'dropped_records' in record:
             integer(record['dropped_records'], 'dropped_records')
-        if record.get('kind') == 'input-wheel':
-            key = check_wheel(record)
-            if key in wheel_keys:
-                raise ValueError('duplicate wheel input sequence')
-            wheel_keys.add(key)
-            # Record arrival, not application handling or causal presentation.
-            # Keep only the bounded diagnostic fields, never arbitrary payloads.
+        kind = record.get('kind')
+        if kind in ('input-wheel', 'input-native-gesture'):
+            key = check_wheel(record) if kind == 'input-wheel' else check_native_gesture(record)
+            if key in input_keys:
+                raise ValueError('duplicate input sequence')
+            input_keys.add(key)
+            # Arrivals are diagnostic evidence, not handling or presentation.
             fields = ('kind', 'time', 'instance', 'input_seq', 'position',
-                      'pixel_delta', 'angle_delta', 'modifiers', 'phase',
-                      'device_type', 'source', 'zoom_before')
-            wheels.setdefault(key[0], []).append({name: record.get(name) for name in fields})
+                      'modifiers', 'device_type', 'zoom_before')
+            fields += (('pixel_delta', 'angle_delta', 'phase', 'source') if kind == 'input-wheel'
+                       else ('gesture_type', 'finger_count', 'value', 'delta'))
+            event = {name: record.get(name) for name in fields}
+            if 'keyboard_active_before' in record:
+                event['keyboard_active_before'] = record['keyboard_active_before']
+            (wheels if kind == 'input-wheel' else gestures).setdefault(key[0], []).append(event)
         if record.get('kind') == 'content':
             key = check_content(record)
             if key in contents:
@@ -268,7 +318,7 @@ def summarize(records):
     if any(observed != STAGES for observed in stages.values()):
         issues.append('some scene frames are missing a queue or submission callback')
     instances = {}
-    for instance in sorted({key[0] for key in contents} | set(wheels)):
+    for instance in sorted({key[0] for key in contents} | set(wheels) | set(gestures)):
         selected = sorted((r for r in frames if r['instance'] == instance), key=lambda r: r['time'])
         queued = [r for r in selected if r['stage'] == 'scene-queued']
         submitted = [r for r in selected if r['stage'] == 'scene-submitted']
@@ -289,6 +339,7 @@ def summarize(records):
         instances[instance] = {'scene_queued': len(queued), 'scene_submitted': len(submitted),
                                'surfaces': list(surfaces.values()),
                                'wheel_arrivals': sorted(wheels.get(instance, []), key=lambda r: r['time']),
+                               'native_gesture_arrivals': sorted(gestures.get(instance, []), key=lambda r: r['time']),
                                'queue_interval_ms': _common.stats(intervals), 'epochs': epochs}
     return {'schema_version': 1, 'complete': not issues, 'issues': sorted(set(issues)),
             'capture_boundaries': [{name: r.get(name) for name in ('time', 'instance', 'stage', 'reason')}

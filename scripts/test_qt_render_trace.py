@@ -59,6 +59,54 @@ def capture(*records, pair_stages=True):
 
 
 class QtTraceTests(unittest.TestCase):
+    def test_keyboard_focus_is_optional_for_legacy_but_typed_when_recorded(self):
+        commit = content()
+        wheel = {'kind': 'input-wheel', 'time': .8, 'instance': 'one',
+                 'input_seq': 1, 'position': [120.25,300.5], 'pixel_delta': [0,0],
+                 'angle_delta': [0,-120], 'modifiers': 0, 'phase': 0,
+                 'device_type': 4, 'source': 0, 'zoom_before': 1.49,
+                 'keyboard_active_before': True}
+        result = trace.summarize(capture(wheel,commit,frame(commit)))
+        self.assertIs(result['instances']['one']['wheel_arrivals'][0].get('keyboard_active_before'),True)
+        for wrong in [0,1,None,'true']:
+            bad = copy.deepcopy(commit)
+            bad['surface']['keyboard_active'] = wrong
+            with self.subTest(surface=wrong), self.assertRaises(ValueError):
+                trace.summarize(capture(bad,frame(bad)))
+            with self.subTest(input=wrong), self.assertRaises(ValueError):
+                trace.summarize(capture(wheel | {'keyboard_active_before': wrong},commit,frame(commit)))
+
+    def test_native_gestures_are_whitelisted_arrivals_and_share_input_identity(self):
+        commit = content()
+        gesture = {'kind':'input-native-gesture','time':.8,'instance':'one','input_seq':1,
+                   'position':[120.25,300.5],'delta':[0.,0.], 'value':-.2,
+                   'gesture_type':3,'finger_count':2,'modifiers':0,'device_type':4,
+                   'zoom_before':1.49,'keyboard_active_before':True}
+        result = trace.summarize(capture(gesture | {'question':'UNTRUSTED_BODY'},commit,frame(commit)))
+        self.assertEqual(result['instances']['one']['native_gesture_arrivals'],[gesture])
+        self.assertIsNone(result['presented_fps'])
+        for patch in [{'value':float('nan')},{'finger_count':-1},{'delta':[0,float('inf')]}]:
+            with self.subTest(patch=patch),self.assertRaises(ValueError):
+                trace.summarize(capture(gesture | patch,commit,frame(commit)))
+        wheel = {'kind':'input-wheel','time':.9,'instance':'one','input_seq':1,
+                 'position':[0,0],'pixel_delta':[0,0],'angle_delta':[0,-120],
+                 'modifiers':0,'phase':0,'device_type':1,'source':0,'zoom_before':1.49}
+        with self.assertRaisesRegex(ValueError,'duplicate'):
+            trace.summarize(capture(gesture,wheel,commit,frame(commit)))
+
+    def test_unclipped_item_bounds_contain_visible_geometry(self):
+        commit = content()
+        detail = commit['page_sources'][0]
+        detail['item_rect'] = [-10.,-20.,400.,500.]
+        detail['paper_rect'] = [10.,20.,100.,200.]
+        self.assertTrue(trace.summarize(capture(commit,frame(commit)))['complete'])
+        for patch in [{'item_rect':[0,0,1,1]}, {'item_rect':[0,0,0,100]},
+                      {'item_rect':[float('nan'),0,100,100]}, {'paper_rect':[0,0,-1,2]}]:
+            bad = copy.deepcopy(commit)
+            bad['page_sources'][0].update(patch)
+            with self.subTest(patch=patch),self.assertRaises(ValueError):
+                trace.summarize(capture(bad,frame(bad)))
+
     def test_wheel_arrivals_remain_input_evidence_without_claiming_handling(self):
         commit = content()
         wheel = {'kind': 'input-wheel', 'time': .8, 'instance': 'one',
