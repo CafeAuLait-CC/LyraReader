@@ -439,6 +439,9 @@ Item {
         bottomMargin: 0
         cacheBuffer: height / 2
         reuseItems: false
+        // Canvas selection and page anchors are explicit; the unused ListView
+        // highlight must not animate across distant virtual row origins.
+        highlightFollowsCurrentItem: false
         boundsBehavior: Flickable.StopAtBounds
         interactive: !canvas.contentPointerOwner
         flickableDirection: Flickable.AutoFlickIfNeeded

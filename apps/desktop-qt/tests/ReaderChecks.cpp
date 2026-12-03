@@ -14656,6 +14656,32 @@ QtObject {
         qInfo()<<"Settled virtual-page idle scene callbacks over400ms:"<<idleFrames.count();
         QVERIFY2(idleFrames.count()<=4,"Unloaded clipped rows kept the scene animating after visible pages settled");
     }
+    void deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop_data() {
+        QTest::addColumn<bool>("reduceMotion");QTest::addColumn<bool>("facing");
+        for(bool reduced:{false,true})for(bool facing:{false,true})QTest::newRow(qPrintable(QString(reduced ? "reduce-motion" : "motion")+(facing ? "-facing" : "-continuous")))<<reduced<<facing;
+    }
+    void deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop() {
+        QFETCH(bool,reduceMotion);QFETCH(bool,facing);QTemporaryDir scratch;QVERIFY(scratch.isValid());
+        const auto path=scratch.filePath("deep-idle-pages.pdf");QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",path));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(2560,1440);window->setProperty("reduceMotion",reduceMotion);
+        view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *first=view.workspace.activeReader();QTRY_VERIFY(first->pageCount()==1 && !first->pendingCommands());QVERIFY(settleRasterWork(first));
+        view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QVERIFY(reader!=first);QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());
+        if(facing){QVERIFY(QMetaObject::invokeMethod(window,"setPageLayout",Q_ARG(QVariant,"Facing")));QTRY_COMPARE(reader->pendingCommands(),0);}
+        window->setProperty("fitting",false);window->setProperty("zoom",3.6576/window->effectiveDevicePixelRatio());QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,7),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));
+        QVERIFY(QMetaObject::invokeMethod(window,"focusReadingView"));auto *list=visualItem(window->contentItem(),"pageList");QVERIFY(list);
+        const auto settle=[&]{return reader->pendingRasters()==0 && visualItem(window->contentItem(),"pdfPage7") && visualItem(window->contentItem(),"pdfPage7")->property("texturesReady").toBool();};
+        QTRY_VERIFY_WITH_TIMEOUT(settle(),15000);QTest::qWait(600);
+        const auto point=list->mapToScene(QPointF(list->width()/2,list->height()/2));
+        for(int step=0;step<3;++step) {
+            const auto previous=window->property("zoom").toDouble();
+            QWheelEvent wheel(point,window->mapToGlobal(point.toPoint()),{},QPoint(0,step==2 ? -120 : 120),Qt::NoButton,step==1 ? Qt::NoModifier : Qt::ControlModifier,Qt::NoScrollPhase,false);
+            QGuiApplication::sendEvent(window,&wheel);if(step!=1)QTRY_VERIFY(!qFuzzyCompare(window->property("zoom").toDouble(),previous));
+            QVERIFY(settleReaderViewport(window));QTRY_VERIFY_WITH_TIMEOUT(settle(),15000);QTest::qWait(600);
+            QSignalSpy frames(window,&QQuickWindow::frameSwapped);QTest::qWait(400);
+            qInfo()<<"Deep settled step"<<step<<"scene queue callbacks"<<frames.count();
+            QVERIFY2(frames.count()<=4,qPrintable(QString("A settled deep-zoom scene kept animating at step %1").arg(step)));
+        }
+    }
     void exactTilesPreserveLcdInkAtFractionalScenePlacement() {
         ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
         QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
