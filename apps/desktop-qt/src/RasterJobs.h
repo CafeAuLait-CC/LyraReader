@@ -2,6 +2,7 @@
 #include <QVariantMap>
 #include <atomic>
 #include <memory>
+#include <optional>
 class QThreadPool;
 
 namespace RasterJobs {
@@ -22,9 +23,14 @@ QThreadPool *pool();
 Handle enqueue(Work work=Work::Interactive);
 void cancel(const Handle &ticket);
 // Admission/task lifetime counters only: no process sampling or job submission.
+struct WorkerTiming {
+    qint64 queuedAt=0,startedAt=0,finishedAt=0;
+    bool interactive=false,cancelled=false;
+};
 struct LiveCounts {
     int running=0,queued=0,interactiveRunning=0,interactiveQueued=0;
     qint64 completed=0,cancelled=0;
+    std::optional<WorkerTiming> lastWorker;
 };
 LiveCounts liveCounts();
 QVariantMap statistics();

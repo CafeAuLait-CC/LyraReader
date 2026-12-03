@@ -62,6 +62,33 @@ def capture(*records, pair_stages=True):
 
 class QtTraceTests(unittest.TestCase):
 
+    def test_worker_timing_separates_queue_work_and_first_gui_sample(self):
+        first=content();first['work']={'sample_time':.9,'raster_running':0,'raster_queued':0,
+            'interactive_running':0,'interactive_queued':0,'raster_completed':10,'raster_cancelled':0,
+            'maximum_running':2,'maximum_queued':32,'reader_pending_rasters':0,'reader_pending_commands':0,
+            'last_worker':{'completion_ordinal':10,'queued_time':.2,'started_time':.4,'finished_time':.5,
+                           'interactive':True,'cancelled':False}}
+        first['surface']['scene_sync_on_gui_thread']=True
+        bad_thread=copy.deepcopy(first);bad_thread['surface']['scene_sync_on_gui_thread']=1
+        with self.assertRaisesRegex(ValueError,'sync thread'):
+            trace.summarize(capture(bad_thread,frame(bad_thread)))
+        later=copy.deepcopy(first);later.update(content_seq=2,time=2);later['work']['sample_time']=1.9
+        result=trace.summarize(capture(later,frame(later,2,2.1),first,frame(first)))
+        timings=result['instances']['one']['work_observations']['worker_timings']
+        self.assertEqual(timings['distinct_observed_completions'],1)
+        self.assertAlmostEqual(timings['queue_wait_ms']['max'],200)
+        self.assertAlmostEqual(timings['worker_lifetime_ms']['max'],100)
+        self.assertAlmostEqual(timings['finish_to_first_gui_sample_ms']['max'],400)
+        for patch in [{'completion_ordinal':9},{'queued_time':.6},{'started_time':.6},
+                      {'finished_time':1.},{'interactive':1},{'cancelled':True}]:
+            bad=copy.deepcopy(first);bad['work']['last_worker'].update(patch)
+            with self.subTest(patch=patch),self.assertRaises(ValueError):trace.summarize(capture(bad,frame(bad)))
+        later['work']['last_worker']['started_time']=.3
+        with self.assertRaisesRegex(ValueError,'completion changed'):
+            trace.summarize(capture(first,frame(first),later,frame(later,2,2.1)))
+        first['work']['last_worker']=None
+        self.assertTrue(trace.summarize(capture(first,frame(first)))['complete'])
+
     def test_work_counts_are_typed_optional_and_frozen(self):
         commit = content()
         legacy = trace.summarize(capture(commit,frame(commit)))['instances']['one']['work_observations']

@@ -310,10 +310,19 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
         const auto generation=reader?reader->documentGeneration():0,revision=reader?reader->editRevision():0;
         QJsonArray pages,labels,contentPages;for(auto it=sources.cbegin();it!=sources.cend();++it){pages.append(it.key());labels.append(it.value());}
         QList<int> visible=nonempty.values();std::sort(visible.begin(),visible.end());for(auto page:visible)contentPages.append(page);
+        // Only the last completed task is retained, so this stays O(1). Its lifetime
+        // includes PDFium lock waits; GUI sampling lag is not a CPU or GPU timer.
+        QJsonValue lastWorker(QJsonValue::Null);
+        if(gui.work.lastWorker) {
+            const auto &sample=*gui.work.lastWorker;
+            lastWorker=QJsonObject{{"completion_ordinal",gui.work.completed},{"queued_time",sample.queuedAt/1000000.0},
+                {"started_time",sample.startedAt/1000000.0},{"finished_time",sample.finishedAt/1000000.0},
+                {"interactive",sample.interactive},{"cancelled",sample.cancelled}};
+        }
         const QJsonValue work=gui.workKnown ? QJsonValue(QJsonObject{
             {"sample_time",gui.workTime},{"raster_running",gui.work.running},{"raster_queued",gui.work.queued},
             {"interactive_running",gui.work.interactiveRunning},{"interactive_queued",gui.work.interactiveQueued},
-            {"raster_completed",gui.work.completed},{"raster_cancelled",gui.work.cancelled},
+            {"raster_completed",gui.work.completed},{"raster_cancelled",gui.work.cancelled},{"last_worker",lastWorker},
             {"maximum_running",RasterJobs::maximumRunning},{"maximum_queued",RasterJobs::maximumQueued},
             {"reader_pending_rasters",gui.readerRasters>=0?QJsonValue(gui.readerRasters):QJsonValue(QJsonValue::Null)},
             {"reader_pending_commands",gui.readerCommands>=0?QJsonValue(gui.readerCommands):QJsonValue(QJsonValue::Null)}}) : QJsonValue(QJsonValue::Null);
@@ -333,7 +342,7 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
                 {"geometry_unsupported",unsupported},{"truncated",truncated},{"duplicate_page_items",duplicate},
                 {"quad_basis","clipped_scene_geometry_before_renderer_and_compositor_occlusion"},
                 {"coordinate_space","window_scene_logical_px"},
-                {"surface",QJsonObject{{"width",window->width()},{"height",window->height()},{"dpr",window->effectiveDevicePixelRatio()},{"graphics_api",int(window->rendererInterface()->graphicsApi())},{"exposed",window->isExposed()},{"keyboard_active",gui.keyboardActive}}}};
+                {"surface",QJsonObject{{"width",window->width()},{"height",window->height()},{"dpr",window->effectiveDevicePixelRatio()},{"graphics_api",int(window->rendererInterface()->graphicsApi())},{"scene_sync_on_gui_thread",QThread::currentThread()==window->thread()},{"exposed",window->isExposed()},{"keyboard_active",gui.keyboardActive}}}};
             state->latest=event;state->scenes=std::move(scenes);
         }
         // Admission failures remain in the sink and are surfaced by GUI diagnostics;

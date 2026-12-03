@@ -13,6 +13,7 @@ struct State {
     int queued=0,active=0,peak=0,peakQueued=0;
     int queuedInteractive=0,activeInteractive=0;
     qint64 done=0,cancelled=0;
+    std::optional<RasterJobs::WorkerTiming> lastWorker;
     std::deque<qint64> wait,work;
 };
 State &state(){static auto *value=new State;return *value;}
@@ -56,12 +57,14 @@ RasterJobs::Run::~Run() {
     if(m_interactive)--s.activeInteractive;
     --s.active;
     ++s.done;
-    if(m_ticket->cancelled.load())++s.cancelled;
-    sample(s.work,now()-m_started);
+    const auto finished=now();
+    s.lastWorker=WorkerTiming{m_ticket->m_queuedAt,m_started,finished,m_ticket->m_work==Work::Interactive,m_ticket->cancelled.load()};
+    if(s.lastWorker->cancelled)++s.cancelled;
+    sample(s.work,finished-m_started);
 }
 RasterJobs::LiveCounts RasterJobs::liveCounts() {
     auto &s=state();std::lock_guard lock(s.mutex);
-    return {s.active,s.queued,s.activeInteractive,s.queuedInteractive,s.done,s.cancelled};
+    return {s.active,s.queued,s.activeInteractive,s.queuedInteractive,s.done,s.cancelled,s.lastWorker};
 }
 QVariantMap RasterJobs::statistics() {
     auto &s=state();std::lock_guard lock(s.mutex);

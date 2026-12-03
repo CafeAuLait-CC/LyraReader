@@ -180,6 +180,21 @@ def check_work(record):
     integer(work.get('interactive_queued'), 'interactive_queued', 0, queued)
     completed = integer(work.get('raster_completed'), 'raster_completed')
     integer(work.get('raster_cancelled'), 'raster_cancelled', 0, completed)
+    last = work.get('last_worker')
+    if last is not None:
+        if not isinstance(last, dict):
+            raise ValueError('last worker must be a timing object or unavailable')
+        if integer(last.get('completion_ordinal'), 'worker completion ordinal', 1) != completed:
+            raise ValueError('last worker ordinal differs from the global completion snapshot')
+        queued_at = finite(last.get('queued_time'), 'worker queued time')
+        started_at = finite(last.get('started_time'), 'worker started time')
+        finished_at = finite(last.get('finished_time'), 'worker finished time')
+        if not queued_at <= started_at <= finished_at <= sampled:
+            raise ValueError('worker timestamps must be ordered before their GUI sample')
+        if any(type(last.get(name)) is not bool for name in ('interactive', 'cancelled')):
+            raise ValueError('worker class and cancellation must be explicit booleans')
+        if last['cancelled'] and work['raster_cancelled'] == 0:
+            raise ValueError('a cancelled last worker requires a cancelled completion')
     for name in ('reader_pending_rasters', 'reader_pending_commands'):
         if name not in work:
             raise ValueError('reader work availability must be explicit')
@@ -206,6 +221,8 @@ def check_content(record):
         raise ValueError('surface exposure must be explicit')
     if 'keyboard_active' in surface and type(surface['keyboard_active']) is not bool:
         raise ValueError('surface keyboard focus must be a boolean when recorded')
+    if 'scene_sync_on_gui_thread' in surface and type(surface['scene_sync_on_gui_thread']) is not bool:
+        raise ValueError('scene sync thread observation must be a boolean')
     check_work(record)
     page_count = integer(record.get('page_count'), 'page_count', 0, 2**32-1)
     pages, sources = record.get('pages'), record.get('sources')
@@ -365,8 +382,25 @@ def summarize(records):
                     for key, r in contents.items() if key[0] == instance}
         work = [r['work'] for key, r in contents.items() if key[0] == instance and isinstance(r.get('work'), dict)]
         reader_work = [r for r in work if r.get('reader_pending_rasters') is not None]
+        observed_workers = {}
+        for sampled in work:
+            last = sampled.get('last_worker')
+            if not isinstance(last, dict):
+                continue
+            ordinal = last['completion_ordinal']
+            if ordinal in observed_workers and observed_workers[ordinal]['worker'] != last:
+                raise ValueError('one worker completion changed its frozen timing')
+            if ordinal not in observed_workers or sampled['sample_time'] < observed_workers[ordinal]['sample_time']:
+                observed_workers[ordinal] = {'worker': last, 'sample_time': sampled['sample_time']}
+        timings = list(observed_workers.values())
+        worker_summary = {
+            'distinct_observed_completions': len(timings),
+            'queue_wait_ms': _common.stats([(r['worker']['started_time']-r['worker']['queued_time'])*1000 for r in timings]),
+            'worker_lifetime_ms': _common.stats([(r['worker']['finished_time']-r['worker']['started_time'])*1000 for r in timings]),
+            'finish_to_first_gui_sample_ms': _common.stats([(r['sample_time']-r['worker']['finished_time'])*1000 for r in timings]),
+            'scope': 'Sparse last-completed-task observations, deduplicated by ordinal; omitted jobs and CPU/GPU execution remain unknown.'}
         work_summary = {
-            'sampled_content_count': len(work), 'known_reader_count': len(reader_work),
+            'sampled_content_count': len(work), 'known_reader_count': len(reader_work), 'worker_timings': worker_summary,
             'observed_max_raster_running': max((r['raster_running'] for r in work), default=None),
             'observed_max_raster_queued': max((r['raster_queued'] for r in work), default=None),
             'observed_max_reader_pending_rasters': max((r['reader_pending_rasters'] for r in reader_work), default=None),
