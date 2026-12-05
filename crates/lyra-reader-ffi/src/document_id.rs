@@ -51,8 +51,13 @@ pub(crate) struct DocumentId {
 impl DocumentId {
     /// Computes the identity. The file is read once, sequentially, in [`ContentIdentity::of`].
     pub(crate) fn of(path: &Path) -> io::Result<Self> {
+        Self::from_source(path, path)
+    }
+
+    /// Bind the original location to the immutable bytes actually opened by the engine.
+    pub(crate) fn from_source(path: &Path, source: &Path) -> io::Result<Self> {
         let canonical_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let content = ContentIdentity::of(&canonical_path)?;
+        let content = ContentIdentity::of(source)?;
         let key = key_for(&canonical_path, &content);
         Ok(Self {
             canonical_path,

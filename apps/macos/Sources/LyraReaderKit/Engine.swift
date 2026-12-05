@@ -1827,6 +1827,8 @@ public struct CanvasPage: Sendable {
 @MainActor
 public protocol PDFEngine: AnyObject {
     func openDocument(at url: URL) throws -> LoadedDocument
+    func reloadDocument(at url: URL) throws -> LoadedDocument
+    func saveSourceCopy(to url: URL) async throws
     /// Makes an already-open document current without reading the file again.
     ///
     /// The engine may keep a small set of documents open at once; switching tabs that are still
@@ -2073,6 +2075,10 @@ public protocol PDFEngine: AnyObject {
 }
 
 public extension PDFEngine {
+    func reloadDocument(at url: URL) throws -> LoadedDocument { try openDocument(at: url) }
+    func saveSourceCopy(to url: URL) async throws {
+        _ = try await saveEditedCopy(to: url)
+    }
     /// Engines that cannot scan incrementally still answer the shell's bounded-step loop: they
     /// run their one-shot scan and report it complete. The real engine overrides both.
     func figuresScanStep(pages: Int) async throws -> (figures: [Figure], done: Bool) {
@@ -2444,11 +2450,36 @@ public final class RustEngine: PDFEngine {
     }
 
     public func openDocument(at url: URL) throws -> LoadedDocument {
+        try loadDocument(at: url, forceReload: false)
+    }
+
+    public func reloadDocument(at url: URL) throws -> LoadedDocument {
+        try loadDocument(at: url, forceReload: true)
+    }
+
+    public func saveSourceCopy(to url: URL) async throws {
+        guard let document else {
+            throw NSError(domain: "LyraReader", code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "No document is open"])
+        }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            rasterQueue.async {
+                do {
+                    try document.saveSourceCopy(destination: url.path)
+                    continuation.resume()
+                } catch { continuation.resume(throwing: error) }
+            }
+        }
+        invalidateCachedCopy(at: url)
+    }
+
+    private func loadDocument(at url: URL, forceReload: Bool) throws -> LoadedDocument {
         let key = url.standardizedFileURL
         // A tab that was never closed must not pay for a second open. The shell normally calls
         // `activateDocument`, but `openDocument` itself stays safe for direct callers (page-edit
         // revisions, checks, a document opened again while its handle is still retained).
-        if let existing = openDocuments[key], let loaded = loadedDocuments[key] {
+        if !forceReload, let existing = openDocuments[key], let loaded = loadedDocuments[key],
+           DocumentEditCache.documentIdentity(for: url) == loaded.documentId {
             document = existing
             activeDocumentURL = key
             documentEpoch &+= 1
