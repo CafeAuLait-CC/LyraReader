@@ -212,14 +212,17 @@ extension ReaderChecks {
         try await eventually("external-change fixture has a cached edit") {
             editing.pageEditPendingOperations.count == 1 && !editing.contentCommandInFlight
         }
+        let originalRecovery = DocumentEditCache.recoveryURL(for: conflict)
         var external = try Data(contentsOf: conflict)
         external.append(Data("\n% changed externally\n".utf8))
         try external.write(to: conflict, options: .atomic)
         let refused = await editing.saveDocumentToOriginal()
         require(!refused && (try? Data(contentsOf: conflict)) == external,
                 "Save refuses an externally changed original without overwriting it")
-        require(fm.fileExists(atPath: DocumentEditCache.recoveryURL(for: conflict).path),
-                "a refused save preserves the editing recovery data")
+        require(fm.fileExists(atPath: originalRecovery.path),
+                "a refused save preserves recovery data under the opened content identity")
+        require(!fm.fileExists(atPath: DocumentEditCache.recoveryURL(for: conflict).path),
+                "the externally updated PDF does not inherit the old editing session")
 
         let invalid = try fixture("corrupt.pdf")
         let invalidRecords = DocumentEditCache.annotationsURL(for: invalid)
@@ -312,31 +315,31 @@ extension ReaderChecks {
                 "the unknown-extra record is written back byte-for-byte")
         require(rewritten.contains(known.id.uuidString), "the known record is still written")
 
-        // A changed PDF with cached work still loads that work and offers the explicit backup
-        // action, but the document's own bytes are never replaced by the stale cache.
+        // Historical builds copied the previous PDF's cache into the new content identity.
+        // Preserve those records separately and let the replacement open and save normally.
         let changed = try fixture("changed-source.pdf")
-        try futureEncoder.encode([known]).write(to: DocumentEditCache.annotationsURL(for: changed))
+        let oldRecords = try futureEncoder.encode([known])
+        let changedCache = DocumentEditCache.directory(for: changed)
+        try oldRecords.write(to: DocumentEditCache.annotationsURL(for: changed))
         try writeStaleSource(changed)
         let changedState = AppState(engine: try RustEngine())
         changedState.setViewportSize(CGSize(width: 1000, height: 800))
-        require(changedState.open(url: changed), "a changed PDF with cached annotations opens")
-        require(changedState.annotations == [known] && changedState.lastError != nil
-                    && changedState.canRecoverUnreadableAnnotationRecords,
-                "a changed PDF keeps readable annotations and offers backup-and-start-fresh")
-        require(changedState.lastError?.contains("PDF changed outside LyraReader") == true,
-                "the changed-PDF alert names the source change")
-        require(changedState.addGeometryAnnotation(kind: .square, page: 0,
-            shapeRect: CGRect(x: 20, y: 30, width: 20, height: 20)),
-                "a changed PDF still accepts cached annotation edits")
-        let before = try Data(contentsOf: changed)
-        let replaced = await changedState.saveDocumentToOriginal()
-        require(!replaced && (try? Data(contentsOf: changed)) == before,
-                "a changed PDF refuses an in-place save and keeps the original bytes")
-        let sourceBackup = changedState.recoverUnreadableAnnotationRecords()
-        require(sourceBackup != nil, "the changed-PDF alert's backup action runs")
+        require(changedState.open(url: changed), "a replacement PDF with an old copied cache opens")
+        require(changedState.annotations.isEmpty && changedState.lastError == nil
+                    && !changedState.canRecoverUnreadableAnnotationRecords,
+                "previous-version records cannot block the replacement PDF")
+        let detached = try fm.contentsOfDirectory(at: DocumentEditCache.root,
+            includingPropertiesForKeys: nil).first {
+                $0.lastPathComponent.hasPrefix("previous-version-")
+                    && $0.lastPathComponent.hasSuffix(changedCache.lastPathComponent)
+            }
+        require(detached != nil && (try? Data(contentsOf: detached!.appendingPathComponent("annotations.json"))) == oldRecords,
+                "the previous version's annotation records are preserved byte-identically")
         require(changedState.addGeometryAnnotation(kind: .circle, page: 0,
             shapeRect: CGRect(x: 25, y: 35, width: 20, height: 20)),
-                "backing up a changed-PDF cache starts a fresh writable identity")
+                "the replacement accepts new annotation edits")
+        let savedReplacement = await changedState.saveDocumentToOriginal()
+        require(savedReplacement, "the replacement saves without renaming or manual cache recovery")
 
         // A truly truncated cache is still corruption: the alert names the byte, writes are
         // refused, the bytes are untouched, and only the explicit backup clears the block.

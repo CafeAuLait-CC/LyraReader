@@ -3987,7 +3987,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// requested, so the placeholder never jumps to the top of the file first.
     @discardableResult
     private func loadDocument(url: URL, restoringTabScroll: CGFloat?,
-                              preservingPageEditSessionInSnapshot: Bool = false) -> Bool {
+                              preservingPageEditSessionInSnapshot: Bool = false,
+                              preparedDocument: LoadedDocument? = nil) -> Bool {
         openRequestCount += 1
         if let session = pageEditSession, !preservingPageEditSessionInSnapshot {
             // A working copy with no staged change is not something to confirm discarding; it
@@ -4018,7 +4019,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             if PerfTrace.enabled {
                 PerfTrace.document(instance: self.perfTraceInstanceID, phase: "open_start", epoch: documentEpoch)
             }
-            let loaded = try engine.openDocument(at: url)
+            let loaded = try preparedDocument ?? engine.openDocument(at: url)
             resetDocumentState()
             // A tab switch already put the old document's page-edit session in its retained
             // snapshot. The live copy belongs to the document being replaced and must not leak
@@ -4034,6 +4035,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             // engine's serial queue ahead of them.
             beginStartupPrefetchDeferral()
             DocumentEditCache.adopt(documentId: loaded.documentId, for: url)
+            let previousVersionCache = try DocumentEditCache.isolatePreviousVersionState(for: url)
             lastError = nil
             recoverableErrorBanner = nil
             currentPage = 1
@@ -4102,6 +4104,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             // A document with no pages, or one whose viewport asked for neither a page raster
             // nor a tile, has no visible raster completion to wait for.
             releaseStartupPrefetchIfNoVisibleWork()
+            if let previousVersionCache {
+                statusMessage = "Opened the current PDF · previous version's recovery data kept in \(previousVersionCache.lastPathComponent)"
+            }
             return true
 
         } catch {
@@ -4109,6 +4114,177 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             // open failure is Document/Fatal, so this still lands in the alert exactly as before.
             present(error, message: String(describing: error))
             statusMessage = "Couldn't open the document"
+            return false
+        }
+    }
+
+    package var externalDocumentWatch: ExternalDocumentWatch? {
+        guard let document, let url = pageEditSession?.originalURL ?? document.url else { return nil }
+        let identity = pageEditSession?.originalRecordsURL.deletingLastPathComponent().lastPathComponent
+            ?? document.documentId
+        return ExternalDocumentWatch(url: url, identity: identity)
+    }
+
+    package var externalDocumentCacheDirectory: URL? {
+        (pageEditSession?.originalRecordsURL ?? annotationsURL)?.deletingLastPathComponent()
+    }
+
+    package var externalDocumentCheckIsBlocked: Bool {
+        pageEditBusy || annotationSaveInProgress || formSaveInProgress || propertiesSaveInProgress
+            || contentCommandInFlight || isChangingDocumentState
+    }
+
+    public func reloadDocumentFromDisk() {
+        Task { @MainActor [weak self] in
+            guard let self, let watched = self.externalDocumentWatch else { return }
+            if DocumentEditCache.documentIdentity(for: watched.url) == watched.identity {
+                self.statusMessage = "The PDF on disk is already loaded"
+                return
+            }
+            _ = await self.presentExternalDocumentChange()
+        }
+    }
+
+    /// Called by the window monitor, and by regression checks without displaying modal UI.
+    @discardableResult
+    package func resolveExternalDocumentChange(_ choice: ExternalDocumentResolution) async -> Bool {
+        guard choice != .cancel, let watched = externalDocumentWatch,
+              !externalDocumentCheckIsBlocked else { return false }
+        let oldScroll = scrollYPt
+        let oldTabID = activeTabIndex.map { tabs[$0].id }
+        let oldRecords = pageEditSession?.originalRecordsURL ?? annotationsURL
+        flushPendingWrites()
+        if case .saveCopy(let destination) = choice {
+            guard !Self.resolvesToSameFile(destination, watched.url) else {
+                lastError = "Choose another name so the copy does not replace the updated PDF."
+                return false
+            }
+            let saved: Bool
+            if formHasPendingChanges {
+                guard !pageEditHasPendingChanges && !contentTextEditing else {
+                    lastError = "Save or discard the form values in Fill & Sign before saving the other changes."
+                    return false
+                }
+                if annotationCacheIsDirty || hasPendingFileDeletions || hasPendingInkErasure {
+                    saved = await saveExternalFormAndAnnotationCopy(to: destination)
+                } else {
+                    saved = await saveFilledForm(to: destination)
+                }
+            } else if canSavePageEditsCopy {
+                saved = await savePageEditsCopy(to: destination, activatingCopy: false)
+            } else {
+                saved = await saveAnnotatedCopy(to: destination)
+            }
+            guard saved else { return false }
+            // An asynchronous save must never reload a different tab the reader switched to.
+            guard activeTabIndex.map({ tabs[$0].id }) == oldTabID else { return false }
+        }
+        do {
+            // The engine parses first and replaces its cached handle only on success. A partial
+            // external write leaves the current document and every draft available for retry.
+            let loaded = try engine.reloadDocument(at: watched.url)
+            noteFlushTask?.cancel()
+            noteFlushTask = nil
+            hasPendingAnnotationWrite = false
+            editingAnnotationID = nil
+            endPageEditSession(deleteFiles: true)
+            var cleanupError: String?
+            if let oldRecords {
+                let directory = oldRecords.deletingLastPathComponent()
+                let backup = directory.appendingPathComponent("discarded-\(UUID().uuidString)")
+                do {
+                    let files = [oldRecords, directory.appendingPathComponent("changes.json")]
+                        .filter { FileManager.default.fileExists(atPath: $0.path) }
+                    if !files.isEmpty {
+                        try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: true)
+                        for file in files {
+                            try FileManager.default.moveItem(at: file,
+                                to: backup.appendingPathComponent(file.lastPathComponent))
+                        }
+                    }
+                } catch { cleanupError = error.localizedDescription }
+            }
+            guard loadDocument(url: watched.url, restoringTabScroll: oldScroll,
+                               preparedDocument: loaded) else { return false }
+            if let index = activeTabIndex {
+                let tabID = tabs[index].id
+                tabs[index] = OpenTab(id: tabID, url: watched.url, title: loaded.title, scrollYPt: scrollYPt)
+                retainedTabs.removeValue(forKey: tabID)
+            }
+            if case .saveCopy(let destination) = choice {
+                releaseEngineDocumentIfUnused(destination)
+            }
+            statusMessage = "Loaded the updated PDF · \(watched.url.lastPathComponent)"
+            if let cleanupError {
+                lastError = "The updated PDF was loaded, but some old draft files were kept: \(cleanupError)"
+            }
+            return true
+        } catch {
+            lastError = "Could not load the updated PDF; the current version and edits were kept. \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    /// Both verified writers are needed when a filled form also has pending marks/signatures.
+    /// Stage the form first; the second writer preserves its fields while applying the marks.
+    private func saveExternalFormAndAnnotationCopy(to destination: URL) async -> Bool {
+        guard !Self.annotationRecordsExist(for: destination) else {
+            lastError = "The destination has unsaved annotation records. Choose another name."
+            return false
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-current-version-\(UUID())")
+        formSaveInProgress = true
+        defer {
+            formSaveInProgress = false
+            try? FileManager.default.removeItem(at: directory)
+        }
+        do {
+            let changes = try await pendingAnnotationChanges()
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let filled = directory.appendingPathComponent("filled.pdf")
+            _ = try await engine.saveFilledForm(to: filled, values: formValueRecords())
+            let writer = try RustEngine()
+            _ = try writer.openDocument(at: filled)
+            if changes.isEmpty && bookmarks.isEmpty && !hasEmbeddedBookmarkSubtree {
+                try await writer.saveSourceCopy(to: destination)
+            } else {
+                _ = try await writer.saveAnnotationChanges(to: destination,
+                    additions: changes.additions, bookmarks: bookmarks,
+                    updates: changes.updates, deletions: changes.deletions)
+            }
+            return true
+        } catch {
+            lastError = "Could not save the current form and annotations; the edits were kept. \(error.localizedDescription)"
+            return false
+        }
+    }
+
+    package func presentExternalDocumentChange() async -> Bool {
+        guard let watched = externalDocumentWatch, !externalDocumentCheckIsBlocked else { return false }
+        // Include an annotation text field that has not reached its coalesced cache write yet.
+        let hasDraft = hasUnsavedDocumentChanges || editingAnnotationID != nil || hasPendingAnnotationWrite
+        if !hasDraft { return await resolveExternalDocumentChange(.discard) }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "“\(watched.url.lastPathComponent)” changed outside LyraReader."
+        alert.informativeText = "Save the current version and your unsaved changes as another PDF, "
+            + "or discard the changes and load the updated file."
+        alert.addButton(withTitle: "Save Current Version As…")
+        alert.addButton(withTitle: "Discard Changes and Reload")
+        alert.addButton(withTitle: "Cancel")
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            let panel = NSSavePanel()
+            panel.title = "Save Current Version As"
+            panel.allowedContentTypes = [.pdf]
+            panel.nameFieldStringValue = "\(watched.url.deletingPathExtension().lastPathComponent) (current version).pdf"
+            panel.directoryURL = watched.url.deletingLastPathComponent()
+            guard panel.runModal() == .OK, let destination = panel.url else { return false }
+            return await resolveExternalDocumentChange(.saveCopy(destination))
+        case .alertSecondButtonReturn:
+            return await resolveExternalDocumentChange(.discard)
+        default:
+            statusMessage = "The PDF changed on disk · keeping the current version and unsaved changes"
             return false
         }
     }
@@ -9770,8 +9946,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 // deliberately refuses an empty request. The honest copy is the source bytes.
                 // It still matters: the pending banner (or the signed banner's copy promise)
                 // offers "Save Copy…" and that action must work precisely in this case.
-                let source = try Data(contentsOf: documentURL, options: .mappedIfSafe)
-                try source.write(to: destination, options: .atomic)
+                try await engine.saveSourceCopy(to: destination)
                 lastAnnotationWriteReport = AnnotationWriteReport(
                     destinationPath: destination.path,
                     writtenIDs: [],
@@ -9871,7 +10046,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
 
         do {
-            try DocumentEditCache.validateSource(for: url)
+            try DocumentEditCache.validateSource(for: url, cacheDirectory: annotationsURL?.deletingLastPathComponent())
             let previousCacheDirectory = annotationsURL?.deletingLastPathComponent()
             let changes = try await pendingAnnotationChanges()
             let bookmarkRequests = bookmarks
@@ -10383,6 +10558,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
         let newDirectory = DocumentEditCache.directory(for: url)
         DocumentEditCache.carryDocumentState(from: source, to: newDirectory)
+        inPlaceTranslation.rebindCache(to: newDirectory)
     }
 
     /// The cached annotation records file for `document`.
@@ -12071,6 +12247,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     @discardableResult
     public func savePageEditsCopy(to destination: URL) async -> Bool {
+        await savePageEditsCopy(to: destination, activatingCopy: true)
+    }
+
+    private func savePageEditsCopy(to destination: URL, activatingCopy: Bool) async -> Bool {
         guard contentTextRecovery == nil else { lastError = "Finish or discard the recovered draft before saving."; return false }
         commitContentText?()
         if let task = contentEditTask {
@@ -12097,8 +12277,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             defer { pageEditBusy = false }
             let report = try await engine.saveEditedCopy(to: destination)
             // The output already contains every annotation; it needs no cache entry.
-            endPageEditSession(deleteFiles: true)
-            _ = open(url: destination)
+            // During an external refresh, retain the old session until the updated original
+            // parses successfully. A failed reload must still watch the original pathname.
+            if activatingCopy {
+                endPageEditSession(deleteFiles: true)
+                _ = open(url: destination)
+            }
             pageEditIsApplied = true
             statusMessage = "Saved \(destination.lastPathComponent) · \(report.pageCount) page(s)"
             return true
@@ -12123,7 +12307,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return false
         }
         do {
-            try DocumentEditCache.validateSource(for: original)
+            try DocumentEditCache.validateSource(for: original, cacheDirectory: pageEditSession?.originalRecordsURL.deletingLastPathComponent())
             _ = try await materializeAnnotationsInWorkingCopy()
             pageEditBusy = true
             defer { pageEditBusy = false }
@@ -12361,6 +12545,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return false
         }
         do {
+            try DocumentEditCache.validateSource(for: url,
+                cacheDirectory: annotationsURL?.deletingLastPathComponent())
             let directory = try DocumentEditCache.newSessionDirectory(for: url)
             let originalRotations = try await engine.pageRotations()
             let pageCount = document?.pageCount ?? 0
@@ -12627,8 +12813,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     private func endPageEditSession(deleteFiles: Bool) {
         let session = pageEditSession
-        if let originalURL = session?.originalURL {
-            let key = DocumentEditCache.recoveryURL(for: originalURL).path
+        if let session {
+            let key = session.originalRecordsURL.deletingLastPathComponent().appendingPathComponent("session.json").path
             if Self.pageEditOwners[key]?.value === self { Self.pageEditOwners.removeValue(forKey: key) }
         }
         pageEditSession = nil
@@ -12672,7 +12858,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 input: try pageEditInputRecord(),
                 revisionURL: document?.url ?? session.revisionURL,
                 revisionNumber: session.revisionNumber,
-                recoveryPath: DocumentEditCache.recoveryURL(for: session.originalURL))
+                recoveryPath: session.originalRecordsURL.deletingLastPathComponent().appendingPathComponent("session.json"))
             if let recoveryError = state.recoveryError { lastError = recoveryError }
         } catch {
             lastError = "Could not cache the editing session: \(AnnotationRecords.message(error))"

@@ -263,6 +263,10 @@ struct ReaderChecks {
             try await documentCacheChecks(root: fastRoot)
             return
         }
+        if CommandLine.arguments.contains("--check-external-document") {
+            try await externalDocumentChecks(root: fastRoot)
+            return
+        }
         if CommandLine.arguments.contains("--check-legacy-recovery") {
             try await legacyRecoveryMigrationChecks(root: fastRoot)
             return
@@ -916,6 +920,9 @@ struct ReaderChecks {
         // membership is deterministic, every suite runs exactly once across all shards, and the
         // list is the auditable statement of what "the native regression suite" means.
         let suites: [CheckSuite] = [
+            ("external-document-updates", {
+                try await externalDocumentChecks(root: root)
+            }),
             ("document-model-tabs-search", {
                 let state = AppState(engine: try RustEngine())
                 state.setViewportSize(CGSize(width: 700, height: 500))
