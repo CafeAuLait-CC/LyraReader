@@ -26,6 +26,7 @@ import SwiftUI
 /// the measurement layer.
 extension ReaderChecks {
     @MainActor static func canvasCommitChecks(source: URL) async throws {
+        try canvasCommitTraceIdentityChecks()
         let fixtures = FileManager.default.temporaryDirectory
             .appendingPathComponent("lyra-canvas-commit-\(UUID())")
         try FileManager.default.createDirectory(at: fixtures, withIntermediateDirectories: true)
@@ -35,6 +36,32 @@ extension ReaderChecks {
         try await runCanvasCommitScenario(fixture: fixture, tracing: true)
         try await runCanvasCommitScenario(fixture: fixture, tracing: false)
         try await delayedCanvasUpdateChecks()
+    }
+
+    @MainActor private static func canvasCommitTraceIdentityChecks() throws {
+        let collector = CanvasCommitTraceCollector()
+        let stamp = PerfViewportStamp(instance: "current-reader", token: 7, epoch: 2)
+        // Tokens repeat across reader instances and document epochs. Another live window may
+        // emit a later sharp record while this scenario waits for its presentation callback.
+        for (kind, instance, epoch, time) in [
+            ("sharp", "current-reader", 2, 1.0),
+            ("frame", "current-reader", 2, 0.5),
+            ("frame", "current-reader", 2, 2.0),
+            ("sharp", "other-reader", 2, 30.0),
+            ("frame", "other-reader", 2, 31.0),
+            ("sharp", "current-reader", 1, 40.0),
+            ("frame", "current-reader", 1, 41.0),
+        ] {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "kind": kind, "instance": instance, "epoch": epoch, "token": 7, "time": time,
+            ])
+            collector.append(PerfTrace.prefix + String(decoding: data, as: UTF8.self))
+        }
+        let time = collector.sharpTime(stamp: stamp)
+        let frames = collector.frames(stamp: stamp, since: time)
+        require(time == 1 && frames.count == 1
+                    && (frames[0]["time"] as? NSNumber)?.doubleValue == 2,
+                "frame correlation ignores other readers, document epochs, and pre-commit frames")
     }
 
     /// Force the ordering a fast wheel burst can expose: an old SwiftUI value arrives after
@@ -94,7 +121,10 @@ extension ReaderChecks {
             PerfTrace.setCapture(nil)
         }
 
-        _ = NSApplication.shared
+        let application = NSApplication.shared
+        let previousPolicy = application.activationPolicy()
+        _ = application.setActivationPolicy(.regular)
+        defer { _ = application.setActivationPolicy(previousPolicy) }
         let state = AppState(engine: try RustEngine())
         state.setViewportSize(CGSize(width: 900, height: 600))
         let panels = ReferencePreviewPanelController()
@@ -247,18 +277,20 @@ extension ReaderChecks {
         // synchronous attempt above; require the commit's token to reach the trace at all and
         // the record to name the page list the canvas actually submitted.
         if tracing {
-            func sharpTime() -> Double {
-                collector.records.compactMap { record -> Double? in
-                    guard record["kind"] as? String == "sharp",
-                          (record["token"] as? NSNumber)?.uint64Value == commitStamp.token
-                    else { return nil }
-                    return (record["time"] as? NSNumber)?.doubleValue
-                }.max() ?? 0
-            }
-            try await eventually("\(mode): a traced frame carries the commit's sharp token", {
-                !collector.frames(token: commitStamp.token, since: sharpTime()).isEmpty
+            let sharpTime = collector.sharpTime(stamp: commitStamp)
+            require(sharpTime > 0, "\(mode): the sharp record belongs to this reader and document")
+            try await eventuallyExplaining("\(mode): a traced frame carries the commit's sharp token", {
+                let records = collector.records.filter {
+                    $0["instance"] as? String == commitStamp.instance
+                        && ["sharp", "frame"].contains($0["kind"] as? String ?? "")
+                }.suffix(8)
+                return "instance=\(commitStamp.instance) epoch=\(commitStamp.epoch) "
+                    + "token=\(commitStamp.token) sharpTime=\(sharpTime) "
+                    + "visible=\(window.occlusionState.contains(.visible)) records=\(records)"
+            }, {
+                !collector.frames(stamp: commitStamp, since: sharpTime).isEmpty
             })
-            let frames = collector.frames(token: commitStamp.token, since: sharpTime())
+            let frames = collector.frames(stamp: commitStamp, since: sharpTime)
             require(!frames.isEmpty,
                     "\(mode): the commit's submitted frame names the sharp stamp in the trace")
             if let submitted = frames.min(by: {
@@ -343,11 +375,24 @@ private final class CanvasCommitTraceCollector: @unchecked Sendable {
         return storage
     }
 
-    /// Frame records carrying one sharp token at or after `since`, in collection order.
-    func frames(token: UInt64, since: Double) -> [[String: Any]] {
+    private func matches(_ record: [String: Any], stamp: PerfViewportStamp) -> Bool {
+        record["instance"] as? String == stamp.instance
+            && (record["epoch"] as? NSNumber)?.uint64Value == stamp.epoch
+            && (record["token"] as? NSNumber)?.uint64Value == stamp.token
+    }
+
+    func sharpTime(stamp: PerfViewportStamp) -> Double {
+        records.compactMap { record -> Double? in
+            guard record["kind"] as? String == "sharp", matches(record, stamp: stamp) else { return nil }
+            return (record["time"] as? NSNumber)?.doubleValue
+        }.max() ?? 0
+    }
+
+    /// A token belongs to one reader and document epoch, never the process-wide trace.
+    func frames(stamp: PerfViewportStamp, since: Double) -> [[String: Any]] {
         records.filter { record in
             guard record["kind"] as? String == "frame",
-                  (record["token"] as? NSNumber)?.uint64Value == token,
+                  matches(record, stamp: stamp),
                   let time = (record["time"] as? NSNumber)?.doubleValue
             else { return false }
             return time >= since

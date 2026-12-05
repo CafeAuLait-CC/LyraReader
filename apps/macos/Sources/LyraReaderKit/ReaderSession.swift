@@ -68,6 +68,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
     private var windowObservers: [NSObjectProtocol] = []
     private var titlebarLayout: ReaderTitlebarLayout?
     private var closeDelegate: ReaderWindowCloseDelegate?
+    private lazy var externalDocumentMonitor = ExternalDocumentMonitor(state: state)
 
     /// `state` is injectable so the checks can drive a session against a known engine; the app
     /// leaves it out and gets a session with its own engine.
@@ -126,6 +127,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
             // `NSWindow.willCloseNotification`, below, is what says a window is really gone.
             return
         }
+        externalDocumentMonitor.start()
         if window !== self.window {
             removeWindowObservers()
             self.window = window
@@ -182,6 +184,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
 
     /// This window is gone: forget its place in the registry and let its panel go.
     public func close() {
+        externalDocumentMonitor.stop()
         registry?.unregister(self)
         previewPanels.close()
         removeWindowObservers()

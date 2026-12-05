@@ -42,3 +42,4 @@ uniffi = { version = "0.32", features = ["cli"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
+tempfile = "3"

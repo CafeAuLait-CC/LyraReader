@@ -250,16 +250,18 @@ public final class AISummaryCache {
     public static let maximumEntries = 600
 
     public let documentURL: URL
+    private let directory: URL
     public private(set) var entries: [AISummaryCacheEntry] = []
     public private(set) var lastError: String?
 
     public init(documentURL: URL) {
         self.documentURL = documentURL
+        self.directory = DocumentEditCache.directory(for: documentURL)
         load()
     }
 
     public var fileURL: URL {
-        DocumentEditCache.directory(for: documentURL).appendingPathComponent(Self.fileName)
+        directory.appendingPathComponent(Self.fileName)
     }
 
     public static func key(
@@ -357,7 +359,6 @@ public final class AISummaryCache {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             let data = try encoder.encode(Stored(entries: entries))
-            let directory = DocumentEditCache.directory(for: documentURL)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try data.write(to: fileURL, options: .atomic)
             lastError = nil

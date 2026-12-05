@@ -12,7 +12,8 @@ extension AppState {
         guard let document else { return nil }
         let url = translationDocumentURL ?? document.url
         if let url {
-            return DocumentEditCache.documentIdentity(for: url)
+            return externalDocumentWatch?.identity.nonEmpty
+                ?? DocumentEditCache.documentIdentity(for: url)
                 ?? document.documentId.nonEmpty
                 ?? url.standardizedFileURL.path
         }
@@ -496,7 +497,7 @@ extension AppState {
               let url = translationDocumentURL ?? document?.url else { return }
         do {
             let data = try JSONEncoder().encode(currentRegionHistory)
-            try data.write(to: DocumentEditCache.directory(for: url)
+            try data.write(to: (externalDocumentCacheDirectory ?? DocumentEditCache.directory(for: url))
                 .appendingPathComponent("region-conversations-v1.json"), options: .atomic)
         } catch {
             regionRefusalMessage = "Could not save reading notes locally: \(error.localizedDescription)"

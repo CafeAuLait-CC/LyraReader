@@ -42,6 +42,7 @@ uniffi::setup_scaffolding!();
 pub mod ai_workspace;
 pub mod api;
 mod document_id;
+mod document_source;
 pub mod format;
 mod index_cache;
 pub mod navigation;

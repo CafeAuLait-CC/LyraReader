@@ -136,6 +136,11 @@ struct ReaderCommands: Commands {
             .keyboardShortcut("s", modifiers: [.command, .shift])
             .disabled(session?.state.canSaveDocument != true)
 
+            Button("Reload from Disk…") {
+                session?.state.reloadDocumentFromDisk()
+            }
+            .disabled(session?.state.document == nil)
+
             Divider()
 
             // The two form writes used to live at the bottom of the Fill & Sign menu. Fill &

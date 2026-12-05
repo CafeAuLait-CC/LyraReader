@@ -13,8 +13,9 @@ import LyraReaderBindings
 /// # Lazy migration
 ///
 /// Older builds keyed the directory by SHA-256 of the canonical path alone. On first use the
-/// contents of that legacy directory are **copied** into the new one; the old files are left
-/// untouched, so a downgrade still finds them and nothing is lost if the copy is interrupted.
+/// contents of that legacy directory are copied only into a matching content identity, and
+/// bound to that identity so a replacement at the same path cannot inherit them. Old files
+/// remain available if migration is interrupted.
 ///
 /// The page-edit recovery manifest (`session.json`) is the one file that cannot be copied as-is:
 /// its URLs name the legacy directory, which recovery would reject against the new cache prefix.
@@ -99,52 +100,6 @@ import LyraReaderBindings
         root.appendingPathComponent(legacyKey(for: url), isDirectory: true)
     }
 
-    /// A stable per-path pointer to the most recently used identity directory.
-    ///
-    /// The identity includes the bytes, so an external edit changes it. The pointer is what
-    /// lets the next open find the previous identity's `source.json` and annotations: it can
-    /// then report "the PDF changed outside LyraReader" and refuse to overwrite it, exactly as
-    /// before the identity existed, instead of silently starting from an empty cache.
-    private static func pointerURL(for url: URL) -> URL {
-        root.appendingPathComponent(legacyKey(for: url) + ".identity")
-    }
-
-    private static func previousIdentityDirectory(for url: URL) -> URL? {
-        guard let data = try? Data(contentsOf: pointerURL(for: url)),
-              let key = String(data: data, encoding: .utf8)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-              !key.isEmpty else { return nil }
-        let directory = root.appendingPathComponent(key, isDirectory: true)
-        return FileManager.default.fileExists(atPath: directory.path) ? directory : nil
-    }
-
-    private static func recordIdentityPointer(_ identity: String, for url: URL) {
-        let pointer = pointerURL(for: url)
-        if let existing = try? Data(contentsOf: pointer),
-           String(data: existing, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) == identity {
-            return
-        }
-        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        try? Data(identity.utf8).write(to: pointer, options: .atomic)
-    }
-
-    /// Copy the persistent reader state from the previous identity directory into this one when
-    /// it is not already present. Used on open: if the bytes changed outside the reader, the
-    /// old annotations and source stamp must still be found (so the shell can warn and refuse).
-    private static func adoptPreviousIdentityState(from previous: URL, to directory: URL) {
-        guard previous.path != directory.path else { return }
-        let manager = FileManager.default
-        try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
-        for name in carriedFileNames {
-            let old = previous.appendingPathComponent(name)
-            let new = directory.appendingPathComponent(name)
-            guard manager.fileExists(atPath: old.path),
-                  !manager.fileExists(atPath: new.path) else { continue }
-            try? manager.copyItem(at: old, to: new)
-        }
-    }
-
     /// Copy any file the legacy directory holds that the new one does not. Never deletes and
     /// never overwrites: a new-key file is the reader's current state.
     ///
@@ -155,6 +110,15 @@ import LyraReaderBindings
         guard legacy.path != directory.path,
               FileManager.default.fileExists(atPath: legacy.path) else { return }
         let manager = FileManager.default
+        let owner = root.appendingPathComponent(legacyKey(for: document) + ".legacy-owner")
+        if manager.fileExists(atPath: owner.path) { return }
+        let stampURL = legacy.appendingPathComponent("source.json")
+        if manager.fileExists(atPath: stampURL.path) {
+            // A path-only cache cannot prove ownership of a replacement PDF. Leave it intact.
+            guard let data = try? Data(contentsOf: stampURL),
+                  let saved = try? JSONDecoder().decode(SourceStamp.self, from: data),
+                  saved == (try? SourceStamp(document)) else { return }
+        }
         try manager.createDirectory(at: directory, withIntermediateDirectories: true)
         guard let names = try? manager.contentsOfDirectory(atPath: legacy.path) else { return }
         for name in names {
@@ -162,9 +126,10 @@ import LyraReaderBindings
             let source = legacy.appendingPathComponent(name)
             let destination = directory.appendingPathComponent(name)
             guard !manager.fileExists(atPath: destination.path) else { continue }
-            try? manager.copyItem(at: source, to: destination)
+            try manager.copyItem(at: source, to: destination)
         }
         try importLegacyRecoveryManifest(for: document, from: legacy, to: directory)
+        try Data(directory.lastPathComponent.utf8).write(to: owner, options: .atomic)
     }
 
     /// Moves the legacy `session.json` into the new directory after retargeting its URLs.
@@ -284,9 +249,6 @@ import LyraReaderBindings
             return legacy
         }
         let directory = root.appendingPathComponent(identity, isDirectory: true)
-        if let previous = previousIdentityDirectory(for: document) {
-            adoptPreviousIdentityState(from: previous, to: directory)
-        }
         let path = canonicalURL(document).path
         migrationFailures.removeValue(forKey: path)
         do {
@@ -295,7 +257,6 @@ import LyraReaderBindings
             migrationFailures[path] = error.localizedDescription
         }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        recordIdentityPointer(identity, for: document)
         return directory
     }
 
@@ -331,8 +292,7 @@ import LyraReaderBindings
             guard manager.fileExists(atPath: old.path) else { continue }
             // The new-key `source.json` was written *after* the replacement and describes the
             // new bytes; never overwrite it with the pre-save stamp. Every other file is the
-            // cleaned post-save state, which is newer than the provisional copy a directory
-            // lookup may have made while the save was in flight.
+            // cleaned post-save state and belongs to this explicitly authorised replacement.
             if name == "source.json", manager.fileExists(atPath: new.path) { continue }
             try? manager.removeItem(at: new)
             try? manager.copyItem(at: old, to: new)
@@ -355,14 +315,17 @@ import LyraReaderBindings
         let modified: Date?
         let sha256: String
         init(_ url: URL) throws {
-            let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
-            size = values.fileSize ?? 0
-            modified = values.contentModificationDate
             let data = try Data(contentsOf: url, options: .mappedIfSafe)
+            // URL resource values can cache the pre-save size after an atomic replacement.
+            // Measure the bytes that were hashed, and fetch the optional date afresh.
+            size = data.count
+            modified = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
             sha256 = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         }
         static func == (lhs: SourceStamp, rhs: SourceStamp) -> Bool {
-            lhs.size == rhs.size && lhs.sha256 == rhs.sha256
+            // Older stamps may have a stale URL-cached size. The full content digest is the
+            // authority, so those records must not block a byte-identical PDF.
+            lhs.sha256 == rhs.sha256
         }
     }
 
@@ -399,8 +362,8 @@ import LyraReaderBindings
         case unreadable(String)
     }
 
-    static func sourceStatus(for document: URL) -> SourceStatus {
-        let metadata = directory(for: document).appendingPathComponent("source.json")
+    static func sourceStatus(for document: URL, cacheDirectory: URL? = nil) -> SourceStatus {
+        let metadata = (cacheDirectory ?? directory(for: document)).appendingPathComponent("source.json")
         guard FileManager.default.fileExists(atPath: metadata.path),
               FileManager.default.fileExists(atPath: document.path) else { return .missing }
         let expected: SourceStamp
@@ -417,6 +380,18 @@ import LyraReaderBindings
         }
     }
 
+    /// Older builds copied a previous version's drafts into a new content-keyed directory.
+    /// A decoded stamp with a different digest proves that those records describe other bytes.
+    /// Preserve that entire directory before opening today's PDF with a fresh cache.
+    static func isolatePreviousVersionState(for document: URL) throws -> URL? {
+        let directory = directory(for: document)
+        guard case .changed = sourceStatus(for: document, cacheDirectory: directory) else { return nil }
+        let backup = root.appendingPathComponent("previous-version-\(UUID().uuidString)-\(directory.lastPathComponent)")
+        try FileManager.default.moveItem(at: directory, to: backup)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return backup
+    }
+
     static func sourceChangeMessage(saved: SourceStamp, current: SourceStamp) -> String {
         "The PDF changed outside LyraReader (recorded size \(saved.size), sha256 \(saved.sha256.prefix(12))…;"
             + " current size \(current.size), sha256 \(current.sha256.prefix(12))…)."
@@ -430,8 +405,8 @@ import LyraReaderBindings
             to: directory(for: document).appendingPathComponent("source.json"), options: .atomic)
     }
 
-    static func validateSource(for document: URL) throws {
-        switch sourceStatus(for: document) {
+    static func validateSource(for document: URL, cacheDirectory: URL? = nil) throws {
+        switch sourceStatus(for: document, cacheDirectory: cacheDirectory) {
         case .missing, .matches:
             return
         case .changed(let saved, let current):
@@ -483,9 +458,8 @@ import LyraReaderBindings
     /// the next open of that document consumes it *before* either recovery path runs, so the
     /// resolved drafts are retired exactly once.
     ///
-    /// The marker lives in the legacy path-keyed cache root rather than in the content-identity
-    /// directory: an external edit after the quit copies the draft files into the new identity's
-    /// directory, and the handshake has to resolve those copies too.
+    /// The marker lives in the legacy path-keyed cache root. Its digests bind it to the exact
+    /// resolved drafts; a replacement PDF never imports another content identity's drafts.
     package struct CleanExitRecord: Codable, Equatable {
         package let version: Int
         package let resolution: String
