@@ -33,6 +33,7 @@ struct TranslationSessionSnapshot {
     var originalKeys: Set<String> = []
     var failed: [String: FailedTranslation] = [:]
     var notice: String?
+    var cacheURL: URL?
 
     struct FailedTranslation {
         let target: TranslationTarget
@@ -82,6 +83,7 @@ final class InPlaceTranslationController {
     private var active: [String: Active] = [:]
     private var queue: [Queued] = []
     private var documentURL: URL?
+    private var boundCacheURL: URL?
     private var pageCount = 0
     private(set) var startCount = 0
     private(set) var completedCount = 0
@@ -123,6 +125,7 @@ final class InPlaceTranslationController {
     func loadDocument(url: URL?, pageCount: Int) {
         cancelAllForDocumentChange()
         documentURL = url
+        boundCacheURL = url.map { DocumentEditCache.translationsURL(for: $0) }
         self.pageCount = pageCount
         entries = [:]
         originalKeys = []
@@ -171,6 +174,7 @@ final class InPlaceTranslationController {
     func reset() {
         cancelAllForDocumentChange()
         documentURL = nil
+        boundCacheURL = nil
         pageCount = 0
         entries = [:]
         originalKeys = []
@@ -181,12 +185,18 @@ final class InPlaceTranslationController {
 
     func snapshot() -> TranslationSessionSnapshot {
         TranslationSessionSnapshot(entries: entries, originalKeys: originalKeys,
-                                   failed: failed, notice: notice)
+                                   failed: failed, notice: notice, cacheURL: boundCacheURL)
+    }
+
+    /// An explicit save changes the content key while this translation session stays open.
+    func rebindCache(to directory: URL) {
+        boundCacheURL = directory.appendingPathComponent("translations.json")
     }
 
     func restore(_ snapshot: TranslationSessionSnapshot, url: URL?, pageCount: Int) {
         cancelAllForDocumentChange()
         documentURL = url
+        boundCacheURL = snapshot.cacheURL ?? url.map { DocumentEditCache.translationsURL(for: $0) }
         self.pageCount = pageCount
         entries = snapshot.entries
         originalKeys = snapshot.originalKeys.intersection(snapshot.entries.keys)
@@ -210,6 +220,7 @@ final class InPlaceTranslationController {
     ) async {
         cancelAllForDocumentChange()
         documentURL = host?.translationDocumentURL
+        boundCacheURL = snapshot.cacheURL
         pageCount = host?.translationPageCount ?? pageCount
         entries = [:]
         failed = [:]
@@ -761,8 +772,7 @@ final class InPlaceTranslationController {
     // MARK: - Cache and invalidation
 
     private var cacheURL: URL? {
-        guard let documentURL else { return nil }
-        return DocumentEditCache.translationsURL(for: documentURL)
+        boundCacheURL
     }
 
     private func validatedCacheKey(sourceText: String, page: Int, rect: CGRect,

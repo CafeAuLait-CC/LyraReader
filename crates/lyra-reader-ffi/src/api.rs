@@ -1543,6 +1543,7 @@ pub struct XfaStatusRecord {
 #[derive(uniffi::Object)]
 pub struct LyraReaderDocument {
     backend: PdfiumBackend,
+    source: Arc<crate::document_source::DocumentSource>,
     path: String,
     /// Canonical path + content hash, computed once at open. Every cache key and every tab
     /// identity derives from this, so a symlink and its target are one document.
@@ -2236,15 +2237,12 @@ impl LyraReaderDocument {
             .as_ref()
             .and_then(|state| state.synthetic_pdf.as_ref())
         {
-            Some(bytes) => {
-                PdfiumBackend::open_bytes((**bytes).clone(), std::path::Path::new(&self.path))?
-            }
-            None => {
-                PdfiumBackend::open(std::path::Path::new(&self.path), self.password.as_deref())?
-            }
+            Some(bytes) => PdfiumBackend::open_bytes((**bytes).clone(), self.source.path())?,
+            None => PdfiumBackend::open(self.source.path(), self.password.as_deref())?,
         };
         Ok(Arc::new(LyraReaderDocument {
             backend,
+            source: self.source.clone(),
             path: self.path.clone(),
             document_id: self.document_id.clone(),
             password: self.password.clone(),
@@ -3040,7 +3038,7 @@ impl LyraReaderDocument {
             .iter()
             .any(|entry| entry.depth == 0 && entry.title.starts_with(DEFAULT_BOOKMARK_TITLE))
             && let Ok(Some(embedded)) =
-                read_embedded_bookmarks(Path::new(&self.path), self.password.as_deref())
+                read_embedded_bookmarks(self.source.path(), self.password.as_deref())
         {
             merge_embedded_bookmarks(&mut entries, &embedded);
         }
@@ -3136,7 +3134,7 @@ impl LyraReaderDocument {
     /// Actual page objects in top-left view points. Identity is bound to the file's SHA-256.
     pub fn content_objects(&self, page: u32) -> Result<String, LyraReaderFfiError> {
         let mut snapshot =
-            lyra_reader_pdfium::content_edit::inspect_content(Path::new(&self.path), page)?;
+            lyra_reader_pdfium::content_edit::inspect_content(self.source.path(), page)?;
         let transform = self
             .backend
             .page_info(PageIndex(page))?
@@ -3169,7 +3167,7 @@ impl LyraReaderDocument {
     ) -> Result<ContentDragPreviewRecord, LyraReaderFfiError> {
         let request = region_raster_request(self, page, scale, bounds, false)?;
         let preview = lyra_reader_pdfium::content_edit::content_drag_preview(
-            Path::new(&self.path),
+            self.source.path(),
             &target,
             &revision,
             &request,
@@ -3196,7 +3194,7 @@ impl LyraReaderDocument {
         revision: String,
     ) -> Result<Vec<u8>, LyraReaderFfiError> {
         Ok(lyra_reader_pdfium::content_edit::content_image(
-            Path::new(&self.path),
+            self.source.path(),
             page,
             &target,
             &revision,
@@ -3216,7 +3214,7 @@ impl LyraReaderDocument {
     ) -> Result<(), LyraReaderFfiError> {
         let command = prepare_content_command(self, page, command)?;
         lyra_reader_pdfium::content_edit::edit_content(
-            Path::new(&self.path),
+            self.save_source(SaveMode::Copy, Path::new(&destination))?,
             Path::new(&destination),
             page,
             &command,
@@ -3238,7 +3236,7 @@ impl LyraReaderDocument {
         let command = prepare_content_command(self, page, command)?;
         Ok(
             lyra_reader_pdfium::content_edit::content_redaction_raster_pages(
-                Path::new(&self.path),
+                self.source.path(),
                 page,
                 &command,
             )?,
@@ -3257,7 +3255,7 @@ impl LyraReaderDocument {
     ) -> Result<Vec<u32>, LyraReaderFfiError> {
         let command = prepare_content_command(self, page, command)?;
         let report = lyra_reader_pdfium::content_edit::edit_content_allowing_raster(
-            Path::new(&self.path),
+            self.save_source(SaveMode::Copy, Path::new(&destination))?,
             Path::new(&destination),
             page,
             &command,
@@ -3304,7 +3302,7 @@ impl LyraReaderDocument {
         // and applying the revision to the original is refused by `replace_with_edited_pages`).
         let operation = page_operation(operation);
         let report = lyra_reader_pdfium::stage_page_operation(
-            Path::new(&self.path),
+            self.save_source(SaveMode::Copy, Path::new(&destination))?,
             Path::new(&destination),
             &operation,
             self.password.as_deref(),
@@ -3328,7 +3326,7 @@ impl LyraReaderDocument {
             });
         }
         let report = lyra_reader_pdfium::extract_pages(
-            Path::new(&self.path),
+            self.save_source(SaveMode::Copy, Path::new(&destination))?,
             Path::new(&destination),
             &pages,
             self.password.as_deref(),
@@ -3361,8 +3359,17 @@ impl LyraReaderDocument {
         }
         Self::ensure_merge_inputs_not_xfa(&others)?;
         let others: Vec<PathBuf> = others.into_iter().map(PathBuf::from).collect();
+        if others.iter().any(|other| {
+            other.canonicalize().unwrap_or_else(|_| other.clone())
+                == self.document_id.canonical_path
+        }) {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Document,
+                message: "a document cannot be merged into itself".into(),
+            });
+        }
         let report = merge_documents(
-            Path::new(&self.path),
+            self.save_source(SaveMode::Copy, Path::new(&destination))?,
             &others,
             Path::new(&destination),
             self.password.as_deref(),
@@ -3394,7 +3401,10 @@ impl LyraReaderDocument {
                 pages: part.pages,
             })
             .collect();
-        let report = split_pages(Path::new(&self.path), &parts, self.password.as_deref())?;
+        for part in &parts {
+            self.save_source(SaveMode::Copy, &part.destination)?;
+        }
+        let report = split_pages(self.source.path(), &parts, self.password.as_deref())?;
         Ok(split_report(report))
     }
 
@@ -3405,7 +3415,7 @@ impl LyraReaderDocument {
     ) -> Result<PageEditReport, LyraReaderFfiError> {
         self.ensure_not_xfa()?;
         let report = lyra_reader_pdfium::publish_edited_copy(
-            Path::new(&self.path),
+            self.save_source(SaveMode::Copy, Path::new(&destination))?,
             Path::new(&destination),
             self.backend.page_count(),
         )?;
@@ -3444,7 +3454,7 @@ impl LyraReaderDocument {
             });
         }
         let report = lyra_reader_pdfium::replace_original_with_edit(
-            Path::new(&self.path),
+            self.source.path(),
             Path::new(&original_path),
             self.backend.page_count(),
         )?;
@@ -3458,6 +3468,21 @@ impl LyraReaderDocument {
         lyra_reader_pdfium::suggested_copy_path(Path::new(&self.path))
             .to_string_lossy()
             .into_owned()
+    }
+
+    /// Publishes the exact opened bytes, including when the public path was overwritten.
+    pub fn save_source_copy(&self, destination: String) -> Result<(), LyraReaderFfiError> {
+        let destination = Path::new(&destination);
+        let source = self.save_source(SaveMode::Copy, destination)?;
+        let parent = destination.parent().unwrap_or_else(|| Path::new("."));
+        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+        let mut input = std::fs::File::open(source)?;
+        std::io::copy(&mut input, &mut temporary)?;
+        temporary.as_file().sync_all()?;
+        temporary
+            .persist(destination)
+            .map_err(|error| error.error)?;
+        Ok(())
     }
 
     /// Writes `annotations` into a **new PDF** at `destination`.
@@ -3573,7 +3598,7 @@ impl LyraReaderDocument {
                     .to_string(),
             });
         }
-        let path = Path::new(&self.path);
+        let path = self.source.path();
         if let Some(state) = &self.xfa {
             // The synthetic PDF has no fillable fields: drawing a control in a picture does not
             // create a widget. Report the refusal and the source's encryption state so the shell
@@ -3752,7 +3777,7 @@ impl LyraReaderDocument {
             });
         }
         let report = lyra_reader_pdfium::flatten_to_copy(
-            Path::new(&self.path),
+            self.save_source(SaveMode::Copy, Path::new(&destination))?,
             Path::new(&destination),
             self.password.as_deref(),
         )?;
@@ -3825,7 +3850,7 @@ impl LyraReaderDocument {
                     .to_string(),
             });
         }
-        let path = Path::new(&self.path);
+        let path = self.source.path();
         if let Some(state) = &self.xfa {
             // The page count must describe what the handle renders (the synthetic form), while
             // the `/Info` entries still come from the source the reader opened.
@@ -5140,6 +5165,46 @@ impl LyraReaderDocument {
         }
     }
 
+    /// Copies always use the opened bytes. Replacement requires the original to still match.
+    fn save_source(&self, mode: SaveMode, destination: &Path) -> Result<&Path, LyraReaderFfiError> {
+        let original = Path::new(&self.path);
+        if mode == SaveMode::ReplaceOriginal {
+            let current = crate::document_id::DocumentId::of(original)?;
+            if current.content != self.document_id.content {
+                // An externally added signature has the same read-only policy as one present
+                // at open. Preserve that specific refusal before the general stale-source
+                // message; the snapshot's unsigned status cannot describe today's target.
+                if let Some(reason) =
+                    lyra_reader_pdfium::detect_signature(original, self.password.as_deref(), 0)
+                        .read_only_reason()
+                {
+                    return Err(lyra_reader_core::LyraReaderError::new(
+                        ErrorCode::ReadOnly,
+                        reason,
+                    )
+                    .into());
+                }
+                return Err(LyraReaderFfiError::Document {
+                    severity: ErrorSeverity::Document,
+                    message:
+                        "the PDF changed outside LyraReader; save a copy or reload it before saving"
+                            .into(),
+                });
+            }
+            return Ok(original);
+        }
+        let resolved = destination
+            .canonicalize()
+            .unwrap_or_else(|_| destination.to_path_buf());
+        if destination == original || resolved == self.document_id.canonical_path {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Document,
+                message: "the copy would overwrite the original; choose another destination".into(),
+            });
+        }
+        Ok(self.source.path())
+    }
+
     /// The one gate for every command that would **rewrite the signed file itself**.
     ///
     /// The policy is "a signed document must not be modified", not "nothing may be derived from
@@ -5238,8 +5303,13 @@ impl LyraReaderDocument {
                 selected: value.selected,
             })
             .collect();
+        let cleaned_source = if mode == SaveMode::Copy {
+            lyra_reader_pdfium::cleanup_interrupted_save_temporaries(Path::new(&self.path))?
+        } else {
+            0
+        };
         let report = lyra_reader_pdfium::save_form_pdf(
-            Path::new(&self.path),
+            self.save_source(mode, &destination)?,
             &destination,
             &updates,
             self.password.as_deref(),
@@ -5256,7 +5326,9 @@ impl LyraReaderDocument {
             backup_path: report
                 .backup_path
                 .map(|path| path.to_string_lossy().into_owned()),
-            cleaned_temporary_files: lyra_reader_core::saturating_u32(report.cleaned_temporaries),
+            cleaned_temporary_files: lyra_reader_core::saturating_u32(
+                report.cleaned_temporaries + cleaned_source,
+            ),
             source_bytes_preserved: report.source_bytes_preserved,
         })
     }
@@ -5283,8 +5355,13 @@ impl LyraReaderDocument {
             subject,
             keywords,
         };
+        let cleaned_source = if mode == SaveMode::Copy {
+            lyra_reader_pdfium::cleanup_interrupted_save_temporaries(Path::new(&self.path))?
+        } else {
+            0
+        };
         let report = lyra_reader_pdfium::save_document_properties(
-            Path::new(&self.path),
+            self.save_source(mode, &destination)?,
             &destination,
             &properties,
             self.password.as_deref(),
@@ -5301,7 +5378,9 @@ impl LyraReaderDocument {
             backup_path: report
                 .backup_path
                 .map(|path| path.to_string_lossy().into_owned()),
-            cleaned_temporary_files: lyra_reader_core::saturating_u32(report.cleaned_temporaries),
+            cleaned_temporary_files: lyra_reader_core::saturating_u32(
+                report.cleaned_temporaries + cleaned_source,
+            ),
             source_bytes_preserved: report.source_bytes_preserved,
         })
     }
@@ -5460,8 +5539,13 @@ impl LyraReaderDocument {
                 target: deletion.target.clone(),
             })
             .collect::<Vec<_>>();
+        let cleaned_source = if mode == SaveMode::Copy {
+            lyra_reader_pdfium::cleanup_interrupted_save_temporaries(Path::new(&self.path))?
+        } else {
+            0
+        };
         let report = lyra_reader_pdfium::save_annotation_changes(
-            Path::new(&self.path),
+            self.save_source(mode, &destination)?,
             &destination,
             &lyra_reader_pdfium::AnnotationChanges {
                 additions,
@@ -5497,7 +5581,9 @@ impl LyraReaderDocument {
             preexisting_outline_entry_count: lyra_reader_core::saturating_u32(
                 report.preexisting_outline_entry_count,
             ),
-            cleaned_temporary_files: lyra_reader_core::saturating_u32(report.cleaned_temporaries),
+            cleaned_temporary_files: lyra_reader_core::saturating_u32(
+                report.cleaned_temporaries + cleaned_source,
+            ),
             deleted_file_ids: report.deleted_ids,
             deleted_reply_count: lyra_reader_core::saturating_u32(report.deleted_reply_count),
             deleted_popup_count: lyra_reader_core::saturating_u32(report.deleted_popup_count),
@@ -8639,7 +8725,9 @@ impl LyraReaderEngine {
         path: String,
         password: Option<String>,
     ) -> Result<Arc<LyraReaderDocument>, LyraReaderFfiError> {
-        let source = std::path::Path::new(&path);
+        let original = std::path::Path::new(&path);
+        let source_snapshot = Arc::new(crate::document_source::DocumentSource::capture(original)?);
+        let source = source_snapshot.path();
         // One full structural read at open. The same document is used for the XFA probe and the
         // signature policy; previously each probe loaded and parsed the whole file, which was
         // pure waste on every ordinary PDF. A blank page is not evidence of XFA: the decision
@@ -8726,9 +8814,10 @@ impl LyraReaderEngine {
         // One identity for every cache and every tab: canonical path + content hash. Hashing is
         // the same sequential read the index cache needs later, and is done once here so the
         // shell never has to derive a second key.
-        let document_id = crate::document_id::DocumentId::of(source)?;
+        let document_id = crate::document_id::DocumentId::from_source(original, source)?;
         Ok(Arc::new(LyraReaderDocument {
             backend,
+            source: source_snapshot,
             path,
             document_id,
             password,

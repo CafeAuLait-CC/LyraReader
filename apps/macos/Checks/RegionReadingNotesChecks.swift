@@ -177,12 +177,17 @@ extension ReaderChecks {
             language: "English", settings: try settings.providerSettings()))
         require(noPrior.phase == .idle && !noPrior.isPresented, "selection-only translation skips document reading")
         settings.prereadingPolicy = "ask"
-        var bytes = try Data(contentsOf: source); bytes.append(Data("\n% changed source\n".utf8)); try bytes.write(to: source)
+        let originalBytes = try Data(contentsOf: source)
+        var bytes = originalBytes; bytes.append(Data("\n% changed source\n".utf8)); try bytes.write(to: source)
         let changed = Task { try await restored.ensure(service: service, context: context, sourceURL: source, cacheDocumentURL: source) }
         try await eventually("changed PDF invalidates the prior and asks again") { restored.phase == .consent }
         restored.cancel()
         do { _ = try await changed.value; require(false, "cancelled reading cannot succeed") } catch {}
         require(service.starts == count, "cancelling the changed-document prompt sends no request")
+        let replacementState = AppState(engine: try RustEngine())
+        require(replacementState.open(url: source), "the externally changed reading document opens")
+        require(replacementState.currentRegionHistory.isEmpty,
+                "a different content identity does not inherit the opened old version's reading notes")
         let staleAttachment = AIRegionAttachment(page: state.document!.pageCount, rect: card.attachment.rect,
             text: card.attachment.text, png: card.attachment.png, pixelWidth: card.attachment.pixelWidth,
             pixelHeight: card.attachment.pixelHeight, captureScale: card.attachment.captureScale)
@@ -237,6 +242,9 @@ extension ReaderChecks {
         require(savedUnsent.allTurns.isEmpty && savedUnsent.draftQuestion == "A draft not yet sent",
                 "an unsent selection survives collapse without inventing a conversation turn")
         let restoredState = AppState(engine: try RustEngine())
+        // The open session still owns the old source and saves its notes under that identity.
+        // Restore those bytes before checking a relaunch of the same document version.
+        try originalBytes.write(to: source)
         require(restoredState.open(url: source), "region marker persistence fixture reopens")
         require(restoredState.currentRegionHistory.contains { $0.id == unsentID && $0.regionNumber == savedUnsent.regionNumber },
                 "selection numbers and unsent records survive document relaunch")
