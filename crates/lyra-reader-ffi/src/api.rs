@@ -4861,6 +4861,19 @@ impl LyraReaderDocument {
         if mode == SaveMode::ReplaceOriginal {
             let current = crate::document_id::DocumentId::of(original)?;
             if current.content != self.document_id.content {
+                // An externally added signature has the same read-only policy as one present
+                // at open. Preserve that specific refusal before the general stale-source
+                // message; the snapshot's unsigned status cannot describe today's target.
+                if let Some(reason) =
+                    lyra_reader_pdfium::detect_signature(original, self.password.as_deref(), 0)
+                        .read_only_reason()
+                {
+                    return Err(lyra_reader_core::LyraReaderError::new(
+                        ErrorCode::ReadOnly,
+                        reason,
+                    )
+                    .into());
+                }
                 return Err(LyraReaderFfiError::Document {
                     severity: ErrorSeverity::Document,
                     message:

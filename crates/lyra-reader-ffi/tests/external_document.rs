@@ -1,6 +1,6 @@
 //! An external replacement cannot change the bytes behind an already opened document.
-use lyra_reader_ffi::LyraReaderEngine;
 use lyra_reader_ffi::api::AnnotationDeleteRecord;
+use lyra_reader_ffi::{LyraReaderEngine, LyraReaderFfiError};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -86,4 +86,61 @@ fn opened_version_survives_in_place_replacement_and_worker_reopen() {
         .unwrap();
     assert_ne!(fresh.document_id(), old_id);
     assert!(fresh.annotations().unwrap().is_empty());
+}
+
+#[test]
+fn external_signing_preserves_the_shared_read_only_refusal() {
+    let scratch = tempfile::tempdir().unwrap();
+    let source = scratch.path().join("signed-after-open.pdf");
+    let original = fs::read(fixture("text-page.pdf")).unwrap();
+    let engine = LyraReaderEngine::new();
+    for signed_fixture in ["signed-signature.pdf", "signed-docmdp.pdf"] {
+        fs::write(&source, &original).unwrap();
+        let opened = engine
+            .open_document(source.display().to_string(), None)
+            .unwrap();
+        let signed = fs::read(fixture(signed_fixture)).unwrap();
+        fs::write(&source, &signed).unwrap();
+        let current = engine
+            .open_document(source.display().to_string(), None)
+            .unwrap();
+        let reason = current.signature_status().read_only_reason.unwrap();
+        let refusals = [
+            opened
+                .replace_with_annotations(vec![], vec![])
+                .expect_err("annotations refused"),
+            opened
+                .replace_with_annotation_changes(vec![], vec![], vec![], vec![])
+                .expect_err("annotation changes refused"),
+            opened
+                .replace_with_filled_form(vec![])
+                .expect_err("form refused"),
+            opened
+                .replace_with_document_properties(
+                    "must not write".into(),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                )
+                .expect_err("properties refused"),
+        ];
+        for refusal in refusals {
+            match refusal {
+                LyraReaderFfiError::Document { message, .. } => assert_eq!(message, reason),
+                other => panic!("expected the shared read-only refusal, got {other:?}"),
+            }
+        }
+        assert_eq!(
+            fs::read(&source).unwrap(),
+            signed,
+            "the externally signed PDF is untouched"
+        );
+        let copy = scratch.path().join("opened-unsigned-version.pdf");
+        opened.save_source_copy(copy.display().to_string()).unwrap();
+        assert_eq!(
+            fs::read(&copy).unwrap(),
+            original,
+            "Save As still exports the opened version"
+        );
+    }
 }
