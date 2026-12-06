@@ -14,6 +14,7 @@ mod draft_store;
 mod drag_preview;
 mod export_dialog;
 mod exports;
+mod external_document;
 mod knowledge;
 mod marks;
 mod math_text;

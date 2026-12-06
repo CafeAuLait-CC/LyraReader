@@ -301,6 +301,14 @@ ApplicationWindow {
     }
     property string secondaryRow: ""
     property alias contentEditor: contentController
+    property alias externalDocumentReload: externalReload
+    property var externalReloadPosition: null
+    ExternalDocumentReload {id:externalReload;app:root;dialogs:dialogs}
+    function saveExternalDocumentVersion() {
+        if(placedTextController.deferAction(function(){root.saveExternalDocumentVersion();}))return;
+        if(contentController.deferAction({kind:"externalCopy"}))return;
+        externalReload.prepareCopy();
+    }
     readonly property var placedTextEditor: placedTextController
     readonly property var fillTools: secondaryTools.fillTools
     property string fillTool: ""
@@ -616,6 +624,7 @@ ApplicationWindow {
     onAppearanceChanged: if (session)
         session.setPreference("appearance", appearance)
     onCurrentReaderChanged: {
+        if(externalReload)externalReload.cancel("");
         abandonStaleSummaryCredential();
         noteMarkerLayouts=({});
         selectedSidebarAnnotationID="";
@@ -1968,6 +1977,7 @@ ApplicationWindow {
         if(!context || context.reader!==owner || context.suggestionRequest!==id)return;
         if(error.length || context.generation!==owner.documentGeneration) {
             exportContext=null;
+            if(context.externalReload)externalReload.cancel(error || qsTr("The document changed; the current version was kept."));
             if(context.closeTicket===closeOperation)cancelCloseOperation("");
             operationStatus=error || qsTr("The document changed. Choose the export again.");return;
         }
@@ -2075,6 +2085,7 @@ ApplicationWindow {
         const destination = session.localPath(url);
         if (context.kind === "document")
             {
+                if(context.externalReload) {externalReload.saveTo(context,url);return;}
                 const args=Object.assign({destination:destination,forms:context.forms},context.revision ? {expected_revision:context.revision} : {});
                 if (context.closeTicket && context.closeTicket === closeOperation) closeCommand(context.closeTicket,"save_document_copy",args);
                 else owner.submit("save_document_copy",args);
@@ -2631,6 +2642,7 @@ ApplicationWindow {
             }
             MenuItem { action: saveDocumentAction }
             MenuItem { action: saveDocumentAsAction }
+            MenuItem { objectName:"reloadDocumentMenuItem";text:qsTr("Reload from Disk…");enabled:currentReader.pageCount>0 && !currentReader.pendingCommands && !externalReload.ticket;onTriggered:externalReload.check(true) }
             MenuSeparator {}
             MenuItem {
                 objectName: "settingsMenuItem"
@@ -3224,6 +3236,7 @@ ApplicationWindow {
             }
         }
         function onCommandFinished(id, op, result, error) {
+            if(op==="marks" && !error.length && result.cache_notice)root.operationStatus=result.cache_notice;
             const artworkPlacement=id===root.pendingArtworkRequest;
             const textMarkup=root.pendingTextMarkup && id===root.pendingTextMarkup.request ? root.pendingTextMarkup : null;
             if (textMarkup) {
@@ -3278,7 +3291,7 @@ ApplicationWindow {
                         return p !== null && p !== undefined;
                     }) : [page]);
                     root.pageSelectionAnchor=root.selectedPages.length ? root.selectedPages[0] : null;
-                    root.pendingPosition = op === "document_save" && root.pendingSavePosition && root.pendingSavePosition.reader === currentReader ? root.pendingSavePosition.position : {
+                    root.pendingPosition = op === "document_discard" && root.externalReloadPosition && root.externalReloadPosition.reader === currentReader ? root.externalReloadPosition.position : op === "document_save" && root.pendingSavePosition && root.pendingSavePosition.reader === currentReader ? root.pendingSavePosition.position : {
                         page: result.report && result.report.inserted_page !== null && result.report.inserted_page !== undefined ? result.report.inserted_page : page,
                         zoom: root.zoom,
                         fitting: root.fitting

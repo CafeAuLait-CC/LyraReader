@@ -80,7 +80,7 @@ impl Store {
         if let Some(error) = self.protection.as_ref().or(self.source_error.as_ref()) {
             return Err(error.clone());
         }
-        location.validate_pdf_source()?;
+        location.validate_opened_pdf_source()?;
         self.load(location)?;
         if let Some(error) = &self.error {
             return Err(error.clone());
@@ -95,7 +95,7 @@ impl Store {
             path.parent()
                 .ok_or("The translation cache has no directory.")?,
         )?;
-        location.validate_pdf_source()?;
+        location.validate_opened_pdf_source()?;
         if read_optional_bounded(path, MAX_BYTES as u64)? != self.baseline {
             return Err(
                 "The translation cache changed before publication; the original was kept.".into(),
@@ -843,7 +843,7 @@ impl DesktopDocument {
             op,
             "translation_prepare" | "translation_inspect" | "translation_start"
         ) {
-            translations.store.source_error = marks.validate_source().err();
+            translations.store.source_error = marks.validate_opened_source().err();
         }
         match op {
             "translation_prepare" => translations.prepare(
@@ -854,7 +854,7 @@ impl DesktopDocument {
                 (r.get("retry_ids").is_some() || r.get("retry_token").is_some()).then_some(r),
             ),
             "translation_start" => {
-                location.validate_pdf_source()?;
+                location.validate_opened_pdf_source()?;
                 let account = chatgpt_account(r)?;
                 let field = if account.is_some() {
                     "chatgpt_access_token"

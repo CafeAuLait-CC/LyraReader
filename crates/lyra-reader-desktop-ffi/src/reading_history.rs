@@ -254,7 +254,7 @@ impl DesktopDocument {
             .lock()
             .map_err(|_| "Annotation state is unavailable")?;
         if validate_file {
-            marks.validate_source()?;
+            marks.validate_opened_source()?;
         }
         action(marks.cache_location()?, source.document_identity().sha256)
     }

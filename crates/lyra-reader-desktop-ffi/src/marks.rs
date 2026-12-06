@@ -376,6 +376,17 @@ impl Marks {
             cache.validate_source()
         }
     }
+    pub fn validate_opened_source(&self) -> Result<(), String> {
+        let cache = self
+            .cache
+            .as_ref()
+            .ok_or("The document cache is unavailable")?;
+        if self.owns_recovery {
+            cache.validate_opened_pdf_source()
+        } else {
+            cache.opened_source_status()
+        }
+    }
     pub fn cache_root(&self) -> Option<&Path> {
         self.cache.as_ref().map(|c| c.root.as_path())
     }
@@ -570,7 +581,7 @@ impl Marks {
         result
     }
     pub fn validate_export(&self, remapping: bool) -> Result<(), String> {
-        self.validate_source()?;
+        self.validate_opened_source()?;
         if let Some(error) = &self.error {
             return Err(format!(
                 "The annotation annotation cache cannot be read: {error}"
@@ -811,7 +822,9 @@ impl Marks {
         Ok((report, result, backup))
     }
     pub fn payload(&self, document: &LyraReaderDocument) -> Result<Payload, String> {
-        self.validate_source()?;
+        // Payload describes the immutable opened version. The shared replacement
+        // writer independently verifies today's public target before any in-place write.
+        self.validate_opened_source()?;
         if let Some(session) = &self.session {
             session.control.check()?;
         } else if crate::draft_store::is_root(&self.path) {
@@ -1385,7 +1398,7 @@ impl Marks {
             .collect();
         let file = crate::artwork::annotations(file)?;
         Ok(
-            json!({"annotations":own,"file_annotations":file,"bookmarks":bookmarks,"bookmark_presentation":bookmark_presentations,"can_undo":!self.undo.is_empty(),"can_redo":!self.redo.is_empty(),"preserved":self.entries.iter().filter(|e|matches!(e,Entry::Opaque(_))).count(),"error":self.error.as_ref().or(self.source_error.as_ref()),"path":self.path,"pdf_dirty":self.pending.dirty || !self.deletions.is_empty() || !self.hidden_ink.is_empty(),"pending_deletions":self.deletions.len()}),
+            json!({"annotations":own,"file_annotations":file,"bookmarks":bookmarks,"bookmark_presentation":bookmark_presentations,"can_undo":!self.undo.is_empty(),"can_redo":!self.redo.is_empty(),"preserved":self.entries.iter().filter(|e|matches!(e,Entry::Opaque(_))).count(),"error":self.error.as_ref().or(self.source_error.as_ref()),"path":self.path,"pdf_dirty":self.pending.dirty || !self.deletions.is_empty() || !self.hidden_ink.is_empty(),"pending_deletions":self.deletions.len(),"cache_notice":self.cache.as_ref().and_then(|c|c.preserved_version.as_ref()).map(|path|format!("Previous PDF version recovery data was kept in {}",path.display()))}),
         )
     }
     fn display(&self, v: &Value, document: &LyraReaderDocument) -> Result<Value, String> {

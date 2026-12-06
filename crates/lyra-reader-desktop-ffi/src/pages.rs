@@ -590,8 +590,31 @@ impl DesktopDocument {
                         self.password.clone(),
                     )
                     .map_err(|e| e.to_string())?;
+                if let Some(expected) = r.get("external_identity") {
+                    let expected = expected.as_str().ok_or("Invalid external PDF identity")?;
+                    if next.document_id() != expected {
+                        return Err("The PDF changed again. Reload from disk to review its latest version; the current edits were kept.".into());
+                    }
+                }
                 let original = edits.original.as_ref().unwrap_or(&marks).clone();
-                if op == "quit_discard" {
+                let keep_cache = match r.get("keep_clean_cache") {
+                    None => false,
+                    Some(value) => value
+                        .as_bool()
+                        .ok_or("Invalid external cache preservation mode")?,
+                };
+                if keep_cache {
+                    let before =
+                        edits.annotate_state(marks.state(&current)?, &current, &self.original_path);
+                    if before["page_pending"] == true
+                        || (!self.source_xfa(&current).is_xfa && before["pdf_dirty"] == true)
+                    {
+                        return Err("The opened PDF acquired unsaved changes. Review them before reloading.".into());
+                    }
+                    // Automatic clean reload does not authorize deleting old-version
+                    // caches, especially XFA's cache-only reading bookmarks.
+                    edits.retire()?;
+                } else if op == "quit_discard" {
                     // The quit was already resolved durably. Retire recovery first:
                     // after interruption only the unchanged original cache remains.
                     // consume() recognizes that exact missing-session transition.

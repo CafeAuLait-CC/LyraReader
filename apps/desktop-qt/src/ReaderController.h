@@ -235,6 +235,7 @@ public:
     Q_INVOKABLE void openFile(const QUrl &url, const QString &password = {});
     Q_INVOKABLE void retryPassword(const QString &password);
     Q_INVOKABLE void dismissError();
+    Q_INVOKABLE bool checkExternalDocument(bool force=false);
     Q_INVOKABLE quint64 submit(const QString &operation, const QVariantMap &arguments = {});
     Q_INVOKABLE void requestText(int page);
     Q_INVOKABLE quint64 requestNoteMarkers(int page, const QVariantList &entries);
@@ -274,6 +275,7 @@ public:
     static int cpuCacheKiB();
     static QString rasterKey(int page, double scale,bool embedded=false,bool screenText=false);
 signals:
+    void externalDocumentChecked(const QVariantMap &result,const QString &error,bool manual);
     void annotationPassagesChanged();
     void translationsChanged();
     void translationOverlaysChanged();
@@ -313,6 +315,7 @@ signals:
     void noteMarkersReady(quint64 request, int page, const QVariantList &markers, const QString &error);
     void commandsChanged();
 private:
+    bool m_externalChecking=false;
     void initPassages();
     void cachePassageFrame(int page,QVariantMap frame);
     void startPassageQuery(int page,const QVariantList &entries,const QByteArray &signature);

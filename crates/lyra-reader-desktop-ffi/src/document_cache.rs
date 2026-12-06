@@ -27,6 +27,7 @@ pub(super) struct DocumentCache {
     pub directory: PathBuf,
     identity: Option<DocumentIdentityRecord>,
     recovery_error: Option<String>,
+    pub preserved_version: Option<PathBuf>,
 }
 
 // Compatible with DocumentEditCache.SourceStamp. Modification dates are intentionally
@@ -269,37 +270,91 @@ impl DocumentCache {
             directory: root.join(&key),
             identity,
             recovery_error: None,
+            preserved_version: None,
         };
         private_directory(&result.directory)?;
-        if result.identity.is_some() {
-            let pointer = root.join(format!("{legacy}.identity"));
-            if let Some(bytes) = read_optional(&pointer)? {
-                let previous = std::str::from_utf8(&bytes)
-                    .map_err(|e| e.to_string())?
-                    .trim();
-                if previous.len() != 64 || !previous.bytes().all(|c| c.is_ascii_hexdigit()) {
-                    return Err(
-                        "The document cache identity pointer is invalid; its data was kept".into(),
-                    );
+        if let Some(identity) = &result.identity {
+            // A historical per-path pointer is not evidence that two PDFs own the
+            // same drafts. Keep it intact for recovery, but never follow it on open.
+            // Older builds also copied stale records into today's identity directory.
+            // A decoded, different digest proves those bytes belong to another version.
+            if let Some(bytes) = read_optional(&result.directory.join("source.json"))? {
+                // An unreadable stamp cannot prove a different owner. Keep readable
+                // records in place; opened_source_status reports the damage and blocks writes.
+                if serde_json::from_slice::<SourceStamp>(&bytes).is_ok_and(|stamp| {
+                    stamp.sha256.len() == 64
+                        && stamp.sha256.as_bytes().iter().all(u8::is_ascii_hexdigit)
+                        && stamp.sha256 != identity.sha256
+                }) {
+                    let _lease = lock_ai_cache(
+                        root,
+                        &format!(".{key}.isolate.lock"),
+                        "Another window is isolating the previous PDF cache",
+                    )?;
+                    let current = read_optional(&result.directory.join("source.json"))?;
+                    if current.as_deref() == Some(bytes.as_slice()) {
+                        let _writers = CARRIED_FILES
+                            .iter()
+                            .map(|name| lock_carried_cache(&result.directory, name))
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let backup =
+                            root.join(format!("previous-version-{}-{key}", crate::marks::uuid()?));
+                        fs::rename(&result.directory, &backup).map_err(|e| {
+                            format!("Could not preserve the previous PDF cache: {e}")
+                        })?;
+                        result.preserved_version = Some(backup);
+                        #[cfg(unix)]
+                        fs::File::open(root).and_then(|file|file.sync_all()).map_err(|e|format!("Previous PDF recovery data was preserved, but its directory could not be synchronized: {e}"))?;
+                        private_directory(&result.directory)?;
+                    }
                 }
-                result.recovery_error = result.copy_missing(&root.join(previous))?;
             }
-            let legacy_recovery = result.copy_missing(&root.join(&legacy))?;
-            if result.recovery_error.is_none() {
-                result.recovery_error = legacy_recovery;
-            }
-            // Until the shared transaction restores/retargets an older session, retain
-            // its pointer so the next launch cannot silently forget that recovery data.
-            if result.recovery_error.is_none()
-                && read_optional(&pointer)?.as_deref() != Some(key.as_bytes())
-            {
-                atomic_write(&pointer, key.as_bytes())?;
-            }
+            result.recovery_error = result.import_legacy(&legacy, &key)?;
             if read_optional(&result.directory.join("source.json"))?.is_none() {
                 result.record_source()?;
             }
         }
         Ok(result)
+    }
+
+    fn import_legacy(&self, legacy: &str, key: &str) -> Result<Option<String>, String> {
+        let directory = self.root.join(legacy);
+        if directory == self.directory || !directory.exists() {
+            return Ok(None);
+        }
+        let _lease = lock_ai_cache(
+            &self.root,
+            &format!(".{legacy}.legacy.lock"),
+            "Another window is migrating the legacy PDF cache",
+        )?;
+        let owner = self.root.join(format!("{legacy}.legacy-owner"));
+        if let Some(bytes) = read_optional(&owner)? {
+            if bytes.len() != 64 || !bytes.iter().all(u8::is_ascii_hexdigit) {
+                return Err("The legacy PDF cache owner is damaged; its files were kept".into());
+            }
+            if bytes != key.as_bytes() {
+                return Ok(None);
+            }
+        } else {
+            if let Some(bytes) = read_optional(&directory.join("source.json"))? {
+                let stamp: SourceStamp = serde_json::from_slice(&bytes).map_err(|e| {
+                    format!(
+                        "The legacy PDF source stamp could not be read; its files were kept: {e}"
+                    )
+                })?;
+                if !self
+                    .identity
+                    .as_ref()
+                    .is_some_and(|i| i.sha256 == stamp.sha256)
+                {
+                    return Ok(None);
+                }
+            }
+            // Claim before copying. An interrupted import can resume for this identity,
+            // while another PDF at the same path cannot inherit an unbound legacy cache.
+            atomic_write(&owner, key.as_bytes())?;
+        }
+        self.copy_missing(&directory)
     }
 
     fn copy_missing(&self, previous: &Path) -> Result<Option<String>, String> {
@@ -341,6 +396,11 @@ impl DocumentCache {
 
     pub fn opened_source_status(&self) -> Result<(), String> {
         self.validate_recovery()?;
+        self.validate_opened_pdf_source()
+    }
+    /// Cache-only writes belong to opened bytes, even after the public PDF changes.
+    /// Actual PDF replacement must continue to use validate_pdf_source instead.
+    pub fn validate_opened_pdf_source(&self) -> Result<(), String> {
         match &self.identity {
             Some(identity) => self.compare_source(identity),
             None => Ok(()),
@@ -363,7 +423,9 @@ impl DocumentCache {
         };
         let expected: SourceStamp = serde_json::from_slice(&bytes)
             .map_err(|e| format!("The PDF's saved source stamp could not be read: {e}"))?;
-        if expected.size != current.size || expected.sha256 != current.sha256 {
+        // Historical URL metadata sometimes retained a pre-save size; the digest
+        // describes the bytes and is authoritative for old and current stamps.
+        if expected.sha256 != current.sha256 {
             return Err("The PDF changed outside LyraReader. Its cached annotations were kept; restore the recorded PDF or back up recovery data before starting fresh.".into());
         }
         Ok(())
@@ -459,6 +521,13 @@ mod tests {
             fs::write(&path, &saved).unwrap();
             let destination = DocumentCache::open(&path, &cache.root).unwrap();
             assert_ne!(cache.directory, destination.directory);
+            // Model a separately populated destination, rather than relying on the
+            // retired automatic cross-version adoption to create this test conflict.
+            fs::write(
+                destination.directory.join(name),
+                b"original exact opaque cache bytes",
+            )
+            .unwrap();
             (cache, destination, saved)
         }
     }
@@ -488,6 +557,145 @@ mod tests {
         );
     }
 
+    #[test]
+    fn replacement_never_adopts_the_previous_identity_or_its_recovery_files() {
+        let f = Fixture::new();
+        let path = f.0.join("synthetic.pdf");
+        let root = f.0.join("cache");
+        let old = DocumentCache::open(&path, &root).unwrap();
+        for name in CARRIED_FILES.iter().filter(|n| **n != "source.json") {
+            fs::write(old.directory.join(name), b"old version bytes").unwrap();
+        }
+        fs::write(old.directory.join("session.json"), b"old recovery").unwrap();
+        let pointer = root.join(format!(
+            "{}.identity",
+            legacy_key(&path.canonicalize().unwrap())
+        ));
+        fs::write(&pointer, old.document_id().unwrap()).unwrap();
+        fs::write(
+            &path,
+            fs::read(
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/fixtures/form-text-pages.pdf"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let next = DocumentCache::open(&path, &root).unwrap();
+        assert_ne!(next.directory, old.directory);
+        assert!(next.recovery_error.is_none());
+        for name in CARRIED_FILES.iter().filter(|n| **n != "source.json") {
+            assert!(!next.directory.join(name).exists());
+            assert_eq!(
+                fs::read(old.directory.join(name)).unwrap(),
+                b"old version bytes"
+            );
+        }
+        assert_eq!(
+            fs::read(old.directory.join("session.json")).unwrap(),
+            b"old recovery"
+        );
+        assert_eq!(
+            fs::read(&pointer).unwrap(),
+            old.document_id().unwrap().as_bytes()
+        );
+        next.validate_source().unwrap();
+    }
+    #[test]
+    fn contaminated_identity_is_preserved_whole_before_a_fresh_cache_is_opened() {
+        let f = Fixture::new();
+        let path = f.0.join("synthetic.pdf");
+        let root = f.0.join("cache");
+        let old = DocumentCache::open(&path, &root).unwrap();
+        fs::write(
+            old.directory.join("source.json"),
+            serde_json::to_vec(&SourceStamp {
+                size: 9,
+                sha256: Sha256::digest(b"other synthetic version")
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect(),
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        let opaque = br#"[{"unknown":1e-07,"opaque":"exact bytes"}]"#;
+        fs::write(old.directory.join("annotations.json"), opaque).unwrap();
+        fs::write(
+            old.directory.join("future-cache.bin"),
+            b"future unknown bytes",
+        )
+        .unwrap();
+        let next = DocumentCache::open(&path, &root).unwrap();
+        next.validate_source().unwrap();
+        assert!(!next.annotations().exists());
+        let saved = fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| {
+                p.file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .starts_with("previous-version-")
+            })
+            .unwrap();
+        assert_eq!(fs::read(saved.join("annotations.json")).unwrap(), opaque);
+        assert_eq!(
+            fs::read(saved.join("future-cache.bin")).unwrap(),
+            b"future unknown bytes"
+        );
+    }
+    #[test]
+    fn legacy_cache_has_one_content_owner_and_never_crosses_a_replacement() {
+        let f = Fixture::new();
+        let path = f.0.join("synthetic.pdf");
+        let root = f.0.join("cache");
+        fs::create_dir(&root).unwrap();
+        let legacy = root.join(legacy_key(&path.canonicalize().unwrap()));
+        fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join("annotations.json"), b"legacy bytes").unwrap();
+        let first = DocumentCache::open(&path, &root).unwrap();
+        assert_eq!(fs::read(first.annotations()).unwrap(), b"legacy bytes");
+        let mut replacement = fs::read(&path).unwrap();
+        replacement.extend_from_slice(b"\n% new version\n");
+        fs::write(&path, replacement).unwrap();
+        let second = DocumentCache::open(&path, &root).unwrap();
+        assert!(!second.annotations().exists());
+        assert_eq!(
+            fs::read(legacy.join("annotations.json")).unwrap(),
+            b"legacy bytes"
+        );
+    }
+    #[test]
+    fn digest_wins_over_a_historical_cached_size_without_hiding_corruption() {
+        let f = Fixture::new();
+        let path = f.0.join("synthetic.pdf");
+        let root = f.0.join("cache");
+        let old = DocumentCache::open(&path, &root).unwrap();
+        let p = old.directory.join("source.json");
+        let mut stamp: SourceStamp = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
+        stamp.size += 999;
+        fs::write(&p, serde_json::to_vec(&stamp).unwrap()).unwrap();
+        DocumentCache::open(&path, &root)
+            .unwrap()
+            .validate_source()
+            .unwrap();
+        fs::write(old.annotations(), b"readable recovery rows").unwrap();
+        for corrupt in [
+            b"damaged stamp".as_slice(),
+            br#"{"size":1,"sha256":"not-a-digest"}"#,
+        ] {
+            fs::write(&p, corrupt).unwrap();
+            let kept = DocumentCache::open(&path, &root).unwrap();
+            assert!(kept.opened_source_status().is_err());
+            assert!(kept.preserved_version.is_none());
+            assert_eq!(fs::read(&p).unwrap(), corrupt);
+            assert_eq!(
+                fs::read(kept.annotations()).unwrap(),
+                b"readable recovery rows"
+            );
+        }
+    }
     #[test]
     fn save_migration_retains_existing_destination_summaries() {
         assert_conflict_is_preserved("summaries.json", "destination summaries differ");

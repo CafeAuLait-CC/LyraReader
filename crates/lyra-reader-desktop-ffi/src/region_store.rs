@@ -509,7 +509,7 @@ impl DesktopDocument {
                 json!({"image_count":count,"omitted_count":omitted,"unavailable_count":store.history.foreign_count(),"warning":warning}),
             );
         }
-        marks.validate_source()?;
+        marks.validate_opened_source()?;
         if let Some(error) = &store.error {
             return Err(error.clone());
         }

@@ -402,6 +402,7 @@ Item {
             app.exportTo(selectedFile);
         }
         onRejected: {
+            if(app.exportContext && app.exportContext.externalReload)app.externalDocumentReload.cancel(qsTr("Keeping the current version and unsaved changes."));
             if(app.exportContext && app.exportContext.closeTicket === app.closeOperation)app.cancelCloseOperation("");
             app.exportContext=null;
         }

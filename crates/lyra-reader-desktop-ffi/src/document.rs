@@ -16,6 +16,7 @@ use std::{
 };
 
 pub struct DesktopDocument {
+    external_monitor: Mutex<crate::external_document::Monitor>,
     pub(super) engine: RwLock<Arc<LyraReaderDocument>>,
     pub(super) layout: RwLock<DocumentLayout>,
     pub(super) original_signature: SignatureStatusRecord,
@@ -560,6 +561,7 @@ impl DesktopDocument {
         let summary_scope = Arc::new(crate::summary_batch::Scope::default());
         let translation_scope = Arc::new(crate::summary_batch::Scope::default());
         let document = Self {
+            external_monitor: Mutex::new(crate::external_document::Monitor::default()),
             original_signature: engine.signature_status(),
             original_xfa: engine.xfa_status(),
             engine: RwLock::new(engine),
@@ -637,7 +639,7 @@ impl DesktopDocument {
             self.original_signature.clone()
         }
     }
-    fn source_xfa(&self, current: &LyraReaderDocument) -> XfaStatusRecord {
+    pub(super) fn source_xfa(&self, current: &LyraReaderDocument) -> XfaStatusRecord {
         // Cached working PDFs must not erase the source form's read-only contract.
         if Path::new(&current.path()) == self.original_path {
             current.xfa_status()
@@ -766,6 +768,32 @@ impl DesktopDocument {
         }
     }
     pub(super) fn command_inner(&self, r: Value, owned_summary: bool) -> Result<Value, String> {
+        if r["op"] == "external_document_ack" {
+            return self
+                .external_monitor
+                .lock()
+                .map_err(|_| "External PDF observation is unavailable")?
+                .acknowledge(&text(&r, "identity")?);
+        }
+        if r["op"] == "external_document_check" {
+            let identity = self
+                .marks
+                .lock()
+                .map_err(|_| "Annotation state is unavailable")?
+                .cache_location()?
+                .document_id()
+                .ok_or("The opened PDF identity is unavailable")?
+                .to_string();
+            let force = match r.get("force") {
+                None => false,
+                Some(v) => v.as_bool().ok_or("Invalid external PDF check mode")?,
+            };
+            return self
+                .external_monitor
+                .lock()
+                .map_err(|_| "External PDF observation is unavailable")?
+                .check(&self.original_path, &identity, force);
+        }
         let op = r
             .get("op")
             .and_then(Value::as_str)
@@ -1138,12 +1166,25 @@ impl DesktopDocument {
                 text(&r, "subject")?,
                 text(&r, "keywords")?,
             )),
-            "replace_properties" => value(d.replace_with_document_properties(
-                text(&r, "title")?,
-                text(&r, "author")?,
-                text(&r, "subject")?,
-                text(&r, "keywords")?,
-            )),
+            "replace_properties" => {
+                let mut marks = self
+                    .marks
+                    .lock()
+                    .map_err(|_| "Annotation state is unavailable")?;
+                marks.validate_source()?;
+                let mut report = value(d.replace_with_document_properties(
+                    text(&r, "title")?,
+                    text(&r, "author")?,
+                    text(&r, "subject")?,
+                    text(&r, "keywords")?,
+                ))?;
+                // Only this explicit, successful replacement may carry the old draft
+                // state into a new identity. External versions never take this path.
+                if let Err(error) = marks.after_save() {
+                    report["cache_cleanup_error"] = json!(error);
+                }
+                Ok(report)
+            }
             "extract_pages" => value(d.extract_pages(text(&r, "destination")?, arg(&r, "pages")?)),
             "page_operation" => {
                 value(d.apply_page_operation(text(&r, "destination")?, arg(&r, "operation")?))
@@ -2738,16 +2779,28 @@ mod tests {
         fs::write(region_path(&fixture.path), &raw).unwrap();
         let clean = fixture.open();
         clean.command(json!({"op":"region_list"})).unwrap();
+        let old_notes = region_path(&fixture.path);
         let mut pdf = fs::read(&fixture.path).unwrap();
         pdf.extend_from_slice(b"\n% external edit");
         fs::write(&fixture.path, &pdf).unwrap();
+        clean
+            .command(json!({"op":"region_note","id":id,"text":"Kept with opened version"}))
+            .unwrap();
         assert!(
-            clean
-                .command(json!({"op":"region_note","id":id,"text":"Blocked"}))
-                .unwrap_err()
-                .contains("changed outside")
+            String::from_utf8(fs::read(&old_notes).unwrap())
+                .unwrap()
+                .contains("Kept with opened version")
         );
-        assert_eq!(fs::read(region_path(&fixture.path)).unwrap(), raw);
+        assert_ne!(region_path(&fixture.path), old_notes);
+        assert!(!region_path(&fixture.path).exists());
+        let fresh = fixture.open();
+        assert!(
+            fresh.command(json!({"op":"region_list"})).unwrap()["entries"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(fs::read(&fixture.path).unwrap(), pdf);
     }
     #[test]
     fn region_autosave_extends_only_the_current_unfinished_request_and_keeps_durable_drafts() {
@@ -3590,17 +3643,26 @@ mod tests {
         );
         let reopened = fixture.open();
         let state = reopened.command(json!({"op":"marks"})).unwrap();
-        assert_eq!(state["annotations"][0]["note"], "keep after external edit");
-        assert!(state["error"].as_str().unwrap().contains("changed outside"));
+        assert!(state["annotations"].as_array().unwrap().is_empty());
+        assert!(state["error"].is_null());
+        assert_eq!(
+            doc.command(json!({"op":"marks"})).unwrap()["annotations"][0]["note"],
+            "keep after external edit"
+        );
         assert_ne!(cache_path(&fixture.path), old_cache);
         assert_eq!(fs::read(old_cache).unwrap(), draft);
-        assert!(
-            reopened
-                .command(json!({"op":"replace_current_annotations"}))
-                .unwrap_err()
-                .contains("changed outside")
-        );
+        reopened
+            .command(json!({"op":"bookmark_create","page":0,"title":"new version","yPt":0}))
+            .unwrap();
         assert_eq!(fs::read(&fixture.path).unwrap(), changed);
+        assert_eq!(
+            fs::read(cache_path(&fixture.path))
+                .unwrap()
+                .windows(b"keep after external edit".len())
+                .filter(|v| *v == b"keep after external edit")
+                .count(),
+            0
+        );
     }
 
     #[test]
@@ -3661,6 +3723,160 @@ mod tests {
                 .is_err()
         );
         assert_eq!(fs::read(source).unwrap(), b"broken metadata");
+    }
+
+    #[test]
+    fn external_checks_debounce_and_wait_for_actual_ui_acknowledgement() {
+        let fixture = Fixture::new("text-page.pdf");
+        let doc = fixture.open();
+        assert_eq!(
+            doc.command(json!({"op":"external_document_check","force":true}))
+                .unwrap()["changed"],
+            false
+        );
+        let original = fs::read(&fixture.path).unwrap();
+        let mut changed = original.clone();
+        changed.extend_from_slice(b"\n% external version\n");
+        fs::write(&fixture.path, changed).unwrap();
+        assert_eq!(
+            doc.command(json!({"op":"external_document_check"}))
+                .unwrap()["changed"],
+            false
+        );
+        let next = doc
+            .command(json!({"op":"external_document_check"}))
+            .unwrap();
+        assert_eq!(next["changed"], true);
+        // A tab switch can drop this response. Only a presented result suppresses repeats.
+        assert_eq!(
+            doc.command(json!({"op":"external_document_check"}))
+                .unwrap()["changed"],
+            true
+        );
+        assert!(
+            doc.command(json!({"op":"external_document_ack","identity":"stale"}))
+                .is_err()
+        );
+        doc.command(json!({"op":"external_document_ack","identity":next["identity"]}))
+            .unwrap();
+        assert_eq!(
+            doc.command(json!({"op":"external_document_check"}))
+                .unwrap()["changed"],
+            false
+        );
+        assert_eq!(
+            doc.command(json!({"op":"external_document_check","force":true}))
+                .unwrap()["changed"],
+            true
+        );
+        fs::write(&fixture.path, original).unwrap();
+        doc.command(json!({"op":"external_document_check"}))
+            .unwrap();
+        assert_eq!(
+            doc.command(json!({"op":"external_document_check"}))
+                .unwrap()["changed"],
+            false
+        );
+        let absent = fixture.directory.join("absent.pdf");
+        fs::rename(&fixture.path, &absent).unwrap();
+        assert_eq!(
+            doc.command(json!({"op":"external_document_check"}))
+                .unwrap()["missing"],
+            true
+        );
+        assert!(
+            doc.command(json!({"op":"external_document_check","force":"yes"}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn clean_external_reload_keeps_xfa_local_bookmarks_in_the_old_identity() {
+        let fixture = Fixture::new("xfa-refusal.pdf");
+        let doc = fixture.open();
+        doc.command(
+            json!({"op":"bookmark_create","page":0,"title":"Local XFA reading bookmark","yPt":0}),
+        )
+        .unwrap();
+        let old_cache = cache_path(&fixture.path);
+        let bytes = fs::read(&old_cache).unwrap();
+        let original = fs::read(&fixture.path).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/text-page.pdf"),
+            &fixture.path,
+        )
+        .unwrap();
+        let changed = doc
+            .command(json!({"op":"external_document_check","force":true}))
+            .unwrap();
+        doc.command(json!({"op":"document_discard","external_identity":changed["identity"],"keep_clean_cache":true})).unwrap();
+        assert_eq!(fs::read(&old_cache).unwrap(), bytes);
+        assert!(
+            doc.command(json!({"op":"marks"})).unwrap()["bookmarks"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        fs::write(&fixture.path, original).unwrap();
+        let restored = fixture.open();
+        assert_eq!(
+            restored.command(json!({"op":"marks"})).unwrap()["bookmarks"][0]["title"],
+            "Local XFA reading bookmark"
+        );
+    }
+
+    #[test]
+    fn external_reload_preserves_failed_and_stale_choices_then_safely_reloads() {
+        let fixture = Fixture::new("text-page.pdf");
+        let doc = fixture.open();
+        let old_id = doc.info().unwrap()["document_id"].clone();
+        doc.command(json!({"op":"bookmark_create","page":0,"title":"old draft","yPt":12}))
+            .unwrap();
+        let marks = doc.command(json!({"op":"marks"})).unwrap();
+        let initial = fs::read(&fixture.path).unwrap();
+        fs::write(&fixture.path, b"incomplete PDF").unwrap();
+        assert!(doc.command(json!({"op":"document_discard"})).is_err());
+        assert_eq!(doc.info().unwrap()["document_id"], old_id);
+        assert_eq!(
+            doc.command(json!({"op":"marks"})).unwrap()["bookmarks"],
+            marks["bookmarks"]
+        );
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/form-text-pages.pdf"),
+            &fixture.path,
+        )
+        .unwrap();
+        assert!(
+            doc.command(json!({"op":"document_discard","external_identity":"stale"}))
+                .is_err()
+        );
+        assert_eq!(
+            doc.command(json!({"op":"marks"})).unwrap()["bookmarks"],
+            marks["bookmarks"]
+        );
+        let changed = doc
+            .command(json!({"op":"external_document_check","force":true}))
+            .unwrap();
+        assert_eq!(changed["changed"], true);
+        let copy = fixture.directory.join("old-copy.pdf");
+        doc.command(json!({"op":"save_document_copy","destination":copy}))
+            .unwrap();
+        let copied = DesktopDocument::open_with_cache_root(
+            &copy,
+            None,
+            Some(&fixture_cache_root(&fixture.path)),
+        )
+        .unwrap();
+        assert_eq!(
+            copied.command(json!({"op":"marks"})).unwrap()["bookmarks"][0]["title"],
+            "old draft"
+        );
+        assert_ne!(fs::read(&fixture.path).unwrap(), initial);
+        let loaded = doc
+            .command(json!({"op":"document_discard","external_identity":changed["identity"]}))
+            .unwrap();
+        assert_ne!(loaded["info"]["document_id"], old_id);
+        assert!(loaded["marks"]["bookmarks"].as_array().unwrap().is_empty());
     }
 
     #[test]
@@ -4767,19 +4983,15 @@ mod tests {
         let revision = snapshot["revision"].as_str().unwrap();
         let frozen = crate::render_source::RenderSource::new(&doc, false).unwrap();
         let expected = frozen.image_png(0, target, revision).unwrap();
-        // A sparse, oversized source must be rejected before a source-sized allocation.
+        // Enlarging or overwriting the public inode cannot affect the private opened
+        // source. This path no longer allocates a Vec sized from public-file metadata.
         let original = fs::read(&fixture.path).unwrap();
         let file = fs::OpenOptions::new()
             .write(true)
             .open(&fixture.path)
             .unwrap();
         file.set_len(512 * 1024 * 1024 + 1).unwrap();
-        assert!(
-            frozen
-                .image_png(0, target, revision)
-                .unwrap_err()
-                .contains("too large")
-        );
+        assert_eq!(frozen.image_png(0, target, revision).unwrap(), expected);
         drop(file);
         fs::write(&fixture.path, &original).unwrap();
         image::RgbaImage::from_pixel(4, 2, image::Rgba([0, 0, 255, 255]))

@@ -162,7 +162,7 @@ impl Store {
         if let Some(error) = &self.source_error {
             return Err(error.clone());
         }
-        cache.validate_pdf_source()?;
+        cache.validate_opened_pdf_source()?;
         self.load(cache)?;
         if let Some(error) = &self.error {
             return Err(error.clone());
@@ -306,7 +306,7 @@ impl DesktopDocument {
         // Streaming polls only drain in-memory events. Hash the PDF at explicit cache reads
         // and again immediately before a completed row is published, not every 60 ms.
         if validate_source {
-            store.source_error = marks.validate_source().err();
+            store.source_error = marks.validate_opened_source().err();
         }
         f(&mut store, marks.cache_location()?)
     }
@@ -458,20 +458,19 @@ mod tests {
         }
     }
     #[test]
-    fn a_changed_pdf_is_rejected_at_completed_cache_publication() {
+    fn completed_cache_stays_with_opened_version_after_an_external_change() {
         let fixture = Fixture::new();
         let entry = fixture.entry();
         let mut bytes = fs::read(&fixture.cache.document).unwrap();
         bytes.extend_from_slice(b"\n% external synthetic revision\n");
         fs::write(&fixture.cache.document, bytes).unwrap();
         let mut store = Store::default();
-        assert!(
-            store
-                .save(&fixture.cache, entry)
-                .unwrap_err()
-                .contains("changed outside")
-        );
-        assert!(!fixture.cache.directory.join(FILE).exists());
+        store.save(&fixture.cache, entry).unwrap();
+        let old = fs::read(fixture.cache.directory.join(FILE)).unwrap();
+        let next = DocumentCache::open(&fixture.cache.document, &fixture.cache.root).unwrap();
+        assert_ne!(next.directory, fixture.cache.directory);
+        assert!(!next.directory.join(FILE).exists());
+        assert_eq!(fs::read(fixture.cache.directory.join(FILE)).unwrap(), old);
     }
     #[test]
     fn external_writes_and_another_window_lock_protect_the_existing_cache() {

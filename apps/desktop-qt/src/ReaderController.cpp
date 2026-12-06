@@ -172,6 +172,38 @@ void ReaderController::setError(const QString &error) {
 
 void ReaderController::dismissError() { setError({}); }
 
+bool ReaderController::checkExternalDocument(bool force) {
+    if(m_externalChecking || m_snapshotMode || !m_document || m_loading || m_pendingCommands)return false;
+    const auto document=m_document;const auto generation=m_generation,mutation=m_mutationSequence;
+    m_externalChecking=true;
+    auto *watcher=new QFutureWatcher<CommandResult>(this);
+    connect(watcher,&QFutureWatcher<CommandResult>::finished,this,[this,watcher,document,generation,mutation,force]{
+        const auto result=watcher->result();watcher->deleteLater();m_externalChecking=false;
+        if(document!=m_document || generation!=m_generation)return;
+        if(mutation!=m_mutationSequence) {
+            // Complete the observation ticket without acknowledging a stale version.
+            // The next timer tick may check again once the edit has settled.
+            emit externalDocumentChecked({},QString(),false);return;
+        }
+        emit externalDocumentChecked(result.result.toMap(),result.error,force);
+    });
+    watcher->setFuture(QtConcurrent::run([document,force]{
+        CommandResult result;LyraReaderBuffer output{},error{};
+        const auto cleanup=qScopeGuard([&]{lyra_reader_desktop_buffer_free(output);lyra_reader_desktop_buffer_free(error);});
+        const auto bytes=QJsonDocument(QJsonObject{{"op","external_document_check"},{"force",force}}).toJson(QJsonDocument::Compact);
+        if(!lyra_reader_desktop_command(document.get(),reinterpret_cast<const std::uint8_t *>(bytes.constData()),std::size_t(bytes.size()),&output,&error)) {
+            result.error=QString::fromUtf8(reinterpret_cast<const char *>(error.data),qsizetype(error.len));return result;
+        }
+        QJsonParseError failure{};const auto json=QJsonDocument::fromJson(QByteArray::fromRawData(reinterpret_cast<const char *>(output.data),qsizetype(output.len)),&failure);
+        if(failure.error!=QJsonParseError::NoError || !json.isObject())result.error=QStringLiteral("The external PDF check returned invalid data.");
+        else result.result=json.object().value("result").toObject().toVariantMap();
+        return result;
+    }));
+    // Observation is not a user command: do not toggle controls or request scene
+    // updates twice per second while an unchanged reader is idle.
+    return true;
+}
+
 void ReaderController::openFile(const QUrl &url, const QString &password) {
     if(hasUnsavedReadingNotes()){setError(tr("Save or discard the reading-note draft before replacing this document."));return;}
     if(m_snapshotMode){setError(tr("This preview is read-only."));return;}
@@ -486,6 +518,9 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
             m_data.insert(QStringLiteral("annotation_rules"),info.value(QStringLiteral("annotation_rules")));
             m_data.insert(QStringLiteral("ai_history_limit"),info.value(QStringLiteral("ai_history_limit")));
             setMetadataDraft({});if(!current())return;
+            if(operation==QStringLiteral("document_discard") && arguments.contains(QStringLiteral("external_identity"))) {
+                setDocumentPropertiesDraft({});if(!current())return;
+            }
             emit documentReset();if(!current())return;emit documentChanged();if(!current())return;emit dataChanged();if(!current())return;emit textPagesChanged();if(!current())return;
             submit(QStringLiteral("outline"));if(!current())return;submit(QStringLiteral("metadata"));if(!current())return;
             if(reloadForms){submit(QStringLiteral("forms"));if(!current())return;}
@@ -502,7 +537,7 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
             m_documentWidth = layout.value(QStringLiteral("width")).toDouble();
             m_documentHeight = layout.value(QStringLiteral("height")).toDouble();
             emit documentChanged();if(!current())return;
-        } else if (!eraseControl && operation!=QStringLiteral("ai_summary_cached") && !operation.startsWith(QStringLiteral("region_")) && !operation.startsWith(QStringLiteral("knowledge_"))) {
+        } else if (!eraseControl && !operation.startsWith(QStringLiteral("external_document_")) && operation!=QStringLiteral("ai_summary_cached") && !operation.startsWith(QStringLiteral("region_")) && !operation.startsWith(QStringLiteral("knowledge_"))) {
             const bool marks=operation==QStringLiteral("ink_erase_commit") || operation==QStringLiteral("marks") || operation.startsWith(QStringLiteral("mark_")) || operation.startsWith(QStringLiteral("marks_")) || operation.startsWith(QStringLiteral("bookmark_")) || operation.startsWith(QStringLiteral("file_"));
             m_data.insert(marks ? QStringLiteral("marks") : operation, outcome.result);
             emit dataChanged();if(!current())return;

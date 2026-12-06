@@ -169,6 +169,7 @@ Item {
         else if (next.kind==="search") app.focusSearch();
         else if (next.kind==="textView") app.setTextViewEnabled(next.value);
         else if (next.kind==="save") app.saveDocument(next.value);
+        else if (next.kind==="externalCopy") app.saveExternalDocumentVersion();
         else if (next.kind==="export") app.chooseExport(next.value);
         else if (next.kind==="replace") app.confirmReplace(next.value);
         else if (next.kind==="print") app.printDocument();

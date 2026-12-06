@@ -197,6 +197,12 @@ impl DesktopDocument {
 
     pub(super) fn take_summary_run(&self, plan: &Value) -> Result<AnalysisRun, String> {
         let source = self.active()?;
+        // Cache completion belongs to opened bytes, but an explicit new send keeps
+        // its existing final public-source check and cannot reuse a stale review.
+        self.marks
+            .lock()
+            .map_err(|_| "Annotation state is unavailable")?
+            .validate_source()?;
         // Retaining the preview's lease does not replace the final disk/source
         // validation performed by the ordinary Summary capture at send time.
         self.with_reading_cache(&source, true, |_, _| Ok(()))?;
