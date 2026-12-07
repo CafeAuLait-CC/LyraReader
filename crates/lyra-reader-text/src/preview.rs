@@ -1,0 +1,365 @@
+//! Citation title extraction and display-title case for the reference preview card.
+//!
+//! Ported from the Swift reference (`ReferencePreviewLayout.citationTitle` and `displayTitle`)
+//! because the Linux shell needs the same heading and the same full-citation text. The rules are
+//! unchanged, including the malformed cases:
+//!
+//! * the leading `[12]`/`12.` label is stripped;
+//! * a sentence boundary is `.`, `!` or `?` followed by whitespace and a non-space character, or
+//!   by the end of the entry; initials, `Jr`/`Sr`/`Dr`/`Prof`/`vs`/`e.g`/`i.e` never end a
+//!   sentence;
+//! * an explicitly quoted title after a comma or a full stop wins over sentence boundaries, even
+//!   when the quote is not closed by a sentence boundary; an **unclosed** quote does not match,
+//!   and the entry falls through to the sentence rule or keeps the neutral heading;
+//! * entries without two clear sentence boundaries, with fewer than three title words, longer
+//!   than 400 extended grapheme clusters, or starting `in ` / `proceedings ` return `None`.
+//!
+//! The display-title case keeps existing acronyms and mixed-case words (`NeRF`, `iPhone`, `3D`),
+//! lowercases common English minor words except at the start and after a colon, and leaves the
+//! text between words byte-for-byte untouched.
+//!
+//! # Deliberate difference from the Swift oracle
+//!
+//! The label prefix is recognised with **ASCII** decimal digits. `NSRegularExpression`'s `\d`
+//! also matches other Unicode `Nd` digits; reproducing that exactly would require a generated
+//! Unicode category table, which the audit explicitly rejected for this feature. Citation labels
+//! are written `[7]` or `12.` in every corpus this code sees, and non-ASCII labels merely fail to
+//! strip rather than corrupting the title. This is the one data-dependent difference, and it is
+//! recorded in the PR.
+
+use unicode_segmentation::UnicodeSegmentation;
+
+/// Characters `CharacterSet.whitespacesAndNewlines` contains on macOS.
+fn is_swift_whitespace_or_newline(character: char) -> bool {
+    crate::selection::is_swift_whitespace_or_newline(character as u32)
+}
+
+/// ICU `\s` is the regex whitespace class; `char::is_whitespace` is the Unicode White_Space
+/// property, which is the same set for every character a bibliography entry uses.
+fn is_regex_whitespace(character: char) -> bool {
+    character.is_whitespace()
+}
+
+fn grapheme_count(text: &str) -> usize {
+    text.graphemes(true).count()
+}
+
+fn trim_title_edges(text: &str) -> &str {
+    text.trim_matches(|character: char| {
+        is_swift_whitespace_or_newline(character) || character == ','
+    })
+}
+
+/// Strip the leading citation label. Returns the original string when there is no label.
+fn strip_label(text: &str) -> &str {
+    let mut rest = text;
+    let mut offset = 0;
+    while let Some(character) = rest.chars().next() {
+        if !is_regex_whitespace(character) {
+            break;
+        }
+        offset += character.len_utf8();
+        rest = &text[offset..];
+    }
+    if let Some(stripped) = rest.strip_prefix('[') {
+        rest = stripped;
+    }
+    let mut digits_len = 0;
+    for character in rest.chars() {
+        if !character.is_ascii_digit() {
+            break;
+        }
+        digits_len += character.len_utf8();
+    }
+    if digits_len == 0 {
+        return text;
+    }
+    rest = &rest[digits_len..];
+    if let Some(stripped) = rest.strip_prefix(']') {
+        rest = stripped;
+    }
+    if let Some(stripped) = rest.strip_prefix('.') {
+        rest = stripped;
+    }
+    let mut whitespace_len = 0;
+    for character in rest.chars() {
+        if !is_regex_whitespace(character) {
+            break;
+        }
+        whitespace_len += character.len_utf8();
+    }
+    if whitespace_len == 0 {
+        return text;
+    }
+    &rest[whitespace_len..]
+}
+
+/// Byte offsets of sentence-ending punctuation that pass the Swift filter.
+fn sentence_boundaries(text: &str) -> Vec<usize> {
+    let mut boundaries = Vec::new();
+    for (offset, character) in text.char_indices() {
+        if !matches!(character, '.' | '!' | '?') {
+            continue;
+        }
+        let after = offset + character.len_utf8();
+        let rest = &text[after..];
+        let matched = if rest.is_empty() {
+            true
+        } else {
+            let mut saw_whitespace = false;
+            let mut found = false;
+            for next in rest.chars() {
+                if is_regex_whitespace(next) {
+                    saw_whitespace = true;
+                    continue;
+                }
+                found = saw_whitespace;
+                break;
+            }
+            found
+        };
+        if !matched {
+            continue;
+        }
+        let prefix = &text[..offset];
+        let token = prefix
+            .split(|character: char| is_swift_whitespace_or_newline(character))
+            .next_back()
+            .unwrap_or("");
+        if ["Jr", "Sr", "Dr", "Prof", "vs", "e.g", "i.e"].contains(&token) {
+            continue;
+        }
+        if is_initials(token) {
+            continue;
+        }
+        boundaries.push(offset);
+    }
+    boundaries
+}
+
+/// `^(?:[A-Z]\.)*[A-Z]$` for the token before a candidate sentence boundary.
+fn is_initials(token: &str) -> bool {
+    if token.is_empty() {
+        return false;
+    }
+    let bytes = token.as_bytes();
+    let mut index = 0;
+    while index + 1 < bytes.len() && bytes[index].is_ascii_uppercase() && bytes[index + 1] == b'.' {
+        index += 2;
+    }
+    index + 1 == bytes.len() && bytes[index].is_ascii_uppercase()
+}
+
+/// One quoted-title match: byte range and the quote characters involved.
+struct QuotedTitle {
+    /// Byte offset of the comma or full stop that introduced the quote.
+    match_start: usize,
+    /// Byte offset of the opening quote character.
+    quote_start: usize,
+    /// Byte offset just past the closing quote.
+    end: usize,
+}
+
+/// Leftmost match of `(?:,\s*|\.\s+)(?:“[^”]+”|"[^"]+")`.
+///
+/// Both prefixes accept both quote styles, because the regex alternation is outside the prefix
+/// group. A comma may be followed by zero whitespace; a full stop needs at least one.
+fn quoted_title(text: &str) -> Option<QuotedTitle> {
+    for (offset, character) in text.char_indices() {
+        if !matches!(character, ',' | '.') {
+            continue;
+        }
+        let mut rest = &text[offset + character.len_utf8()..];
+        let mut consumed = offset + character.len_utf8();
+        let mut saw_whitespace = false;
+        for next in rest.chars() {
+            if !is_regex_whitespace(next) {
+                break;
+            }
+            saw_whitespace = true;
+            consumed += next.len_utf8();
+            rest = &text[consumed..];
+        }
+        if character == '.' && !saw_whitespace {
+            continue;
+        }
+        if let Some(found) =
+            quoted_from(rest, consumed, '“', '”').or_else(|| quoted_from(rest, consumed, '"', '"'))
+        {
+            return Some(QuotedTitle {
+                match_start: offset,
+                quote_start: found.quote_start,
+                end: found.end,
+            });
+        }
+    }
+    None
+}
+
+fn quoted_from(rest: &str, quote_start: usize, open: char, close: char) -> Option<QuotedTitle> {
+    let body = rest.strip_prefix(open)?;
+    let close_len = close.len_utf8();
+    let mut index = 0;
+    while index < body.len() {
+        let character = body[index..].chars().next()?;
+        if character == close {
+            return Some(QuotedTitle {
+                match_start: quote_start,
+                quote_start,
+                end: quote_start + open.len_utf8() + index + close_len,
+            });
+        }
+        index += character.len_utf8();
+    }
+    None
+}
+
+/// Extract the paper title from a complete bibliography entry, or `None` when the entry has no
+/// clear title. The returned string is the title as printed, with whitespace collapsed but case
+/// preserved.
+pub fn citation_title(raw: &str) -> Option<String> {
+    let text = strip_label(raw);
+    if text.is_empty() {
+        return None;
+    }
+    let boundaries = sentence_boundaries(text);
+    if let Some(quoted) = quoted_title(text) {
+        let first_boundary = boundaries.first().copied().unwrap_or(text.len());
+        if quoted.match_start <= first_boundary {
+            let inner = &text[quoted.quote_start..quoted.end];
+            let quoted_part =
+                inner.trim_start_matches(|character: char| character != '“' && character != '"');
+            let quoted_part = quoted_part
+                .strip_prefix('“')
+                .or_else(|| quoted_part.strip_prefix('"'))
+                .unwrap_or(quoted_part);
+            let quoted_part = quoted_part
+                .strip_suffix('”')
+                .or_else(|| quoted_part.strip_suffix('"'))
+                .unwrap_or(quoted_part);
+            let title = trim_title_edges(quoted_part)
+                .split(|character: char| character.is_whitespace())
+                .filter(|word| !word.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !title.is_empty() && grapheme_count(&title) <= 400 {
+                return Some(title);
+            }
+            return None;
+        }
+    }
+    if boundaries.len() < 2 {
+        return None;
+    }
+    let start = boundaries[0] + 1;
+    let end = boundaries[1] + 1;
+    let title =
+        text[start..end].trim_matches(|character: char| is_swift_whitespace_or_newline(character));
+    let words = title
+        .split(|character: char| character.is_whitespace())
+        .filter(|word| !word.is_empty())
+        .count();
+    let lowered = title.to_lowercase();
+    if words >= 3
+        && grapheme_count(title) <= 400
+        && !lowered.starts_with("in ")
+        && !lowered.starts_with("proceedings ")
+    {
+        Some(title.to_string())
+    } else {
+        None
+    }
+}
+
+/// The minor words the card keeps lowercase except at the start or after a colon.
+const MINOR_WORDS: &[&str] = &[
+    "a", "an", "the", "and", "but", "or", "nor", "as", "at", "by", "for", "from", "in", "into",
+    "of", "on", "onto", "per", "to", "via", "with", "without", "over", "under", "between", "among",
+    "about", "against", "before", "after", "during", "through", "within", "upon",
+];
+
+/// Port of `ReferencePreviewLayout.displayTitle`.
+pub fn display_title(title: &str) -> String {
+    let mut heading = String::with_capacity(title.len());
+    let mut previous_end = 0;
+    for (start, word) in title.split_word_bound_indices() {
+        if !word.chars().any(|character| character.is_alphanumeric()) {
+            continue;
+        }
+        let separator = &title[previous_end..start];
+        heading.push_str(separator);
+        let begins_title = previous_end == 0 || separator.contains(':');
+        let has_inner_uppercase = word
+            .chars()
+            .skip(1)
+            .any(|character| character.is_uppercase());
+        if has_inner_uppercase {
+            heading.push_str(word);
+        } else if !begins_title && MINOR_WORDS.contains(&word.to_lowercase().as_str()) {
+            heading.push_str(&word.to_lowercase());
+        } else {
+            let mut characters = word.chars();
+            if let Some(first) = characters.next() {
+                heading.extend(first.to_uppercase());
+                heading.push_str(characters.as_str());
+            }
+        }
+        previous_end = start + word.len();
+    }
+    heading.push_str(&title[previous_end..]);
+    heading
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unclosed_quote_is_not_a_title() {
+        assert_eq!(
+            citation_title("[1] A. Author, “Unclosed title, Journal, 2024."),
+            None
+        );
+    }
+
+    #[test]
+    fn an_empty_quote_is_not_a_title() {
+        assert_eq!(citation_title("[1] A. Author, “ , ” Journal, 2024."), None);
+        assert_eq!(citation_title("[1] A. Author, \"\" Journal, 2024."), None);
+    }
+
+    #[test]
+    fn initials_do_not_split_a_sentence() {
+        let title = citation_title(
+            "[3] J. Smith, Jr. and K. L. Jones. “Flow matching for generative modeling.” ICLR, 2023.",
+        );
+        assert_eq!(
+            title.as_deref(),
+            Some("Flow matching for generative modeling.")
+        );
+    }
+
+    #[test]
+    fn an_in_prefix_is_not_a_title() {
+        assert_eq!(
+            citation_title("[1] A. Author. In Proceedings of a Conference. 2024."),
+            None
+        );
+    }
+
+    #[test]
+    fn display_title_keeps_acronyms_and_minor_words() {
+        assert_eq!(
+            display_title("Learning with NeRF and iPhone: a study of 3D motion"),
+            "Learning with NeRF and iPhone: A Study of 3D Motion"
+        );
+        assert_eq!(
+            display_title("Motion-driven learning from 3D shapes"),
+            "Motion-Driven Learning from 3D Shapes"
+        );
+        assert_eq!(
+            display_title("AMASS: Archive of motion capture as surface shapes"),
+            "AMASS: Archive of Motion Capture as Surface Shapes"
+        );
+    }
+}

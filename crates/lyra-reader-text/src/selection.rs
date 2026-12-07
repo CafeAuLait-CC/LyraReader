@@ -347,6 +347,53 @@ impl SelectionLayout {
             _ => None,
         }
     }
+
+    /// Port of `TextPage.selectionRects(in:)` (`Engine.swift`, extension at the end).
+    ///
+    /// One rectangle per contiguous run of stops inside the range, using the line's stable
+    /// height for every stop (including interpolated spaces). A run ends when the horizontal gap
+    /// exceeds `line height × 1.5`. The order is the layout's line order and then left-to-right,
+    /// which is the order the translation overlay and the highlight geometry rely on.
+    ///
+    /// `start`/`end` are inclusive character indices. Stops outside the range are skipped; the
+    /// range itself need not be clamped.
+    pub fn selection_rects(&self, start: u32, end: u32) -> Vec<Rect> {
+        let mut result = Vec::new();
+        if start > end {
+            return result;
+        }
+        for line in &self.lines {
+            let mut run: Option<Rect> = None;
+            for stop in &line.stops {
+                if stop.index < start || stop.index > end {
+                    continue;
+                }
+                let rect = Rect::new(
+                    stop.rect.min_x(),
+                    line.bounds.min_y(),
+                    stop.rect.size.width,
+                    line.bounds.size.height,
+                );
+                match run {
+                    Some(current) => {
+                        let gap =
+                            (rect.min_x() - current.max_x()).max(current.min_x() - rect.max_x());
+                        if gap <= line.bounds.size.height * 1.5 {
+                            run = Some(current.union(rect));
+                        } else {
+                            result.push(current);
+                            run = Some(rect);
+                        }
+                    }
+                    None => run = Some(rect),
+                }
+            }
+            if let Some(current) = run {
+                result.push(current);
+            }
+        }
+        result
+    }
 }
 
 /// One page's text plus the line decomposition the Swift shell builds when it loads the page.
