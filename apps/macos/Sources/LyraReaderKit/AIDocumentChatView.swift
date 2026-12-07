@@ -392,11 +392,10 @@ public struct AIDocumentChatView: View {
     // MARK: - Composer
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 0) {
             AIReadingTextInput(text: $model.chatQuestion, placeholder: aiReadingLabel("Ask about this document…")) {
                 if model.canAskDocument { ask() }
-            }.frame(height: 96).background(LyraReaderTheme.fieldBg, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).stroke(LyraReaderTheme.controlBorder))
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) {
                     Text(aiReadingLabel("Return to send · Shift+Return for a new line"))
@@ -411,7 +410,12 @@ public struct AIDocumentChatView: View {
                     askButton
                 }
             }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 8)
         }
+        .frame(height: 96)
+        .background(LyraReaderTheme.fieldBg, in: RoundedRectangle(cornerRadius: 7))
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(LyraReaderTheme.controlBorder))
         .padding(14)
         .background(LyraReaderTheme.panelBg)
         .background(AIDocumentChatComposerMarkerHost())
@@ -420,11 +424,16 @@ public struct AIDocumentChatView: View {
     private var askButton: some View {
         Button {
             if model.isSending { model.cancelRegionWork() } else { ask() }
-        } label: { Label(model.isSending ? "Stop" : "Send", systemImage: model.isSending ? "stop.fill" : "arrow.up") }
+        } label: {
+            Label(model.isSending ? "Stop" : "Send", systemImage: model.isSending ? "stop.fill" : "arrow.up")
+                .padding(.horizontal, 10)
+        }
             .buttonStyle(ReaderPanelButtonStyle(prominent: true))
+            .fixedSize(horizontal: true, vertical: false)
             .background(AIDocumentChatAskMarkerHost())
             .disabled(!model.isSending && !model.canAskDocument)
-            .help(aiReadingLabel("Send question"))
+            .accessibilityLabel(model.isSending ? "Stop response" : aiReadingLabel("Send question"))
+            .help(model.isSending ? "Stop response" : aiReadingLabel("Return to send · Shift+Return for a new line"))
     }
 
     private func ask() {
