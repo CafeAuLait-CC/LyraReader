@@ -2282,6 +2282,34 @@ unsafe fn resolve_api(library: Library) -> Option<RedactApi> {
     })
 }
 
+/// Maps each non-null page object handle to its index in PDFium's object list.
+///
+/// A page whose object list contains a null handle is damaged; inserting the null as key `0`
+/// would make every text object with no owning object (`FPDFText_GetTextObject` returning null)
+/// look like it belonged to that entry, so null entries are skipped instead. The text side is
+/// filtered by [`object_index`], which also keeps a null text object from aliasing key `0`.
+fn object_index_map(
+    count: std::ffi::c_int,
+    mut object_at: impl FnMut(std::ffi::c_int) -> FpdfPageObject,
+) -> HashMap<usize, usize> {
+    let mut objects = HashMap::with_capacity(count as usize);
+    for index in 0..count {
+        let object = object_at(index);
+        if !object.is_null() {
+            objects.insert(object as usize, index as usize);
+        }
+    }
+    objects
+}
+
+/// The object-list index a text run belongs to, or `None` when PDFium reported no object.
+fn object_index(objects: &HashMap<usize, usize>, object: FpdfPageObject) -> Option<usize> {
+    if object.is_null() {
+        return None;
+    }
+    objects.get(&(object as usize)).copied()
+}
+
 struct RedactDocument {
     api: &'static RedactApi,
     document: FpdfDocument,
@@ -2365,16 +2393,40 @@ impl RedactDocument {
             )
             .with_detail(format!("page {}", page + 1)));
         }
-        let object_count = unsafe { (self.api.count_objects)(page_handle) }.max(0);
-        let objects: HashMap<usize, usize> = (0..object_count)
-            .map(|i| {
-                (
-                    unsafe { (self.api.get_object)(page_handle, i) } as usize,
-                    i as usize,
-                )
-            })
-            .collect();
-        let count = unsafe { (self.api.text_count_chars)(text_page) }.max(0);
+        let object_count = match crate::limits::count(
+            // SAFETY: `page_handle` is the live page loaded above.
+            unsafe { (self.api.count_objects)(page_handle) },
+            &format!("object count on page {}", page + 1),
+        ) {
+            Ok(count) => count,
+            Err(error) => {
+                // SAFETY: both handles came from PDFium above and are not used afterwards.
+                unsafe {
+                    (self.api.close_text_page)(text_page);
+                    (self.api.close_page)(page_handle);
+                }
+                return Err(error);
+            }
+        };
+        // SAFETY: every index is below `object_count`, reported for this page.
+        let objects = object_index_map(object_count, |index| unsafe {
+            (self.api.get_object)(page_handle, index)
+        });
+        let count = match crate::limits::count(
+            // SAFETY: `text_page` is the live text page loaded above.
+            unsafe { (self.api.text_count_chars)(text_page) },
+            &format!("character count on page {}", page + 1),
+        ) {
+            Ok(count) => count,
+            Err(error) => {
+                // SAFETY: both handles came from PDFium above and are not used afterwards.
+                unsafe {
+                    (self.api.close_text_page)(text_page);
+                    (self.api.close_page)(page_handle);
+                }
+                return Err(error);
+            }
+        };
         let mut chars = Vec::with_capacity(count as usize);
         for index in 0..count {
             // SAFETY: `index` is below the count just returned for this text page.
@@ -2434,9 +2486,10 @@ impl RedactDocument {
                 ],
                 generated,
                 hyphen: unsafe { (self.api.text_is_hyphen)(text_page, index) } == 1,
-                object_index: objects
-                    .get(&(unsafe { (self.api.text_get_object)(text_page, index) } as usize))
-                    .copied(),
+                // SAFETY: `index` is below the text-page count just read.
+                object_index: object_index(&objects, unsafe {
+                    (self.api.text_get_object)(text_page, index)
+                }),
             });
         }
         unsafe { (self.api.close_text_page)(text_page) };
@@ -2450,10 +2503,31 @@ impl RedactDocument {
         if handle.is_null() {
             return Err(page_error(page));
         }
-        let count = unsafe { (self.api.count_objects)(handle) }.max(0);
-        let types = (0..count)
-            .map(|i| unsafe { (self.api.get_object_type)((self.api.get_object)(handle, i)) })
-            .collect();
+        let count = match crate::limits::count(
+            // SAFETY: `handle` is the live page loaded above.
+            unsafe { (self.api.count_objects)(handle) },
+            &format!("object count on page {}", page + 1),
+        ) {
+            Ok(count) => count,
+            Err(error) => {
+                // SAFETY: the handle came from `load_page` and is not used afterwards.
+                unsafe { (self.api.close_page)(handle) };
+                return Err(error);
+            }
+        };
+        let mut types = Vec::with_capacity(count as usize);
+        for index in 0..count {
+            // SAFETY: `index` is below the count just read.
+            let object = unsafe { (self.api.get_object)(handle, index) };
+            if object.is_null() {
+                // A null entry means the object list is damaged. Skipping it shortens the
+                // list, which makes the caller's paint/operator comparison fail and fall back
+                // to rasterizing the page rather than editing the wrong object.
+                continue;
+            }
+            // SAFETY: `object` is non-null and comes from this page's object list.
+            types.push(unsafe { (self.api.get_object_type)(object) });
+        }
         unsafe { (self.api.close_page)(handle) };
         Ok(types)
     }
@@ -2464,7 +2538,18 @@ impl RedactDocument {
         if page_handle.is_null() {
             return Err(page_error(page));
         }
-        let count = unsafe { (self.api.count_objects)(page_handle) }.max(0);
+        let count = match crate::limits::count(
+            // SAFETY: `page_handle` is the live page loaded above.
+            unsafe { (self.api.count_objects)(page_handle) },
+            &format!("object count on page {}", page + 1),
+        ) {
+            Ok(count) => count,
+            Err(error) => {
+                // SAFETY: the handle came from `load_page` and is not used afterwards.
+                unsafe { (self.api.close_page)(page_handle) };
+                return Err(error);
+            }
+        };
         let mut hits = 0;
         for index in 0..count {
             let object = unsafe { (self.api.get_object)(page_handle, index) };
@@ -2807,6 +2892,146 @@ mod tests {
     use super::*;
     use crate::redaction::RedactDocument;
     use crate::test_support::{copy_fixture, scratch};
+
+    /// Resolves a second redaction API so a test can replace one entry point.
+    fn api_with(update: impl FnOnce(&mut RedactApi)) -> Option<&'static RedactApi> {
+        for candidate in crate::backend::library_candidates() {
+            // SAFETY: same contract as the production resolver; every symbol comes from the
+            // same PDFium library and only one pointer is replaced afterwards.
+            let Ok(library) = (unsafe { Library::new(candidate.as_os_str()) }) else {
+                continue;
+            };
+            let Some(mut api) = (unsafe { resolve_api(library) }) else {
+                continue;
+            };
+            update(&mut api);
+            return Some(Box::leak(Box::new(api)));
+        }
+        None
+    }
+
+    fn text_page_document(api: &'static RedactApi) -> RedactDocument {
+        let bytes =
+            fs::read(crate::test_support::fixture("text-page.pdf")).expect("read the text fixture");
+        RedactDocument::load(api, bytes, None).expect("load the text fixture")
+    }
+
+    /// SAFETY: the sentinel count is consumed without touching the page handle.
+    unsafe extern "C" fn failed_object_count(_: FpdfPage) -> std::ffi::c_int {
+        -1
+    }
+
+    /// SAFETY: the sentinel count is consumed without touching the text page handle.
+    unsafe extern "C" fn failed_character_count(_: FpdfTextPage) -> std::ffi::c_int {
+        -1
+    }
+
+    /// SAFETY: a null return is what a damaged object list may produce; the caller filters it.
+    unsafe extern "C" fn null_object(_: FpdfPage, _: std::ffi::c_int) -> FpdfPageObject {
+        std::ptr::null_mut()
+    }
+
+    /// SAFETY: a null return is what a text run without an object may produce.
+    unsafe extern "C" fn null_text_object(_: FpdfTextPage, _: std::ffi::c_int) -> FpdfPageObject {
+        std::ptr::null_mut()
+    }
+
+    #[test]
+    fn a_negative_object_count_is_an_error_not_an_empty_page() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let Some(api) = api_with(|api| api.count_objects = failed_object_count) else {
+            eprintln!("skipping: the redaction API could not be resolved");
+            return;
+        };
+        let document = text_page_document(api);
+        let error = document
+            .page_chars(0)
+            .expect_err("a failed object count must not read as an empty page");
+        assert_eq!(error.code, ErrorCode::CorruptDocument);
+        assert!(error.message.contains("-1"), "{error}");
+        assert!(error.message.contains("page 1"), "{error}");
+    }
+
+    #[test]
+    fn a_negative_character_count_is_an_error_not_an_empty_page() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let Some(api) = api_with(|api| api.text_count_chars = failed_character_count) else {
+            eprintln!("skipping: the redaction API could not be resolved");
+            return;
+        };
+        let document = text_page_document(api);
+        let error = document
+            .page_chars(0)
+            .expect_err("a failed character count must not read as an empty page");
+        assert_eq!(error.code, ErrorCode::CorruptDocument);
+        assert!(error.message.contains("-1"), "{error}");
+        assert!(error.message.contains("page 1"), "{error}");
+    }
+
+    #[test]
+    fn a_negative_object_count_is_an_error_in_the_page_analysis_paths() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let Some(api) = api_with(|api| api.count_objects = failed_object_count) else {
+            eprintln!("skipping: the redaction API could not be resolved");
+            return;
+        };
+        let document = text_page_document(api);
+        let types = document
+            .page_object_types(0)
+            .expect_err("page_object_types must not report an empty object list");
+        assert_eq!(types.code, ErrorCode::CorruptDocument);
+        let graphics = document
+            .intersecting_graphics(0, &[Rect::new(0.0, 0.0, 1.0, 1.0)])
+            .expect_err("intersecting_graphics must not report zero hits");
+        assert_eq!(graphics.code, ErrorCode::CorruptDocument);
+    }
+
+    #[test]
+    fn null_object_handles_do_not_alias_index_zero() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let Some(api) = api_with(|api| {
+            api.get_object = null_object;
+            api.text_get_object = null_text_object;
+        }) else {
+            eprintln!("skipping: the redaction API could not be resolved");
+            return;
+        };
+        let document = text_page_document(api);
+        let chars = document
+            .page_chars(0)
+            .expect("the text layer is still readable even when the object list is null");
+        assert!(
+            !chars.is_empty(),
+            "the fixture must yield characters for this test to mean anything"
+        );
+        assert!(
+            chars
+                .iter()
+                .all(|character| character.object_index.is_none()),
+            "a null object handle must not be mapped to object index 0"
+        );
+
+        // The object-type path must skip the null handles too, not call PDFium with one.
+        let types = document
+            .page_object_types(0)
+            .expect("null page objects are skipped, not dereferenced");
+        assert!(
+            types.is_empty(),
+            "there is no page object to type when every handle is null"
+        );
+    }
 
     #[test]
     fn a_short_bitmap_stride_is_refused_before_the_pixel_loop() {

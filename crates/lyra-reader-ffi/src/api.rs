@@ -40,7 +40,8 @@ use lyra_reader_ai::openai::{
 use lyra_reader_ai::{SummaryOutlineEntry, plan_summary_sections};
 use lyra_reader_core::{
     AnnotationAlignment, AnnotationDrawing, DocumentBackend, ENGINE_VERSION, EngineConfig,
-    ErrorCode, PageGeometry, PageIndex, Point, RasterRequest, RawAnnotationLine, Transform2D,
+    ErrorCode, MAX_PAGE_EDGE_PX, PageGeometry, PageIndex, Point, RasterRequest, RawAnnotationLine,
+    Transform2D,
 };
 use lyra_reader_edit::{
     kind::{AnnotationKind as TaxonomyKind, WriteKind as TaxonomyWriteKind},
@@ -6237,12 +6238,6 @@ fn micros(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
-/// Largest edge length a single page texture may have.
-///
-/// 8192 is safe across the Metal/Vulkan/DX12 backends we target; the pixel-count clamp
-/// below is usually the tighter of the two.
-const MAX_PAGE_EDGE_PX: f64 = 8192.0;
-
 /// Reduces `scale` so that the resulting bitmap stays within the engine's budget.
 fn clamp_scale(page_size_pt: (f64, f64), requested: f64) -> f64 {
     let config = EngineConfig::default();
@@ -6253,6 +6248,7 @@ fn clamp_scale(page_size_pt: (f64, f64), requested: f64) -> f64 {
 
     let requested_pixels = width_pt * requested * height_pt * requested;
     let budget = config.full_page_max_pixels as f64;
+    let edge = f64::from(MAX_PAGE_EDGE_PX);
     let mut scale = requested;
 
     if requested_pixels > budget {
@@ -6260,8 +6256,26 @@ fn clamp_scale(page_size_pt: (f64, f64), requested: f64) -> f64 {
     }
 
     let longest_edge = width_pt.max(height_pt) * scale;
-    if longest_edge > MAX_PAGE_EDGE_PX {
-        scale *= MAX_PAGE_EDGE_PX / longest_edge;
+    if longest_edge > edge {
+        scale *= edge / longest_edge;
+    }
+
+    // PDFium's bitmap is `ceil(width × scale) × ceil(height × scale)`, so a real-valued area
+    // that exactly fills the budget can round both edges up past it. The backend rejects any
+    // bitmap over the budget, so shrink until the *integer* bitmap fits; otherwise a clamped
+    // request would be refused instead of rendered.
+    for _ in 0..16 {
+        let width_px = (width_pt * scale).ceil();
+        let height_px = (height_pt * scale).ceil();
+        let pixels = width_px * height_px;
+        if width_px <= edge && height_px <= edge && pixels <= budget {
+            break;
+        }
+        if width_px > edge || height_px > edge {
+            scale *= edge / width_px.max(height_px);
+        } else {
+            scale *= (budget / pixels).sqrt();
+        }
     }
 
     scale
@@ -10709,7 +10723,7 @@ mod tests {
         // The edge cap covers long, narrow pages whose pixel count alone would pass.
         let narrow = clamp_scale((20.0, 20_000.0), 1.0);
         assert!(
-            20_000.0 * narrow <= MAX_PAGE_EDGE_PX * 1.01,
+            20_000.0 * narrow <= f64::from(MAX_PAGE_EDGE_PX) * 1.01,
             "edge not clamped: {narrow}"
         );
     }

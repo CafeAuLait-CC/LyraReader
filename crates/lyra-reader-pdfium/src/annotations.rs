@@ -1261,7 +1261,25 @@ impl AnnotationReader {
         let mut annotations = Vec::new();
         let mut unreadable = Vec::new();
         // SAFETY: `page_handle` is a loaded page and stays valid until `close_page` below.
-        let count = unsafe { (self.api.get_annot_count)(page_handle) }.max(0);
+        let count = unsafe { (self.api.get_annot_count)(page_handle) };
+        if count < 0 {
+            // `FPDFPage_GetAnnotCount` uses -1 for failure. Reading that as "no annotations"
+            // would hide the unreadable page from the shell and let a rewrite drop whatever the
+            // page carries; report an unreadable record instead, which blocks writes while
+            // keeping the rest of the document readable.
+            // SAFETY: the handle came from `load_page` and is not used afterwards.
+            unsafe { (self.api.close_page)(page_handle) };
+            return Ok(AnnotationPageReport {
+                annotations,
+                unreadable: vec![UnreadableAnnotation {
+                    page,
+                    slot: None,
+                    reason: format!(
+                        "FPDFPage_GetAnnotCount returned {count} instead of a non-negative count"
+                    ),
+                }],
+            });
+        }
         for slot in 0..count {
             // SAFETY: `slot` is inside the count just read.
             let handle = unsafe { (self.api.get_annot)(page_handle, slot) };
@@ -2099,6 +2117,67 @@ fn subtype_kind(subtype: c_ulong) -> RawAnnotationKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Builds a second resolved annotation API and lets a test override one entry point.
+    ///
+    /// The real API is read-only and shared; a fault-injection test needs its own copy. The
+    /// library is opened a second time (the loader returns the same process handle), so the
+    /// unmodified pointers stay valid.
+    fn api_with(update: impl FnOnce(&mut Api)) -> Option<&'static Api> {
+        for candidate in crate::backend::library_candidates() {
+            // SAFETY: loading the PDFium library and resolving its exported symbols is the same
+            // contract `api()` follows; the test only replaces one pointer afterwards.
+            let Ok(library) = (unsafe { Library::new(candidate.as_os_str()) }) else {
+                continue;
+            };
+            let Some(mut api) = (unsafe { resolve(library) }) else {
+                continue;
+            };
+            update(&mut api);
+            return Some(Box::leak(Box::new(api)));
+        }
+        None
+    }
+
+    /// SAFETY: the returned count is consumed without touching the page handle.
+    unsafe extern "C" fn failed_annotation_count(_: FpdfPage) -> c_int {
+        -1
+    }
+
+    #[test]
+    fn a_negative_annotation_count_is_unreadable_not_empty() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let Some(api) = api_with(|api| api.get_annot_count = failed_annotation_count) else {
+            eprintln!("skipping: the annotation API could not be resolved");
+            return;
+        };
+        let path = crate::test_support::fixture("annotated.pdf");
+        let mut reader = AnnotationReader::open(&path, None).expect("open the annotation reader");
+        // Inject the failing count only after the real document has been opened; every other
+        // entry point, including `close_document` in `Drop`, is the genuine one.
+        reader.api = api;
+
+        let report = reader
+            .page_report(PageIndex(0))
+            .expect("the page must remain reportable, not be treated as empty");
+        assert!(report.annotations.is_empty());
+        assert_eq!(
+            report.unreadable.len(),
+            1,
+            "a failed count has to surface as an unreadable record so writes stay blocked"
+        );
+        assert_eq!(report.unreadable[0].slot, None);
+        assert!(
+            report.unreadable[0]
+                .reason
+                .contains("FPDFPage_GetAnnotCount"),
+            "the reason must name the failing call: {}",
+            report.unreadable[0].reason
+        );
+    }
 
     #[test]
     fn a_failed_second_read_is_an_error_not_an_empty_dictionary() {

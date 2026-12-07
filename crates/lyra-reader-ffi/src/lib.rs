@@ -75,6 +75,14 @@ pub fn document_index_cache_path(document: &std::path::Path) -> std::path::PathB
 /// history queries and validated selection replay.
 pub const ABI_VERSION: u32 = 7;
 
+/// Largest number of page quads one draw call may submit.
+///
+/// A frame is a handful of page tiles (a 4K viewport at 256 px tiles is about 240) plus
+/// annotation overlays; 16,384 is far above any real frame and still bounds the caller-owned
+/// arrays this ABI reads to about 1 MiB. Without a bound, a corrupt `count` would make the
+/// function read (and allocate) without limit before the GPU ever sees the frame.
+pub const MAX_DRAW_PAGES: usize = 16_384;
+
 /// Blend mode values in the `blend_modes` array of [`lyra_reader_surface_draw_pages`].
 ///
 /// Kept as plain `u8`s so the C side can build the array without knowing a Rust enum.
@@ -444,7 +452,8 @@ pub unsafe extern "C" fn lyra_reader_surface_draw_page(
 /// When `count > 0`, `texture_ids` must point to `count` readable `u64`s, `rects` to
 /// `count * 4` readable `f32`s (`[x, y, width, height]` each), `blend_modes` to `count`
 /// readable `u8`s (see [`blend`]). When `count == 0` those three pointers are not read and may
-/// be null. `stats` must be null or writable.
+/// be null. `count` may not exceed [`MAX_DRAW_PAGES`]; a larger value is rejected before any
+/// array is read. `stats` must be null or writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lyra_reader_surface_draw_pages(
     surface_id: u64,
@@ -544,7 +553,8 @@ pub unsafe extern "C" fn lyra_reader_surface_draw_pages_with_appearance(
 /// `uvs` is `count * 4` `f32`s of `[u0, v0, u1, v1]` (origin top-left). It is how a torn page
 /// draws its two display segments from one uploaded page texture: the page is rasterized once,
 /// and the GPU samples the part each segment shows. Values outside `0…1` or an empty/inverted
-/// rectangle are a caller bug and are rejected rather than clamped.
+/// rectangle are a caller bug and are rejected rather than clamped. `count` may not exceed
+/// [`MAX_DRAW_PAGES`].
 ///
 /// # Safety
 /// When `count > 0`, `texture_ids`, `rects`, `uvs` and `blend_modes` must each cover `count`
@@ -614,19 +624,28 @@ unsafe fn draw_pages(
     {
         return code::ERR_INVALID_ARGUMENT;
     }
+    if count > MAX_DRAW_PAGES {
+        return code::ERR_INVALID_ARGUMENT;
+    }
     if count > 0 && (texture_ids.is_null() || rects.is_null() || blend_modes.is_null()) {
         return code::ERR_INVALID_ARGUMENT;
     }
 
+    // `count` is bounded above, so this cannot overflow today; keeping the multiplication
+    // checked means a future bound change cannot silently wrap the slice length.
+    let coordinates_len = match count.checked_mul(4) {
+        Some(len) => len,
+        None => return code::ERR_INVALID_ARGUMENT,
+    };
     let mut draws: Vec<lyra_reader_gpu::TexturedQuad> = Vec::with_capacity(count);
     if count > 0 {
         // SAFETY: the caller guarantees all arrays cover `count` elements (documented above).
         let ids = unsafe { std::slice::from_raw_parts(texture_ids, count) };
-        let coordinates = unsafe { std::slice::from_raw_parts(rects, count * 4) };
+        let coordinates = unsafe { std::slice::from_raw_parts(rects, coordinates_len) };
         let sources = if uvs.is_null() {
             None
         } else {
-            Some(unsafe { std::slice::from_raw_parts(uvs, count * 4) })
+            Some(unsafe { std::slice::from_raw_parts(uvs, coordinates_len) })
         };
         let modes = unsafe { std::slice::from_raw_parts(blend_modes, count) };
 
@@ -715,7 +734,9 @@ unsafe fn draw_pages(
 ///
 /// # Safety
 ///
-/// `out_rgba` must point to at least `size * size * 4` writable bytes.
+/// `out_rgba` must point to at least `size * size * 4` writable bytes. `size` must be non-zero
+/// and at most [`lyra_reader_gpu::MAX_TEXTURE_SIDE`]; larger dimensions are refused before the
+/// byte count is computed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lyra_reader_gpu_offscreen_probe(
     size: u32,
@@ -725,7 +746,12 @@ pub unsafe extern "C" fn lyra_reader_gpu_offscreen_probe(
     if out_rgba.is_null() || size == 0 {
         return code::ERR_INVALID_ARGUMENT;
     }
-    let needed = (size as usize) * (size as usize) * 4;
+    // Same checked byte count every texture entry point uses: rejects zero, a side beyond
+    // `MAX_TEXTURE_SIDE`, and a product that does not fit `usize` before any slice is made.
+    let needed = match lyra_reader_gpu::rgba_byte_len(size, size) {
+        Ok(needed) => needed,
+        Err(_) => return code::ERR_INVALID_ARGUMENT,
+    };
     if len < needed {
         return code::ERR_INVALID_ARGUMENT;
     }
@@ -858,6 +884,59 @@ mod tests {
         };
         assert_eq!(rc, code::ERR_INVALID_ARGUMENT);
         assert_eq!(texture_id, 0);
+    }
+
+    #[test]
+    fn an_oversized_draw_count_is_rejected_before_reading_the_arrays() {
+        let count = MAX_DRAW_PAGES + 1;
+        let ids = vec![0u64; count];
+        let rects = vec![0.0f32; count * 4];
+        let mut uvs = vec![0.0f32; count * 4];
+        for uv in uvs.as_chunks_mut::<4>().0 {
+            uv.copy_from_slice(&[0.0, 0.0, 1.0, 1.0]);
+        }
+        let modes = vec![blend::NORMAL; count];
+        // SAFETY: the arrays are exactly the length the documented contract would require for
+        // `count`. The function must reject the count itself, before reading them; that is what
+        // keeps a corrupt count from becoming an out-of-bounds read in the old implementation.
+        let rc = unsafe {
+            lyra_reader_surface_draw_pages_with_appearance_uv(
+                0,
+                ids.as_ptr(),
+                rects.as_ptr(),
+                uvs.as_ptr(),
+                modes.as_ptr(),
+                count,
+                0.0,
+                0.0,
+                0.0,
+                0,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_eq!(rc, code::ERR_INVALID_ARGUMENT);
+    }
+
+    #[test]
+    fn offscreen_probe_rejects_oversized_dimensions_before_its_byte_arithmetic() {
+        let mut pixel = [0u8; 4];
+        // The claimed length is deliberately larger than the buffer: the function must reject
+        // the dimensions before it trusts either the length or the pointer, so nothing is read.
+        // `u32::MAX² × 4` overflowed `usize` in the old unchecked expression (a debug panic).
+        let rc =
+            unsafe { lyra_reader_gpu_offscreen_probe(u32::MAX, pixel.as_mut_ptr(), usize::MAX) };
+        assert_eq!(rc, code::ERR_INVALID_ARGUMENT);
+
+        // One pixel past the shared texture-side limit is rejected by `rgba_byte_len` even
+        // though its byte count would fit in `usize`.
+        let rc = unsafe {
+            lyra_reader_gpu_offscreen_probe(
+                lyra_reader_gpu::MAX_TEXTURE_SIDE + 1,
+                pixel.as_mut_ptr(),
+                usize::MAX,
+            )
+        };
+        assert_eq!(rc, code::ERR_INVALID_ARGUMENT);
     }
 
     /// End-to-end GPU self-test through the C ABI, mirroring what the host does.
