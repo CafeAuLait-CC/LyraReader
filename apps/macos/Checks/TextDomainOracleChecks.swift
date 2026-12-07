@@ -391,7 +391,7 @@ extension ReaderChecks {
             } else if annotation.start >= 0, annotation.start < page.chars.count,
                       annotation.start <= annotation.end {
                 range = map.span(indices: Array(
-                    annotation.start...min(annotation.end, page.chars.count - 1)))
+                    annotation.start...min(annotation.end, page.chars.count - 1)), page: page)
             } else {
                 range = nil
             }
