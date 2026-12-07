@@ -12595,7 +12595,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 trigger: "page-edit-session"
             )
             guard wrote else {
-                transaction.close(deleteFiles: true)
+                do {
+                    try transaction.close(deleteFiles: true)
+                } catch {
+                    statusMessage = "Page editing could not start, and its working files could not be removed: \(error.localizedDescription)"
+                }
                 pageEditSession = nil
                 annotationsURL = session.originalRecordsURL
                 return false
@@ -12830,7 +12834,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
         // The Rust transaction owns the session directory and the recovery manifest; closing it
         // is the one place either is removed.
-        session?.transaction.close(deleteFiles: deleteFiles)
+        do {
+            try session?.transaction.close(deleteFiles: deleteFiles)
+        } catch {
+            statusMessage = "The page-editing session closed, but its working files could not be removed: \(error.localizedDescription)"
+        }
     }
 
     /// Closes a session a command prepared but left with nothing staged.

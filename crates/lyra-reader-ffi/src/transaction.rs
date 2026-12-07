@@ -359,8 +359,7 @@ impl LyraReaderDocumentTransaction {
     /// false keeps them for the shell's cleanup-retry message after a failed save.
     pub fn close(&self, delete_files: bool) -> Result<(), LyraReaderFfiError> {
         let mut transaction = lock(&self.inner)?;
-        transaction.close(delete_files);
-        Ok(())
+        transaction.close(delete_files).map_err(document_error)
     }
 }
 
