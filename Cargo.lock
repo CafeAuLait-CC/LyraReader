@@ -1011,6 +1011,8 @@ version = "0.0.0"
 dependencies = [
  "lyra-reader-core",
  "serde",
+ "serde_json",
+ "unicode-properties",
  "unicode-segmentation",
 ]
 

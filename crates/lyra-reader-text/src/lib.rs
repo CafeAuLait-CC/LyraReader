@@ -25,9 +25,12 @@ mod line_numbers;
 mod navigation;
 mod numbered;
 mod paren;
+mod passages;
+mod preview;
 mod selection;
 mod superscript;
 pub mod tables;
+mod translation;
 
 pub use bibliography::{
     AttributionReason, Bibliography, CitationAttribution, ReferenceList, SectionKind, SectionRef,
@@ -39,12 +42,24 @@ pub use figures::{
 };
 pub use navigation::is_navigation_page;
 pub use paren::{ParenthesisedCandidate, inspect_parenthesised_citations};
+pub use passages::{
+    AnnotationMapChar, AnnotationSpan, AnnotationSpanRequest, AnnotationTextMap, PassageCluster,
+    Utf16Range, clusters as annotation_clusters,
+    sentence_containing as annotation_sentence_containing, span_indices as annotation_span_indices,
+    span_overlapping as annotation_span_overlapping, spans as annotation_spans,
+    text_map as annotation_text_map, utf16_slice as annotation_text_slice,
+};
+pub use preview::{citation_title, display_title};
 pub use selection::{
     MAX_REGION_TEXT_CHARS, SelectionLayout, SelectionLine, SelectionStop, SelectionTextPage,
     is_swift_whitespace, is_swift_whitespace_or_newline, normalize_copied_text, region_text,
 };
 pub use superscript::CitationStyle;
 pub use tables::table_region;
+pub use translation::{
+    GAP_FACTOR, TranslationBlock, TranslationTarget, blocks as translation_blocks,
+    targets as translation_targets, trimmed_range,
+};
 
 use lyra_reader_core::{Point, RawCharBox, RawTextPage, Rect};
 

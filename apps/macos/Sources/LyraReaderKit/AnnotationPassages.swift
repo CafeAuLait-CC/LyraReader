@@ -1,4 +1,5 @@
 import AppKit
+import LyraReaderBindings
 import NaturalLanguage
 import SwiftUI
 
@@ -12,44 +13,23 @@ package struct AnnotationSentenceMap {
     private var resolvedDocumentRanges: Set<String> = []
 
     package init(_ page: TextPage) {
-        var text = ""
+        self.init(record: annotationTextMap(chars: textDomainChars(page)))
+    }
+
+    /// The Rust map record plus the shell's tokenizer. Sentence tokenization stays in Swift
+    /// because `NLTokenizer` is platform language data; the page-relative text and offsets are
+    /// owned by `lyra-reader-text`.
+    package init(record: AnnotationTextMapRecord) {
+        self.text = record.text
         var offsets: [Int: Range<Int>] = [:]
-        var position = 0
-        var previousWasSpace = true
-        var lineBounds: CGRect?
-        var previousLine: CGRect?
-        for (index, character) in page.chars.enumerated() {
-            guard let scalar = Unicode.Scalar(character.unicode), scalar.value != 0 else { continue }
-            if scalar.properties.isWhitespace {
-                if scalar.value == 10 || scalar.value == 13 {
-                    if let lineBounds { previousLine = lineBounds }
-                    lineBounds = nil
-                }
-                if !previousWasSpace {
-                    text.append(" "); offsets[index] = position..<(position + 1); position += 1
-                }
-                previousWasSpace = true
-            } else {
-                let box = CGRect(x: character.xPt, y: character.yPt,
-                                 width: character.widthPt, height: character.heightPt)
-                if let previous = previousLine, box.height > 0 {
-                    let threshold = max(3, min(previous.height, box.height) * 0.7)
-                    // Join wrapped body lines, but keep headings, paragraph gaps and column
-                    // restarts out of a sentence's context.
-                    if box.minY - previous.maxY > threshold || box.maxY < previous.minY - threshold {
-                        if text.hasSuffix(" ") { text.removeLast(); position -= 1 }
-                        text.append("\n\n"); position += 2
-                    } else if box.minY < previous.maxY { lineBounds = previous }
-                }
-                previousLine = nil
-                if box.height > 0 { lineBounds = lineBounds.map { $0.union(box) } ?? box }
-                let string = String(scalar)
-                text.append(string)
-                offsets[index] = position..<(position + string.utf16.count)
-                position += string.utf16.count
-                previousWasSpace = false
-            }
+        for entry in record.offsets {
+            offsets[Int(entry.charIndex)] = Int(entry.start)..<Int(entry.end)
         }
+        self.offsets = offsets
+        self.sentences = Self.tokenizeSentences(record.text)
+    }
+
+    private static func tokenizeSentences(_ text: String) -> [Range<Int>] {
         let tokenizer = NLTokenizer(unit: .sentence)
         var sentences: [Range<Int>] = []
         var paragraphOffset = 0
@@ -57,14 +37,13 @@ package struct AnnotationSentenceMap {
             tokenizer.string = paragraph
             tokenizer.enumerateTokens(in: paragraph.startIndex..<paragraph.endIndex) { range, _ in
                 let ns = NSRange(range, in: paragraph)
-                sentences.append((paragraphOffset + ns.location)..<(paragraphOffset + ns.location + ns.length))
+                sentences.append(
+                    (paragraphOffset + ns.location)..<(paragraphOffset + ns.location + ns.length))
                 return true
             }
             paragraphOffset += paragraph.utf16.count + 2
         }
-        self.text = text
-        self.offsets = offsets
-        self.sentences = sentences.isEmpty && !text.isEmpty ? [0..<position] : sentences
+        return sentences.isEmpty && !text.isEmpty ? [0..<text.utf16.count] : sentences
     }
 
     mutating func range(for annotation: DocumentAnnotation, page: TextPage) -> Range<Int>? {
@@ -80,28 +59,36 @@ package struct AnnotationSentenceMap {
     /// File-owned and adopted markup share page-space quads. An adopted mark's 0...0 range
     /// is only a placeholder; it does not identify the first character of the quoted text.
     package func span(overlapping regions: [CGRect], page: TextPage) -> Range<Int>? {
-        let indices = page.chars.indices.filter { index in
-            let char = page.chars[index]
-            let rect = CGRect(x: char.xPt, y: char.yPt, width: char.widthPt, height: char.heightPt)
-            guard rect.width > 0, rect.height > 0 else { return false }
-            return regions.contains { region in
-                let overlap = rect.intersection(region)
-                return !overlap.isNull && overlap.width * overlap.height > rect.width * rect.height * 0.35
-            }
+        let records = regions.map { region in
+            LyraReaderBindings.TextRectRecord(
+                xPt: Double(region.minX), yPt: Double(region.minY),
+                widthPt: Double(region.width), heightPt: Double(region.height))
         }
-        return span(indices: indices)
+        guard let range = annotationSpanOverlapping(
+            chars: textDomainChars(page), regions: records)
+        else { return nil }
+        return Int(range.start)..<Int(range.end)
     }
 
-    package func span(indices: [Int]) -> Range<Int>? {
-        let ranges = indices.compactMap { offsets[$0] }
-        guard let start = ranges.map(\.lowerBound).min(), let end = ranges.map(\.upperBound).max() else { return nil }
-        return start..<end
+    package func span(indices: [Int], page: TextPage) -> Range<Int>? {
+        guard let lower = indices.min(), let upper = indices.max(),
+              lower >= 0, upper >= lower,
+              lower <= Int(UInt32.max), upper <= Int(UInt32.max) else { return nil }
+        guard let range = annotationSpanIndices(
+            chars: textDomainChars(page), start: UInt32(lower), end: UInt32(upper))
+        else { return nil }
+        return Int(range.start)..<Int(range.end)
     }
+
     package func sentence(containing mark: Range<Int>) -> Range<Int> {
-        let touched = sentences.filter { $0.overlaps(mark) }
-        let start = min(mark.lowerBound, touched.first?.lowerBound ?? mark.lowerBound)
-        let end = max(mark.upperBound, touched.last?.upperBound ?? mark.upperBound)
-        return start..<end
+        let range = annotationSentenceContaining(
+            sentences: sentences.map {
+                LyraReaderBindings.TextRange(start: UInt32($0.lowerBound),
+                                             end: UInt32($0.upperBound))
+            },
+            start: UInt32(clamping: mark.lowerBound),
+            end: UInt32(clamping: mark.upperBound))
+        return Int(range.start)..<Int(range.end)
     }
 }
 
@@ -115,7 +102,7 @@ package enum AnnotationSource: Hashable {
 package struct PassageMark: Identifiable {
     package var id: String { source.key }
     package let source: AnnotationSource
-    package let range: Range<Int>
+    package var range: Range<Int>
     package let kind: AppState.Annotation.Kind
     package let color: AnnotationColor
     package let opacity: Double
@@ -152,54 +139,96 @@ package struct AnnotationPassage: Identifiable {
 
     @MainActor package static func build(document: [DocumentAnnotation], own: [AppState.Annotation],
                                  pages: [Int: TextPage], maps: inout [Int: AnnotationSentenceMap]) -> [Self] {
-        var grouped: [Int: [(range: Range<Int>, mark: PassageMark)]] = [:]
-        for annotation in document where annotation.visible && !annotation.isReply && annotation.drawing == .markup {
-            guard let page = pages[annotation.page], maps[annotation.page] != nil else { continue }
-            guard let range = maps[annotation.page]?.range(for: annotation, page: page),
-                  let map = maps[annotation.page] else { continue }
-            let kind: AppState.Annotation.Kind = ["underline", "squiggly"].contains(annotation.kind) ? .underline
-                : (annotation.kind == "strikeout" ? .strikeout : .highlight)
-            let mark = PassageMark(source: .document(annotation.id), range: range, kind: kind,
+        // Requests stay in the sidebar's order: document annotations first, then this reader's
+        // own marks. The Rust page call resolves every span from one character-array transfer,
+        // then `NLTokenizer` ranges turn spans into sentences and merged clusters.
+        struct Entry {
+            let mark: PassageMark
+            let request: AnnotationSpanRequestRecord
+        }
+        var grouped: [Int: [Entry]] = [:]
+        for annotation in document where annotation.visible && !annotation.isReply
+            && annotation.drawing == .markup {
+            guard pages[annotation.page] != nil, maps[annotation.page] != nil else { continue }
+            let kind: AppState.Annotation.Kind = ["underline", "squiggly"].contains(annotation.kind)
+                ? .underline : (annotation.kind == "strikeout" ? .strikeout : .highlight)
+            let mark = PassageMark(source: .document(annotation.id), range: 0..<0, kind: kind,
                 color: annotation.color ?? .init(red: 255, green: 221, blue: 90, alpha: 255),
                 opacity: annotation.opacity ?? 1, note: annotation.contents ?? "",
                 author: annotation.author, date: annotation.displayDate)
-            grouped[annotation.page, default: []].append((map.sentence(containing: range), mark))
+            let request = AnnotationSpanRequestRecord(
+                id: mark.id,
+                quads: annotation.boxes.map {
+                    LyraReaderBindings.TextRectRecord(
+                        xPt: Double($0.xPt), yPt: Double($0.yPt),
+                        widthPt: Double($0.widthPt), heightPt: Double($0.heightPt))
+                },
+                start: 0, end: 0)
+            grouped[annotation.page, default: []].append(
+                Entry(mark: mark, request: request))
         }
         for annotation in own where annotation.kind.isTextMarkup {
-            guard let map = maps[annotation.page], let page = pages[annotation.page] else { continue }
-            let resolved: Range<Int>?
+            guard maps[annotation.page] != nil, let page = pages[annotation.page] else { continue }
+            let request: AnnotationSpanRequestRecord
             if let quads = annotation.fileQuads, !quads.isEmpty {
-                resolved = map.span(overlapping: quads.map {
-                    CGRect(x: $0.x, y: $0.y, width: $0.width, height: $0.height)
-                }, page: page)
+                request = AnnotationSpanRequestRecord(
+                    id: "own-\(annotation.id.uuidString.lowercased())",
+                    quads: quads.map {
+                        LyraReaderBindings.TextRectRecord(
+                            xPt: $0.x, yPt: $0.y, widthPt: $0.width, heightPt: $0.height)
+                    },
+                    start: 0, end: 0)
             } else {
                 guard annotation.start >= 0, annotation.start < page.chars.count,
                       annotation.start <= annotation.end else { continue }
-                resolved = map.span(indices: Array(annotation.start...min(annotation.end, page.chars.count - 1)))
+                request = AnnotationSpanRequestRecord(
+                    id: "own-\(annotation.id.uuidString.lowercased())", quads: [],
+                    start: UInt32(annotation.start),
+                    end: UInt32(min(annotation.end, page.chars.count - 1)))
             }
-            guard let range = resolved else { continue }
-            let mark = PassageMark(source: .own(annotation.id), range: range, kind: annotation.kind,
-                color: annotation.color, opacity: Double(annotation.color.alpha) / 255,
+            let mark = PassageMark(source: .own(annotation.id), range: 0..<0,
+                kind: annotation.kind, color: annotation.color,
+                opacity: Double(annotation.color.alpha) / 255,
                 note: annotation.note, author: nil,
                 date: annotation.createdAt.formatted(date: .abbreviated, time: .shortened))
-            grouped[annotation.page, default: []].append((map.sentence(containing: range), mark))
+            grouped[annotation.page, default: []].append(
+                Entry(mark: mark, request: request))
         }
+
         var result: [Self] = []
         for page in grouped.keys.sorted() {
-            guard let map = maps[page] else { continue }
-            let entries = grouped[page]!.sorted { $0.range.lowerBound < $1.range.lowerBound }
-            var clusters: [(range: Range<Int>, marks: [PassageMark])] = []
-            for entry in entries {
-                if let last = clusters.last, last.range.overlaps(entry.range) {
-                    let start = min(last.range.lowerBound, entry.range.lowerBound)
-                    let end = max(last.range.upperBound, entry.range.upperBound)
-                    clusters[clusters.count - 1] = (start..<end, last.marks + [entry.mark])
-                } else { clusters.append((entry.range, [entry.mark])) }
+            guard let textPage = pages[page] else { continue }
+            let entries = grouped[page]!
+            let resolved = annotationPage(
+                chars: textDomainChars(textPage), requests: entries.map(\.request))
+            // Reuse the tokenized map when the page text is unchanged; after a content edit the
+            // stored map is stale, and the spans above are always from the current page.
+            var map = maps[page] ?? AnnotationSentenceMap(record: resolved.textMap)
+            if map.text != resolved.textMap.text {
+                map = AnnotationSentenceMap(record: resolved.textMap)
+                maps[page] = map
             }
+            let clusters = annotationClusters(
+                text: map.text,
+                spans: resolved.spans,
+                sentences: map.sentences.map {
+                    LyraReaderBindings.TextRange(start: UInt32($0.lowerBound),
+                                                 end: UInt32($0.upperBound))
+                })
             for cluster in clusters {
-                let range = NSRange(location: cluster.range.lowerBound, length: cluster.range.count)
-                result.append(Self(id: "\(page):\(range.location)", page: page,
-                    text: (map.text as NSString).substring(with: range), start: range.location, marks: cluster.marks))
+                var marks: [PassageMark] = []
+                marks.reserveCapacity(cluster.markIndices.count)
+                for index in cluster.markIndices {
+                    var mark = entries[Int(index)].mark
+                    // The mark keeps its own span; the cluster range only decides the excerpt
+                    // text. Overlapping marks in one sentence therefore keep their own colours.
+                    if let span = resolved.spans[Int(index)].range {
+                        mark.range = Int(span.start)..<Int(span.end)
+                    }
+                    marks.append(mark)
+                }
+                result.append(Self(id: "\(page):\(cluster.start)", page: page,
+                    text: cluster.text, start: Int(cluster.start), marks: marks))
             }
         }
         return result

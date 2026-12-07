@@ -2287,6 +2287,37 @@ def adopted_note_thread_pdf() -> bytes:
     })
 
 
+def two_column_body_pdf() -> bytes:
+    """A clean two-column body page: column rules, paragraph gaps and a shared baseline.
+
+    Both columns use the same font and line pitch, and several lines deliberately share a
+    baseline across the gutter. That is what makes the classifier choose a side by x and the
+    paragraph rule by vertical gap, instead of trusting content-stream order. Each column has
+    two paragraphs; the right column starts with a heading, the left one does not.
+    """
+    parts = ["0 0 0 rg"]
+    left = [
+        (760, "The left column starts a paragraph that wraps"),
+        (746, "onto a second and a third line of the same"),
+        (732, "paragraph, with a shared baseline in the right"),
+        (718, "column."),
+        (680, "A second paragraph begins after a clearer gap,"),
+        (666, "and its last line ends the left column content."),
+    ]
+    right = [
+        (760, "Results"),
+        (746, "The right column opens with a heading and then"),
+        (732, "continues with a paragraph whose lines share"),
+        (718, "their baselines with the left column exactly."),
+        (680, "Its second paragraph follows the same pitch and"),
+        (666, "ends with one short final line."),
+    ]
+    for x, lines in ((60, left), (330, right)):
+        for y, line in lines:
+            parts.append(f"BT /F1 10 Tf {x} {y} Td ({escape_pdf_string(line)}) Tj ET")
+    return build_pdf([("\n".join(parts), 0)])
+
+
 def two_column_line_numbers_pdf(with_hyphens: bool = False) -> bytes:
     """Margin counters are interleaved with prose in both columns, as in review manuscripts."""
     operations = []
@@ -2821,6 +2852,7 @@ def main() -> int:
     (out_dir / "chapter-previews.pdf").write_bytes(chapter_previews_pdf())
     (out_dir / "navigation-notes.pdf").write_bytes(navigation_notes_pdf())
     (out_dir / "adopted-note-thread.pdf").write_bytes(adopted_note_thread_pdf())
+    (out_dir / "two-column-body.pdf").write_bytes(two_column_body_pdf())
     (out_dir / "two-column-line-numbers.pdf").write_bytes(two_column_line_numbers_pdf())
     (out_dir / "selection-discretionary-hyphens.pdf").write_bytes(two_column_line_numbers_pdf(with_hyphens=True))
     print(f"  {path}  ({path.stat().st_size} bytes, narrative author-year link)")

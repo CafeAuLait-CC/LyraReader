@@ -1,4 +1,5 @@
 import AppKit
+import LyraReaderBindings
 import SwiftUI
 
 // MARK: - Placement and limits
@@ -184,65 +185,16 @@ public enum ReferencePreviewLayout {
     /// Initials and common author suffixes do not split a sentence. Unstructured entries keep
     /// a neutral heading instead of inventing bibliographic metadata.
     public static func citationTitle(from raw: String) -> String? {
-        let text = raw.replacingOccurrences(of: #"^\s*\[?\d+\]?\.?\s+"#,
-                                           with: "", options: .regularExpression)
-        guard let regex = try? NSRegularExpression(pattern: #"[.!?](?=\s+\S|$)"#) else { return nil }
-        let ns = text as NSString
-        let boundaries = regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).filter { match in
-            let prefix = ns.substring(to: match.range.location)
-            let token = prefix.components(separatedBy: .whitespacesAndNewlines).last ?? ""
-            if ["Jr", "Sr", "Dr", "Prof", "vs", "e.g", "i.e"].contains(token) { return false }
-            if token.range(of: #"^(?:[A-Z]\.)*[A-Z]$"#, options: .regularExpression) != nil { return false }
-            return true
-        }
-        // IEEE entries separate the authors and title with a comma, so sentence boundaries
-        // cannot identify the title. The comma inside the closing quote belongs to the citation.
-        if let range = text.range(of: #"(?:,\s*|\.\s+)(?:“[^”]+”|"[^"]+")"#,
-                                  options: .regularExpression),
-           NSRange(range, in: text).location <= (boundaries.first?.range.location ?? ns.length) {
-            let quoted = text[range].drop { $0 != "“" && $0 != "\"" }
-            let title = quoted.dropFirst().dropLast()
-                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ",")))
-                .split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            guard !title.isEmpty, title.count <= 400 else { return nil }
-            return title
-        }
-        guard boundaries.count >= 2 else { return nil }
-        let start = boundaries[0].range.location + 1
-        let end = boundaries[1].range.location + 1
-        let title = ns.substring(with: NSRange(location: start, length: end - start))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard title.split(whereSeparator: \.isWhitespace).count >= 3, title.count <= 400,
-              !title.lowercased().hasPrefix("in "), !title.lowercased().hasPrefix("proceedings ") else { return nil }
-        return title
+        // The extraction rule lives in `lyra-reader-text` so the Linux preview card cannot
+        // drift from this one. The typed function returns nil for the same malformed entries
+        // (unclosed/empty quotes, `in …` prefixes, titles without a clear sentence boundary).
+        referenceCitationTitle(raw: raw)
     }
 
     /// Title case for the heading only; the full citation retains the bibliography's text.
     /// Common English minor words stay lowercase. Acronyms and mixed-case names stay intact.
     public static func displayTitle(_ title: String) -> String {
-        let minorWords: Set<String> = [
-            "a", "an", "the", "and", "but", "or", "nor", "as", "at", "by", "for", "from", "in", "into",
-            "of", "on", "onto", "per", "to", "via", "with", "without", "over", "under", "between", "among",
-            "about", "against", "before", "after", "during", "through", "within", "upon"
-        ]
-        var heading = ""
-        var end = title.startIndex
-        title.enumerateSubstrings(in: title.startIndex..<title.endIndex, options: .byWords) { word, range, _, _ in
-            guard let word else { return }
-            let separator = title[end..<range.lowerBound]
-            let beginsTitle = end == title.startIndex || separator.contains(":")
-            heading += separator
-            if word.dropFirst().contains(where: \.isUppercase) {
-                heading += word
-            } else if minorWords.contains(word.lowercased()), !beginsTitle {
-                heading += word.lowercased()
-            } else {
-                heading += word.prefix(1).uppercased() + word.dropFirst()
-            }
-            end = range.upperBound
-        }
-        heading += title[end...]
-        return heading
+        referenceDisplayTitle(title: title)
     }
 
     /// Height of `text` wrapped to `widthPt`, in points.

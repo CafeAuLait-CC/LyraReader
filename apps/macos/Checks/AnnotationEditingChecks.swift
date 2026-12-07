@@ -58,7 +58,7 @@ extension ReaderChecks {
         let headedPage = TextPage(page: 0, chars: headedChars, text: headedText, hasUnicodeMapError: false)
         let headedMap = AnnotationSentenceMap(headedPage)
         let markStart = Array("A heading\n".unicodeScalars).count
-        let markedSpan = headedMap.span(indices: Array(markStart..<headedChars.count))!
+        let markedSpan = headedMap.span(indices: Array(markStart..<headedChars.count), page: headedPage)!
         let sentence = headedMap.sentence(containing: markedSpan)
         require((headedMap.text as NSString).substring(with: NSRange(location: sentence.lowerBound, length: sentence.count))
                     == "This is the marked sentence.",

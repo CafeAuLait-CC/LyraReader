@@ -8335,6 +8335,390 @@ fn text_page_record(
     }
 }
 
+/// One rectangle in view/page-local points (top-left origin) for text-domain records.
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct TextRectRecord {
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub width_pt: f64,
+    pub height_pt: f64,
+}
+
+/// One paragraph block a Translate command can act on.
+///
+/// `start`/`end` are **inclusive** character indices into the page's `TextPage.chars`; the shell
+/// keeps using its existing closed ranges. Rectangles are in view space at 100% zoom.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TranslationBlockRecord {
+    pub page: u32,
+    pub start: u32,
+    pub end: u32,
+    pub rect: TextRectRecord,
+    /// Line rectangles in visual order (top-to-bottom, then left-to-right).
+    pub line_rects: Vec<TextRectRecord>,
+    pub source_text: String,
+    pub source_font_pt: f64,
+}
+
+/// One translation target: a whole block (`is_block`) or a free selection over the selection
+/// lines. `start`/`end` are inclusive.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TranslationTargetRecord {
+    pub page: u32,
+    pub start: u32,
+    pub end: u32,
+    pub rect: TextRectRecord,
+    pub line_rects: Vec<TextRectRecord>,
+    pub source_text: String,
+    pub source_font_pt: f64,
+    pub is_block: bool,
+}
+
+/// One character that contributed to the annotation map text.
+///
+/// `start`/`end` are UTF-16 offsets into [`AnnotationTextMapRecord::text`] (`end` exclusive).
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct AnnotationMapCharRecord {
+    pub char_index: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The annotation map's text and PDF-character-index offsets. Tokenization stays in the shell.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AnnotationTextMapRecord {
+    pub text: String,
+    /// One entry per page character that produced text (including collapsed whitespace).
+    pub offsets: Vec<AnnotationMapCharRecord>,
+}
+
+/// One annotation whose page geometry should resolve to a passage span.
+///
+/// `quads` are view-space boxes (file-owned or adopted). When non-empty they take precedence
+/// over `start`/`end`, which are inclusive character indices used by reader-created marks.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AnnotationSpanRequestRecord {
+    pub id: String,
+    pub quads: Vec<TextRectRecord>,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// One resolved passage span. `range` is `None` when no quad/character produced text; the
+/// annotation is then omitted from the sidebar, exactly like the Swift reference.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AnnotationSpanRecord {
+    pub id: String,
+    pub range: Option<TextRange>,
+}
+
+/// One merged passage cluster, ready to display.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AnnotationClusterRecord {
+    pub start: u32,
+    pub end: u32,
+    /// Map-text slice for the cluster (UTF-16 offsets, half-open).
+    pub text: String,
+    /// Request ids in cluster order.
+    pub ids: Vec<String>,
+    /// Indices into the input `spans` array, in cluster order.
+    pub mark_indices: Vec<u32>,
+}
+
+/// The map and spans for one page, computed from one character array transfer.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AnnotationPageRecord {
+    pub text_map: AnnotationTextMapRecord,
+    pub spans: Vec<AnnotationSpanRecord>,
+}
+
+fn text_rect_record(rect: lyra_reader_core::Rect) -> TextRectRecord {
+    TextRectRecord {
+        x_pt: rect.min_x(),
+        y_pt: rect.min_y(),
+        width_pt: rect.size.width,
+        height_pt: rect.size.height,
+    }
+}
+
+fn text_char_value(character: &TextChar) -> lyra_reader_text::CharBox {
+    lyra_reader_text::CharBox {
+        rect: lyra_reader_core::Rect::new(
+            character.x_pt,
+            character.y_pt,
+            character.width_pt,
+            character.height_pt,
+        ),
+        origin: lyra_reader_core::Point::new(character.x_pt, character.y_pt),
+        unicode: character.unicode,
+        font_size: character.height_pt,
+        logical_order: 0,
+    }
+}
+
+fn annotation_map_text_record(map: lyra_reader_text::AnnotationTextMap) -> AnnotationTextMapRecord {
+    AnnotationTextMapRecord {
+        text: map.text,
+        offsets: map
+            .chars
+            .into_iter()
+            .map(|character| AnnotationMapCharRecord {
+                char_index: character.char_index,
+                start: character.start,
+                end: character.end,
+            })
+            .collect(),
+    }
+}
+
+fn annotation_span_record(span: lyra_reader_text::AnnotationSpan) -> AnnotationSpanRecord {
+    AnnotationSpanRecord {
+        id: span.id,
+        range: span.range.map(|range| TextRange {
+            start: range.start,
+            end: range.end,
+        }),
+    }
+}
+
+fn annotation_span_request(
+    request: &AnnotationSpanRequestRecord,
+) -> lyra_reader_text::AnnotationSpanRequest {
+    lyra_reader_text::AnnotationSpanRequest {
+        id: request.id.clone(),
+        quads: request
+            .quads
+            .iter()
+            .map(|quad| {
+                lyra_reader_core::Rect::new(quad.x_pt, quad.y_pt, quad.width_pt, quad.height_pt)
+            })
+            .collect(),
+        range: (request.start, request.end),
+    }
+}
+
+/// Paragraph blocks for one page's text layer.
+///
+/// This is the one implementation of the block rule: the card, the translation command and the
+/// cached-entry validator all call it. It does not cap the page or the target count; an empty or
+/// blank page returns an empty array.
+#[uniffi::export]
+pub fn translation_blocks(page: u32, chars: Vec<TextChar>) -> Vec<TranslationBlockRecord> {
+    let text_page = lyra_reader_text::TextPage {
+        page: PageIndex(page),
+        chars: chars.iter().map(text_char_value).collect(),
+        blocks: Vec::new(),
+        text: String::new(),
+        is_generated: false,
+        has_unicode_map_error: false,
+    };
+    lyra_reader_text::translation_blocks(page, &text_page)
+        .into_iter()
+        .map(|block| TranslationBlockRecord {
+            page: block.page,
+            start: block.range.0,
+            end: block.range.1,
+            rect: text_rect_record(block.rect),
+            line_rects: block.line_rects.into_iter().map(text_rect_record).collect(),
+            source_text: block.source_text,
+            source_font_pt: block.source_font_pt,
+        })
+        .collect()
+}
+
+/// Translation targets for an inclusive selection range.
+#[uniffi::export]
+pub fn translation_targets(
+    page: u32,
+    chars: Vec<TextChar>,
+    start: u32,
+    end: u32,
+) -> Vec<TranslationTargetRecord> {
+    let text_page = lyra_reader_text::TextPage {
+        page: PageIndex(page),
+        chars: chars.iter().map(text_char_value).collect(),
+        blocks: Vec::new(),
+        text: String::new(),
+        is_generated: false,
+        has_unicode_map_error: false,
+    };
+    lyra_reader_text::translation_targets(page, (start, end), &text_page)
+        .into_iter()
+        .map(|target| TranslationTargetRecord {
+            page: target.page,
+            start: target.range.0,
+            end: target.range.1,
+            rect: text_rect_record(target.rect),
+            line_rects: target
+                .line_rects
+                .into_iter()
+                .map(text_rect_record)
+                .collect(),
+            source_text: target.source_text,
+            source_font_pt: target.source_font_pt,
+            is_block: target.is_block,
+        })
+        .collect()
+}
+
+/// Trim whitespace/newlines from both ends of an inclusive character range.
+///
+/// The result stays aligned with the page's character indices (nothing is normalised). `None`
+/// means the range is empty, all whitespace or wholly outside the page, which Swift represents
+/// as `nil`; callers must not fall back to a page-wide selection.
+#[uniffi::export]
+pub fn translation_trimmed_range(chars: Vec<TextChar>, start: u32, end: u32) -> Option<TextRange> {
+    let text_page = lyra_reader_text::TextPage {
+        page: PageIndex(0),
+        chars: chars.iter().map(text_char_value).collect(),
+        blocks: Vec::new(),
+        text: String::new(),
+        is_generated: false,
+        has_unicode_map_error: false,
+    };
+    lyra_reader_text::trimmed_range(&text_page.chars, (start, end)).map(|range| TextRange {
+        start: range.0,
+        end: range.1,
+    })
+}
+
+/// Title of a bibliography entry, or `None` when the entry has no clear title.
+#[uniffi::export]
+pub fn reference_citation_title(raw: String) -> Option<String> {
+    lyra_reader_text::citation_title(&raw)
+}
+
+/// Display-title case for the citation card heading.
+#[uniffi::export]
+pub fn reference_display_title(title: String) -> String {
+    lyra_reader_text::display_title(&title)
+}
+
+/// Annotation map text and offsets for one page's text layer.
+#[uniffi::export]
+pub fn annotation_text_map(chars: Vec<TextChar>) -> AnnotationTextMapRecord {
+    let page_chars: Vec<_> = chars.iter().map(text_char_value).collect();
+    annotation_map_text_record(lyra_reader_text::annotation_text_map(&page_chars))
+}
+
+/// Annotation map and spans for one page, in one character-array transfer.
+#[uniffi::export]
+pub fn annotation_page(
+    chars: Vec<TextChar>,
+    requests: Vec<AnnotationSpanRequestRecord>,
+) -> AnnotationPageRecord {
+    let page_chars: Vec<_> = chars.iter().map(text_char_value).collect();
+    let map = lyra_reader_text::annotation_text_map(&page_chars);
+    let resolved_requests: Vec<_> = requests.iter().map(annotation_span_request).collect();
+    let spans = lyra_reader_text::annotation_spans(&map, &resolved_requests)
+        .into_iter()
+        .map(annotation_span_record)
+        .collect();
+    AnnotationPageRecord {
+        text_map: annotation_map_text_record(map),
+        spans,
+    }
+}
+
+/// Resolve page quads to the span from the first to the last covered character.
+#[uniffi::export]
+pub fn annotation_span_overlapping(
+    chars: Vec<TextChar>,
+    regions: Vec<TextRectRecord>,
+) -> Option<TextRange> {
+    let page_chars: Vec<_> = chars.iter().map(text_char_value).collect();
+    let map = lyra_reader_text::annotation_text_map(&page_chars);
+    let regions: Vec<_> = regions
+        .iter()
+        .map(|region| {
+            lyra_reader_core::Rect::new(region.x_pt, region.y_pt, region.width_pt, region.height_pt)
+        })
+        .collect();
+    lyra_reader_text::annotation_span_overlapping(&map, &regions).map(|range| TextRange {
+        start: range.start,
+        end: range.end,
+    })
+}
+
+/// Resolve an inclusive character-index range to a UTF-16 span.
+#[uniffi::export]
+pub fn annotation_span_indices(chars: Vec<TextChar>, start: u32, end: u32) -> Option<TextRange> {
+    let page_chars: Vec<_> = chars.iter().map(text_char_value).collect();
+    let map = lyra_reader_text::annotation_text_map(&page_chars);
+    lyra_reader_text::annotation_span_indices(&map, (start, end)).map(|range| TextRange {
+        start: range.start,
+        end: range.end,
+    })
+}
+
+/// Expand a span to every sentence it touches, using the tokenizer ranges from the shell.
+#[uniffi::export]
+pub fn annotation_sentence_containing(
+    sentences: Vec<TextRange>,
+    start: u32,
+    end: u32,
+) -> TextRange {
+    let sentences: Vec<_> = sentences
+        .into_iter()
+        .map(|range| lyra_reader_text::Utf16Range::new(range.start, range.end))
+        .collect();
+    let range = lyra_reader_text::annotation_sentence_containing(
+        &sentences,
+        lyra_reader_text::Utf16Range::new(start, end),
+    );
+    TextRange {
+        start: range.start,
+        end: range.end,
+    }
+}
+
+/// Expand, sort and merge resolved spans into display clusters.
+///
+/// `text` is the map text from [`annotation_page`]/[`annotation_text_map`]; each cluster's text
+/// is sliced from it by UTF-16 offsets. The shell supplies the tokenizer's sentence ranges.
+#[uniffi::export]
+pub fn annotation_clusters(
+    text: String,
+    spans: Vec<AnnotationSpanRecord>,
+    sentences: Vec<TextRange>,
+) -> Vec<AnnotationClusterRecord> {
+    let resolved: Vec<(usize, lyra_reader_text::Utf16Range)> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| {
+            span.range.map(|range| {
+                (
+                    index,
+                    lyra_reader_text::Utf16Range::new(range.start, range.end),
+                )
+            })
+        })
+        .collect();
+    let marks: Vec<_> = resolved.iter().map(|(_, range)| *range).collect();
+    let sentences: Vec<_> = sentences
+        .into_iter()
+        .map(|range| lyra_reader_text::Utf16Range::new(range.start, range.end))
+        .collect();
+    lyra_reader_text::annotation_clusters(&marks, &sentences)
+        .into_iter()
+        .map(|cluster| AnnotationClusterRecord {
+            start: cluster.range.start,
+            end: cluster.range.end,
+            text: lyra_reader_text::annotation_text_slice(&text, cluster.range),
+            ids: cluster
+                .marks
+                .iter()
+                .map(|mark| spans[resolved[*mark].0].id.clone())
+                .collect(),
+            mark_indices: cluster
+                .marks
+                .iter()
+                .map(|mark| resolved[*mark].0 as u32)
+                .collect(),
+        })
+        .collect()
+}
+
 /// One rasterized tile of a page.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TileBitmap {

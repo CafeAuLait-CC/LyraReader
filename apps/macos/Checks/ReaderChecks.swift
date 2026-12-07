@@ -151,6 +151,26 @@ struct ReaderChecks {
                 fixture: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--write-text-domain-oracle") {
+            guard flag + 1 < CommandLine.arguments.count else {
+                FileHandle.standardError.write(
+                    Data("--write-text-domain-oracle needs the repository root\n".utf8))
+                exit(2)
+            }
+            try await writeTextDomainOracle(
+                root: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            return
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-text-domain-oracle") {
+            guard flag + 1 < CommandLine.arguments.count else {
+                FileHandle.standardError.write(
+                    Data("--check-text-domain-oracle needs the repository root\n".utf8))
+                exit(2)
+            }
+            try await checkTextDomainOracle(
+                root: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            return
+        }
         if let flag = CommandLine.arguments.firstIndex(of: "--bench-hit-test") {
             // Opt-in measurement only (`LyraReaderChecks --bench-hit-test dataset.jsonl`).
             guard flag + 1 < CommandLine.arguments.count else {
@@ -1486,6 +1506,13 @@ struct ReaderChecks {
                 // thresholds, drag neighbours).
                 try checkTextSelectionParity(
                     fixture: root.appendingPathComponent("tests/fixtures/text-selection-parity.json"))
+            }),
+            ("text-domain-oracle", {
+                // Check-only: the committed golden pins translation blocks/targets, citation
+                // title/heading and annotation map/spans/clusters against the frozen Swift
+                // oracle. Registered with the other text-domain checks so the full suite and
+                // every shard that owns this index enforce it; it never writes the fixture.
+                try await checkTextDomainOracle(root: root)
             }),
             ("quit-unsaved", {
                 // Quit (⌘Q) with unsaved documents: Cancel, Discard All, Save All, a cancelled

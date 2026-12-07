@@ -39,7 +39,9 @@ extension ReaderChecks {
             ("[12] A. Author and B. Writer. A useful research title. Journal, 2024.",
              "A useful research title."),
             ("A. Author. Learning from motion, \"a study\" in 3D. Journal, 2024.",
-             "Learning from motion, \"a study\" in 3D.")
+             "Learning from motion, \"a study\" in 3D."),
+            ("[5] E. Dumas and X. Wang, “Unicode and acronyms: CNN, LSTM and 3D,” Journal, 2022.",
+             "Unicode and acronyms: CNN, LSTM and 3D")
         ]
         for (citation, expected) in cases {
             require(ReferencePreviewLayout.citationTitle(from: citation) == expected,
@@ -57,7 +59,9 @@ extension ReaderChecks {
             ("Flow matching for generative modeling.", "Flow Matching for Generative Modeling."),
             ("Learning with NeRF and iPhone: a study of 3D motion",
              "Learning with NeRF and iPhone: A Study of 3D Motion"),
-            ("Motion-driven learning from 3D shapes", "Motion-Driven Learning from 3D Shapes")
+            ("Motion-driven learning from 3D shapes", "Motion-Driven Learning from 3D Shapes"),
+            ("Unicode and acronyms: CNN, LSTM and 3D",
+             "Unicode and Acronyms: CNN, LSTM and 3D")
         ]
         for (source, expected) in headings {
             require(ReferencePreviewLayout.displayTitle(source) == expected,
