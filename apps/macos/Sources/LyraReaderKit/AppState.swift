@@ -11497,6 +11497,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     package var pageEditCurrentToOriginalForChecks: [Int] {
         pageEditSession?.currentToOriginal ?? []
     }
+    /// Test visibility for the page-selection equivalence freeze: the shift-extension anchor.
+    package var pageSelectionAnchorForChecks: Int? { pageSelectionAnchor }
 
     /// Why the last open did or did not restore a cached page-edit session.
     ///
@@ -11515,10 +11517,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// no selection.
     public var selectedPageIndices: [Int] {
         let count = document?.pageCount ?? 0
-        guard count > 0 else { return [] }
-        let selected = pageSelection.filter { $0 >= 0 && $0 < count }.sorted()
-        if !selected.isEmpty { return selected }
-        return [min(max(currentPage - 1, 0), count - 1)]
+        return LyraReaderBindings.selectedPageIndices(
+            pageCount: UInt32(clamping: max(0, count)),
+            currentPage: UInt32(clamping: max(0, currentPage)),
+            selection: pageSelection.sorted().map { UInt32(clamping: max(0, $0)) }
+        ).map { Int($0) }
     }
 
     /// The display name for suggestions and alerts. During a session the open document is a
@@ -11541,19 +11544,21 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     public func selectPage(_ page: Int, extending: Bool, toggling: Bool) {
         guard let pageCount = document?.pageCount, page >= 0, page < pageCount else { return }
-        if extending, let anchor = pageSelectionAnchor {
-            pageSelection.formUnion(anchor <= page ? anchor...page : page...anchor)
-        } else if toggling {
-            if pageSelection.contains(page) {
-                pageSelection.remove(page)
-            } else {
-                pageSelection.insert(page)
-            }
-            pageSelectionAnchor = page
-        } else {
-            pageSelection = [page]
-            pageSelectionAnchor = page
-        }
+        // The click policy (replace/extend/toggle, anchor movement and sanitizing) lives in
+        // `lyra-reader-session`; this method only forwards the two modifier results and
+        // republishes the typed result.
+        let result = updatePageSelection(
+            pageCount: UInt32(clamping: pageCount),
+            clickedPage: UInt32(clamping: page),
+            selection: PageSelectionRecord(
+                pages: pageSelection.sorted().map { UInt32(clamping: max(0, $0)) },
+                anchor: pageSelectionAnchor.map { UInt32(clamping: max(0, $0)) }
+            ),
+            extend: extending,
+            toggle: toggling
+        )
+        pageSelection = Set(result.pages.map { Int($0) })
+        pageSelectionAnchor = result.anchor.map { Int($0) }
         statusMessage = pageSelection.count <= 1
             ? "Page \(page + 1) selected · ⌘-click to add pages, shift-click for a range"
             : "\(pageSelection.count) pages selected"
@@ -12791,7 +12796,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         bookmarks = newBookmarks
         annotationRecordSlots = newSlots
         pageSelection = newSelection
-        pageSelectionAnchor = newSelection.first
+        // The remap's anchor is the lowest selected page. The old `Set.first` was hash-seed
+        // dependent for multi-page selections; the Rust rule is deterministic and shares one
+        // answer with every shell.
+        pageSelectionAnchor = postPageEditAnchor(
+            selection: newSelection.sorted().map { UInt32(clamping: max(0, $0)) }
+        ).map { Int($0) }
         currentPage = min(max(1, newCurrentPage), max(loaded.pageCount, 1))
         scrollYPt = keepCanvas ? clampedScrollOffset(previousScroll) : displayPageTop(currentPage - 1)
         reloadVisiblePages()

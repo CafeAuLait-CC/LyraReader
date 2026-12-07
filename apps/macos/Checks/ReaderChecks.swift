@@ -787,6 +787,12 @@ struct ReaderChecks {
             print("Page-operation checks passed")
             return
         }
+        if CommandLine.arguments.contains("--check-page-selection") {
+            let root = checkRoot(CommandLine.arguments.dropFirst(2).first)
+            try await pageSelectionChecks(root: root)
+            print("Page-selection checks passed")
+            return
+        }
         // Lets the thumbnail drag/reorder checks run on their own
         // (`LyraReaderChecks --check-thumbnail-drag .`).
         if CommandLine.arguments.contains("--check-thumbnail-drag") {
@@ -1395,6 +1401,12 @@ struct ReaderChecks {
                 // Registered before the frame-scheduling checks: those need a presentable surface and
                 // stop the run where the display is unavailable (an occluded window never presents).
                 try await pageOperationChecks(root: root)
+            }),
+            ("page-selection", {
+                // The thumbnail selection/anchor policy now lives in `lyra-reader-session`; this
+                // suite freezes the pre-change click semantics, the filtered/fallback page list,
+                // tab restore, and the page-edit remap rule. Pure state: no window or surface.
+                try await pageSelectionChecks(root: root)
             }),
             ("document-transaction", {
                 // The pre-change freeze for the page-edit transaction/recovery state, compared

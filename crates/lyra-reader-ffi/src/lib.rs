@@ -46,11 +46,15 @@ mod document_source;
 pub mod format;
 mod index_cache;
 pub mod navigation;
+pub mod page_selection;
 pub mod transaction;
 pub use api::{DocumentSummary, LyraReaderDocument, LyraReaderEngine, LyraReaderFfiError};
 pub use navigation::{
     LyraReaderNavigationHistory, NavigationHistorySnapshotRecord, ReaderLocationRecord,
     ReaderSelectionRecord,
+};
+pub use page_selection::{
+    PageSelectionRecord, post_page_edit_anchor, selected_page_indices, update_page_selection,
 };
 pub use transaction::{
     DocumentTransactionApplyRecord, DocumentTransactionInputRecord, DocumentTransactionStartRecord,
