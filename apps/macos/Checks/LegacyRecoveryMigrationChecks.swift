@@ -90,7 +90,7 @@ extension ReaderChecks {
             let applied = try await transaction.apply(.insertBlank(index: 1))
             require(applied.pageCount == 4 && applied.state.operations == [label],
                     "the legacy-layout fixture stages a real four-page inserted revision")
-            transaction.close(deleteFiles: false)
+            try transaction.close(deleteFiles: false)
             return LegacySession(
                 document: document,
                 directory: legacy,

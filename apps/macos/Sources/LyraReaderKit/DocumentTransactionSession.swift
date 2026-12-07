@@ -128,8 +128,8 @@ package final class DocumentTransactionSession: @unchecked Sendable {
         return state
     }
 
-    package func close(deleteFiles: Bool) {
-        try? handle.close(deleteFiles: deleteFiles)
+    package func close(deleteFiles: Bool) throws {
+        try handle.close(deleteFiles: deleteFiles)
     }
 
     private static func record(_ operation: PageEditOperation) -> PageOperationRecord {
