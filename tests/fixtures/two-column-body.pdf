@@ -1,0 +1,45 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [4 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>
+endobj
+5 0 obj
+<< /Length 851 >>
+stream
+0 0 0 rg
+BT /F1 10 Tf 60 760 Td (The left column starts a paragraph that wraps) Tj ET
+BT /F1 10 Tf 60 746 Td (onto a second and a third line of the same) Tj ET
+BT /F1 10 Tf 60 732 Td (paragraph, with a shared baseline in the right) Tj ET
+BT /F1 10 Tf 60 718 Td (column.) Tj ET
+BT /F1 10 Tf 60 680 Td (A second paragraph begins after a clearer gap,) Tj ET
+BT /F1 10 Tf 60 666 Td (and its last line ends the left column content.) Tj ET
+BT /F1 10 Tf 330 760 Td (Results) Tj ET
+BT /F1 10 Tf 330 746 Td (The right column opens with a heading and then) Tj ET
+BT /F1 10 Tf 330 732 Td (continues with a paragraph whose lines share) Tj ET
+BT /F1 10 Tf 330 718 Td (their baselines with the left column exactly.) Tj ET
+BT /F1 10 Tf 330 680 Td (Its second paragraph follows the same pitch and) Tj ET
+BT /F1 10 Tf 330 666 Td (ends with one short final line.) Tj ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000121 00000 n 
+0000000218 00000 n 
+0000000344 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1246
+%%EOF
