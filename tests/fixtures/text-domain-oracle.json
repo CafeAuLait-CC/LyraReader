@@ -18691,6 +18691,36 @@
       "title" : null
     },
     {
+      "heading" : "Later Proper Title",
+      "raw" : "A. Author, “Unclosed, \"Later proper title,\" Journal.",
+      "title" : "Later proper title"
+    },
+    {
+      "heading" : "Straight Title",
+      "raw" : "A. Author, “Unclosed. \"Straight title,\" Journal, 2024.",
+      "title" : "Straight title"
+    },
+    {
+      "heading" : "Reference",
+      "raw" : "A. Author, “Unclosed quote and then \"Another proper title,\" Journal, 2024.",
+      "title" : null
+    },
+    {
+      "heading" : "Later Proper Title",
+      "raw" : "A. Author, “Unclosed, \"Later proper title,\" Journal, 2024. Extra text.",
+      "title" : "Later proper title"
+    },
+    {
+      "heading" : "Unicode Label Title",
+      "raw" : "[١٢] A. Author, “Unicode label title,” Journal, 2024.",
+      "title" : "Unicode label title"
+    },
+    {
+      "heading" : "Fullwidth Label Title",
+      "raw" : "[１２] A. Author, \"Fullwidth label title,\" Journal, 2024.",
+      "title" : "Fullwidth label title"
+    },
+    {
       "heading" : "Reference",
       "raw" : "[13] A. Author. In Proceedings of a Conference. 2024.",
       "title" : null

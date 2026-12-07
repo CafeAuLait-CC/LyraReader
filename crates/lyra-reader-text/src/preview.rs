@@ -18,15 +18,13 @@
 //! lowercases common English minor words except at the start and after a colon, and leaves the
 //! text between words byte-for-byte untouched.
 //!
-//! # Deliberate difference from the Swift oracle
+//! # Decimal labels
 //!
-//! The label prefix is recognised with **ASCII** decimal digits. `NSRegularExpression`'s `\d`
-//! also matches other Unicode `Nd` digits; reproducing that exactly would require a generated
-//! Unicode category table, which the audit explicitly rejected for this feature. Citation labels
-//! are written `[7]` or `12.` in every corpus this code sees, and non-ASCII labels merely fail to
-//! strip rather than corrupting the title. This is the one data-dependent difference, and it is
-//! recorded in the PR.
+//! The label prefix uses the Unicode `Nd` (DecimalNumber) general category, matching
+//! `NSRegularExpression`'s `\d` for `[7]`, `12.`, `[١٢]` and `[１２]`. The category comes from the
+//! generated `unicode-properties` tables, not a hand-maintained digit range.
 
+use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
 
 /// Characters `CharacterSet.whitespacesAndNewlines` contains on macOS.
@@ -66,7 +64,7 @@ fn strip_label(text: &str) -> &str {
     }
     let mut digits_len = 0;
     for character in rest.chars() {
-        if !character.is_ascii_digit() {
+        if character.general_category() != GeneralCategory::DecimalNumber {
             break;
         }
         digits_len += character.len_utf8();
@@ -313,6 +311,39 @@ pub fn display_title(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unclosed_curly_quote_does_not_hide_a_later_straight_quote() {
+        // The prior audit's counterexample: the first curly quote never closes, but the later
+        // comma + straight-quoted phrase is still a valid title match and must be returned.
+        assert_eq!(
+            citation_title("A. Author, “Unclosed, \"Later proper title,\" Journal.").as_deref(),
+            Some("Later proper title")
+        );
+        assert_eq!(
+            citation_title("A. Author, “Unclosed. \"Straight title,\" Journal, 2024.").as_deref(),
+            Some("Straight title")
+        );
+        // With no later quoted phrase the entry falls back to sentence boundaries and yields no
+        // title, exactly like the Swift oracle.
+        assert_eq!(
+            citation_title("A. Author, “Unclosed title, Journal, 2024."),
+            None
+        );
+    }
+
+    #[test]
+    fn unicode_decimal_labels_are_stripped_like_swift() {
+        assert_eq!(
+            citation_title("[١٢] A. Author, “Unicode label title,” Journal, 2024.").as_deref(),
+            Some("Unicode label title")
+        );
+        assert_eq!(
+            citation_title("[１２] A. Author, \"Fullwidth label title,\" Journal, 2024.")
+                .as_deref(),
+            Some("Fullwidth label title")
+        );
+    }
 
     #[test]
     fn an_unclosed_quote_is_not_a_title() {

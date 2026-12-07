@@ -17,6 +17,9 @@ unicode-segmentation = { workspace = true }
 # CitationStyle is persisted in the document index cache; the cache is invalidated by
 # content hash, so a style can only be read back for the bytes that produced it.
 serde = { version = "1", features = ["derive"] }
+# General category only, for `\d` parity with NSRegularExpression when stripping a citation
+# label. Already in Cargo.lock through another workspace dependency; MIT/Apache-2.0.
+unicode-properties = { version = "0.1", default-features = false, features = ["general-category"] }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
