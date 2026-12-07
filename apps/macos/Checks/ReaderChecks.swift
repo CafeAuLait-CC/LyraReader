@@ -1507,6 +1507,13 @@ struct ReaderChecks {
                 try checkTextSelectionParity(
                     fixture: root.appendingPathComponent("tests/fixtures/text-selection-parity.json"))
             }),
+            ("text-domain-oracle", {
+                // Check-only: the committed golden pins translation blocks/targets, citation
+                // title/heading and annotation map/spans/clusters against the frozen Swift
+                // oracle. Registered with the other text-domain checks so the full suite and
+                // every shard that owns this index enforce it; it never writes the fixture.
+                try await checkTextDomainOracle(root: root)
+            }),
             ("quit-unsaved", {
                 // Quit (⌘Q) with unsaved documents: Cancel, Discard All, Save All, a cancelled
                 // Save As, the clean-exit handshake, and the crash-recovery path that must keep
