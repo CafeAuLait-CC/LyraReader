@@ -40,6 +40,12 @@ extension ReaderChecks {
         let styled = passages[0].attributed(appearance: .original)
         require(styled.runs.allSatisfy { $0.backgroundColor != nil },
                 "the full Unicode title retains its highlight after geometry-to-text mapping")
+        require(passages.allSatisfy { passage in
+            passage.marks.allSatisfy { mark in
+                mark.range.lowerBound >= passage.start
+                    && mark.range.upperBound <= passage.start + passage.text.utf16.count
+            }
+        }, "every mark span stays inside its merged passage text")
         let restored = try JSONDecoder().decode(AppState.Annotation.self, from: JSONEncoder().encode(adopted))
         require(excerpt(restored).first?.text == expected,
                 "existing saved annotations with 0...0 and file quads require no migration")
@@ -54,6 +60,21 @@ extension ReaderChecks {
             color: AppState.highlightPalette[0].color, note: "", createdAt: Date())
         require(excerpt(own).first?.text.trimmingCharacters(in: .whitespacesAndNewlines) == "A separate body sentence.",
                 "new range-based annotations keep their existing sentence excerpts")
+
+        // A title mark and a body mark are in different paragraphs, so the sentence expansion
+        // must produce two clusters in reading order. The Rust implementation owns the merge;
+        // the Swift build owns the mark metadata.
+        var clusterMaps = [0: AnnotationSentenceMap(page)]
+        let clusters = AnnotationPassage.build(
+            document: [], own: [adopted, own], pages: [0: page], maps: &clusterMaps)
+        require(clusters.count == 2 && clusters[0].start < clusters[1].start,
+                "annotation passages are emitted in cluster reading order")
+        require(clusters[0].marks.contains { $0.source == .own(adopted.id) }
+                    && clusters[1].marks.contains { $0.source == .own(own.id) },
+                "each cluster carries its own annotation")
+        require(clusters[0].id == "0:\(clusters[0].start)"
+                    && clusters[1].id == "0:\(clusters[1].start)",
+                "passage identity is page plus cluster start")
 
         let input = root.appendingPathComponent("pdf-samples/with_annotations/review_ashley_du_0904.pdf")
         guard FileManager.default.fileExists(atPath: input.path) else { return }
