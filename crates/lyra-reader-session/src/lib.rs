@@ -8,16 +8,24 @@
 //!
 //! The navigation-history state machine is in [`navigation`]; the shell drives it through the
 //! FFI object `LyraReaderNavigationHistory` and keeps only published mirrors of the stacks.
+//!
+//! The thumbnail page-selection policy is in [`page_selection`]: plain/shift/command clicks
+//! resolve to one sorted selection plus an extend anchor, and page commands ask the same module
+//! which pages to act on.
 
 pub mod command;
 pub mod layout;
 pub mod navigation;
+pub mod page_selection;
 pub mod viewport;
 
 pub use command::{Anchor, Command, Event, Layout, Zoom};
 pub use layout::{DocumentLayout, LayoutMode, PagePlacement};
 pub use navigation::{
     NAVIGATION_HISTORY_LIMIT, NavigationHistory, ReaderLocation, ReaderSelection,
+};
+pub use page_selection::{
+    PageSelection, post_page_edit_anchor, selected_page_indices, update_page_selection,
 };
 pub use viewport::{
     MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, Viewport, ZOOM_PRESET_INSET_PT, ZoomRequest, clamp_scroll,
