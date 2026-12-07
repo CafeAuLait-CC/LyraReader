@@ -1687,7 +1687,7 @@ impl RawDocument {
     fn page_count(&self) -> Result<u32> {
         let _guard = crate::backend::lock_pdfium()?;
         // SAFETY: `document` is live.
-        Ok(unsafe { (self.api.get_page_count)(self.document) }.max(0) as u32)
+        crate::limits::page_count(unsafe { (self.api.get_page_count)(self.document) })
     }
 
     /// `FPDF_GetSecurityHandlerRevision`: -1 when the PDF carries no encryption dictionary.
@@ -1968,6 +1968,52 @@ mod tests {
     use crate::annotations::AnnotationReader;
     use crate::test_support::scratch;
     use lyra_reader_core::RawAnnotation;
+
+    /// Resolves a second editing API and lets a test replace one entry point.
+    fn api_with(update: impl FnOnce(&mut PageApi)) -> Option<&'static PageApi> {
+        for candidate in crate::backend::library_candidates() {
+            // SAFETY: same contract as the production resolver; the test only changes a pointer
+            // after every symbol has been resolved from the loaded PDFium library.
+            let Ok(library) = (unsafe { Library::new(candidate.as_os_str()) }) else {
+                continue;
+            };
+            let Some(mut api) = (unsafe { resolve(library) }) else {
+                continue;
+            };
+            update(&mut api);
+            return Some(Box::leak(Box::new(api)));
+        }
+        None
+    }
+
+    /// SAFETY: the count is consumed without touching the document handle.
+    unsafe extern "C" fn failed_page_count(_: FpdfDocument) -> c_int {
+        -1
+    }
+
+    #[test]
+    fn a_negative_page_count_is_an_error_not_an_empty_document() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let Some(api) = api_with(|api| api.get_page_count = failed_page_count) else {
+            eprintln!("skipping: the page-editing API could not be resolved");
+            return;
+        };
+        let bytes =
+            std::fs::read(crate::test_support::fixture("text-page.pdf")).expect("read the fixture");
+        let document = RawDocument::load(api, bytes, None).expect("load a real document");
+
+        let error = document
+            .page_count()
+            .expect_err("FPDF_GetPageCount's -1 sentinel must not become zero pages");
+        assert_eq!(error.code, ErrorCode::CorruptDocument);
+        assert!(
+            error.message.contains("-1"),
+            "the error must name the count PDFium returned: {error}"
+        );
+    }
 
     fn copy_fixture(directory: &Path, name: &str) -> PathBuf {
         crate::test_support::copy_fixture(directory, name, name)

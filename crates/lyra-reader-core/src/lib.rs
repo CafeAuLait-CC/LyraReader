@@ -28,7 +28,7 @@ pub use backend::{
     RawAnnotationKind, RawAnnotationLine, RawCharBox, RawStamp, RawStampImage,
     RawStampImageEncoding, RawTextPage,
 };
-pub use config::{CacheBudget, EngineConfig};
+pub use config::{CacheBudget, EngineConfig, MAX_PAGE_EDGE_PX};
 pub use document::{
     DestView, Destination, DocId, DocMetadata, DocumentSnapshot, EmbeddedMetadata, LinkInfo,
     LinkKind, OutlineNode, PageIndex, PageInfo, XmpMetadata,

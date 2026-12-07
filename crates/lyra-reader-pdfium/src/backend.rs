@@ -5,10 +5,10 @@
 
 use crate::annotations::{AnnotationPageReport, AnnotationReader};
 use lyra_reader_core::{
-    DocMetadata, DocumentBackend, EmbeddedMetadata, ErrorCode, LineSegment, LinkInfo,
-    LyraReaderError, OutlineNode, PageGeometry, PageIndex, PageInfo, Point, RasterFormat,
-    RasterRequest, RasterTile, RawAnnotation, RawCharBox, RawTextPage, Rect, Result, Rotation,
-    Size, Transform2D,
+    DocMetadata, DocumentBackend, EmbeddedMetadata, EngineConfig, ErrorCode, LineSegment, LinkInfo,
+    LyraReaderError, MAX_PAGE_EDGE_PX, OutlineNode, PageGeometry, PageIndex, PageInfo, Point,
+    RasterFormat, RasterRequest, RasterTile, RawAnnotation, RawCharBox, RawTextPage, Rect, Result,
+    Rotation, Size, Transform2D,
 };
 use pdfium_render::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -221,6 +221,16 @@ fn destination_landing(settings: &PdfDestinationViewSettings) -> DestinationLand
     }
 }
 
+/// Maps a PDFium destination page index to a navigation target.
+///
+/// PDFium documents `-1` as "this destination has no page". Clamping that to zero would make
+/// a broken link jump to page 1, so any index that is not a real 0-based page stays `None`.
+/// `pdfium-render` currently converts `-1` into `Err` before this function sees it; keeping the
+/// filter here means the C contract, not the wrapper's current error mapping, is what decides.
+fn destination_page(index: i32) -> Option<PageIndex> {
+    u32::try_from(index).ok().map(PageIndex)
+}
+
 /// Where a destination lands: a rectangle, a top edge, a left edge, or nothing.
 ///
 /// `/Fit` and `/FitB` say nothing about position; `/FitH` carries only y; `/XYZ` may carry x and
@@ -246,11 +256,29 @@ pub fn destination_region_view_space(rect: Rect, page_height: f64) -> Rect {
     )
 }
 
+/// A page count that is known not to be PDFium's `-1` failure sentinel.
+///
+/// The wrapper exists so the open paths cannot store a clamped failure even if a future edit
+/// reaches for `.max(0)`: the field only accepts a value that went through
+/// [`crate::limits::page_count`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PageCount(u32);
+
+impl PageCount {
+    fn from_pdfium(reported: i32) -> Result<Self> {
+        crate::limits::page_count(reported).map(Self)
+    }
+
+    fn get(self) -> u32 {
+        self.0
+    }
+}
+
 /// A document opened through PDFium.
 pub struct PdfiumBackend {
     /// Borrows from the process-wide [`Pdfium`], hence `'static`.
     document: Option<PdfDocument<'static>>,
-    page_count: u32,
+    page_count: PageCount,
     path: PathBuf,
     /// Kept so [`PdfiumBackend::reopen`] can hand another thread its own copy.
     password: Option<String>,
@@ -314,8 +342,12 @@ impl PdfiumBackend {
                     .security_handler_revision()
                     .map(|revision| revision != PdfSecurityHandlerRevision::Unprotected)
                     .unwrap_or(false);
+                // `FPDF_GetPageCount` returns -1 on failure. Clamping that to zero would turn
+                // a broken document into an empty one, so the sentinel stays an error.
+                let page_count = PageCount::from_pdfium(document.pages().len())
+                    .map_err(|error| error.with_detail(format!("path: {}", path.display())))?;
                 Ok(Self {
-                    page_count: document.pages().len().max(0) as u32,
+                    page_count,
                     document: Some(document),
                     path: path.to_path_buf(),
                     password: password.map(str::to_string),
@@ -363,18 +395,24 @@ impl PdfiumBackend {
         let _guard = crate::backend::lock_pdfium()?;
         let document = pdfium.load_pdf_from_byte_vec(bytes, None);
         match document {
-            Ok(document) => Ok(Self {
-                page_count: document.pages().len().max(0) as u32,
-                document: Some(document),
-                path: display_path.to_path_buf(),
-                password: None,
-                encrypted: false,
-                needs_password: false,
-                raster_lock: std::sync::Mutex::new(()),
-                annotation_reader: std::sync::OnceLock::new(),
-                annotation_rendering: std::sync::Mutex::new(HashMap::new()),
-                link_borders: std::sync::Mutex::new(LinkBorderCache::default()),
-            }),
+            Ok(document) => {
+                let page_count =
+                    PageCount::from_pdfium(document.pages().len()).map_err(|error| {
+                        error.with_detail(format!("display path: {}", display_path.display()))
+                    })?;
+                Ok(Self {
+                    page_count,
+                    document: Some(document),
+                    path: display_path.to_path_buf(),
+                    password: None,
+                    encrypted: false,
+                    needs_password: false,
+                    raster_lock: std::sync::Mutex::new(()),
+                    annotation_reader: std::sync::OnceLock::new(),
+                    annotation_rendering: std::sync::Mutex::new(HashMap::new()),
+                    link_borders: std::sync::Mutex::new(LinkBorderCache::default()),
+                })
+            }
             Err(PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError)) => {
                 Err(LyraReaderError::new(
                     ErrorCode::Encrypted,
@@ -566,10 +604,7 @@ impl PdfiumBackend {
                 } else if let Some(local) = action.as_local_destination_action()
                     && let Ok(destination) = local.destination()
                 {
-                    target = destination
-                        .page_index()
-                        .ok()
-                        .map(|index| PageIndex(index.max(0) as u32));
+                    target = destination.page_index().ok().and_then(destination_page);
 
                     if let Ok(settings) = destination.view_settings() {
                         let landing = destination_landing(&settings);
@@ -588,10 +623,7 @@ impl PdfiumBackend {
                 && target.is_none()
                 && let Some(destination) = link.destination()
             {
-                target = destination
-                    .page_index()
-                    .ok()
-                    .map(|index| PageIndex(index.max(0) as u32));
+                target = destination.page_index().ok().and_then(destination_page);
                 if let Ok(settings) = destination.view_settings() {
                     let landing = destination_landing(&settings);
                     dest_rect = landing.rect;
@@ -863,14 +895,15 @@ impl PdfiumBackend {
     ///
     /// Region rendering is what makes a tile pipeline affordable at all: rendering the
     /// whole page and cropping would re-interpret the content stream once per tile.
-    // Callers hold PDFIUM_LOCK and validate finite, bounded bitmap dimensions first.
+    // Callers hold PDFIUM_LOCK. The raster budget is enforced here rather than only in the FFI
+    // layer: `content_edit` and future direct callers reach this function without passing
+    // through the shell's clamp, and an unbounded allocation would abort the process.
     pub(crate) fn rasterize_region(
         page: &PdfPage<'_>,
         request: &RasterRequest,
         region: Rect,
     ) -> Result<RasterTile> {
-        let width_px = (region.size.width * request.scale).ceil().max(1.0) as i32;
-        let height_px = (region.size.height * request.scale).ceil().max(1.0) as i32;
+        let (width_px, height_px) = checked_region_pixels(region, request.scale)?;
 
         // Device pixel = (view point − region origin) × scale. The region is in view
         // space (top-left origin, like everything the renderer consumes).
@@ -996,7 +1029,7 @@ impl PdfiumBackend {
 impl DocumentBackend for PdfiumBackend {
     fn page_count(&self) -> u32 {
         // Immutable until page editing is implemented; no FFI call or nested lock.
-        self.page_count
+        self.page_count.get()
     }
 
     fn page_info(&self, index: PageIndex) -> Result<PageInfo> {
@@ -1305,6 +1338,67 @@ fn render_config(request: &RasterRequest) -> PdfRenderConfig {
         .set_clear_color(PdfColor::new(r, g, b, a))
 }
 
+/// Device-pixel dimensions of a region render, after enforcing the engine's raster budget.
+///
+/// The FFI layer clamps a shell request to the same limits before it builds a
+/// [`RasterRequest`], but the backend is also called directly (the content editor's drag
+/// preview, the CLI, tests). Checking here is what keeps a huge region or scale from reaching
+/// `PdfBitmap` allocation as an out-of-memory abort: PDFium failures are recoverable, an
+/// allocation failure is not.
+fn checked_region_pixels(region: Rect, scale: f64) -> Result<(i32, i32)> {
+    if !scale.is_finite() || scale <= 0.0 || !(scale as f32).is_finite() || (scale as f32) <= 0.0 {
+        return Err(LyraReaderError::new(
+            ErrorCode::InvalidArgument,
+            format!("a tile scale must be positive and finite, got {scale}"),
+        ));
+    }
+    if !region.origin.x.is_finite()
+        || !region.origin.y.is_finite()
+        || !region.size.width.is_finite()
+        || !region.size.height.is_finite()
+        || region.size.width <= 0.0
+        || region.size.height <= 0.0
+    {
+        return Err(LyraReaderError::new(
+            ErrorCode::InvalidArgument,
+            format!(
+                "a tile region ({:.3}, {:.3}, {:.3}×{:.3}) must be finite with positive dimensions",
+                region.origin.x, region.origin.y, region.size.width, region.size.height
+            ),
+        ));
+    }
+
+    let width_px = (region.size.width * scale).ceil().max(1.0);
+    let height_px = (region.size.height * scale).ceil().max(1.0);
+    let edge_limit = f64::from(MAX_PAGE_EDGE_PX);
+    if !width_px.is_finite()
+        || !height_px.is_finite()
+        || width_px > edge_limit
+        || height_px > edge_limit
+    {
+        return Err(LyraReaderError::new(
+            ErrorCode::RenderFailed,
+            format!(
+                "the requested tile bitmap is {width_px:.0}×{height_px:.0} px, larger than the {MAX_PAGE_EDGE_PX}-pixel edge the renderer supports"
+            ),
+        ));
+    }
+
+    let pixels = width_px * height_px;
+    let budget = EngineConfig::default().full_page_max_pixels as f64;
+    if pixels > budget {
+        return Err(LyraReaderError::new(
+            ErrorCode::RenderFailed,
+            format!(
+                "the requested tile bitmap is {width_px:.0}×{height_px:.0} = {pixels:.0} px, over the {:.0}-pixel raster budget",
+                budget
+            ),
+        ));
+    }
+
+    Ok((width_px as i32, height_px as i32))
+}
+
 /// Copies a PDFium bitmap into our own buffer.
 fn tile_from_bitmap(bitmap: &PdfBitmap) -> RasterTile {
     let width = bitmap.width();
@@ -1592,7 +1686,7 @@ fn outline_node<'a>(
     let page = destination
         .as_ref()
         .and_then(|destination| destination.page_index().ok())
-        .map(|index| PageIndex(index.max(0) as u32));
+        .and_then(destination_page);
     let y_pt = destination
         .and_then(|destination| destination.view_settings().ok())
         .and_then(|settings| {
@@ -1773,6 +1867,150 @@ mod tests {
         // A region at the very top of the page stays at the top.
         let top = destination_region_view_space(Rect::new(0.0, 792.0, 595.0, 50.0), 842.0);
         assert_eq!(top.origin.y, 0.0);
+    }
+
+    #[test]
+    fn a_destination_without_a_page_has_no_navigation_target() {
+        assert_eq!(destination_page(-1), None);
+        assert_eq!(destination_page(-2), None);
+        assert_eq!(destination_page(0), Some(PageIndex(0)));
+        assert_eq!(destination_page(7), Some(PageIndex(7)));
+    }
+
+    #[test]
+    fn a_negative_page_count_cannot_enter_the_backend() {
+        let error = PageCount::from_pdfium(-1)
+            .expect_err("the open path must not accept PDFium's failure sentinel");
+        assert_eq!(error.code, ErrorCode::CorruptDocument);
+        assert!(error.message.contains("-1"), "{error}");
+        assert_eq!(
+            PageCount::from_pdfium(0).expect("an empty document").get(),
+            0
+        );
+        assert_eq!(PageCount::from_pdfium(7).expect("a page count").get(), 7);
+    }
+
+    /// Writes a one-page PDF whose link and bookmark both carry `/Dest [null /Fit]`.
+    ///
+    /// PDFium reads that destination but reports page index `-1` for it. Navigation must keep
+    /// `None`; clamping to page 0 would send the reader to page 1 of a document whose link
+    /// points nowhere.
+    fn write_invalid_destination_pdf(path: &Path) {
+        use lopdf::{Document, Object, Stream, dictionary};
+
+        let mut document = Document::with_version("1.7");
+        let pages_id = document.new_object_id();
+        let content = document.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let link = document.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Link",
+            "Rect" => vec![10.into(), 10.into(), 50.into(), 50.into()],
+            "Dest" => vec![Object::Null, Object::Name(b"Fit".to_vec())],
+            "F" => 4,
+        });
+        let page = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+            "Contents" => content,
+            "Annots" => vec![link.into()],
+        });
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page.into()],
+                "Count" => 1,
+            }),
+        );
+
+        let outlines_id = document.new_object_id();
+        let bookmark = document.add_object(dictionary! {
+            "Title" => Object::string_literal("Chapter with a broken destination"),
+            "Parent" => Object::Reference(outlines_id),
+            "Dest" => vec![Object::Null, Object::Name(b"Fit".to_vec())],
+        });
+        document.objects.insert(
+            outlines_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Outlines",
+                "First" => Object::Reference(bookmark),
+                "Last" => Object::Reference(bookmark),
+                "Count" => 1,
+            }),
+        );
+        let catalog = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+            "Outlines" => Object::Reference(outlines_id),
+            "PageMode" => "UseOutlines",
+        });
+        document.trailer.set("Root", catalog);
+        document
+            .save(path)
+            .expect("write the invalid-destination PDF");
+    }
+
+    #[test]
+    fn an_invalid_link_and_bookmark_destination_do_not_navigate() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let scratch = crate::test_support::scratch("invalid-destination");
+        let path = scratch.join("invalid-destination.pdf");
+        write_invalid_destination_pdf(&path);
+        let backend = PdfiumBackend::open(&path, None).expect("open the crafted PDF");
+
+        let links = backend.link_targets(PageIndex(0)).expect("links");
+        assert!(
+            links.is_empty(),
+            "a link whose destination has no page must not become page 0: {links:?}"
+        );
+
+        let outline = backend.outline().expect("outline");
+        assert_eq!(outline.len(), 1, "the bookmark itself is still listed");
+        assert_eq!(outline[0].title, "Chapter with a broken destination");
+        assert_eq!(
+            outline[0].page, None,
+            "a bookmark with no destination page must not become page 0"
+        );
+        assert_eq!(
+            outline[0].y_pt, None,
+            "no page means there is no page-local y to land on"
+        );
+    }
+
+    #[test]
+    fn region_rendering_enforces_the_raster_budget() {
+        let Some(backend) = backend_for_fixture("text-page.pdf") else {
+            return;
+        };
+
+        let too_wide = RasterRequest::tile(
+            PageIndex(0),
+            1.0,
+            (0.0, 0.0),
+            (f64::from(MAX_PAGE_EDGE_PX) + 1.0, 10.0),
+        );
+        let Err(error) = backend.rasterize(&too_wide) else {
+            panic!("an over-wide tile must be refused before allocation");
+        };
+        assert_eq!(error.code, ErrorCode::RenderFailed);
+        assert!(error.message.contains("edge"), "{error}");
+
+        let over_budget_side = (EngineConfig::default().full_page_max_pixels as f64).sqrt() + 2.0;
+        let too_many_pixels = RasterRequest::tile(
+            PageIndex(0),
+            1.0,
+            (0.0, 0.0),
+            (over_budget_side, over_budget_side),
+        );
+        let Err(error) = backend.rasterize(&too_many_pixels) else {
+            panic!("a tile over the pixel budget must be refused before allocation");
+        };
+        assert_eq!(error.code, ErrorCode::RenderFailed);
+        assert!(error.message.contains("budget"), "{error}");
     }
 
     /// Opens the committed annotated fixture, or `None` when the machine cannot run PDFium.

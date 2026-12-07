@@ -67,6 +67,41 @@ impl From<Rect> for ContentBox {
     }
 }
 
+/// Pixel bounds of `crop` inside a bitmap of `width`×`height`.
+///
+/// The crop validator accepts `right`/`top` up to `1.000001` for producer rounding. Multiplying
+/// that by a wide bitmap and rounding can put `x` at `width + 1`; the old `width - x` arithmetic
+/// then underflowed (a debug panic, and a wrapped slice range in release). The starting pixel is
+/// therefore checked against the bitmap, and the far edge is clamped to the pixels that remain.
+fn crop_pixels(crop: &ContentBox, width: u32, height: u32) -> Result<(u32, u32, u32, u32)> {
+    if width == 0 || height == 0 {
+        return Err(failure("The crop target has no pixels."));
+    }
+    if !crop.valid() {
+        return Err(failure("The crop must lie inside the image."));
+    }
+
+    let width_f = f64::from(width);
+    let height_f = f64::from(height);
+    let x = (crop.x * width_f).round();
+    let y = (crop.y * height_f).round();
+    if x < 0.0 || y < 0.0 || x >= width_f || y >= height_f {
+        return Err(failure("The crop starts outside the image."));
+    }
+    let x = x as u32;
+    let y = y as u32;
+    let w = (crop.width * width_f).round().max(1.0);
+    let h = (crop.height * height_f).round().max(1.0);
+    // `as u32` saturates above `u32::MAX`; the `min` with the remaining pixels is what keeps
+    // the far edge inside the bitmap when the crop overhangs it by the rounding allowance.
+    let w = w.min(f64::from(width - x)) as u32;
+    let h = h.min(f64::from(height - y)) as u32;
+    if w == 0 || h == 0 {
+        return Err(failure("The crop has no image pixels."));
+    }
+    Ok((x, y, w, h))
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ContentItem {
     pub id: String,
@@ -943,15 +978,7 @@ fn build_revision(
                     image.matrix().map_err(pdf_error)?,
                 )
             };
-            let x = (crop.x * f64::from(width)).round() as u32;
-            let y = (crop.y * f64::from(height)).round() as u32;
-            let w = (crop.width * f64::from(width)).round().max(1.0) as u32;
-            let h = (crop.height * f64::from(height)).round().max(1.0) as u32;
-            let w = w.min(width - x);
-            let h = h.min(height - y);
-            if w == 0 || h == 0 {
-                return Err(failure("The crop has no image pixels."));
-            }
+            let (x, y, w, h) = crop_pixels(crop, width, height)?;
             let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
             for row in y..y + h {
                 let start = ((row * width + x) * 4) as usize;
@@ -1396,4 +1423,47 @@ fn verify_pixels(source: &Path, saved: &Path, index: u32, allowed: ContentBox) -
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `right` is inside the validator's `1.000001` allowance, but on a bitmap this wide the
+    /// rounded start pixel lands one past the last column. The old code computed `width - x`
+    /// and underflowed; the crop must be refused instead.
+    #[test]
+    fn a_crop_rounding_past_the_last_pixel_is_refused() {
+        let crop = ContentBox {
+            x: 1.000_000_5,
+            y: 0.0,
+            width: 0.000_000_1,
+            height: 1.0,
+        };
+        assert!(
+            crop.right() <= 1.000001,
+            "the crafted crop must pass the command's validator: right={}",
+            crop.right()
+        );
+        let error = crop_pixels(&crop, 1_000_000, 100)
+            .expect_err("a start pixel past the bitmap must not underflow");
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        assert!(
+            error.message.contains("outside the image"),
+            "the error must name the cause: {error}"
+        );
+    }
+
+    /// The far edge may round past the last pixel by the validator's allowance; it is clamped
+    /// to the pixels that remain rather than wrapping the slice range.
+    #[test]
+    fn a_crop_that_overhangs_the_last_pixel_is_clamped() {
+        let crop = ContentBox {
+            x: 0.999999,
+            y: 0.0,
+            width: 0.000002,
+            height: 1.0,
+        };
+        assert_eq!(crop_pixels(&crop, 1_000_000, 100), Ok((999_999, 0, 1, 100)));
+    }
 }
