@@ -51,6 +51,10 @@ pub const MAX_BORDER_WIDTH_PT: f64 = 200.0;
 /// `/DA` font size, in points. Below 1 pt is unreadable; above 400 pt is page-sized noise.
 pub const MIN_FONT_SIZE_PT: f64 = 1.0;
 pub const MAX_FONT_SIZE_PT: f64 = 400.0;
+/// The font size a newly created text box uses when the shell has no better answer. The shell
+/// reads it through `annotation_rules()`; adoption uses the same number for a file annotation
+/// that states none.
+pub const DEFAULT_TEXT_BOX_FONT_SIZE_PT: f64 = 14.0;
 /// `/CA`.
 pub const MIN_OPACITY: f64 = 0.0;
 pub const MAX_OPACITY: f64 = 1.0;

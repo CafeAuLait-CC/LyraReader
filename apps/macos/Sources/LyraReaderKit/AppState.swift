@@ -1053,18 +1053,7 @@ public enum StampStyle: String, CaseIterable, Codable, Sendable, Identifiable {
     /// The ink and border colour. Deliberately a small palette with a meaning, not a free
     /// colour: a green "APPROVED" and a red "CONFIDENTIAL" are read before the words are.
     public var color: AnnotationColor {
-        switch self {
-        case .approved:
-            return AnnotationColor(red: 0x1B, green: 0x7F, blue: 0x3B, alpha: 255)
-        case .reviewed:
-            return AnnotationColor(red: 0x1F, green: 0x5F, blue: 0xA8, alpha: 255)
-        case .draft:
-            return AnnotationColor(red: 0x6B, green: 0x72, blue: 0x80, alpha: 255)
-        case .confidential:
-            return AnnotationColor(red: 0xB3, green: 0x26, blue: 0x1E, alpha: 255)
-        case .date:
-            return AnnotationColor(red: 0x33, green: 0x41, blue: 0x55, alpha: 255)
-        }
+        AnnotationRecordRules.stampStyleColor(self)
     }
 
     /// The style a file's private key or standard `/Name` maps to.
@@ -2471,126 +2460,74 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return .editable
     }
 
-    /// A copy of a file annotation in the editable model, or `nil` when the kind cannot be
-    /// represented.
+    /// What adopting one file annotation produced.
+    public enum AnnotationAdoption: Equatable, Sendable {
+        /// The editable cache entry, ready to append.
+        case adopted(Annotation)
+        /// The sentence the reader shows: the engine's editability reason, or the geometry rule.
+        case refused(reason: String)
+    }
+
+    /// A copy of a file annotation in the editable model, or the reason it has none.
     ///
-    /// Text marks keep the file's fixed page-space quads; they have no character range in this
-    /// reader's text layer. Every other kind maps to the reader's own geometry, with the same
-    /// coordinate convention (page space, top-left origin) `DocumentAnnotation` already uses.
+    /// The rules — kind, geometry, colour, opacity, stroke and font clamps, and whether a stamp
+    /// is words or a picture — live in `lyra-reader-edit::adoption`, behind
+    /// `adoptFileAnnotation`. This function only maps the shell's display model to the typed
+    /// input and the returned cache record back to `Annotation`; it decides nothing.
     public static func adoptedAnnotation(
         from document: DocumentAnnotation,
         id: UUID = UUID(),
         now: Date = Date()
-    ) -> Annotation? {
-        guard documentAnnotationEditability(document) == .editable else { return nil }
-        let kind: Annotation.Kind
-        switch document.kind {
-        case "highlight": kind = .highlight
-        case "underline": kind = .underline
-        case "strikeout": kind = .strikeout
-        case "text": kind = .stickyNote
-        case "freeText": kind = .textBox
-        case "ink": kind = .ink
-        case "square": kind = .square
-        case "circle": kind = .circle
-        case "line": kind = document.lineArrow ? .arrow : .line
-        case "stamp":
-            if !(document.stampText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                kind = .stamp
-            } else if document.stampImageData != nil {
-                kind = .signature
-            } else {
-                return nil
+    ) -> AnnotationAdoption {
+        let input = FileAnnotationAdoptionInput(
+            fileIdentity: document.id,
+            page: Int64(document.page),
+            kind: document.kind,
+            rect: AnnotationRecordRect(
+                x: Double(document.xPt), y: Double(document.yPt),
+                width: Double(document.widthPt), height: Double(document.heightPt)),
+            quads: document.quads.map {
+                AnnotationRecordRect(
+                    x: Double($0.xPt), y: Double($0.yPt),
+                    width: Double($0.widthPt), height: Double($0.heightPt))
+            },
+            inkPaths: document.inkPaths.map { path in
+                path.map { AnnotationPoint(xPt: Double($0.x), yPt: Double($0.y)) }
+            },
+            lineStart: document.lineStart.map {
+                AnnotationPoint(xPt: Double($0.x), yPt: Double($0.y))
+            },
+            lineEnd: document.lineEnd.map {
+                AnnotationPoint(xPt: Double($0.x), yPt: Double($0.y))
+            },
+            lineArrow: document.lineArrow,
+            borderWidthPt: document.borderWidthPt.map(Double.init),
+            color: document.color.map {
+                AnnotationRecordColor(red: $0.red, green: $0.green, blue: $0.blue, alpha: $0.alpha)
+            },
+            opacity: document.opacity,
+            contents: document.contents,
+            fontSizePt: document.fontSizePt.map(Double.init),
+            alignment: document.alignment,
+            stampText: document.stampText,
+            stampStyle: document.stampStyle,
+            stampImageData: document.stampImageData,
+            unsupportedEditReason: document.unsupportedEditReason
+        )
+        switch adoptFileAnnotation(
+            input: input, id: id.uuidString, createdAt: now.timeIntervalSinceReferenceDate
+        ) {
+        case .adopted(let record):
+            do {
+                return .adopted(try AnnotationRecords.annotation(record))
+            } catch {
+                // The rule only emits cache kinds and this function supplies the UUID, so a
+                // conversion failure is a broken engine/shell contract. Keep the sentence the
+                // caller used before instead of trapping in the UI.
+                return .refused(reason: "This annotation has no geometry the reader can edit.")
             }
-        default: return nil
-        }
-        let opacity = AnnotationRecordRules.clampOpacity(document.opacity ?? 1.0)
-        let alpha = UInt8(min(max((opacity * 255.0).rounded(), 0), 255))
-        let box = CGRect(x: document.xPt, y: document.yPt,
-                         width: document.widthPt, height: document.heightPt)
-        let width = min(max(document.borderWidthPt ?? 1.0, 0.1), 200.0)
-        let colour: AnnotationColor
-        if let fileColour = document.color {
-            colour = AnnotationColor(red: fileColour.red, green: fileColour.green,
-                                     blue: fileColour.blue, alpha: alpha)
-        } else if kind == .stickyNote {
-            colour = AnnotationColor(red: AnnotationColor.defaultNote.red,
-                                     green: AnnotationColor.defaultNote.green,
-                                     blue: AnnotationColor.defaultNote.blue, alpha: alpha)
-        } else if kind == .stamp {
-            let style = StampStyle(fileStyle: document.stampStyle)?.color
-                ?? AnnotationColor(red: 0x80, green: 0x80, blue: 0x80, alpha: 255)
-            colour = AnnotationColor(red: style.red, green: style.green, blue: style.blue,
-                                     alpha: alpha)
-        } else {
-            let grey = UInt8(min(max((opacity * 255.0).rounded(), 0), 255))
-            colour = AnnotationColor(red: 0x80, green: 0x80, blue: 0x80, alpha: grey)
-        }
-
-        switch kind {
-        case .highlight, .underline, .strikeout:
-            let quads = document.boxes.map {
-                Annotation.StoredRect(x: Double($0.xPt), y: Double($0.yPt),
-                                      width: Double($0.widthPt),
-                                      height: Double($0.heightPt))
-            }
-            guard !quads.isEmpty else { return nil }
-            return Annotation(
-                id: id, kind: kind, page: document.page, start: 0, end: 0,
-                color: colour, note: document.contents ?? "", createdAt: now,
-                fileIdentity: document.id, fileQuads: quads)
-        case .stickyNote:
-            guard box.width > 0, box.height > 0 else { return nil }
-            return Annotation(
-                id: id, kind: kind, page: document.page, start: 0, end: 0,
-                color: colour, note: document.contents ?? "", createdAt: now,
-                shapeRect: box, fileIdentity: document.id)
-        case .textBox:
-            guard box.width >= 1, box.height >= 1 else { return nil }
-            let size = min(max(document.fontSizePt ?? Annotation.defaultTextBoxFontSize, 1), 400)
-            return Annotation(
-                id: id, kind: kind, page: document.page, start: 0, end: 0,
-                color: colour, note: document.contents ?? "", createdAt: now,
-                shapeRect: box, fontSize: size, fileIdentity: document.id,
-                textAlignment: document.alignment)
-        case .ink:
-            guard !document.inkPaths.isEmpty else { return nil }
-            return Annotation(
-                id: id, kind: kind, page: document.page, start: 0, end: 0,
-                color: colour, note: document.contents ?? "", createdAt: now,
-                inkPaths: document.inkPaths, strokeWidth: width, fileIdentity: document.id)
-        case .square, .circle:
-            guard box.width > 0, box.height > 0 else { return nil }
-            // The annotation cache stores the stroke's centre line; a PDF `/Rect` is its outer edge.
-            let inset = box.insetBy(dx: width / 2, dy: width / 2)
-            guard inset.width > 0, inset.height > 0 else { return nil }
-            return Annotation(
-                id: id, kind: kind, page: document.page, start: 0, end: 0,
-                color: colour, note: document.contents ?? "", createdAt: now,
-                shapeRect: inset, strokeWidth: width, fileIdentity: document.id)
-        case .line, .arrow:
-            guard let start = document.lineStart, let end = document.lineEnd else { return nil }
-            return Annotation(
-                id: id, kind: kind, page: document.page, start: 0, end: 0,
-                color: colour, note: document.contents ?? "", createdAt: now,
-                lineStart: start, lineEnd: end, strokeWidth: width,
-                fileIdentity: document.id)
-        case .stamp:
-            let text = document.stampText ?? document.contents ?? ""
-            guard box.width >= 12, box.height >= 8,
-                  !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return Annotation(
-                id: id, kind: .stamp, page: document.page, start: 0, end: 0,
-                color: colour, note: text, createdAt: now, shapeRect: box,
-                fileIdentity: document.id,
-                stampStyle: StampStyle(fileStyle: document.stampStyle)?.rawValue ?? "custom")
-        case .signature:
-            guard box.width >= 6, box.height >= 6,
-                  let data = document.stampImageData, !data.isEmpty else { return nil }
-            return Annotation(
-                id: id, kind: .signature, page: document.page, start: 0, end: 0,
-                color: colour, note: "", createdAt: now, shapeRect: box,
-                fileIdentity: document.id, stampStyle: "signature", imageData: data)
+        case .refused(let reason):
+            return .refused(reason: reason)
         }
     }
 
@@ -7932,16 +7869,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return nil
         }
         let document = documentAnnotations[index]
-        if let reason = Self.documentAnnotationUnsupportedReason(document) {
+        let adopted: Annotation
+        switch Self.adoptedAnnotation(from: document) {
+        case .refused(let reason):
             lastError = reason
             statusMessage = reason
             return nil
-        }
-        guard let adopted = Self.adoptedAnnotation(from: document) else {
-            let reason = "This annotation has no geometry the reader can edit."
-            lastError = reason
-            statusMessage = reason
-            return nil
+        case .adopted(let annotation):
+            adopted = annotation
         }
         var updated = annotations
         updated.append(adopted)

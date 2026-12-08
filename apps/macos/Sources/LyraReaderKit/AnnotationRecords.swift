@@ -208,7 +208,7 @@ enum AnnotationRecords {
         }
     }
 
-    private static func annotation(_ record: CachedAnnotationRecord) throws -> AppState.Annotation {
+    static func annotation(_ record: CachedAnnotationRecord) throws -> AppState.Annotation {
         guard let id = UUID(uuidString: record.id) else {
             throw RecordError.structure("field 'id' is invalid: expected a UUID string")
         }
