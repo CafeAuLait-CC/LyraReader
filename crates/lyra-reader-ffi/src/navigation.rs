@@ -87,6 +87,7 @@ impl LyraReaderNavigationHistory {
     /// durable lock in the engine still fails fast through `lyra_reader_core::sync::lock`.
     fn history(&self) -> MutexGuard<'_, NavigationHistory> {
         self.inner.lock().unwrap_or_else(|poisoned| {
+            // poison-exempt: disposable Back/Forward stacks; an empty history is a defined state.
             let mut history = poisoned.into_inner();
             history.clear();
             history

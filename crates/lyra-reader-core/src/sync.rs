@@ -46,6 +46,7 @@ pub fn lock<T>(mutex: &Mutex<T>) -> Result<MutexGuard<'_, T>> {
 /// releasing a resource (a PDFium document or page handle), not reading or trusting the guarded
 /// data. Use it only from `Drop`-like code, never from an operation that reports to the user.
 pub fn lock_for_cleanup<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // poison-exempt: cleanup-only path; a destructor cannot return an error and the mutex guards no data.
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
