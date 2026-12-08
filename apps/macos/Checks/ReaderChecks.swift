@@ -353,6 +353,10 @@ struct ReaderChecks {
             try await annotationPassageGeometryChecks(root: fastRoot)
             return
         }
+        if CommandLine.arguments.contains("--check-failure-visibility") {
+            try await failureVisibilityChecks(root: fastRoot)
+            return
+        }
         if CommandLine.arguments.contains("--check-annotation-editing") {
             try await annotationEditingChecks(root: fastRoot)
             return
@@ -1504,6 +1508,13 @@ struct ReaderChecks {
                 // The severity → surface table and the captured presentation of every existing
                 // error path. Pure state; no window or document is needed.
                 try await errorPresentationChecks()
+            }),
+            ("failure-visibility", {
+                // A failed read must not be presented as empty state: outline, search, page text
+                // layers, the annotation cache's source stamp, a failed transaction cancel, the
+                // mock-engine fallback and unreadable extensionless files. Pure state plus one
+                // real save; no window, canvas or GPU surface.
+                try await failureVisibilityChecks(root: root)
             }),
             ("text-selection-cache", {
                 // The cache that makes a per-event hit test one synchronous call: the three

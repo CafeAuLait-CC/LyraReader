@@ -2369,6 +2369,214 @@
           }
         }
       }
+    },
+    "The annotation cache's source stamp could not be written: %@. Later saves retry it.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The annotation cache's source stamp could not be written: %@. Later saves retry it."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法写入批注缓存的源文件标识：%@。之后的保存会重试。"
+          }
+        }
+      }
+    },
+    "Could not read the document outline: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read the document outline: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取文档大纲：%@"
+          }
+        }
+      }
+    },
+    "Search failed: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search failed: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索失败：%@"
+          }
+        }
+      }
+    },
+    "Some annotation passages have no quote: the text layer for page(s) %@ could not be read.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some annotation passages have no quote: the text layer for page(s) %@ could not be read."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部分批注段落缺少引用原文：无法读取第 %@ 页的文本层。"
+          }
+        }
+      }
+    },
+    "The annotation export omitted the quote or position of %lld annotation(s): the text layer for page(s) %@ could not be read.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The annotation export omitted the quote or position of %lld annotation(s): the text layer for page(s) %@ could not be read."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "批注导出省略了 %lld 条批注的引用原文或位置：无法读取第 %@ 页的文本层。"
+          }
+        }
+      }
+    },
+    "Could not print: the text layer for page(s) %@ could not be read, so those highlights would be missing. Nothing was sent to the printer.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not print: the text layer for page(s) %@ could not be read, so those highlights would be missing. Nothing was sent to the printer."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法打印：第 %@ 页的文本层无法读取，其中的高亮会缺失，因此没有向打印机发送任何内容。"
+          }
+        }
+      }
+    },
+    "Printing failed: the highlighted page text could not be read": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Printing failed: the highlighted page text could not be read"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打印失败：无法读取带高亮页面的文本层"
+          }
+        }
+      }
+    },
+    "The editing session could not be reset after the failure (%@); it was closed so the next change cannot reuse a stale undo snapshot. The original file is unchanged.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The editing session could not be reset after the failure (%@); it was closed so the next change cannot reuse a stale undo snapshot. The original file is unchanged."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "失败后无法重置编辑会话（%@）；会话已关闭，以免下一次修改复用失效的撤销快照。原文件未改变。"
+          }
+        }
+      }
+    },
+    "PDF engine unavailable — running without it. %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF engine unavailable — running without it. %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "PDF 引擎不可用——正在无引擎模式下运行。%@"
+          }
+        }
+      }
+    },
+    "Outline unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Outline unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大纲不可用"
+          }
+        }
+      }
+    },
+    "Retry loading the outline": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry loading the outline"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试加载大纲"
+          }
+        }
+      }
+    },
+    "Could not select the annotation's text: the text layer for page %lld could not be read (%@).": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not select the annotation's text: the text layer for page %lld could not be read (%@)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法选中批注文字：第 %lld 页的文本层无法读取（%@）。"
+          }
+        }
+      }
+    },
+    "Page change failed; the editing session was closed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Page change failed; the editing session was closed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "页面修改失败；编辑会话已关闭"
+          }
+        }
+      }
     }
   }
 }

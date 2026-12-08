@@ -407,11 +407,50 @@ public struct SidebarView: View {
 
     private var outlineList: some View {
         Group {
-            if state.outline.isEmpty {
-                emptyState("No outline", "list.bullet.indent")
+            if !state.outline.isEmpty {
+                VStack(spacing: 0) {
+                    if let failure = state.outlineError {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .foregroundStyle(LyraReaderTheme.warningFg)
+                            Text(failure)
+                                .font(.caption)
+                                .foregroundStyle(LyraReaderTheme.warningFg)
+                                .lineLimit(2)
+                            Spacer(minLength: 0)
+                            Button("Retry") { state.retryOutline() }
+                                .lyraToolStyle()
+                                .accessibilityLabel("Retry loading the outline")
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(LyraReaderTheme.panelBg)
+                    }
+                    OutlineSidebar(state: state)
+                        .id(state.document?.id)
+                }
+            } else if let failure = state.outlineError {
+                // A failed read is not "No outline": keep the reason and a retry where the
+                // document's outline would be.
+                VStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle")
+                        .font(.system(size: 30, weight: .light))
+                        .foregroundStyle(LyraReaderTheme.warningFg)
+                    Text("Outline unavailable")
+                        .font(.callout)
+                        .foregroundStyle(LyraReaderTheme.textSecondary)
+                    Text(failure)
+                        .font(.caption)
+                        .foregroundStyle(LyraReaderTheme.textTertiary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(4)
+                    Button("Retry") { state.retryOutline() }
+                        .lyraToolStyle()
+                        .accessibilityLabel("Retry loading the outline")
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(20)
             } else {
-                OutlineSidebar(state: state)
-                    .id(state.document?.id)
+                emptyState("No outline", "list.bullet.indent")
             }
         }
     }
