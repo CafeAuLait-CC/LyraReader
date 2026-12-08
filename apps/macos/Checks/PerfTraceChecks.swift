@@ -357,8 +357,14 @@ extension ReaderChecks {
         for _ in 0..<800 {
             let work = state.scheduledTileWork
             let sharp = state.perfViewportStamp.token > 0
+            let stats = state.tileCacheSnapshot
+            // Cache counters are part of the settled signature: a tile can be inserted by a
+            // late prefetch/preview after queued/inFlight have already reached zero, and the
+            // traced/plain comparison below requires the two runs to stop at the same point.
             let signature = "\(work.queued)/\(work.inFlight)/\(state.canvasPages.count)/"
-                + "\(state.tileRasterCount)/\(state.pageRasterCount)/\(sharp)/\(view.frameAttemptCount)"
+                + "\(state.tileRasterCount)/\(state.pageRasterCount)/\(stats.insertions)/"
+                + "\(stats.evictions)/\(state.tileCacheTileCount)/\(state.tileCacheUsedBytes)/"
+                + "\(sharp)/\(view.frameAttemptCount)"
             let canvasReady = !state.canvasPages.isEmpty && view.frameAttemptCount > 0
             let sharpReady = !requiringSharp || sharp
             if work.queued == 0 && work.inFlight == 0 && canvasReady && sharpReady
