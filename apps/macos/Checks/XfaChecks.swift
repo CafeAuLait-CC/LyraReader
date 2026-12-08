@@ -5,8 +5,11 @@ import LyraReaderKit
 /// Read-only XFA support against the real sample.
 ///
 /// The form is the local corpus's `xfa/xml_form.pdf`; it is copied to a scratch directory and
-/// never written in place. When the sample is absent the checks print SKIP and return: it is
-/// not a repository fixture and must not be committed.
+/// never written in place. When the sample is absent the checks print one `SKIP: xfa sample
+/// absent` line and a CI `::notice::`, and mark the suite skipped: it is not a repository
+/// fixture and must not be committed. `LYRA_READER_REQUIRE_XFA=1` turns the absence into a
+/// failure for strict/full local runs, while the default stays green in CI where the sample is
+/// legitimately private.
 ///
 /// What is asserted:
 /// * structural detection (not "the page is blank"), five rendered pages, source encryption;
@@ -29,7 +32,19 @@ extension ReaderChecks {
         }
         let sample = samples.appendingPathComponent("xfa/xml_form.pdf")
         guard fileManager.fileExists(atPath: sample.path) else {
-            print("SKIP: xfa/xml_form.pdf is not present in the local PDF sample directory")
+            let reason = "xfa/xml_form.pdf is not present in the local PDF sample directory"
+            if ProcessInfo.processInfo.environment["LYRA_READER_REQUIRE_XFA"] == "1" {
+                fail("FAIL: LYRA_READER_REQUIRE_XFA=1 but the XFA sample is absent: \(reason)")
+            }
+            print("SKIP: xfa sample absent (\(reason))")
+            print(
+                "::notice title=XFA coverage NOT run::\(reason). Detection, five-page rendering, "
+                    + "dataset-derived text and the read-only refusals were NOT verified. "
+                    + "This is expected when the private sample is absent; point "
+                    + "LYRA_READER_PDF_SAMPLES at the corpus to run it, or set "
+                    + "LYRA_READER_REQUIRE_XFA=1 to make the absence fail."
+            )
+            ReaderChecks.suiteSkipped = true
             return
         }
         let scratch = fileManager.temporaryDirectory

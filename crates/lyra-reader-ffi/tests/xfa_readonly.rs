@@ -1,11 +1,17 @@
 //! Read-only XFA coverage against the real sample on this machine.
 //!
-//! The sample is the user's file under `~/Downloads`; it is copied to a scratch directory and
-//! never written in place. When it is absent (CI, another machine) the check returns after a
-//! clear SKIP line rather than failing: the committed fixtures cannot include it.
+//! The sample is `xfa/xml_form.pdf` in the private PDF sample corpus
+//! (`LYRA_READER_PDF_SAMPLES`), the historical `~/Downloads/xml_form.pdf`, or
+//! `LYRA_READER_XFA_SAMPLE`; it is copied to a scratch directory and never written in place.
+//! When it is absent (CI, another machine) the check prints one clear
+//! `SKIP: xfa sample absent` line plus a CI `::notice::` and returns rather than failing: the
+//! committed fixtures cannot include it. `LYRA_READER_REQUIRE_XFA=1` turns the absence into a
+//! hard failure for strict/full local runs.
 //!
 //! Run with:
-//!   LYRA_READER_XFA_SAMPLE=~/Downloads/xml_form.pdf cargo test -p lyra-reader-ffi --test xfa_readonly -- --nocapture
+//!   LYRA_READER_PDF_SAMPLES=pdf-samples cargo test -p lyra-reader-ffi --test xfa_readonly -- --nocapture
+//!   LYRA_READER_REQUIRE_XFA=1 LYRA_READER_PDF_SAMPLES=pdf-samples \
+//!     cargo test -p lyra-reader-ffi --test xfa_readonly
 
 use lyra_reader_ffi::api::{ContentBoxRecord, ContentCommandRecord};
 use lyra_reader_ffi::{LyraReaderDocument, LyraReaderEngine, LyraReaderFfiError};
@@ -18,9 +24,29 @@ fn sample_path() -> Option<PathBuf> {
         let path = PathBuf::from(path);
         return path.is_file().then_some(path);
     }
+    if let Ok(directory) = std::env::var("LYRA_READER_PDF_SAMPLES") {
+        let path = PathBuf::from(directory).join("xfa/xml_form.pdf");
+        if path.is_file() {
+            return Some(path);
+        }
+    }
     let home = std::env::var("HOME").ok()?;
     let path = PathBuf::from(home).join("Downloads/xml_form.pdf");
     path.is_file().then_some(path)
+}
+
+/// Reports an absent private sample without failing the default CI run.
+fn skip_absent(reason: &str) {
+    if std::env::var("LYRA_READER_REQUIRE_XFA").as_deref() == Ok("1") {
+        panic!("LYRA_READER_REQUIRE_XFA=1 but the XFA sample is absent: {reason}");
+    }
+    println!("SKIP: xfa sample absent ({reason})");
+    println!(
+        "::notice title=XFA coverage NOT run::{reason}. Detection, five-page rendering, \
+         dataset-derived text and the read-only refusals were NOT verified. Point \
+         LYRA_READER_PDF_SAMPLES at the corpus to run it, or set LYRA_READER_REQUIRE_XFA=1 to \
+         make the absence fail."
+    );
 }
 
 fn scratch(name: &str) -> PathBuf {
@@ -58,7 +84,10 @@ fn open(engine: &LyraReaderEngine, path: &Path) -> Arc<LyraReaderDocument> {
 #[test]
 fn xfa_form_is_detected_rendered_five_pages_and_read_only() {
     let Some(sample) = sample_path() else {
-        println!("SKIP: ~/Downloads/xml_form.pdf is not present");
+        skip_absent(
+            "no sample at LYRA_READER_XFA_SAMPLE, \
+             $LYRA_READER_PDF_SAMPLES/xfa/xml_form.pdf or ~/Downloads/xml_form.pdf",
+        );
         return;
     };
     let scratch = scratch("main");

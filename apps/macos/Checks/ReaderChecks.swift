@@ -54,6 +54,14 @@ struct ReaderChecks {
     /// run happened to get.
     typealias CheckSuite = (name: String, run: @MainActor () async throws -> Void)
 
+    /// Set by a suite that legitimately could not run because its private sample is absent.
+    ///
+    /// The harness has no XCTest-style skip. A suite that returns after printing
+    /// `SKIP: <reason>` sets this; the runner then reports `SUITE SKIP` and names the suite in
+    /// the final summary instead of claiming `SUITE PASS`. The log line is what `check.sh` and
+    /// CI grep for, so a skip is announced rather than silently counted as coverage.
+    @MainActor static var suiteSkipped = false
+
     /// The repository root every check resolves its fixtures against.
     ///
     /// `URL(fileURLWithPath: ".")` keeps the `.` component, so a fixture opened from a relative
@@ -1557,16 +1565,28 @@ struct ReaderChecks {
             }
         }
 
+        var skipped: [String] = []
         for entry in selected {
             let started = Date()
+            suiteSkipped = false
             print("SUITE START: \(entry.suite.name)")
             try await entry.suite.run()
             let milliseconds = Int(Date().timeIntervalSince(started) * 1000)
-            print("SUITE PASS: \(entry.suite.name) (\(milliseconds) ms)")
+            if suiteSkipped {
+                skipped.append(entry.suite.name)
+                print("SUITE SKIP: \(entry.suite.name) (\(milliseconds) ms)")
+            } else {
+                print("SUITE PASS: \(entry.suite.name) (\(milliseconds) ms)")
+            }
         }
-        if shardCount == 0 {
-            print("All reader regression checks passed")
+        let summary = shardCount == 0
+            ? "All reader regression checks passed"
+            : "Shard \(shardIndex)/\(shardCount) passed \(selected.count) suites"
+        if skipped.isEmpty {
+            print(summary)
         } else {
-            print("Shard \(shardIndex)/\(shardCount) passed \(selected.count) suites")
-        }    }
+            // A skip is not a pass: name it so the summary cannot imply coverage.
+            print("\(summary); SKIPPED: \(skipped.joined(separator: ", "))")
+        }
+    }
 }
