@@ -73,8 +73,9 @@
 // The workspace warns on `unsafe_code` by default (`Cargo.toml`, `[workspace.lints.rust]`).
 // This module needs it because PDFium is a C library and the keys that decide how a highlight
 // must be drawn (`/BM`, `/CA`) are not reachable through the safe wrapper. `page_ops` and
-// `redaction` also resolve the C ABI directly for operations the wrapper does not expose. Every
-// block below carries a SAFETY comment naming what it relies on.
+// `redaction` also resolve the C ABI directly for operations the wrapper does not expose. The
+// resolver's field initializers share one grouped SAFETY comment, and each handle-using block
+// carries its own comment naming the lock, liveness and out-pointer invariants it relies on.
 #![allow(unsafe_code)]
 
 use crate::stamp_read::{StampCatalog, read_stamp_catalog};

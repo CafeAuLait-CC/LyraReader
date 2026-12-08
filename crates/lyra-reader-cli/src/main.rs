@@ -2876,9 +2876,8 @@ fn cmd_tables(args: &[String]) -> ExitCode {
         };
         let name = Path::new(path)
             .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string());
         let short: String = name.chars().take(26).collect();
         let mut file_captions = 0usize;
         let mut file_grids = 0usize;
