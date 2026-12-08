@@ -895,6 +895,7 @@ dependencies = [
 name = "lyra-reader-ai"
 version = "0.0.0"
 dependencies = [
+ "chrono",
  "lyra-reader-core",
  "rcgen",
  "rustls",
@@ -902,6 +903,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "unicode-segmentation",
  "ureq",
 ]
