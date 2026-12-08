@@ -85,6 +85,49 @@ private final class AuditFailingService: AIChatServicing {
     }
 }
 
+/// Plans with the production mock provider, then holds the stream open until cancel. The real
+/// mock answers a short summary quickly enough that a loaded CI runner can finish it during the
+/// 120 ms the cancellation check waits; this handle keeps the request streaming so the audit's
+/// cancelled path is deterministic, and reports the provider's cancellation event from `cancel`.
+@MainActor
+private final class AuditHeldService: AIChatServicing {
+    let base: RustAIChatService
+
+    init(engine: RustEngine) {
+        self.base = RustAIChatService(engine: engine, useMockProvider: true)
+    }
+
+    func prepare(_ request: AIMakePlanRequest) async throws -> AiPlanRecord {
+        try await base.prepare(request)
+    }
+
+    func start(_ plan: AiPlanRecord, apiKey: String) throws -> any AIChatHandle {
+        AuditHeldHandle()
+    }
+}
+
+@MainActor
+private final class AuditHeldHandle: AIChatHandle {
+    private var events: [AIStreamEvent] = [
+        .partStarted(index: 0, total: 1, label: "Page 1"),
+        .delta("Partial answer."),
+    ]
+    private var finished = false
+
+    func poll() -> [AIStreamEvent] {
+        let pending = events
+        events = []
+        return pending
+    }
+
+    func cancel() {
+        events = [.error(message: "The request was cancelled.", cancelled: true, code: .cancelled)]
+        finished = true
+    }
+
+    var isFinished: Bool { finished }
+}
+
 @MainActor
 private final class AuditScriptedService: AIChatServicing {
     let plan: AiPlanRecord
@@ -651,13 +694,16 @@ extension ReaderChecks {
     private static func auditCancelledAndFailedChecks(root: URL) async throws {
         let (engine, _, context) = try openAuditDocument(root: root)
 
-        // Cancel while the mock stream is running.
+        // Cancel while a held stream is running. The production mock answers shortly after the
+        // first delta, so on a loaded runner it can finish inside the 120 ms below and `cancel`
+        // becomes a no-op; the held handle keeps the request open until cancel and reports the
+        // transport's cancellation event, making this audit path deterministic.
         let cancelFixture = makeAuditSettings()
         defer { cancelFixture.cleanup() }
         let cancelDirectory = makeAuditDirectory()
         defer { removeAuditDirectory(cancelDirectory) }
         let cancelTrail = AIAuditTrail(directory: cancelDirectory)
-        let cancelService = AuditRecordingService(engine: engine)
+        let cancelService = AuditHeldService(engine: engine)
         let cancelModel = AIAssistantModel(settings: cancelFixture.store, audit: cancelTrail)
         cancelModel.attach(service: cancelService, context: context)
         await cancelModel.prepare(action: .summarizePage, context: context)
