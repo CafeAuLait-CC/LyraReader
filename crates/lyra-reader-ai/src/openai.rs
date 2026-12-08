@@ -137,6 +137,7 @@ pub fn stream_options_unsupported(endpoint: &str, model: &str) -> bool {
         // Pure cache of "this endpoint rejected stream_options": a poisoned guard can only
         // cause the next request to try the field again, which is the safe direction.
         .lock()
+        // poison-exempt: pure "rejected stream_options" cache; re-trying the field is the safe direction.
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     cache.contains(&(endpoint.to_string(), model.to_string()))
 }
@@ -146,6 +147,7 @@ fn remember_stream_options_unsupported(endpoint: &str, model: &str) {
         // Pure cache of "this endpoint rejected stream_options": a poisoned guard can only
         // cause the next request to try the field again, which is the safe direction.
         .lock()
+        // poison-exempt: pure "rejected stream_options" cache; a poisoned guard only loses a hit.
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     cache.insert((endpoint.to_string(), model.to_string()));
 }

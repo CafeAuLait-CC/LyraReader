@@ -160,6 +160,29 @@ jobs:
         run: |
           echo "::notice title=Reference eval NOT run::The twenty-paper evaluation corpus is not in this repository (the PDFs are never committed; tests/eval/arxiv-links.txt is the list of links). reference_eval is #[ignore]d and needs eval-papers/, so recall and the precision audit were NOT measured here. Fetch it and measure on a machine that can hold it: ./scripts/fetch-eval-papers.sh && cargo test -p lyra-reader-cli --test reference_eval -- --ignored --nocapture"
 
+      # `xfa_readonly` tests the private XFA sample when it is present and prints
+      # `SKIP: xfa sample absent` otherwise. libtest captures that line, so it never reaches
+      # this job log; announce the absence from the same locations the test consults.
+      - name: Record whether XFA coverage ran
+        shell: bash
+        run: |
+          set -uo pipefail
+          sample="${LYRA_READER_XFA_SAMPLE:-}"
+          if [ -z "$sample" ] && [ -n "${LYRA_READER_PDF_SAMPLES:-}" ]; then
+            sample="$LYRA_READER_PDF_SAMPLES/xfa/xml_form.pdf"
+          fi
+          if [ -z "$sample" ]; then
+            sample="$HOME/Downloads/xml_form.pdf"
+          fi
+          if [ -f "$sample" ]; then
+            echo "XFA sample present at $sample; xfa_readonly exercised the real document."
+          elif [ "${LYRA_READER_REQUIRE_XFA:-0}" = "1" ]; then
+            echo "::error title=XFA coverage missing::LYRA_READER_REQUIRE_XFA=1 but no XFA sample is present at $sample."
+            exit 1
+          else
+            echo "::notice title=XFA coverage NOT run::The private XFA sample is absent ($sample), so xfa_readonly did NOT run: detection, five-page rendering, dataset-derived text and the read-only refusals are unverified here. This is expected in CI (the sample is private). Set LYRA_READER_PDF_SAMPLES (or LYRA_READER_XFA_SAMPLE) on a machine holding it, or LYRA_READER_REQUIRE_XFA=1 to make its absence fail."
+          fi
+
   macos-rust:
     name: macos-rust (fmt · clippy · tests · measurement)
     runs-on: macos-15
@@ -202,6 +225,27 @@ jobs:
       # both still run in this workflow. A developer's bare ./scripts/check.sh runs everything.
       - name: Run the Rust half of ./scripts/check.sh
         run: ./scripts/check.sh
+
+      # Same statement as in rust-core: a green `cargo test` does not mean XFA ran.
+      - name: Record whether XFA coverage ran
+        shell: bash
+        run: |
+          set -uo pipefail
+          sample="${LYRA_READER_XFA_SAMPLE:-}"
+          if [ -z "$sample" ] && [ -n "${LYRA_READER_PDF_SAMPLES:-}" ]; then
+            sample="$LYRA_READER_PDF_SAMPLES/xfa/xml_form.pdf"
+          fi
+          if [ -z "$sample" ]; then
+            sample="$HOME/Downloads/xml_form.pdf"
+          fi
+          if [ -f "$sample" ]; then
+            echo "XFA sample present at $sample; xfa_readonly exercised the real document."
+          elif [ "${LYRA_READER_REQUIRE_XFA:-0}" = "1" ]; then
+            echo "::error title=XFA coverage missing::LYRA_READER_REQUIRE_XFA=1 but no XFA sample is present at $sample."
+            exit 1
+          else
+            echo "::notice title=XFA coverage NOT run::The private XFA sample is absent ($sample), so xfa_readonly did NOT run: detection, five-page rendering, dataset-derived text and the read-only refusals are unverified here. This is expected in CI (the sample is private). Set LYRA_READER_PDF_SAMPLES (or LYRA_READER_XFA_SAMPLE) on a machine holding it, or LYRA_READER_REQUIRE_XFA=1 to make its absence fail."
+          fi
 
       # Same statement as in rust-core: the corpus is not in the repository, so the macOS
       # cargo test above did not cover it either. Do not let a green summary imply otherwise.
@@ -513,10 +557,19 @@ jobs:
           status=${PIPESTATUS[0]}
           assertions=$(grep -c '^PASS' "$LOG" || true)
           echo "shard ${{ matrix.shard }}/${{ strategy.job-total }} ran $assertions assertions"
+          # A suite whose private sample is absent prints `SKIP: <reason>`; the harness also
+          # reports SUITE SKIP. Surface it as a notice so a green shard does not imply XFA
+          # coverage. (check.sh does the same for an unsharded run.)
+          if grep -q '^SKIP:' "$LOG"; then
+            while IFS= read -r skip; do
+              echo "::notice title=Native check skipped::${skip#SKIP: }"
+            done < <(grep '^SKIP:' "$LOG")
+          fi
           {
             echo "### LyraReaderChecks shard ${{ matrix.shard }}/${{ strategy.job-total }}"
             echo ""
             echo "- assertions: $assertions"
+            echo "- skipped: $(grep -c '^SKIP:' "$LOG" || true)"
             echo ""
             echo '```'
             grep '^SHARD' "$LOG" || true

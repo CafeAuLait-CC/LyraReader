@@ -2256,6 +2256,7 @@ impl LyraReaderDocument {
         self.text_pages
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure page-text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .contains(page)
     }
@@ -2289,6 +2290,7 @@ impl LyraReaderDocument {
             .text_pages
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure page-text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         TextPageCacheStats {
             entries: cache.entries.len() as u32,
@@ -4581,6 +4583,7 @@ impl LyraReaderDocument {
             .text_pages
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure selection-text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         cache.loads += 1;
         cache.insert(page, value, bytes);
@@ -4606,6 +4609,7 @@ impl LyraReaderDocument {
             .text_pages
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure selection-text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(value) = cache.get(page) {
             return Ok(Some(value));
@@ -5053,6 +5057,7 @@ impl LyraReaderDocument {
             .ai_text
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure AI text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&page)
         {
@@ -5082,6 +5087,7 @@ impl LyraReaderDocument {
         self.ai_text
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure AI text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(page, (text.clone(), chars.clone()));
         Ok((text, chars))
@@ -9497,6 +9503,7 @@ impl AiJob {
         self.events
             // Append-only queue of independent records; no cross-event invariant is guarded.
             .lock()
+            // poison-exempt: append-only AI event queue; no cross-event invariant is guarded.
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push_back(event);
     }
@@ -9526,6 +9533,7 @@ impl LyraReaderAiRequest {
             .events
             // Append-only queue of independent records; no cross-event invariant is guarded.
             .lock()
+            // poison-exempt: append-only AI event queue; no cross-event invariant is guarded.
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         std::mem::take(&mut *events).into_iter().collect()
     }

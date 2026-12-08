@@ -18,6 +18,8 @@
 #   LYRA_READER_CHECK_SKIP_SWIFT=1
 #   LYRA_READER_CHECK_SKIP_RUST=1
 #   LYRA_READER_CHECK_SKIP_NATIVE_CHECKS=1
+#   LYRA_READER_REQUIRE_XFA=1  (passed through; makes an absent private XFA sample a hard
+#                               failure in xfa_readonly and the native xfa suite)
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -195,6 +197,15 @@ if [ "$SWIFT_BUILT" = "1" ]; then
   else
     bad "LyraReaderChecks failed (see build/reader-checks.log)"
     tail -30 "$ROOT/build/reader-checks.log"
+  fi
+  # A suite whose private sample is absent prints `SKIP: <reason>` and the harness reports
+  # SUITE SKIP. The full log is redirected above, so re-emit each skip as a local warning and a
+  # CI notice: a missing corpus must not look like coverage.
+  if [ -f "$ROOT/build/reader-checks.log" ]; then
+    while IFS= read -r skip; do
+      warn "native check skipped: ${skip#SKIP: }"
+      printf '::notice title=Native check skipped::%s\n' "${skip#SKIP: }"
+    done < <(grep '^SKIP:' "$ROOT/build/reader-checks.log" || true)
   fi
 fi
 

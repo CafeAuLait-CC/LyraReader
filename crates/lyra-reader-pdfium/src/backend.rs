@@ -103,6 +103,7 @@ pub fn poison_pdfium_lock_for_test() {
     let _ = std::panic::catch_unwind(|| {
         let _guard = PDFIUM_LOCK
             .lock()
+            // poison-exempt: debug-only hook that exists to poison the lock; it must acquire it even after an earlier poisoning.
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         panic!("poison the PDFium lock for the fail-fast test");
     });

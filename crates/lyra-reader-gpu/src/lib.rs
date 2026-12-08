@@ -21,6 +21,7 @@
 
 pub mod context;
 pub mod page;
+mod readback;
 
 pub use context::{FrameReport, GpuContext, SPIKE_TRIANGLE_RGBA};
 pub use page::{PaperAppearance, QuadBlend, TextureId, TexturedQuad};
