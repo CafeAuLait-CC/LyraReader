@@ -293,6 +293,19 @@ extension ReaderChecks {
         let copy = temporary.appendingPathComponent("document.pdf")
         try FileManager.default.copyItem(at: fixture, to: copy)
 
+        // Each scenario owns its reading-position domain. The fixture copies share one content
+        // hash, and a saved position from the traced run would otherwise be adopted by the plain
+        // run through the content alias, changing its starting scroll offset and tile plan.
+        let positionSuite = "lyra-perf-trace-position-\(UUID())"
+        let positionDefaults = UserDefaults(suiteName: positionSuite)!
+        positionDefaults.removePersistentDomain(forName: positionSuite)
+        let previousPositionDefaults = AppState.readingPositionDefaults
+        AppState.readingPositionDefaults = positionDefaults
+        defer {
+            AppState.readingPositionDefaults = previousPositionDefaults
+            positionDefaults.removePersistentDomain(forName: positionSuite)
+        }
+
         let collector = PerfTraceCollector()
         PerfTrace.setEnabled(tracing)
         PerfTrace.setCapture({ collector.append($0) })
@@ -370,19 +383,21 @@ extension ReaderChecks {
             let work = state.scheduledTileWork
             let sharp = state.perfViewportStamp.token > 0
             let stats = state.tileCacheSnapshot
-            // Cache counters are part of the settled signature: a tile can be inserted by a
-            // late prefetch/preview after queued/inFlight have already reached zero, and the
-            // traced/plain comparison below requires the two runs to stop at the same point.
+            // Cache counters, viewport/zoom/scroll and the chosen LOD are part of the settled
+            // signature: a late layout or fit update can arrive after queued/inFlight reach zero
+            // and change the tile plan, and the traced/plain comparison requires both runs to
+            // stop at the same state.
             let signature = "\(work.queued)/\(work.inFlight)/\(state.canvasPages.count)/"
                 + "\(state.tileRasterCount)/\(state.pageRasterCount)/\(stats.insertions)/"
                 + "\(stats.evictions)/\(state.tileCacheTileCount)/\(state.tileCacheUsedBytes)/"
-                + "\(sharp)/\(view.frameAttemptCount)"
+                + "\(state.scrollYPt)/\(state.zoomPercent)/\(state.viewportSizePt)/"
+                + "\(state.currentRasterLOD)/\(sharp)/\(view.frameAttemptCount)"
             let canvasReady = !state.canvasPages.isEmpty && view.frameAttemptCount > 0
             let sharpReady = !requiringSharp || sharp
             if work.queued == 0 && work.inFlight == 0 && canvasReady && sharpReady
                 && signature == lastSignature {
                 stableSamples += 1
-                if stableSamples >= 8 { return }
+                if stableSamples >= 40 { return }
             } else {
                 stableSamples = 0
             }
