@@ -44,6 +44,7 @@ use lyra_reader_core::{
     Transform2D,
 };
 use lyra_reader_edit::{
+    adoption as annotation_adoption,
     kind::{AnnotationKind as TaxonomyKind, WriteKind as TaxonomyWriteKind},
     records as annotation_records, rules as annotation_rules,
 };
@@ -6685,6 +6686,66 @@ pub struct CachedAnnotationRecord {
     pub image_data: Option<Vec<u8>>,
 }
 
+/// One annotation the PDF carries, in the shape the adoption rule consumes.
+///
+/// This mirrors the read model's fields that adoption uses; the shell maps its
+/// `DocumentAnnotation` to this record without deciding any rule. `rect` and `quads` are
+/// page-local view space at 100%, the same convention as the annotation cache.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FileAnnotationAdoptionInput {
+    /// The file's identity for this annotation (`nm:<NM>` or `fp:<fingerprint>`), copied to
+    /// the cache entry's `fileIdentity`.
+    pub file_identity: String,
+    pub page: i64,
+    /// The kind string the reader reported (`highlight`, `text`, `freeText`, `stamp`, …).
+    pub kind: String,
+    /// `/Rect` in view space, unstandardised.
+    pub rect: AnnotationRecordRect,
+    /// `/QuadPoints` in view space; empty when the file states none.
+    pub quads: Vec<AnnotationRecordRect>,
+    /// `/InkList`, one polyline per stroke.
+    pub ink_paths: Vec<Vec<AnnotationPoint>>,
+    /// `/L` endpoints, when the kind is a line.
+    pub line_start: Option<AnnotationPoint>,
+    pub line_end: Option<AnnotationPoint>,
+    pub line_arrow: bool,
+    /// `/BS /W`, when the file states one.
+    pub border_width_pt: Option<f64>,
+    /// `/C`, when the file states one. Its alpha is ignored: the adopted mark's alpha comes
+    /// from `/CA`.
+    pub color: Option<AnnotationRecordColor>,
+    /// `/CA`; `None` reads as opaque.
+    pub opacity: Option<f64>,
+    pub contents: Option<String>,
+    /// `/DA` font size, when the file states one.
+    pub font_size_pt: Option<f64>,
+    /// `/Q`: `left`, `center` or `right`.
+    pub alignment: String,
+    /// `/Stamp` words, when the file carries them.
+    pub stamp_text: Option<String>,
+    /// `/Stamp` style name as reported.
+    pub stamp_style: String,
+    /// A `/Stamp`'s encoded picture, when the file carries one.
+    pub stamp_image_data: Option<Vec<u8>>,
+    /// The editability sentence the read path already computed, when the annotation cannot be
+    /// edited. Adoption returns it unchanged instead of re-deriving the policy.
+    pub unsupported_edit_reason: Option<String>,
+}
+
+/// The result of adopting one annotation the PDF carries.
+///
+/// `Adopted` is the record the shell appends to the annotation cache; `Refused` is the sentence
+/// the shell shows, taken from the read path's editability decision or from the geometry rule.
+// The adopted variant is a whole cache record. That record is the value the caller needs, and
+// adoption happens once per user gesture, so boxing it would add an allocation to the FFI
+// boundary without a measurable benefit.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum FileAnnotationAdoption {
+    Adopted { record: CachedAnnotationRecord },
+    Refused { reason: String },
+}
+
 /// One user bookmark as `annotations.json` stores it.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct CachedBookmarkRecord {
@@ -6972,7 +7033,7 @@ pub fn annotation_rules() -> AnnotationRulesRecord {
         stamp_version: 1,
         signature_version: 1,
         default_stroke_width_pt: 2.0,
-        default_text_box_font_size_pt: 14.0,
+        default_text_box_font_size_pt: annotation_rules::DEFAULT_TEXT_BOX_FONT_SIZE_PT,
         sticky_note_width_pt: 22.0,
         sticky_note_height_pt: 22.0,
         default_stamp_width_pt: 150.0,
@@ -7015,6 +7076,11 @@ fn cached_color(color: annotation_records::PaletteColor) -> AnnotationRecordColo
 
 fn edit_point(point: AnnotationRecordPoint) -> annotation_records::StoredPoint {
     annotation_records::StoredPoint::new(point.x, point.y)
+}
+
+/// The read model's view-space point is the cache's stored point under a different field name.
+fn edit_view_point(point: AnnotationPoint) -> annotation_records::StoredPoint {
+    annotation_records::StoredPoint::new(point.x_pt, point.y_pt)
 }
 
 fn cached_point(point: annotation_records::StoredPoint) -> AnnotationRecordPoint {
@@ -7111,6 +7177,93 @@ fn cached_annotation(record: &annotation_records::RecordAnnotation) -> CachedAnn
         stamp_style: record.stamp_style.clone(),
         image_data: record.image_data.clone(),
     }
+}
+
+/// Adopts one annotation the PDF carries into the editable annotation cache.
+///
+/// The rules (kind, geometry, colour, stroke, font, stamp text-versus-picture and the geometry
+/// refusal) live in `lyra-reader-edit::adoption`; this export only converts the typed boundary
+/// records. `id` is the shell's new cache identity (a UUID string) and `created_at` is
+/// Foundation's seconds-since-2001 interval, so the returned record is exactly the entry the
+/// shell appends and writes.
+#[uniffi::export]
+pub fn adopt_file_annotation(
+    input: FileAnnotationAdoptionInput,
+    id: String,
+    created_at: f64,
+) -> FileAnnotationAdoption {
+    let FileAnnotationAdoptionInput {
+        file_identity,
+        page,
+        kind,
+        rect,
+        quads,
+        ink_paths,
+        line_start,
+        line_end,
+        line_arrow,
+        border_width_pt,
+        color,
+        opacity,
+        contents,
+        font_size_pt,
+        alignment,
+        stamp_text,
+        stamp_style,
+        stamp_image_data,
+        unsupported_edit_reason,
+    } = input;
+    let rect = edit_rect(rect);
+    let quads: Vec<_> = quads.into_iter().map(edit_rect).collect();
+    let ink_paths: Vec<Vec<_>> = ink_paths
+        .into_iter()
+        .map(|path| path.into_iter().map(edit_view_point).collect())
+        .collect();
+    let color = color.map(|color| {
+        annotation_records::PaletteColor::new(color.red, color.green, color.blue, color.alpha)
+    });
+    let adopted = annotation_adoption::adopt(
+        &annotation_adoption::AdoptionInput {
+            file_identity: &file_identity,
+            page,
+            kind: &kind,
+            rect,
+            quads: &quads,
+            ink_paths: &ink_paths,
+            line_start: line_start.map(edit_view_point),
+            line_end: line_end.map(edit_view_point),
+            line_arrow,
+            border_width_pt,
+            color,
+            opacity,
+            contents: contents.as_deref(),
+            font_size_pt,
+            alignment: &alignment,
+            stamp_text: stamp_text.as_deref(),
+            stamp_style: &stamp_style,
+            stamp_image_data: stamp_image_data.as_deref(),
+            unsupported_edit_reason: unsupported_edit_reason.as_deref(),
+        },
+        &id,
+        created_at,
+    );
+    match adopted {
+        annotation_adoption::Adoption::Adopted(record) => FileAnnotationAdoption::Adopted {
+            record: cached_annotation(&record),
+        },
+        annotation_adoption::Adoption::Refused(refusal) => FileAnnotationAdoption::Refused {
+            reason: refusal.reason,
+        },
+    }
+}
+
+/// The ink colour a stamp style is drawn and adopted with.
+///
+/// The shell's `StampStyle.color` reads this table instead of keeping a second copy of the
+/// palette; `None` means the file's style name is unknown and the neutral fallback applies.
+#[uniffi::export]
+pub fn stamp_style_ink_color(style: String) -> Option<AnnotationRecordColor> {
+    annotation_adoption::stamp_style_color(&style).map(cached_color)
 }
 
 fn edit_bookmark(record: CachedBookmarkRecord) -> annotation_records::RecordBookmark {
@@ -11747,6 +11900,116 @@ mod tests {
         assert_eq!(
             document_annotation_kind_flags("stamp".to_string()).record_kind,
             Some("stamp".to_string())
+        );
+    }
+
+    /// The typed adoption record survives the cache codec and comes back unchanged.
+    ///
+    /// This is the FFI round trip the shell relies on: `adopt_file_annotation` produces the
+    /// record, `encode_annotation_cache` writes it, and `decode_annotation_cache` reads the same
+    /// typed fields back. A field added to one side only fails here before it can reach disk.
+    #[test]
+    fn the_adopted_record_round_trips_through_the_cache_codec() {
+        let adopted = adopt_file_annotation(
+            FileAnnotationAdoptionInput {
+                file_identity: "nm:round-trip".to_string(),
+                page: 3,
+                kind: "square".to_string(),
+                rect: AnnotationRecordRect {
+                    x: 10.0,
+                    y: 20.0,
+                    width: 100.0,
+                    height: 50.0,
+                },
+                quads: Vec::new(),
+                ink_paths: Vec::new(),
+                line_start: None,
+                line_end: None,
+                line_arrow: false,
+                border_width_pt: Some(2.0),
+                color: Some(AnnotationRecordColor {
+                    red: 0x60,
+                    green: 0xA0,
+                    blue: 0xF0,
+                    alpha: 0xFF,
+                }),
+                opacity: Some(0.5),
+                contents: Some("round trip".to_string()),
+                font_size_pt: None,
+                alignment: "left".to_string(),
+                stamp_text: None,
+                stamp_style: String::new(),
+                stamp_image_data: None,
+                unsupported_edit_reason: None,
+            },
+            "00000000-0000-0000-0000-000000000001".to_string(),
+            800_000_000.125,
+        );
+        let FileAnnotationAdoption::Adopted { record } = adopted else {
+            panic!("an editable square must be adopted: {adopted:?}");
+        };
+        assert_eq!(record.kind, "square");
+        assert_eq!(record.page, 3);
+        assert_eq!(record.color.alpha, 128);
+        assert_eq!(
+            record.shape_rect,
+            Some(AnnotationRecordRect {
+                x: 11.0,
+                y: 21.0,
+                width: 98.0,
+                height: 48.0,
+            })
+        );
+        let slots = vec![CachedAnnotationSlot::Annotation {
+            id: record.id.clone(),
+        }];
+        let bytes = encode_annotation_cache(vec![record.clone()], Vec::new(), slots, Vec::new())
+            .expect("encode the adopted record");
+        let decoded =
+            decode_annotation_cache(bytes, 10, Vec::new()).expect("decode the adopted record");
+        assert_eq!(decoded.annotations, vec![record]);
+        assert_eq!(decoded.slots.len(), 1);
+        assert_eq!(decoded.preserved_count, 0);
+    }
+
+    /// A refusal crosses as the sentence the shell already shows, not as an empty record.
+    #[test]
+    fn a_refused_adoption_carries_its_reason() {
+        let refused = adopt_file_annotation(
+            FileAnnotationAdoptionInput {
+                file_identity: "nm:no-text".to_string(),
+                page: 0,
+                kind: "stamp".to_string(),
+                rect: AnnotationRecordRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 150.0,
+                    height: 50.0,
+                },
+                quads: Vec::new(),
+                ink_paths: Vec::new(),
+                line_start: None,
+                line_end: None,
+                line_arrow: false,
+                border_width_pt: None,
+                color: None,
+                opacity: None,
+                contents: None,
+                font_size_pt: None,
+                alignment: "left".to_string(),
+                stamp_text: Some("   ".to_string()),
+                stamp_style: "approved".to_string(),
+                stamp_image_data: None,
+                unsupported_edit_reason: None,
+            },
+            "00000000-0000-0000-0000-000000000002".to_string(),
+            0.0,
+        );
+        assert_eq!(
+            refused,
+            FileAnnotationAdoption::Refused {
+                reason: "This annotation has no geometry the reader can edit.".to_string(),
+            }
         );
     }
 }

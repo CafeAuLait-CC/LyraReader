@@ -58,4 +58,28 @@ enum AnnotationRecordRules {
     static func clampFontSize(_ value: Double) -> Double {
         clampAnnotationFontSize(size: value)
     }
+
+    /// The ink colour each stamp style is drawn with, from the one Rust table adoption also
+    /// reads. The values are compile-time constants, so a second read could not differ.
+    static let stampStyleColors: [String: AnnotationColor] = {
+        var colors: [String: AnnotationColor] = [:]
+        for style in AppState.StampStyle.allCases {
+            guard let record = stampStyleInkColor(style: style.rawValue) else {
+                // The enum and the table are generated from the same model; a missing row is a
+                // programming error, not a document condition.
+                preconditionFailure("no stamp-style colour for \(style.rawValue)")
+            }
+            colors[style.rawValue] = AnnotationColor(
+                red: record.red, green: record.green, blue: record.blue, alpha: record.alpha)
+        }
+        return colors
+    }()
+
+    /// The colour of one stamp style the shell can place.
+    static func stampStyleColor(_ style: AppState.StampStyle) -> AnnotationColor {
+        guard let color = stampStyleColors[style.rawValue] else {
+            preconditionFailure("no stamp-style colour for \(style.rawValue)")
+        }
+        return color
+    }
 }

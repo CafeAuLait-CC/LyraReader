@@ -196,6 +196,16 @@ struct ReaderChecks {
                 root: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return
         }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-annotation-adoption-matrix") {
+            guard flag + 1 < CommandLine.arguments.count else {
+                FileHandle.standardError.write(
+                    Data("--check-annotation-adoption-matrix needs the repository root\n".utf8))
+                exit(2)
+            }
+            try checkAnnotationAdoptionMatrix(
+                root: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            return
+        }
         if let flag = CommandLine.arguments.firstIndex(of: "--bench-hit-test") {
             // Opt-in measurement only (`LyraReaderChecks --bench-hit-test dataset.jsonl`).
             guard flag + 1 < CommandLine.arguments.count else {
@@ -1139,6 +1149,12 @@ struct ReaderChecks {
             }),
             ("annotation-codec", {
                 try await annotationCodecChecks(root: root)
+            }),
+            ("annotation-adoption-matrix", {
+                // The frozen pre-refactor Swift oracle for adopting a file annotation; the
+                // rules live in `lyra-reader-edit::adoption` and this check exercises the real
+                // shell wiring as well as the cache bytes.
+                try checkAnnotationAdoptionMatrix(root: root)
             }),
             ("annotation-geometry", {
                 try annotationGeometryChecks(root: root)

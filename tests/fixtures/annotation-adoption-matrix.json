@@ -1,0 +1,1948 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"colorIndex\" : 0,\n    \"createdAt\" : 800000000.125,\n    \"end\" : 0,\n    \"fileIdentity\" : \"nm:highlight-quads-palette-colour\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"highlight\",\n    \"note\" : \"a highlighted sentence\",\n    \"page\" : 2,\n    \"quads\" : [\n      {\n        \"height\" : 14,\n        \"width\" : 96,\n        \"x\" : 12,\n        \"y\" : 20\n      },\n      {\n        \"height\" : 13,\n        \"width\" : 40,\n        \"x\" : 12,\n        \"y\" : 36\n      }\n    ],\n    \"start\" : 0\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": {
+          "blue": 64,
+          "green": 216,
+          "red": 255
+        },
+        "contents": "a highlighted sentence",
+        "file_identity": "nm:highlight-quads-palette-colour",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "highlight",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 0.4,
+        "page": 2,
+        "quads": [
+          {
+            "height": 14,
+            "width": 96,
+            "x": 12,
+            "y": 20
+          },
+          {
+            "height": 13,
+            "width": 40,
+            "x": 12,
+            "y": 36
+          }
+        ],
+        "rect": {
+          "height": 14,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "highlight-quads-palette-colour"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"end\" : 0,\n    \"fileIdentity\" : \"nm:highlight-no-quads-fallback-rect\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"highlight\",\n    \"note\" : \"fallback\",\n    \"page\" : 1,\n    \"quads\" : [\n      {\n        \"height\" : 4.75,\n        \"width\" : 3.5,\n        \"x\" : 1.5,\n        \"y\" : 2.25\n      }\n    ],\n    \"start\" : 0\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": "fallback",
+        "file_identity": "nm:highlight-no-quads-fallback-rect",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "highlight",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 4.75,
+          "width": 3.5,
+          "x": 1.5,
+          "y": 2.25
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "highlight-no-quads-fallback-rect"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#60A0F080\",\n    \"createdAt\" : 800000000.125,\n    \"end\" : 0,\n    \"fileIdentity\" : \"nm:highlight-offpage-rotated-degenerate-quads\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"highlight\",\n    \"note\" : \"中文 — naïve 😀\",\n    \"page\" : 0,\n    \"quads\" : [\n      {\n        \"height\" : 0,\n        \"width\" : 0,\n        \"x\" : -10,\n        \"y\" : -20\n      },\n      {\n        \"height\" : 3,\n        \"width\" : -2,\n        \"x\" : 500,\n        \"y\" : 700\n      },\n      {\n        \"height\" : 0.0625,\n        \"width\" : 0.125,\n        \"x\" : 0.5,\n        \"y\" : 0.25\n      }\n    ],\n    \"start\" : 0\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": {
+          "blue": 240,
+          "green": 160,
+          "red": 96
+        },
+        "contents": "中文 — naïve 😀",
+        "file_identity": "nm:highlight-offpage-rotated-degenerate-quads",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "highlight",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 0.5,
+        "page": 0,
+        "quads": [
+          {
+            "height": 0,
+            "width": 0,
+            "x": -10,
+            "y": -20
+          },
+          {
+            "height": 3,
+            "width": -2,
+            "x": 500,
+            "y": 700
+          },
+          {
+            "height": 0.0625,
+            "width": 0.125,
+            "x": 0.5,
+            "y": 0.25
+          }
+        ],
+        "rect": {
+          "height": 0,
+          "width": 0,
+          "x": -50,
+          "y": 900
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "highlight-offpage-rotated-degenerate-quads"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"end\" : 0,\n    \"fileIdentity\" : \"nm:highlight-raw-negative-rect-fallback\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"highlight\",\n    \"note\" : \"raw negative rect\",\n    \"page\" : 1,\n    \"quads\" : [\n      {\n        \"height\" : 4,\n        \"width\" : -5,\n        \"x\" : 10,\n        \"y\" : 20\n      }\n    ],\n    \"start\" : 0\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": "raw negative rect",
+        "file_identity": "nm:highlight-raw-negative-rect-fallback",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "highlight",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 4,
+          "width": -5,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "highlight-raw-negative-rect-fallback"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#60A0F0BF\",\n    \"createdAt\" : 800000000.125,\n    \"end\" : 0,\n    \"fileIdentity\" : \"nm:underline-unicode-fractional\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"underline\",\n    \"note\" : \"Ünïcødé\",\n    \"page\" : 1,\n    \"quads\" : [\n      {\n        \"height\" : 13.25,\n        \"width\" : 99.5,\n        \"x\" : 0.5,\n        \"y\" : 1.5\n      }\n    ],\n    \"start\" : 0\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": {
+          "blue": 240,
+          "green": 160,
+          "red": 96
+        },
+        "contents": "Ünïcødé",
+        "file_identity": "nm:underline-unicode-fractional",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "underline",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 0.75,
+        "page": 1,
+        "quads": [
+          {
+            "height": 13.25,
+            "width": 99.5,
+            "x": 0.5,
+            "y": 1.5
+          }
+        ],
+        "rect": {
+          "height": 13.25,
+          "width": 99.5,
+          "x": 0.5,
+          "y": 1.5
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "underline-unicode-fractional"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#000000FF\",\n    \"createdAt\" : 800000000.125,\n    \"end\" : 0,\n    \"fileIdentity\" : \"nm:strikeout-black\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"strikeout\",\n    \"note\" : \"struck\",\n    \"page\" : 1,\n    \"quads\" : [\n      {\n        \"height\" : 50,\n        \"width\" : 100,\n        \"x\" : 10,\n        \"y\" : 20\n      }\n    ],\n    \"start\" : 0\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": {
+          "blue": 0,
+          "green": 0,
+          "red": 0
+        },
+        "contents": "struck",
+        "file_identity": "nm:strikeout-black",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "strikeout",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 1,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "strikeout-black"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#FFCC3399\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:sticky-note-no-colour\",\n    \"fontSize\" : 0,\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stickyNote\",\n    \"note\" : \"a sticky note\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 22,\n      \"width\" : 22,\n      \"x\" : 100,\n      \"y\" : 200\n    },\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": "a sticky note",
+        "file_identity": "nm:sticky-note-no-colour",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "text",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 0.6,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 22,
+          "width": 22,
+          "x": 100,
+          "y": 200
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "sticky-note-no-colour"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#FFCC33FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:sticky-note-no-colour-no-contents\",\n    \"fontSize\" : 0,\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stickyNote\",\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 0.5,\n      \"width\" : 0.5,\n      \"x\" : 1,\n      \"y\" : 2\n    },\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:sticky-note-no-colour-no-contents",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "text",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 0.5,
+          "width": 0.5,
+          "x": 1,
+          "y": 2
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "sticky-note-no-colour-no-contents"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:sticky-note-zero-width",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "text",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 22,
+          "width": 0,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "sticky-note-zero-width"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#FFCC33FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:sticky-note-thin-positive-height\",\n    \"fontSize\" : 0,\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stickyNote\",\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 1,\n      \"width\" : 22,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:sticky-note-thin-positive-height",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "text",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 1,
+          "width": 22,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "sticky-note-thin-positive-height"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#FFCC33FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:sticky-note-negative-height-raw\",\n    \"fontSize\" : 0,\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stickyNote\",\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 1,\n      \"width\" : 22,\n      \"x\" : 10,\n      \"y\" : 19\n    },\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:sticky-note-negative-height-raw",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "text",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": -1,
+          "width": 22,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "sticky-note-negative-height-raw"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:text-box-default-font\",\n    \"fontSize\" : 14,\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"textBox\",\n    \"note\" : \"Hello\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 60,\n      \"width\" : 120,\n      \"x\" : 30,\n      \"y\" : 40\n    },\n    \"textAlignment\" : \"left\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": "Hello",
+        "file_identity": "nm:text-box-default-font",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "freeText",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 60,
+          "width": 120,
+          "x": 30,
+          "y": 40
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "text-box-default-font"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:text-box-font-low\",\n    \"fontSize\" : 1,\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"textBox\",\n    \"note\" : \"small\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"textAlignment\" : \"left\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": "small",
+        "file_identity": "nm:text-box-font-low",
+        "font_size_pt": 0.25,
+        "ink_paths": [],
+        "kind": "freeText",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "text-box-font-low"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#1B7F3BFF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:text-box-font-high-centred\",\n    \"fontSize\" : 400,\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"textBox\",\n    \"note\" : \"large\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"textAlignment\" : \"center\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "center",
+        "border_width_pt": null,
+        "color": {
+          "blue": 59,
+          "green": 127,
+          "red": 27
+        },
+        "contents": "large",
+        "file_identity": "nm:text-box-font-high-centred",
+        "font_size_pt": 900,
+        "ink_paths": [],
+        "kind": "freeText",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "text-box-font-high-centred"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:text-box-font-fractional\",\n    \"fontSize\" : 12.5,\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"textBox\",\n    \"note\" : \"fractional\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"textAlignment\" : \"right\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "right",
+        "border_width_pt": null,
+        "color": null,
+        "contents": "fractional",
+        "file_identity": "nm:text-box-font-fractional",
+        "font_size_pt": 12.5,
+        "ink_paths": [],
+        "kind": "freeText",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "text-box-font-fractional"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:text-box-too-small",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "freeText",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 0.5,
+          "width": 0.5,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "text-box-too-small"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:text-box-one-point\",\n    \"fontSize\" : 14,\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"textBox\",\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 1,\n      \"width\" : 1,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"textAlignment\" : \"left\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:text-box-one-point",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "freeText",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 1,
+          "width": 1,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "text-box-one-point"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:ink-basic\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"ink\",\n    \"note\" : \"ink note\",\n    \"page\" : 1,\n    \"paths\" : [\n      [\n        {\n          \"x\" : 0,\n          \"y\" : 0\n        },\n        {\n          \"x\" : 10,\n          \"y\" : 10\n        }\n      ]\n    ],\n    \"strokeWidth\" : 1,\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": "ink note",
+        "file_identity": "nm:ink-basic",
+        "font_size_pt": null,
+        "ink_paths": [
+          [
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": 10,
+              "y": 10
+            }
+          ]
+        ],
+        "kind": "ink",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 0,
+          "width": 0,
+          "x": 0,
+          "y": 0
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "ink-basic"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#0A141E1A\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:ink-border-low\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"ink\",\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"paths\" : [\n      [\n        {\n          \"x\" : 1,\n          \"y\" : 2\n        },\n        {\n          \"x\" : 3,\n          \"y\" : 4\n        }\n      ]\n    ],\n    \"strokeWidth\" : 0.1,\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": 0.01,
+        "color": {
+          "blue": 30,
+          "green": 20,
+          "red": 10
+        },
+        "contents": null,
+        "file_identity": "nm:ink-border-low",
+        "font_size_pt": null,
+        "ink_paths": [
+          [
+            {
+              "x": 1,
+              "y": 2
+            },
+            {
+              "x": 3,
+              "y": 4
+            }
+          ]
+        ],
+        "kind": "ink",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 0.1,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "ink-border-low"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:ink-border-high-degenerate-rect\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"ink\",\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"paths\" : [\n      [\n        {\n          \"x\" : 0,\n          \"y\" : 0\n        },\n        {\n          \"x\" : 1,\n          \"y\" : 1\n        }\n      ],\n      [\n        {\n          \"x\" : 2,\n          \"y\" : 2\n        },\n        {\n          \"x\" : 3,\n          \"y\" : 3\n        },\n        {\n          \"x\" : 4,\n          \"y\" : 4\n        }\n      ]\n    ],\n    \"strokeWidth\" : 200,\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": 500,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:ink-border-high-degenerate-rect",
+        "font_size_pt": null,
+        "ink_paths": [
+          [
+            {
+              "x": 0,
+              "y": 0
+            },
+            {
+              "x": 1,
+              "y": 1
+            }
+          ],
+          [
+            {
+              "x": 2,
+              "y": 2
+            },
+            {
+              "x": 3,
+              "y": 3
+            },
+            {
+              "x": 4,
+              "y": 4
+            }
+          ]
+        ],
+        "kind": "ink",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 2,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 0,
+          "width": 0,
+          "x": 5,
+          "y": 6
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "ink-border-high-degenerate-rect"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:ink-empty-paths",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "ink",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "ink-empty-paths"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:square-inset-border-two\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"square\",\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 48,\n      \"width\" : 98,\n      \"x\" : 11,\n      \"y\" : 21\n    },\n    \"strokeWidth\" : 2,\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": 2,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:square-inset-border-two",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "square",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "square-inset-border-two"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:circle-inset-default-border\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"circle\",\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 49,\n      \"width\" : 99,\n      \"x\" : 10.5,\n      \"y\" : 20.5\n    },\n    \"strokeWidth\" : 1,\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:circle-inset-default-border",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "circle",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "circle-inset-default-border"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:square-zero-size",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "square",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 0,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "square-zero-size"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:square-raw-negative-rect-standardises\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"square\",\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 3,\n      \"width\" : 4,\n      \"x\" : 5.5,\n      \"y\" : 20.5\n    },\n    \"strokeWidth\" : 1,\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": 1,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:square-raw-negative-rect-standardises",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "square",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 4,
+          "width": -5,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "square-raw-negative-rect-standardises"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": 200,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:square-inset-collapses",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "square",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 10,
+          "width": 10,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "square-inset-collapses"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#E070B0FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:line-basic\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"line\",\n    \"lineEnd\" : {\n      \"x\" : 100.25,\n      \"y\" : 200.75\n    },\n    \"lineStart\" : {\n      \"x\" : 1.5,\n      \"y\" : 2.5\n    },\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"strokeWidth\" : 2.5,\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": 2.5,
+        "color": {
+          "blue": 176,
+          "green": 112,
+          "red": 224
+        },
+        "contents": null,
+        "file_identity": "nm:line-basic",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "line",
+        "line_arrow": false,
+        "line_end": {
+          "x": 100.25,
+          "y": 200.75
+        },
+        "line_start": {
+          "x": 1.5,
+          "y": 2.5
+        },
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 0,
+          "width": 0,
+          "x": 0,
+          "y": 0
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "line-basic"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:line-arrow-flag-rule\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"arrow\",\n    \"lineEnd\" : {\n      \"x\" : 3,\n      \"y\" : 4\n    },\n    \"lineStart\" : {\n      \"x\" : 1,\n      \"y\" : 2\n    },\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"strokeWidth\" : 1,\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:line-arrow-flag-rule",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "line",
+        "line_arrow": true,
+        "line_end": {
+          "x": 3,
+          "y": 4
+        },
+        "line_start": {
+          "x": 1,
+          "y": 2
+        },
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "line-arrow-flag-rule"
+    },
+    {
+      "expected": {
+        "reason": "LyraReader has no editable model for a /arrow annotation yet.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:line-arrow-policy-refusal",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "arrow",
+        "line_arrow": true,
+        "line_end": {
+          "x": 3,
+          "y": 4
+        },
+        "line_start": {
+          "x": 1,
+          "y": 2
+        },
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": "LyraReader has no editable model for a /arrow annotation yet."
+      },
+      "name": "line-arrow-policy-refusal"
+    },
+    {
+      "expected": {
+        "reason": "This line annotation carries no /L endpoints.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:line-missing-endpoints-policy",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "line",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": {
+          "x": 1,
+          "y": 2
+        },
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": "This line annotation carries no /L endpoints."
+      },
+      "name": "line-missing-endpoints-policy"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#1B7F3BCC\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:stamp-text-known-style\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stamp\",\n    \"note\" : \"APPROVED\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 150,\n      \"x\" : 10,\n      \"y\" : 10\n    },\n    \"stampStyle\" : \"approved\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:stamp-text-known-style",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 0.8,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 150,
+          "x": 10,
+          "y": 10
+        },
+        "stamp_image_data": null,
+        "stamp_style": "approved",
+        "stamp_text": "APPROVED",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-text-known-style"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:stamp-text-unknown-style\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stamp\",\n    \"note\" : \"Hello 世界\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"stampStyle\" : \"custom\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:stamp-text-unknown-style",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "sparkle",
+        "stamp_text": "Hello 世界",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-text-unknown-style"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#B3261EFF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:stamp-text-uppercase-style\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stamp\",\n    \"note\" : \"Confidential\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"stampStyle\" : \"confidential\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:stamp-text-uppercase-style",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "CONFIDENTIAL",
+        "stamp_text": "Confidential",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-text-uppercase-style"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#01020380\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:stamp-file-colour-wins\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stamp\",\n    \"note\" : \"X\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"stampStyle\" : \"reviewed\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": {
+          "blue": 3,
+          "green": 2,
+          "red": 1
+        },
+        "contents": null,
+        "file_identity": "nm:stamp-file-colour-wins",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 0.5,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "reviewed",
+        "stamp_text": "X",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-file-colour-wins"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#808080FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:stamp-image-only-signature\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"image\" : \"iVBORw0KGgoA\\/w==\",\n    \"kind\" : \"signature\",\n    \"note\" : \"\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"stampStyle\" : \"signature\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": "fallback text that must not be used",
+        "file_identity": "nm:stamp-image-only-signature",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": "iVBORw0KGgoA/w==",
+        "stamp_style": "approved",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-image-only-signature"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#1F5FA8FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:stamp-text-and-image-is-stamp\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stamp\",\n    \"note\" : \"REVIEWED\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"stampStyle\" : \"reviewed\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:stamp-text-and-image-is-stamp",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": "iVBORw0KGgoA/w==",
+        "stamp_style": "reviewed",
+        "stamp_text": "REVIEWED",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-text-and-image-is-stamp"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": "contents only",
+        "file_identity": "nm:stamp-empty-text-no-image",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": "   \n\t",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-empty-text-no-image"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:stamp-empty-image-refusal",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": "",
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-empty-image-refusal"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:stamp-small-box",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 8,
+          "width": 11,
+          "x": 10,
+          "y": 10
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": "X",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-small-box"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:signature-small-box",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 6,
+          "width": 5,
+          "x": 10,
+          "y": 10
+        },
+        "stamp_image_data": "iVBORw0KGgoA/w==",
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "signature-small-box"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:stamp-whitespace-unicode",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": "   ",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-whitespace-unicode"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#334155FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:stamp-style-date\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stamp\",\n    \"note\" : \"2026-12-08\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"stampStyle\" : \"date\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:stamp-style-date",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "date",
+        "stamp_text": "2026-12-08",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-style-date"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#6B728000\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:stamp-opacity-zero\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stamp\",\n    \"note\" : \"DRAFT\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"stampStyle\" : \"draft\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:stamp-opacity-zero",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 0,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "draft",
+        "stamp_text": "DRAFT",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-opacity-zero"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#6B7280FF\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:stamp-opacity-over-one\",\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stamp\",\n    \"note\" : \"DRAFT\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"stampStyle\" : \"draft\",\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:stamp-opacity-over-one",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": 2,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "draft",
+        "stamp_text": "DRAFT",
+        "unsupported_edit_reason": null
+      },
+      "name": "stamp-opacity-over-one"
+    },
+    {
+      "expected": {
+        "cache": "[\n  {\n    \"color\" : \"#FFCC3300\",\n    \"createdAt\" : 800000000.125,\n    \"fileIdentity\" : \"nm:sticky-note-opacity-negative\",\n    \"fontSize\" : 0,\n    \"id\" : \"00000000-0000-0000-0000-000000000001\",\n    \"kind\" : \"stickyNote\",\n    \"note\" : \"negative\",\n    \"page\" : 1,\n    \"rect\" : {\n      \"height\" : 50,\n      \"width\" : 100,\n      \"x\" : 10,\n      \"y\" : 20\n    },\n    \"version\" : 1\n  }\n]",
+        "status": "adopted"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": "negative",
+        "file_identity": "nm:sticky-note-opacity-negative",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "text",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": -1,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "sticky-note-opacity-negative"
+    },
+    {
+      "expected": {
+        "reason": "LyraReader has no editable model for /Squiggly; editing it would have to change the mark's subtype.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:unsupported-squiggly",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "squiggly",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": "LyraReader has no editable model for /Squiggly; editing it would have to change the mark's subtype."
+      },
+      "name": "unsupported-squiggly"
+    },
+    {
+      "expected": {
+        "reason": "LyraReader has no editable model for a /Polygon annotation yet.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:unsupported-unknown-kind",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "Polygon",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": "LyraReader has no editable model for a /Polygon annotation yet."
+      },
+      "name": "unsupported-unknown-kind"
+    },
+    {
+      "expected": {
+        "reason": "This annotation has no geometry the reader can edit.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:unknown-kind-without-policy",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "Polygon",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": null
+      },
+      "name": "unknown-kind-without-policy"
+    },
+    {
+      "expected": {
+        "reason": "This annotation is hidden by the file (/F).",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:unsupported-hidden",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "highlight",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": "This annotation is hidden by the file (/F)."
+      },
+      "name": "unsupported-hidden"
+    },
+    {
+      "expected": {
+        "reason": "This is a reply. Edit or delete the annotation at the top of the thread; the replies stay attached to it.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:unsupported-reply",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "highlight",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": "This is a reply. Edit or delete the annotation at the top of the thread; the replies stay attached to it."
+      },
+      "name": "unsupported-reply"
+    },
+    {
+      "expected": {
+        "reason": "This annotation is not drawn by the reader.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:unsupported-not-drawn",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "highlight",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": "This annotation is not drawn by the reader."
+      },
+      "name": "unsupported-not-drawn"
+    },
+    {
+      "expected": {
+        "reason": "This ink annotation carries no /InkList to move or draw.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:unsupported-ink-empty-policy",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "ink",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": "This ink annotation carries no /InkList to move or draw."
+      },
+      "name": "unsupported-ink-empty-policy"
+    },
+    {
+      "expected": {
+        "reason": "This stamp's picture could not be decoded (bad zlib stream), so it can be deleted here but not moved, resized or edited.",
+        "status": "refused"
+      },
+      "input": {
+        "alignment": "left",
+        "border_width_pt": null,
+        "color": null,
+        "contents": null,
+        "file_identity": "nm:unsupported-stamp-image-policy",
+        "font_size_pt": null,
+        "ink_paths": [],
+        "kind": "stamp",
+        "line_arrow": false,
+        "line_end": null,
+        "line_start": null,
+        "opacity": null,
+        "page": 1,
+        "quads": [],
+        "rect": {
+          "height": 50,
+          "width": 100,
+          "x": 10,
+          "y": 20
+        },
+        "stamp_image_data": null,
+        "stamp_style": "",
+        "stamp_text": null,
+        "unsupported_edit_reason": "This stamp's picture could not be decoded (bad zlib stream), so it can be deleted here but not moved, resized or edited."
+      },
+      "name": "unsupported-stamp-image-policy"
+    }
+  ],
+  "created_at": 800000000.125,
+  "description": "Frozen Swift adoption oracle: the cached annotation record each file annotation becomes, or the refusal the shell showed. Generated from the pre-refactor AppState.adoptedAnnotation implementation.",
+  "id": "00000000-0000-0000-0000-000000000001",
+  "oracle_commit": "2ef78ea3",
+  "oracle_function": "AppState.adoptedAnnotation(from:id:now:) (pre-refactor Swift)",
+  "palette": [
+    {
+      "alpha": 102,
+      "blue": 64,
+      "green": 216,
+      "red": 255
+    },
+    {
+      "alpha": 102,
+      "blue": 96,
+      "green": 208,
+      "red": 112
+    },
+    {
+      "alpha": 102,
+      "blue": 240,
+      "green": 160,
+      "red": 96
+    },
+    {
+      "alpha": 102,
+      "blue": 176,
+      "green": 112,
+      "red": 224
+    },
+    {
+      "alpha": 102,
+      "blue": 64,
+      "green": 160,
+      "red": 255
+    },
+    {
+      "alpha": 102,
+      "blue": 240,
+      "green": 128,
+      "red": 160
+    },
+    {
+      "alpha": 102,
+      "blue": 192,
+      "green": 192,
+      "red": 64
+    },
+    {
+      "alpha": 102,
+      "blue": 160,
+      "green": 152,
+      "red": 144
+    }
+  ],
+  "version": 1
+}
