@@ -111,6 +111,9 @@ public struct LoadedDocument: Identifiable, Equatable, Sendable {
     /// The engine's one document identity: canonical path + content hash. Empty only for the
     /// mock engine, which has no file to hash.
     public var documentId: String
+    /// The SHA-256 half of ``documentId``, for the reading position's content fallback. Empty
+    /// only for the mock engine, which has no file to hash.
+    public var contentSha256: String
     public var title: String
     public var pageCount: Int
     public var url: URL?
@@ -126,6 +129,7 @@ public struct LoadedDocument: Identifiable, Equatable, Sendable {
     public init(
         id: UUID = UUID(),
         documentId: String = "",
+        contentSha256: String = "",
         title: String,
         pageCount: Int,
         url: URL? = nil,
@@ -136,6 +140,7 @@ public struct LoadedDocument: Identifiable, Equatable, Sendable {
     ) {
         self.id = id
         self.documentId = documentId
+        self.contentSha256 = contentSha256
         self.title = title
         self.pageCount = pageCount
         self.url = url
@@ -2493,6 +2498,7 @@ public final class RustEngine: PDFEngine {
         let firstPage = opened.pageCount() > 0 ? try opened.pageSizePt(page: 0) : nil
         let loaded = LoadedDocument(
             documentId: opened.documentId(),
+            contentSha256: opened.contentSha256(),
             title: url.deletingPathExtension().lastPathComponent,
             pageCount: Int(opened.pageCount()),
             url: url,

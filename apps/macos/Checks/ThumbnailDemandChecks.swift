@@ -80,14 +80,17 @@ extension ReaderChecks {
         let copy = temporary.appendingPathComponent("document.pdf")
         try FileManager.default.copyItem(at: source, to: copy)
         let viewport = CGSize(width: 1400, height: 700)
-        let positionKey = "readingPosition:" + copy.path
-        defer { UserDefaults.standard.removeObject(forKey: positionKey) }
 
         // Find the scroll offset of the first spread with a throwaway state: page 0 is a
         // centred cover, pages 1–2 are the first facing pair.
         let probe = AppState(engine: try RustEngine())
         probe.setViewportSize(viewport)
         require(probe.open(url: copy), "thumbnail-facing probe opens")
+        let positionIdentity = ReadingPositionIdentity(
+            url: copy,
+            documentId: probe.document?.documentId,
+            contentSha256: probe.document?.contentSha256)
+        defer { ReadingPositionStore.remove(positionIdentity, defaults: AppState.readingPositionDefaults) }
         // Let the probe's own open-time thumbnail finish before the trace is enabled; otherwise
         // its late completion is captured as a second raster of the same page.
         try await eventually("the probe's on-screen thumbnail finishes", { probe.thumbnails[0] != nil })
@@ -96,9 +99,10 @@ extension ReaderChecks {
         let spreadOffset = probe.scrollYPt
         require(spreadOffset > 0, "the facing spread starts below the cover")
         // Commit the probe's debounced position save now so its task cannot rewrite the key
-        // after this check removes it.
+        // after this check seeds the spread offset.
         _ = probe.flushPendingPositionSave()
-        UserDefaults.standard.set(Double(spreadOffset), forKey: positionKey)
+        ReadingPositionStore.save(Double(spreadOffset), for: positionIdentity, at: copy,
+                                 defaults: AppState.readingPositionDefaults)
 
         let collector = ThumbnailTraceCollector()
         PerfTrace.setEnabled(true)

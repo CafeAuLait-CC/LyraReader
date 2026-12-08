@@ -108,8 +108,13 @@ extension ReaderChecks {
         state.scroll(byScreenPoints: 123)
         let canonical = state.scrollYPt - AppState.zoomPresetInsetPt / state.zoomFactor
         require(state.flushPendingPositionSave(), "ordinary position saves")
-        let key = "readingPosition:" + multipage.path
-        require(abs(UserDefaults.standard.double(forKey: key) - canonical) < 0.1,
+        let identity = ReadingPositionIdentity(
+            url: multipage,
+            documentId: state.document?.documentId,
+            contentSha256: state.document?.contentSha256)
+        let saved = ReadingPositionStore.primaryOffset(
+            for: identity, defaults: AppState.readingPositionDefaults) ?? -1
+        require(abs(saved - Double(canonical)) < 0.1,
                 "saved ordinary position excludes view-dependent edge padding")
         let restored = AppState(engine: try RustEngine())
         restored.setViewportSize(CGSize(width: 800, height: 500))
@@ -255,11 +260,15 @@ extension ReaderChecks {
         requireFittedPage(state, page: 2, viewport: viewport)
         require(state.scrollYPt >= 0, "the fitted end of the document is offset zero or more")
         require(state.flushPendingPositionSave(), "fitted reading position saves")
-        let key = "readingPosition:" + multipage.path
-        let saved = UserDefaults.standard.double(forKey: key)
+        let identity = ReadingPositionIdentity(
+            url: multipage,
+            documentId: state.document?.documentId,
+            contentSha256: state.document?.contentSha256)
+        let saved = ReadingPositionStore.primaryOffset(
+            for: identity, defaults: AppState.readingPositionDefaults) ?? -1
         let expected = state.engine.pageTopPt(2, gapPt: state.pageGapPt)
-        require(abs(saved - expected) < 0.5, "saved position excludes temporary fitted-row gaps")
-        defer { UserDefaults.standard.removeObject(forKey: key) }
+        require(abs(saved - Double(expected)) < 0.5, "saved position excludes temporary fitted-row gaps")
+        defer { ReadingPositionStore.remove(identity, defaults: AppState.readingPositionDefaults) }
         require(state.newTab(url: singlePage), "a second tab opens after Fit Page")
         state.selectTab(0)
         requireFittedPage(state, page: 2, viewport: viewport)

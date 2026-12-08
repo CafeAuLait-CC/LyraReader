@@ -645,6 +645,10 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// The position waiting for that debounce, so a flush can write it without waiting.
     private struct PendingPosition {
         let url: URL
+        /// The identity at the moment the position was scheduled. A flush normally recomputes
+        /// it from the live document, but a document that has left the window must still be
+        /// written under the identity whose bytes it described.
+        let identity: ReadingPositionIdentity
         let offset: CGFloat
     }
     private var pendingPosition: PendingPosition?
@@ -695,6 +699,13 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// Whether this process restores and records the right panel's width and visibility. Checks
     /// turn it off and pass an isolated defaults suite where they need to prove persistence.
     public static var usesStoredSidePanelPreferences = true
+
+    /// The defaults suite that holds saved reading positions.
+    ///
+    /// The app always uses `.standard`. Checks point this at an isolated suite so a run can
+    /// neither read nor move the person's saved positions, and so one suite's aliases cannot be
+    /// adopted by another suite's copy of the same fixture bytes.
+    public static var readingPositionDefaults: UserDefaults = .standard
 
     /// Set while `AppState` listens for a preference change made in another window.
     private var layoutPreferencesObserver: NSObjectProtocol?
@@ -3480,6 +3491,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// check can pass an isolated suite so "remembered across launches" is proved without
     /// touching the reader's own preferences.
     private let panelDefaults: UserDefaults
+    /// The defaults suite this state writes reading positions to, fixed at init.
+    ///
+    /// The checks point the static override at a throwaway suite before building a state; the
+    /// state keeps that suite so a debounced write from an earlier suite cannot land in the
+    /// next suite's domain when the static moves on.
+    private let positionDefaults: UserDefaults
 
     /// Whether the `LYRA_READER_OPEN` launch hook has already opened its document.
     ///
@@ -3495,8 +3512,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 panelDefaults: UserDefaults = .standard,
                 rustEngineFactory: () throws -> PDFEngine = { try RustEngine() }) {
         self.panelDefaults = panelDefaults
+        let positionDefaults = Self.readingPositionDefaults
+        self.positionDefaults = positionDefaults
         self.preferFullPageRasters = preferFullPageRasters
             ?? (ProcessInfo.processInfo.environment["LYRA_READER_SHARP_PAGE_RASTERS"] != "0")
+        // Reading positions live in UserDefaults and are never evicted by the system. Prune the
+        // ones whose file no longer exists (and bound the content aliases) once per process,
+        // before this window opens a document that must not be pruned.
+        ReadingPositionStore.pruneIfNeeded(defaults: positionDefaults)
         // Prefer the real engine; fall back to the mock so the window still works when
         // the Rust backend cannot start (docs/02-architecture.md §8).
         var engineStartError: Error?
@@ -9208,6 +9231,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             statusMessage = "There are no form changes to save"
             return false
         }
+        // The position belongs to the bytes on screen now; the replacement gives them a new
+        // DocumentId. Capture the identity before the write and carry the live position only
+        // after the write succeeds.
+        let oldPosition = currentReadingPositionIdentity
         formSaveInProgress = true
         defer { formSaveInProgress = false }
         do {
@@ -9219,6 +9246,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             formFocusedFieldID = nil
             formOpenChoiceFieldID = nil
             formLoadCompleted = false
+            _ = carryReadingPositionAfterReplacement(
+                at: url, from: oldPosition, reopened: nil)
             _ = open(url: url)
             statusMessage =
                 "Saved \(report.writtenFieldIDs.count) filled field(s) into "
@@ -9536,6 +9565,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 ?? "This PDF is encrypted, so its document properties cannot be saved."
             return false
         }
+        let oldPosition = currentReadingPositionIdentity
         propertiesSaveInProgress = true
         defer { propertiesSaveInProgress = false }
         do {
@@ -9543,6 +9573,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             carryDocumentCacheAfterReplacement(at: url)
             let backup = report.backupPath?.lastPathComponent ?? "none"
             documentInfo = nil
+            _ = carryReadingPositionAfterReplacement(
+                at: url, from: oldPosition, reopened: nil)
             _ = open(url: url)
             loadDocumentInfo(force: true)
             statusMessage =
@@ -10199,6 +10231,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             lastError = "Could not flush the note that is still being edited; nothing was replaced"
             return false
         }
+        // The bytes on screen are about to get a new DocumentId. The carry below reads the live
+        // position only after the verified replacement and the successful reopen.
+        let oldPosition = currentReadingPositionIdentity
 
         do {
             try DocumentEditCache.validateSource(for: url, cacheDirectory: annotationsURL?.deletingLastPathComponent())
@@ -10237,6 +10272,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             // reading position and zoom.
             let loaded = try engine.openDocument(at: url)
             document = loaded
+            _ = carryReadingPositionAfterReplacement(
+                at: url, from: oldPosition, reopened: loaded)
             documentEpoch &+= 1
             documentAnnotations = []
             documentAnnotationsLoading = false
@@ -12543,6 +12580,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             lastError = "There are no page changes to save"
             return false
         }
+        // A saved page edit changes the bytes on disk, and with them the DocumentId. Capture the
+        // identity before the write; carry the live place only once the replacement is verified.
+        let oldPosition = currentReadingPositionIdentity
         do {
             try DocumentEditCache.validateSource(for: original, cacheDirectory: pageEditSession?.originalRecordsURL.deletingLastPathComponent())
             _ = try await materializeAnnotationsInWorkingCopy()
@@ -12558,6 +12598,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 try DocumentEditCache.recordSource(for: original)
             } catch { cleanupError = error.localizedDescription }
             endPageEditSession(deleteFiles: cleanupError == nil)
+            _ = carryReadingPositionAfterReplacement(
+                at: original, from: oldPosition, reopened: nil)
             _ = open(url: original)
             pageEditIsApplied = true
             statusMessage = "Saved \(original.lastPathComponent) · backup: \(report.backupPath?.lastPathComponent ?? "none")"
@@ -15631,12 +15673,15 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     /// Resumes where the reader left off.
     ///
-    /// Saved per document path, debounced while scrolling, and clamped to the content so a
-    /// window resize between sessions cannot put the reader past the end.
+    /// Saved per document identity (the engine's `DocumentId`, with a content fallback for the
+    /// same bytes at another path), debounced while scrolling, and clamped to the content so a
+    /// window resize between sessions cannot put the reader past the end. The first lookup for a
+    /// document also migrates the historical `readingPosition:<raw path>` entry.
     private func restoreReadingPosition(for url: URL) {
         cancelScrollGlide()
-        guard let saved = UserDefaults.standard.object(forKey: Self.positionKey(for: url)) as? Double
-        else { return }
+        let identity = readingPositionIdentity(for: url)
+        guard let saved = ReadingPositionStore.offset(
+            for: identity, at: url, defaults: positionDefaults) else { return }
 
         let clamped = restoredReadingOffset(CGFloat(saved))
         guard clamped > 0 else { return }
@@ -15656,6 +15701,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     private func schedulePositionSave() {
         guard let url = document?.url else { return }
         pendingPosition = PendingPosition(url: url,
+                                         identity: readingPositionIdentity(for: url),
                                          offset: regionUnshiftedScrollYPt(scrollYPt))
         positionSaveTask?.cancel()
         positionSaveTask = Task { @MainActor [weak self] in
@@ -15679,20 +15725,94 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         pendingPosition = nil
         // Prefer the live offset: while its document is still on screen it is the reader's
         // real position, which matters when a restore or a resize moved it after scheduling.
-        let offset = document?.url == pending.url
-            ? regionUnshiftedScrollYPt(scrollYPt) : pending.offset
-        UserDefaults.standard.set(Double(offset), forKey: Self.positionKey(for: pending.url))
-        // The system flushes defaults on a normal quit but not when the process is killed,
-        // and losing the reading position is exactly what this flush exists to prevent.
-        UserDefaults.standard.synchronize()
+        let documentIsPending = document?.url == pending.url
+        let offset = documentIsPending ? regionUnshiftedScrollYPt(scrollYPt) : pending.offset
+        // Recompute the identity when the pending document is still on screen: an in-app save
+        // can have changed its `DocumentId` since the save was scheduled, and the live offset
+        // describes the new bytes. Otherwise keep the identity captured with the offset.
+        let identity = documentIsPending ? readingPositionIdentity(for: pending.url)
+            : pending.identity
+        // `ReadingPositionStore` synchronizes defaults: the system flushes them on a normal quit
+        // but not when the process is killed, and losing the position is what this flush exists
+        // to prevent.
+        ReadingPositionStore.save(
+            Double(offset), for: identity, at: pending.url, defaults: positionDefaults)
         FileHandle.standardError.write(
             Data("lyra-reader-position: saved \(Int(offset)) pt [\(trigger)]\n".utf8)
         )
         return true
     }
 
-    private static func positionKey(for url: URL) -> String {
-        "readingPosition:" + url.path
+    /// The identity the live document's position belongs to.
+    ///
+    /// When the engine hashed the document at open (the normal path) this is its `DocumentId`
+    /// plus the content sha the store uses as the rename/copy fallback. If hashing was not
+    /// available, the canonical path names the file instead; opening is never blocked on it.
+    private func readingPositionIdentity(for url: URL) -> ReadingPositionIdentity {
+        if let document, document.url == url {
+            return ReadingPositionIdentity(
+                url: url,
+                documentId: document.documentId,
+                contentSha256: document.contentSha256
+            )
+        }
+        return ReadingPositionIdentity(url: url)
+    }
+
+    /// The identity of the bytes on screen, captured before a save/replace changes them.
+    private var currentReadingPositionIdentity: ReadingPositionIdentity? {
+        guard let document, let url = document.url else { return nil }
+        return ReadingPositionIdentity(
+            url: url,
+            documentId: document.documentId,
+            contentSha256: document.contentSha256
+        )
+    }
+
+    /// Carries the reader's live position from the pre-save bytes to the bytes a command just
+    /// wrote in place.
+    ///
+    /// The command must already have succeeded (its verified write landed); a failed save never
+    /// reaches this call, so the old entry and the old position stay. The new primary is written
+    /// and verified before the old primary is retired. The engine's `DocumentId` for the new
+    /// bytes is read from the reopened handle when there is one and from the document cache
+    /// otherwise, so the write does not need another full-file hash on the common path.
+    @discardableResult
+    private func carryReadingPositionAfterReplacement(
+        at url: URL,
+        from oldIdentity: ReadingPositionIdentity?,
+        reopened: LoadedDocument?
+    ) -> Bool {
+        // A debounce scheduled before the command must not write the old identity afterwards.
+        positionSaveTask?.cancel()
+        positionSaveTask = nil
+        pendingPosition = nil
+        // Read the live position here, after the command's verified write: if the reader scrolled
+        // while the save was in flight, the place they are at now is the one to carry.
+        let offset = regionUnshiftedScrollYPt(scrollYPt)
+
+        let newIdentity: ReadingPositionIdentity
+        if let reopened, !reopened.documentId.isEmpty {
+            newIdentity = ReadingPositionIdentity(
+                url: url,
+                documentId: reopened.documentId,
+                contentSha256: reopened.contentSha256
+            )
+        } else if let hash = DocumentEditCache.documentIdentity(for: url) {
+            newIdentity = ReadingPositionIdentity(url: url, documentId: hash)
+        } else {
+            // No bytes identity is available: the documented canonical-path fallback. This is
+            // best-effort persistence, not a user-visible failure.
+            newIdentity = ReadingPositionIdentity(url: url)
+        }
+        let carried = ReadingPositionStore.carry(
+            from: oldIdentity,
+            to: newIdentity,
+            offset: Double(offset),
+            at: url,
+            defaults: positionDefaults
+        )
+        return carried
     }
 
     public func scroll(toFraction fraction: Double) {

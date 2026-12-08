@@ -127,6 +127,23 @@ struct ReaderChecks {
         // check run must not move the person's app into the state the check exercises.
         AppState.usesStoredSidebarTab = false
         AppState.usesStoredSidePanelPreferences = false
+        // Reading positions have their own defaults domain. Keep the whole run in a throwaway
+        // suite: a check must neither read nor move the person's saved positions, and an alias
+        // written by one suite's copy of a fixture must not be adopted by another suite's copy.
+        // Each registered suite below gets a fresh domain of its own on top of this one, so a
+        // position saved by an earlier suite cannot move a later suite's identical fixture bytes.
+        var readingPositionSuites: [String] = []
+        let positionSuiteName = "lyrareader.native-reading-positions-\(UUID().uuidString)"
+        let positionDefaults = UserDefaults(suiteName: positionSuiteName) ?? .standard
+        positionDefaults.removePersistentDomain(forName: positionSuiteName)
+        AppState.readingPositionDefaults = positionDefaults
+        defer {
+            AppState.readingPositionDefaults = .standard
+            positionDefaults.removePersistentDomain(forName: positionSuiteName)
+            for name in readingPositionSuites {
+                UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
+            }
+        }
 
         if let flag = CommandLine.arguments.firstIndex(of: "--check-text-selection-cache") {
             guard flag + 1 < CommandLine.arguments.count else {
@@ -322,6 +339,10 @@ struct ReaderChecks {
         }
         if CommandLine.arguments.contains("--check-rename") {
             renameCompatibilityChecks()
+            return
+        }
+        if CommandLine.arguments.contains("--check-reading-position") {
+            try await readingPositionIdentityChecks(root: fastRoot)
             return
         }
         if CommandLine.arguments.contains("--check-sidebar-polish") {
@@ -1029,6 +1050,12 @@ struct ReaderChecks {
                         && state.references.isEmpty && state.outline.isEmpty && state.annotations.isEmpty,
                         "closing last tab rejects pending work and clears document data")
             }),
+            ("reading-position-identity", {
+                // The stored position follows the engine's document/content identity, migrates
+                // the historical raw-path key once, and carries across an in-app save. Pure
+                // state plus scratch PDFs; no window or GPU surface.
+                try await readingPositionIdentityChecks(root: root)
+            }),
             ("interaction", {
                 try await interactionChecks(url: a)
             }),
@@ -1578,6 +1605,12 @@ struct ReaderChecks {
 
         var skipped: [String] = []
         for entry in selected {
+            let suiteName = "lyrareader.native-reading-positions-\(entry.index)-\(UUID().uuidString)"
+            if let suiteDefaults = UserDefaults(suiteName: suiteName) {
+                suiteDefaults.removePersistentDomain(forName: suiteName)
+                AppState.readingPositionDefaults = suiteDefaults
+                readingPositionSuites.append(suiteName)
+            }
             let started = Date()
             suiteSkipped = false
             print("SUITE START: \(entry.suite.name)")

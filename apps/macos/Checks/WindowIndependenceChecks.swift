@@ -225,7 +225,11 @@ extension ReaderChecks {
         // 11. A window still restores the reading position its document was left at, and the window
         //     that saved it does not move. (The position is stored per document, as it always was —
         //     two windows on the *same* file share that saved position, not their live one.)
-        UserDefaults.standard.removeObject(forKey: "readingPosition:" + b.path)
+        let savedIdentity = ReadingPositionIdentity(
+            url: b,
+            documentId: right.state.document?.documentId,
+            contentSha256: right.state.document?.contentSha256)
+        ReadingPositionStore.remove(savedIdentity, defaults: AppState.readingPositionDefaults)
         right.state.scroll(toFraction: 0.5)
         let savedPosition = right.state.scrollYPt
         require(savedPosition > 0, "the window scrolled to a position worth restoring")

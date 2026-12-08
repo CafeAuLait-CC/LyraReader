@@ -1864,6 +1864,19 @@ impl LyraReaderDocument {
         self.document_id.key().to_string()
     }
 
+    /// The SHA-256 of the bytes this handle was opened from.
+    ///
+    /// This is the content half of [`Self::document_id`], computed once by the same sequential
+    /// read that produced the id. The shell keeps its reading position per document, and a
+    /// position should follow the paper across a move or rename (the path half changes) while a
+    /// different revision at the old path must not inherit it (the content half changes). The
+    /// shell therefore stores the position under [`Self::document_id`] and uses this digest as a
+    /// fallback key for the same bytes at another path. Exposing it here avoids a second full
+    /// read of a large PDF from Swift.
+    pub fn content_sha256(&self) -> String {
+        self.document_id.content.sha256.clone()
+    }
+
     pub fn page_count(&self) -> u32 {
         self.backend.page_count()
     }
