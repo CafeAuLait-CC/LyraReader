@@ -47,9 +47,21 @@ package struct SearchResultSidebar: View {
             Divider()
             if state.searchHits.isEmpty {
                 VStack(spacing: 10) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 25, weight: .light))
-                    Text(state.isSearching ? "Searching…" : "No matches")
-                    Text(state.searchQuery).font(.caption).lineLimit(3)
+                    if let failure = state.searchError {
+                        // A failed search is not "No matches"; the reader gets the reason and can
+                        // run the search again with the query still in the field.
+                        Image(systemName: "exclamationmark.triangle")
+                            .font(.system(size: 25, weight: .light))
+                            .foregroundStyle(LyraReaderTheme.warningFg)
+                        Text(failure)
+                            .foregroundStyle(LyraReaderTheme.warningFg)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(4)
+                    } else {
+                        Image(systemName: "magnifyingglass").font(.system(size: 25, weight: .light))
+                        Text(state.isSearching ? "Searching…" : "No matches")
+                        Text(state.searchQuery).font(.caption).lineLimit(3)
+                    }
                 }
                 .foregroundStyle(LyraReaderTheme.textSecondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,6 +72,15 @@ package struct SearchResultSidebar: View {
                         // children per result give the lazy stack unstable height estimates;
                         // page numbers and hit indices must also have distinct scroll IDs.
                         LazyVStack(alignment: .leading, spacing: 0) {
+                            if let failure = state.searchError {
+                                // The previous results stay; this row says why the newest search
+                                // did not replace them.
+                                Text(failure)
+                                    .font(.caption)
+                                    .foregroundStyle(LyraReaderTheme.warningFg)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(12)
+                            }
                             ForEach(rows) { row in
                                 VStack(spacing: 0) {
                                     switch row {

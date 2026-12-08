@@ -308,6 +308,11 @@ public enum ReadingLayoutPreferences {
 public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// Enabled by the application entry point; library/check hosts never alter user history.
     public static var recordsRecentDocuments = false
+    /// Whether this launch already showed the mock-engine fallback banner.
+    ///
+    /// The fallback is a launch-level fact, so it is reported once even though each window
+    /// creates its own `AppState`. The underlying error is logged on every fallback.
+    package static var engineFallbackNoticeReported = false
     /// Test seam: makes the identity and timestamp of a UI-created text mark deterministic.
     ///
     /// Production leaves this nil, so creation keeps using `UUID()` and `Date()`. The
@@ -315,6 +320,10 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// `annotations.json`; everything else about the entry comes from the model.
     nonisolated(unsafe) package static var annotationCreationStamp:
         (() -> (id: UUID, createdAt: Date))?
+    /// Injection point for the native checks: replaces the cache's source-stamp writer so the
+    /// failure path can be exercised without making the whole cache directory unwritable.
+    /// Production leaves this nil and writes through ``DocumentEditCache/recordSource(for:)``.
+    nonisolated(unsafe) package var sourceStampWriterOverrideForChecks: ((URL) throws -> Void)?
     @Published public var document: LoadedDocument?
     @Published public var sidebarTab: SidebarTab = .thumbnails {
         didSet {
@@ -1824,6 +1833,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         recoverableErrorBanner = nil
     }
 
+    /// Shows a recoverable warning for an operation that **did** complete, without replacing the
+    /// operation's own status sentence. The banner is the visible surface; the status line keeps
+    /// saying what was written, printed or saved.
+    private func presentRecoverableWarning(_ message: String) {
+        recoverableErrorBanner = message
+    }
+
     /// A passage the AI chat is pointing at. This is deliberately **not** an annotation: it is
     /// drawn for a moment, fades in three steps and disappears, and nothing is written to the
     /// PDF or the annotation cache. `id` makes two clicks on the same page restart the fade.
@@ -2870,6 +2886,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// guards replacing the original PDF (``DocumentEditCache/validateSource(for:)``), so the
     /// only explicit way out is the same backup-and-start-fresh action, which resets the stamp.
     private var annotationSourceChangedReason: String?
+    /// A source stamp a save or load could not write, with the bytes it should describe.
+    ///
+    /// The next save retries it, but only while the PDF still has those bytes: re-stamping a
+    /// file that changed outside LyraReader would attach the cache to the wrong revision.
+    private var pendingAnnotationSourceStamp: (url: URL, stamp: DocumentEditCache.SourceStamp?)?
     /// The order entries had in the annotation cache, so foreign entries keep their place across saves.
     private var annotationRecordSlots: [AnnotationRecords.Slot] = []
     /// Open coalescing window for note typing; see `updateNote`.
@@ -3121,6 +3142,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         var selectionAnchor: Int?
         var searchHits: [SearchHit]
         var currentHitIndex: Int?
+        var searchError: String?
         var tileCache: TileCache
         /// Where the lifetime cache peak stood when this document opened; the panel's peak is
         /// measured from here, and it travels with the tab like the counters below.
@@ -3176,6 +3198,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         var documentAnnotationsLoadCompleted: Bool
         var outline: [OutlineEntry]
         var outlineLoadCompleted: Bool
+        var outlineError: String?
         var thumbnails: [Int: PageImage]
         var annotations: [Annotation]
         /// Ink erasures still pending a PDF write, so their banner survives a tab switch.
@@ -3191,6 +3214,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         var annotationsURL: URL?
         var annotationWritesBlockedReason: String?
         var annotationSourceChangedReason: String?
+        var pendingAnnotationSourceStamp: (url: URL, stamp: DocumentEditCache.SourceStamp?)?
         var annotationRecordSlots: [AnnotationRecords.Slot]
         var selectedDocumentAnnotationID: String?
         var openDocumentNoteID: String?
@@ -3229,7 +3253,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     /// Document outline, loaded once per document.
     @Published public private(set) var outline: [OutlineEntry] = []
+    /// Why the document outline could not be read, or `nil` when it loaded or was never asked.
+    ///
+    /// A failed read is not an empty outline: the sidebar offers a retry instead of "No outline",
+    /// and embedded bookmarks are not adopted from a read that never happened.
+    @Published public private(set) var outlineError: String?
     private var outlineLoadCompleted = false
+    private var outlineLoadInFlight = false
     /// Small page previews for the sidebar, keyed by page index.
     @Published public private(set) var thumbnails: [Int: PageImage] = [:]
     private var thumbnailsInFlight: Set<Int> = []
@@ -3252,6 +3282,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     @Published public private(set) var searchHits: [SearchHit] = []
     @Published public private(set) var currentHitIndex: Int?
     @Published public private(set) var isSearching = false
+    /// Why the latest search could not run, or `nil` after a completed search (even an empty
+    /// one). A failure keeps the previous hits instead of presenting them as "No matches".
+    @Published public private(set) var searchError: String?
     /// Character the drag started on, so extending the selection stays anchored.
     private var selectionAnchor: Int?
     /// 1×1 texture drawn as a translucent quad over selected characters — the same
@@ -3459,20 +3492,39 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// not depend on how the machine running them is configured.
     public init(engine: PDFEngine? = nil, tileCacheBudgetBytes: Int? = nil,
                 preferFullPageRasters: Bool? = nil,
-                panelDefaults: UserDefaults = .standard) {
+                panelDefaults: UserDefaults = .standard,
+                rustEngineFactory: () throws -> PDFEngine = { try RustEngine() }) {
         self.panelDefaults = panelDefaults
         self.preferFullPageRasters = preferFullPageRasters
             ?? (ProcessInfo.processInfo.environment["LYRA_READER_SHARP_PAGE_RASTERS"] != "0")
         // Prefer the real engine; fall back to the mock so the window still works when
         // the Rust backend cannot start (docs/02-architecture.md §8).
+        var engineStartError: Error?
         if let engine {
             self.engine = engine
-        } else if let rustEngine = try? RustEngine() {
-            self.engine = rustEngine
         } else {
-            self.engine = MockEngine()
+            do {
+                self.engine = try rustEngineFactory()
+            } catch {
+                self.engine = MockEngine()
+                engineStartError = error
+            }
         }
         statusMessage = self.engine.version
+        if let engineStartError {
+            // The mock engine is an explicit degraded mode, not a normal start: say so once per
+            // launch and keep the reason in diagnostics instead of showing only `engine.version`.
+            FileHandle.standardError.write(Data((
+                "lyra-reader-engine: the Rust engine did not start; running with the mock engine: "
+                + "\(engineStartError)\n"
+            ).utf8))
+            if !Self.engineFallbackNoticeReported {
+                Self.engineFallbackNoticeReported = true
+                recoverableErrorBanner = String(
+                    localized: "PDF engine unavailable — running without it. \(engineStartError.localizedDescription)"
+                )
+            }
+        }
         if let tileCacheBudgetBytes { tileCache.setBudget(max(1, tileCacheBudgetBytes)) }
         reportPerfLaunch()
         if PerfTrace.enabled {
@@ -4382,6 +4434,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         annotationTextures = [:]
         outline = []
         outlineLoadCompleted = false
+        outlineError = nil
+        outlineLoadInFlight = false
         referencesLoadCompleted = false
         figuresLoadCompleted = false
         figuresLoadTask = nil
@@ -4400,6 +4454,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         searchHits = []
         currentHitIndex = nil
         isSearching = false
+        searchError = nil
         selection = nil
         selectionAnchor = nil
         inPlaceTranslation.reset()
@@ -4441,6 +4496,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         annotationsURL = nil
         annotationWritesBlockedReason = nil
         annotationSourceChangedReason = nil
+        pendingAnnotationSourceStamp = nil
         annotationRecordSlots = []
         preservedAnnotationEntryCount = 0
         hasPendingAnnotationWrite = false
@@ -5198,33 +5254,49 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             searchHits = []
             currentHitIndex = nil
             isSearching = false
+            searchError = nil
             return
         }
 
         searchSidebarVisible = true
         isSearching = true
+        searchError = nil
         let perfEnqueued: Double? = PerfTrace.enabled ? PerfTrace.now : nil
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard epoch == self.documentEpoch, request == self.searchEpoch else { return }
             let perfStarted: Double? = PerfTrace.enabled ? PerfTrace.now : nil
-            let hits = (try? await self.engine.search(pattern, limit: 500)) ?? []
-            if PerfTrace.enabled, let perfEnqueued, let perfStarted {
-                // The whole-document search pass is the shell's only index-consuming task; the
-                // per-page text layer that feeds it is the `text` category.
-                PerfTrace.queue(instance: self.perfTraceInstanceID, category: "index", page: nil,
-                                waitMs: max(0, (perfStarted - perfEnqueued) * 1000),
-                                execMs: max(0, (PerfTrace.now - perfStarted) * 1000),
-                                epoch: epoch)
-            }
-            guard epoch == self.documentEpoch, request == self.searchEpoch else { return }
-            self.searchHits = hits
-            self.isSearching = false
-            self.currentHitIndex = hits.isEmpty ? nil : 0
-            if hits.isEmpty {
-                self.statusMessage = "No matches"
-            } else {
-                self.showHit(at: 0)
+            do {
+                let hits = try await self.engine.search(pattern, limit: 500)
+                if PerfTrace.enabled, let perfEnqueued, let perfStarted {
+                    // The whole-document search pass is the shell's only index-consuming task;
+                    // the per-page text layer that feeds it is the `text` category.
+                    PerfTrace.queue(instance: self.perfTraceInstanceID, category: "index", page: nil,
+                                    waitMs: max(0, (perfStarted - perfEnqueued) * 1000),
+                                    execMs: max(0, (PerfTrace.now - perfStarted) * 1000),
+                                    epoch: epoch)
+                }
+                guard epoch == self.documentEpoch, request == self.searchEpoch else { return }
+                self.searchHits = hits
+                self.searchError = nil
+                self.isSearching = false
+                self.currentHitIndex = hits.isEmpty ? nil : 0
+                if hits.isEmpty {
+                    self.statusMessage = "No matches"
+                } else {
+                    self.showHit(at: 0)
+                }
+            } catch {
+                guard epoch == self.documentEpoch, request == self.searchEpoch else { return }
+                // A failed search is not an empty result. Keep the previous hits and the reader's
+                // place in them; the sidebar labels the failure instead of "No matches".
+                self.isSearching = false
+                let message = String(localized: "Search failed: \(AIReadableError.message(error))")
+                self.searchError = message
+                self.present(message: message, severity: .recoverable)
+                FileHandle.standardError.write(
+                    Data("lyra-reader-search: search failed: \(error)\n".utf8)
+                )
             }
         }
     }
@@ -5528,13 +5600,29 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         let epoch = documentEpoch
         let pages = Set(documentAnnotations.filter { $0.drawing == .markup }.map(\.page)
             + annotations.filter { $0.kind.isTextMarkup }.map(\.page))
+        var unreadablePages: [Int] = []
         for page in pages.sorted() {
             guard epoch == documentEpoch, !Task.isCancelled else { return }
             guard textPages[page] == nil, !textPagesInFlight.contains(page) else { continue }
             textPagesInFlight.insert(page)
-            if let text = try? await engine.textPage(page), epoch == documentEpoch { textPages[page] = text }
+            do {
+                let text = try await engine.textPage(page)
+                if epoch == documentEpoch { textPages[page] = text }
+            } catch {
+                if epoch == documentEpoch { unreadablePages.append(page) }
+            }
             if epoch == documentEpoch { textPagesInFlight.remove(page) }
         }
+        guard epoch == documentEpoch, !Task.isCancelled, !unreadablePages.isEmpty else { return }
+        // One sentence for the whole pass, not one per page. The passages still list; only their
+        // quote is missing, so the reader learns why instead of seeing a silently shorter list.
+        presentRecoverableWarning(String(
+            localized: "Some annotation passages have no quote: the text layer for page(s) \(Self.pageRanges(unreadablePages.sorted())) could not be read."
+        ))
+        FileHandle.standardError.write(Data((
+            "lyra-reader-annotate: annotation passages without a text layer for pages "
+            + "\(unreadablePages.sorted().map { String($0 + 1) }.joined(separator: ", "))\n"
+        ).utf8))
     }
 
     package func annotationSidebarSelected(_ source: AnnotationSource) -> Bool {
@@ -8520,11 +8608,22 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             let epoch = documentEpoch
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                guard let extracted = try? await self.engine.textPage(page) else { return }
-                guard epoch == self.documentEpoch, self.selection == nil else { return }
-                self.textPages[page] = extracted
-                _ = self.selectText(under: annotation)
-                self.reloadVisiblePages()
+                do {
+                    let extracted = try await self.engine.textPage(page)
+                    guard epoch == self.documentEpoch, self.selection == nil else { return }
+                    self.textPages[page] = extracted
+                    _ = self.selectText(under: annotation)
+                    self.reloadVisiblePages()
+                } catch {
+                    guard epoch == self.documentEpoch else { return }
+                    let message = String(
+                        localized: "Could not select the annotation's text: the text layer for page \(page + 1) could not be read (\(AIReadableError.message(error)))."
+                    )
+                    self.present(message: message, severity: .recoverable)
+                    FileHandle.standardError.write(Data((
+                        "lyra-reader-annotate: could not select text for page \(page + 1): \(error)\n"
+                    ).utf8))
+                }
             }
         }
         reloadVisiblePages()
@@ -10013,6 +10112,58 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
+    /// Records the PDF bytes the annotation cache now describes.
+    ///
+    /// The stamp is metadata, not the save itself: a failure is shown in the inline banner, the
+    /// bytes it should describe are remembered, and the next save retries it. Without that, a
+    /// later `validateSource` would see the PDF as changed by somebody else and block writes
+    /// while the cache silently stayed attached to the previous revision.
+    @discardableResult
+    private func recordAnnotationSourceStamp(for url: URL) -> Bool {
+        do {
+            try (sourceStampWriterOverrideForChecks ?? DocumentEditCache.recordSource)(url)
+            pendingAnnotationSourceStamp = nil
+            return true
+        } catch {
+            pendingAnnotationSourceStamp = (url, try? DocumentEditCache.SourceStamp(url))
+            presentRecoverableWarning(String(
+                localized: "The annotation cache's source stamp could not be written: \(error.localizedDescription). Later saves retry it."
+            ))
+            FileHandle.standardError.write(Data((
+                "lyra-reader-annotate: source stamp write failed for \(url.lastPathComponent): \(error)\n"
+            ).utf8))
+            return false
+        }
+    }
+
+    /// Retries a source stamp a previous save or load could not record.
+    ///
+    /// The retry only adopts the current bytes when they are still the ones the failed stamp
+    /// described; a PDF changed outside LyraReader keeps its stale stamp and `validateSource`
+    /// reports the change to the reader instead of silently re-attributing the cache.
+    private func retryPendingAnnotationSourceStamp(for url: URL) -> Bool {
+        guard let pending = pendingAnnotationSourceStamp, pending.url == url else { return true }
+        guard let expected = pending.stamp,
+              let current = try? DocumentEditCache.SourceStamp(url),
+              current == expected else {
+            pendingAnnotationSourceStamp = nil
+            return true
+        }
+        return recordAnnotationSourceStamp(for: url)
+    }
+
+    /// Whether the file on disk is exactly the revision a failed stamp write described.
+    ///
+    /// A save that could not write its stamp leaves the cache's recorded identity one revision
+    /// behind. That is our own write, not somebody changing the PDF outside LyraReader, so the
+    /// load path must not present it as a source change or block the queued retry.
+    private func pendingSourceStampDescribesCurrentBytes(of url: URL) -> Bool {
+        guard let pending = pendingAnnotationSourceStamp, pending.url == url,
+              let expected = pending.stamp,
+              let current = try? DocumentEditCache.SourceStamp(url) else { return false }
+        return current == expected
+    }
+
     /// Replaces the open document with one carrying the reader's annotations and bookmarks.
     ///
     /// The engine writes a verified backup first and replaces the original by an atomic rename
@@ -10029,6 +10180,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             lastError = "Open a document before saving annotations"
             return false
         }
+        // A stamp an earlier save could not record is retried before anything else, including
+        // the "nothing to save" guard: the save command is where the reader asks the cache to
+        // follow the file, and a stale stamp would block every later replacement.
+        guard retryPendingAnnotationSourceStamp(for: url) else { return false }
         guard !annotations.isEmpty || !bookmarks.isEmpty || hasEmbeddedBookmarkSubtree
                 || hasPendingFileDeletions else {
             annotationCacheIsDirty = false
@@ -10056,7 +10211,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 updates: changes.updates,
                 deletions: changes.deletions
             )
-            try? DocumentEditCache.recordSource(for: url)
+            recordAnnotationSourceStamp(for: url)
 
             // The PDF is now the source of truth. Remove exactly the written entries and the
             // adopted entries whose annotation was deleted (including a thread's cascaded
@@ -10643,7 +10798,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             // The resolved quit also lifts the "PDF changed outside" refusal: there is no cached
             // work left to preserve. Adopt the current bytes so a later save is not blocked.
             if annotationWritesBlockedReason == nil, let source = document?.url {
-                try? DocumentEditCache.recordSource(for: source)
+                recordAnnotationSourceStamp(for: source)
             }
         } else if annotationWritesBlockedReason == nil,
            FileManager.default.fileExists(atPath: DocumentEditCache.pendingStateURL(for: url).path) {
@@ -10679,7 +10834,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             case .missing, .matches:
                 break
             case .changed(let saved, let current):
-                if hasCachedWork {
+                if pendingSourceStampDescribesCurrentBytes(of: source) {
+                    // This revision is the one our own save wrote; only its stamp is missing. The
+                    // pending retry owns that write, so do not report an external change or block
+                    // the operation.
+                    FileHandle.standardError.write(Data(
+                        "lyra-reader-annotate: source stamp still pending after this save; the next save retries it\n".utf8))
+                } else if hasCachedWork {
                     let detail = DocumentEditCache.sourceChangeMessage(saved: saved, current: current)
                     annotationSourceChangedReason = detail
                     statusMessage = "The PDF changed outside LyraReader; its saved annotations were kept"
@@ -10690,14 +10851,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                         Data("lyra-reader-annotate: source changed; records loaded, PDF replacement blocked: \(detail)\n".utf8)
                     )
                 } else {
-                    do {
-                        try DocumentEditCache.recordSource(for: source)
+                    if recordAnnotationSourceStamp(for: source) {
                         FileHandle.standardError.write(Data(
                             "lyra-reader-annotate: adopted the current PDF identity for an empty annotation cache\n".utf8))
-                    } catch {
-                        annotationSourceChangedReason = error.localizedDescription
-                        lastError = "The PDF changed outside LyraReader and its new identity could not be recorded:"
-                            + " \(error.localizedDescription)"
                     }
                 }
             case .unreadable(let detail):
@@ -10707,7 +10863,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                         + " Its annotations were kept and loaded, but saving into this PDF is blocked."
                         + " Back up the recovery data and start fresh if the file is the one you expect."
                 } else {
-                    try? DocumentEditCache.recordSource(for: source)
+                    recordAnnotationSourceStamp(for: source)
                 }
             }
         }
@@ -10977,6 +11133,18 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
+    /// What a page text layer failure cost an export.
+    public struct AnnotationExportTextLayerFailure: Equatable, Sendable {
+        /// Zero-based pages whose text layer could not be read.
+        public let pages: [Int]
+        /// Exported entries that lost their quote or vertical position because of those pages.
+        public let omittedEntries: Int
+    }
+
+    /// What the most recent ``annotationExportDocument(exportedAt:timeZone:)`` could not read,
+    /// or `nil` when every needed text layer loaded.
+    public private(set) var annotationExportTextLayerFailure: AnnotationExportTextLayerFailure?
+
     /// The ordered, source-labelled export of the current document, or `nil` when it has no
     /// annotations.
     ///
@@ -10984,11 +11152,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// range gives both its quote and its vertical position, and a file markup annotation's
     /// quads give its quote the same way. A page whose text layer cannot be read still exports
     /// its annotations — the quote and the vertical position are simply absent, rather than the
-    /// whole export failing.
+    /// whole export failing. ``annotationExportTextLayerFailure`` records exactly which pages
+    /// failed and how many entries lost their quote or position, so the caller can say what was
+    /// omitted instead of presenting the partial file as complete.
     public func annotationExportDocument(
         exportedAt: Date = Date(),
         timeZone: TimeZone = .current
     ) async -> AnnotationExportDocument? {
+        annotationExportTextLayerFailure = nil
         guard let document else { return nil }
         await waitForDocumentAnnotationsIfNeeded()
 
@@ -10997,16 +11168,28 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             neededPages.insert(annotation.page)
         }
         var textByPage: [Int: TextPage] = [:]
+        var failedPages = Set<Int>()
         for page in neededPages.sorted() {
             guard page >= 0, page < document.pageCount else { continue }
             if let cached = textPages[page] {
                 textByPage[page] = cached
                 continue
             }
-            if let fetched = try? await engine.textPage(page) {
-                textByPage[page] = fetched
+            do {
+                textByPage[page] = try await engine.textPage(page)
+            } catch {
+                failedPages.insert(page)
+                FileHandle.standardError.write(Data((
+                    "lyra-reader-annotate-export: text layer for page \(page + 1) unavailable: \(error)\n"
+                ).utf8))
             }
         }
+        let omittedEntries = Self.annotationExportOmittedEntries(
+            failedPages: failedPages, annotations: annotations, documentAnnotations: documentAnnotations)
+        annotationExportTextLayerFailure = failedPages.isEmpty
+            ? nil
+            : AnnotationExportTextLayerFailure(
+                pages: failedPages.sorted(), omittedEntries: omittedEntries)
 
         var entries: [AnnotationExportEntry] = []
         for annotation in annotations {
@@ -11069,6 +11252,26 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         )
     }
 
+    /// The exported rows that lose their quote or position when these pages' text layers fail.
+    ///
+    /// Geometry and placed-text marks carry their own position and never quote page text, so a
+    /// failed page with only those marks is a harmless failure: the caller stays quiet.
+    private static func annotationExportOmittedEntries(
+        failedPages: Set<Int>,
+        annotations: [Annotation],
+        documentAnnotations: [DocumentAnnotation]
+    ) -> Int {
+        var omitted = 0
+        for annotation in annotations where failedPages.contains(annotation.page) {
+            if !annotation.kind.isGeometry && !annotation.kind.isPlacedText { omitted += 1 }
+        }
+        for annotation in documentAnnotations
+        where failedPages.contains(annotation.page) && annotation.isMarkup {
+            omitted += 1
+        }
+        return omitted
+    }
+
     /// Writes the export at `destination` and returns whether a file was written.
     ///
     /// This is a local file write with the same atomic discipline as the annotation cache: the complete
@@ -11122,6 +11325,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         statusMessage =
             "Exported \(export.rows.count) annotation(s) to \(destination.lastPathComponent)"
             + " · \(format.displayName) · \(cachedCount) from LyraReader, \(pdfCount) from the PDF"
+        if let failure = annotationExportTextLayerFailure, failure.omittedEntries > 0 {
+            // The file is valid and every annotation is in it; only the quote/position columns
+            // of these rows are missing. Name exactly what was omitted instead of claiming a
+            // complete export.
+            presentRecoverableWarning(String(
+                localized: "The annotation export omitted the quote or position of \(failure.omittedEntries) annotation(s): the text layer for page(s) \(Self.pageRanges(failure.pages)) could not be read."
+            ))
+        }
         FileHandle.standardError.write(Data((
             "lyra-reader-annotate-export: wrote \(export.rows.count) annotation(s) to \(destination.path)"
             + " (\(format.rawValue), \(cachedCount) cached, \(pdfCount) pdf)\n"
@@ -11270,13 +11481,34 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // The print system draws synchronously; the text layers a highlight needs are loaded
         // before the operation starts, so `draw` never waits for one.
         var texts = textPages
+        var unreadableMarkupPages: [Int] = []
         Task { @MainActor [weak self] in
             for page in markupPages where texts[page] == nil {
-                if let text = try? await engine.textPage(page) {
-                    texts[page] = text
+                do {
+                    texts[page] = try await engine.textPage(page)
+                } catch {
+                    unreadableMarkupPages.append(page)
+                    FileHandle.standardError.write(Data((
+                        "lyra-reader-print: text layer for highlighted page \(page + 1) unavailable: \(error)\n"
+                    ).utf8))
                 }
             }
             guard let self else { return }
+            if !unreadableMarkupPages.isEmpty {
+                // A printout without those highlights is silently wrong, so the operation stops
+                // before any print panel opens rather than claiming a complete job.
+                let pages = Self.pageRanges(unreadableMarkupPages.sorted())
+                self.lastError = String(
+                    localized: "Could not print: the text layer for page(s) \(pages) could not be read, so those highlights would be missing. Nothing was sent to the printer."
+                )
+                self.statusMessage = String(
+                    localized: "Printing failed: the highlighted page text could not be read"
+                )
+                FileHandle.standardError.write(Data((
+                    "lyra-reader-print: stopped — text layer unavailable for pages \(pages); nothing printed\n"
+                ).utf8))
+                return
+            }
             if groups.count > 1 {
                 // Say why one Cmd-P turns into several panels. AppKit gives an operation one
                 // paper size, so this is a real split, not a bug the reader should have to guess.
@@ -12707,14 +12939,19 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             invalidateRegionLocationsAfterPageEdit()
             return true
         } catch {
-            pageEditSession?.transaction.cancelPrepared()
+            let cancelFailure = pageEditSession.map { session in
+                cancelPreparedPageEdit { try session.transaction.cancelPrepared() }
+            } ?? nil
             // The revision was not adopted. Put the translation overlays that were on screen
             // back when they still describe the document that is still open.
             await inPlaceTranslation.restoreAfterPageEdit(
                 translationSnapshot, pageMap: nil, rotatedPages: [], editedPages: [],
                 reason: nil)
             lastError = "Page change failed; nothing was written: \(error.localizedDescription)"
-            statusMessage = "Page change failed"
+                + (cancelFailure.map { " \($0)" } ?? "")
+            statusMessage = cancelFailure == nil
+                ? "Page change failed"
+                : String(localized: "Page change failed; the editing session was closed")
             // The transaction removes a partial revision it wrote and forgets the prepared
             // snapshot. If this was the session's first operation, no page change exists; close
             // the prepared working copy instead of leaving an "editing" state.
@@ -12862,6 +13099,22 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         guard let session = pageEditSession, session.operations.isEmpty,
               session.revisionURL == session.originalURL else { return }
         endPageEditSession(deleteFiles: true)
+    }
+
+    /// Forgets the prepared snapshot of a page command that failed.
+    ///
+    /// A cancel failure leaves that snapshot inside the transaction, and the next `apply` would
+    /// consume it as its own undo entry. There is no safe way to keep using such a session, so it
+    /// is ended here. Returns the reader-facing explanation, or `nil` when the cancel worked.
+    @discardableResult
+    private func cancelPreparedPageEdit(_ cancel: () throws -> Void) -> String? {
+        do {
+            try cancel()
+            return nil
+        } catch {
+            endPageEditSession(deleteFiles: true)
+            return String(localized: "The editing session could not be reset after the failure (\(error.localizedDescription)); it was closed so the next change cannot reuse a stale undo snapshot. The original file is unchanged.")
+        }
     }
 
     /// Rewrites `session.json` from the shell's current state.
@@ -14929,6 +15182,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             selectionAnchor: selectionAnchor,
             searchHits: searchHits,
             currentHitIndex: currentHitIndex,
+            searchError: searchError,
             tileCache: tileCache,
             tileCachePeakBaseline: tileCachePeakBaseline,
             tileRequestCount: tileRequestCount,
@@ -14980,6 +15234,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             documentAnnotationsLoadCompleted: documentAnnotationsLoadCompleted,
             outline: outline,
             outlineLoadCompleted: outlineLoadCompleted,
+            outlineError: outlineError,
             thumbnails: thumbnails,
             annotations: annotations,
             erasedInkStrokeIDs: erasedInkStrokeIDs,
@@ -14994,6 +15249,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             annotationsURL: annotationsURL,
             annotationWritesBlockedReason: annotationWritesBlockedReason,
             annotationSourceChangedReason: annotationSourceChangedReason,
+            pendingAnnotationSourceStamp: pendingAnnotationSourceStamp,
             annotationRecordSlots: annotationRecordSlots,
             selectedDocumentAnnotationID: selectedDocumentAnnotationID,
             openDocumentNoteID: openDocumentNoteID,
@@ -15053,6 +15309,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         selectionAnchor = state.selectionAnchor
         searchHits = state.searchHits
         currentHitIndex = state.currentHitIndex
+        searchError = state.searchError
         tileCache = state.tileCache
         tileCachePeakBaseline = state.tileCachePeakBaseline
         tileRequestCount = state.tileRequestCount
@@ -15118,6 +15375,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         documentAnnotationsLoadCompleted = state.documentAnnotationsLoadCompleted
         outline = state.outline
         outlineLoadCompleted = state.outlineLoadCompleted
+        outlineError = state.outlineError
+        outlineLoadInFlight = false
         thumbnails = state.thumbnails
         annotations = state.annotations
         erasedInkStrokeIDs = state.erasedInkStrokeIDs
@@ -15137,6 +15396,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         annotationsURL = state.annotationsURL
         annotationWritesBlockedReason = state.annotationWritesBlockedReason
         annotationSourceChangedReason = state.annotationSourceChangedReason
+        pendingAnnotationSourceStamp = state.pendingAnnotationSourceStamp
         annotationRecordSlots = state.annotationRecordSlots
         selectedDocumentAnnotationID = state.selectedDocumentAnnotationID
         openDocumentNoteID = state.openDocumentNoteID
@@ -15228,17 +15488,43 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             outline = []
             return
         }
-        guard !outlineLoadCompleted else { return }
-        outlineLoadCompleted = true
+        guard !outlineLoadCompleted, !outlineLoadInFlight else { return }
+        outlineLoadInFlight = true
         let epoch = documentEpoch
         Task { @MainActor [weak self] in
             guard let self else { return }
             guard epoch == self.documentEpoch else { return }
-            let found = (try? await self.engine.outline()) ?? []
-            guard epoch == self.documentEpoch else { return }
-            self.outline = found
-            self.adoptEmbeddedBookmarks(from: found)
+            do {
+                let found = try await self.engine.outline()
+                guard epoch == self.documentEpoch else { return }
+                self.outlineLoadInFlight = false
+                self.outlineLoadCompleted = true
+                self.outline = found
+                self.outlineError = nil
+                self.adoptEmbeddedBookmarks(from: found)
+            } catch {
+                guard epoch == self.documentEpoch else { return }
+                self.outlineLoadInFlight = false
+                // Deliberately leave `outlineLoadCompleted` false: the next tab switch or open
+                // retries, and the sidebar's retry action calls `loadOutline` directly. The
+                // previous outline (if any) stays on screen; a failed refresh must not turn a
+                // readable outline into "No outline".
+                let message = String(localized: "Could not read the document outline: \(AIReadableError.message(error))")
+                self.outlineError = message
+                self.present(message: message, severity: .recoverable)
+                FileHandle.standardError.write(
+                    Data("lyra-reader-outline: read failed: \(error)\n".utf8)
+                )
+            }
         }
+    }
+
+    /// Retries an outline read that failed, keeping the sidebar's visible error until a retry
+    /// succeeds or fails again.
+    public func retryOutline() {
+        guard document != nil, outlineError != nil, !outlineLoadInFlight else { return }
+        outlineLoadCompleted = false
+        loadOutline()
     }
 
     /// Requests sidebar thumbnails for the cells the strip is building.
@@ -18648,7 +18934,9 @@ extension AppState {
             return true
         } catch {
             clearContentDrag()
-            pageEditSession?.transaction.cancelPrepared()
+            let cancelFailure = pageEditSession.map { session in
+                cancelPreparedPageEdit { try session.transaction.cancelPrepared() }
+            } ?? nil
             // The edit did not land, so the blocks and their cached translations are still
             // the ones on screen. Restore them rather than making a failed command discard
             // overlays.
@@ -18658,7 +18946,8 @@ extension AppState {
             await reloadContentObjects()
             preserveContentFailure(
                 effectiveCommand,
-                "Content edit failed; the previous revision is unchanged: \(error.localizedDescription)",
+                "Content edit failed; the previous revision is unchanged: \(error.localizedDescription)"
+                    + (cancelFailure.map { " \($0)" } ?? ""),
                 page: page, url: document?.url)
             if let next { try? FileManager.default.removeItem(at: next) }
             // A failed first edit leaves a prepared working copy with zero operations. It is
