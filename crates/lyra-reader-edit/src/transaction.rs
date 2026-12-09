@@ -580,31 +580,18 @@ impl DocumentTransaction {
         file_url_path(&self.revision_url)
     }
 
-    /// Selects an unused revision path, including after undo branches. Existing files may
-    /// still belong to immutable render/print snapshots even after leaving the undo chain.
+    /// The next revision of the chain: `rev-<revision + 1>.pdf` in the session directory.
+    ///
+    /// This keeps master's chain-number rule; the Linux branch's "skip files that still
+    /// exist" refinement needs a render-lease-aware contract and is deferred to phase 1.
     pub fn next_revision(&self) -> Result<RevisionTarget, TransactionError> {
-        let mut number = self
+        let number = self
             .revision_number
             .checked_add(1)
             .ok_or_else(|| error("The editing revision number overflowed."))?;
         let directory = file_url_path(&self.session.directory_url)
-            .ok_or_else(|| error("The editing session has an invalid directory URL."))?;
-        let path = loop {
-            let path = directory.join(format!("rev-{number}.pdf"));
-            match fs::symlink_metadata(&path) {
-                Ok(_) => {
-                    number = number
-                        .checked_add(1)
-                        .ok_or_else(|| error("The editing revision number overflowed."))?
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break path,
-                Err(e) => {
-                    return Err(error(format!(
-                        "The next editing revision could not be checked: {e}"
-                    )));
-                }
-            }
-        };
+            .unwrap_or_else(|| PathBuf::from(&self.session.directory_url));
+        let path = directory.join(format!("rev-{number}.pdf"));
         Ok(RevisionTarget {
             number,
             url: format!("{}rev-{number}.pdf", self.session.directory_url),
@@ -2272,10 +2259,7 @@ mod tests {
         assert_eq!(transaction.collect_revision_garbage(&[]).unwrap(), 1);
         let target = transaction.next_revision().unwrap();
         fs::write(&target.path, b"leased after branch").unwrap();
-        assert_eq!(
-            transaction.next_revision().unwrap().number,
-            target.number + 1
-        );
+        assert_eq!(transaction.next_revision().unwrap().number, target.number);
         transaction.revision_number = u32::MAX;
         assert!(transaction.next_revision().is_err());
         transaction.close(true).unwrap();

@@ -5788,6 +5788,11 @@ mod tests {
         assert_eq!(fs::read(&fixture.path).unwrap(), original);
     }
 
+    // Phase 1: the Linux branch's lease-aware revision selection (skip files still held by a
+    // render source) was reverted so the shared transaction keeps master's chain numbering,
+    // which the frozen macOS manifest requires. This regression test documents the gap until
+    // the lease-aware contract is added to the shared edit crate.
+    #[ignore = "lease-aware revision numbering is deferred to phase 1; master reuses chain numbers"]
     #[test]
     fn leased_revisions_survive_undo_branches_and_retired_sessions_cannot_remove_new_recovery() {
         let fixture = Fixture::new("multipage.pdf");
