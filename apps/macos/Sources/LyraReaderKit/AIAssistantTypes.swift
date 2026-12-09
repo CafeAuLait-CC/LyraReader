@@ -405,7 +405,6 @@ public struct AIProviderSettings: Equatable, Sendable {
 
 /// A preview request: exactly what the panel needs to ask Rust for a plan. No key.
 public struct AIMakePlanRequest: Sendable {
-    public let inPlaceTranslation: Bool
     public let action: AIAssistantAction
     public let currentPage: Int
     public let selection: AIReaderSelection?
@@ -439,13 +438,11 @@ public struct AIMakePlanRequest: Sendable {
         region: AIRegionAttachment? = nil,
         sendRegionImage: Bool = false,
         includeDocumentContext: Bool = false,
-        inPlaceTranslation: Bool = false,
         documentKnowledge: Bool = false,
         documentKnowledgeText: String? = nil,
         documentKnowledgePages: [Int] = [],
         settings: AIProviderSettings
     ) {
-        self.inPlaceTranslation = inPlaceTranslation
         self.action = action
         self.currentPage = currentPage
         self.selection = selection
@@ -466,7 +463,7 @@ extension AIMakePlanRequest {
     func withDocumentContext() -> Self {
         Self(action: action, currentPage: currentPage, selection: selection, question: question,
              language: language, history: history, region: region, sendRegionImage: sendRegionImage,
-             includeDocumentContext: true, inPlaceTranslation: inPlaceTranslation, documentKnowledge: documentKnowledge,
+             includeDocumentContext: true, documentKnowledge: documentKnowledge,
              documentKnowledgeText: documentKnowledgeText,
              documentKnowledgePages: documentKnowledgePages, settings: settings)
     }
@@ -475,7 +472,7 @@ extension AIMakePlanRequest {
     package func withDocumentKnowledge(_ text: String, pages: [Int]) -> Self {
         Self(action: action, currentPage: currentPage, selection: selection, question: question,
              language: language, history: history, region: region, sendRegionImage: sendRegionImage,
-             includeDocumentContext: includeDocumentContext, inPlaceTranslation: inPlaceTranslation, documentKnowledge: documentKnowledge,
+             includeDocumentContext: includeDocumentContext, documentKnowledge: documentKnowledge,
              documentKnowledgeText: text, documentKnowledgePages: pages, settings: settings)
     }
 }
@@ -719,7 +716,7 @@ public final class RustAIChatService: AIChatServicing {
     }
 
     public func prepare(_ request: AIMakePlanRequest) async throws -> AiPlanRecord {
-        try await engine.prepareAIPlan(planRecord(request), inPlaceTranslation: request.inPlaceTranslation)
+        try await engine.prepareAIPlan(planRecord(request))
     }
     public func prepareReading(_ request: AIMakePlanRequest, options: AiReadingOptionsRecord) async throws -> AiPlanRecord {
         try await engine.prepareAIReadingTask(planRecord(request), options: options)

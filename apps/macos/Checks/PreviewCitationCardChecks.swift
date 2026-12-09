@@ -64,9 +64,7 @@ extension ReaderChecks {
              "Unicode and Acronyms: CNN, LSTM and 3D")
         ]
         for (source, expected) in headings {
-            let headingModel = ReferencePreviewModel()
-            headingModel.update(entries: [.init(label: "1", text: "[1] A. Author, “\(source)” Journal, 2024.")])
-            require(headingModel.entries.first?.heading == expected,
+            require(ReferencePreviewLayout.displayTitle(source) == expected,
                     "title case preserves prepositions, acronyms and mixed-case names: \(expected)")
         }
         let model = ReferencePreviewModel()
