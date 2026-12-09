@@ -2901,7 +2901,7 @@ mod tests {
     }
 
     #[test]
-    fn opaque_lcd_text_preserves_subpixels_and_the_bgra_contract() {
+    fn opaque_lcd_text_preserves_platform_text_and_the_bgra_contract() {
         if !crate::is_available() {
             eprintln!("skipping: PDFium unavailable");
             return;
@@ -2930,10 +2930,21 @@ mod tests {
                             > 8
                 })
                 .count();
+            // PDFium's Apple native text path uses grayscale coverage; its own
+            // RenderHelloWorldWithFlags expectations distinguish IS_APPLE from AGG.
+            // Preserve the strict Linux LCD regression without assuming CoreGraphics
+            // paints RGB subpixels. Bitmap format and alpha remain common contracts.
+            #[cfg(target_os = "macos")]
+            assert_eq!(
+                subpixels, 0,
+                "Apple native text unexpectedly changed coverage"
+            );
+            #[cfg(not(target_os = "macos"))]
             assert!(
                 subpixels > 100,
                 "LCD was lost on an alpha bitmap: {subpixels}"
             );
+            assert_eq!(raster_bitmap_format(&request), PdfBitmapFormat::BGRx);
             assert!(lcd.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
             let offset = (302.0 * 1.49) as usize * lcd.stride + (420.0 * 1.49) as usize * 4;
             assert_eq!(
@@ -2942,6 +2953,7 @@ mod tests {
             );
             // Transparent figure crops keep coverage; an LCD request cannot turn paper opaque.
             request.background = [0, 0, 0, 0];
+            assert_eq!(raster_bitmap_format(&request), PdfBitmapFormat::BGRA);
             let transparent_lcd = backend
                 .rasterize(&request)
                 .expect("transparent LCD request");
