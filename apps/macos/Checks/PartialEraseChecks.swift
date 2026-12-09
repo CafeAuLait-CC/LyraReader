@@ -176,6 +176,87 @@ extension ReaderChecks {
         requirePath(outsideSplitter.survivingPaths[0], justOutside,
                     "a stroke entirely outside the reach keeps every point exactly")
 
+        // ── 1a. A cut needs strict penetration; an exact tangent is a graze ────────────────
+        // These are the audit's two extreme tangent repros. The first is a point pointer exactly
+        // one reach above the middle of a segment; the second runs parallel to a segment exactly
+        // one reach below it. Neither may cut a zero-width interval or a hairline seam.
+        let tangentFirst = [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0)]
+        var tangentFirstSplitter = InkStrokeSplitter(points: tangentFirst, reach: 8)
+        require(!tangentFirstSplitter.remove(pointerFrom: CGPoint(x: 50, y: 8),
+                                             to: CGPoint(x: 50, y: 8)),
+                "a point pointer exactly 8 pt from a stroke does not cut it")
+        requirePath(tangentFirstSplitter.survivingPaths[0], tangentFirst,
+                    "an exact point tangent leaves both original points unchanged")
+
+        let tangentSecond = [CGPoint(x: -10, y: 10), CGPoint(x: 30, y: 10)]
+        var tangentSecondSplitter = InkStrokeSplitter(points: tangentSecond, reach: 10)
+        require(!tangentSecondSplitter.remove(pointerFrom: CGPoint(x: 40, y: 0),
+                                              to: CGPoint(x: -10, y: 0)),
+                "a pointer exactly one reach below a segment does not cut it")
+        requirePath(tangentSecondSplitter.survivingPaths[0], tangentSecond,
+                    "a parallel exact tangent leaves both original points unchanged")
+
+        // 7.99 pt from an 8 pt reach passes through the capsule and cuts; 8.01 pt stays outside.
+        let tangentProbe = [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0)]
+        var justInsideTangent = InkStrokeSplitter(points: tangentProbe, reach: 8)
+        require(justInsideTangent.remove(pointerFrom: CGPoint(x: 50, y: 7.99),
+                                         to: CGPoint(x: 50, y: 7.99)),
+                "a point pointer 7.99 pt from a stroke cuts inside the 8 pt reach")
+        let insideTangentPieces = justInsideTangent.survivingPaths
+        require(insideTangentPieces.count == 2,
+                "the just-inside tangent probe removes the middle of the stroke")
+        let halfChord: CGFloat = (8 * 8 - 7.99 * 7.99).squareRoot()
+        requireClose(insideTangentPieces[0].last!.x, 50 - halfChord,
+                     "the just-inside cut begins on the 8 pt reach boundary", tolerance: 1e-6)
+        requireClose(insideTangentPieces[1].first!.x, 50 + halfChord,
+                     "the just-inside cut ends on the 8 pt reach boundary", tolerance: 1e-6)
+        var justOutsideTangent = InkStrokeSplitter(points: tangentProbe, reach: 8)
+        require(!justOutsideTangent.remove(pointerFrom: CGPoint(x: 50, y: 8.01),
+                                           to: CGPoint(x: 50, y: 8.01)),
+                "a point pointer 8.01 pt from a stroke does not cut outside the 8 pt reach")
+        requirePath(justOutsideTangent.survivingPaths[0], tangentProbe,
+                    "the just-outside probe leaves the stroke unchanged")
+
+        // A point pointer directly on the stroke is still an ordinary cut, not a tangent.
+        var pointPointer = InkStrokeSplitter(points: tangentProbe, reach: 8)
+        require(pointPointer.remove(pointerFrom: CGPoint(x: 50, y: 0),
+                                    to: CGPoint(x: 50, y: 0)),
+                "a point pointer on the stroke cuts it normally")
+        require(pointPointer.survivingPaths.count == 2,
+                "the normal point-pointer cut leaves two pieces")
+
+        // The cut-width floor is independent of the reach guard: a segment shorter than 1e-6 pt
+        // is not worth a seam even when the pointer is exactly on it.
+        let hairlinePoints = [CGPoint(x: 0, y: 0), CGPoint(x: 1e-7, y: 0)]
+        var hairlineSplitter = InkStrokeSplitter(points: hairlinePoints, reach: 8)
+        require(!hairlineSplitter.remove(pointerFrom: CGPoint(x: 5e-8, y: 0),
+                                         to: CGPoint(x: 5e-8, y: 0)),
+                "a removed span shorter than 1e-6 pt is discarded")
+        requirePath(hairlineSplitter.survivingPaths[0], hairlinePoints,
+                    "the discarded hairline cut leaves the short segment unchanged")
+
+        // One stroke can be grazed tangentially by one pointer span and cut for real by another.
+        // Only the real cut may survive; the grazed segment keeps both original points.
+        let mixedTangentPoints = [CGPoint(x: -100, y: 0), CGPoint(x: 10, y: 0),
+                                  CGPoint(x: 10, y: 100)]
+        var mixedTangentSplitter = InkStrokeSplitter(points: mixedTangentPoints, reach: 10)
+        require(mixedTangentSplitter.remove(pointerFrom: CGPoint(x: 0, y: -50),
+                                            to: CGPoint(x: 0, y: 50)),
+                "the mixed stroke's real cut is applied")
+        require(mixedTangentSplitter.touchedSegmentCount == 1,
+                "only the real cut touches a segment; the graze is ignored")
+        require(mixedTangentSplitter.removedIntervals(onSegment: 1).isEmpty,
+                "the segment running exactly one reach from the pointer is not cut")
+        let mixedTangentPieces = mixedTangentSplitter.survivingPaths
+        require(mixedTangentPieces.count == 2,
+                "the mixed stroke leaves the shortened piece and the whole grazed segment")
+        requirePath([mixedTangentPieces[0][0]], [mixedTangentPoints[0]],
+                    "the real cut keeps the stroke's original first point")
+        requireClose(mixedTangentPieces[0][1].x, -10,
+                     "the real cut ends on the 10 pt reach boundary", tolerance: 1e-6)
+        requirePath(mixedTangentPieces[1], [mixedTangentPoints[1], mixedTangentPoints[2]],
+                    "the tangent-grazed segment keeps both original points exactly")
+
         // ── 1b. Every removal/segment boundary closes the piece on its left ────────────────
         // A removal that starts exactly at a segment start must close the open piece there.
         // With `(20, 20) → (10, 0) → (5, 20)` and a 10 pt reach at the origin, the first segment
@@ -191,6 +272,8 @@ extension ReaderChecks {
         let cornerPieces = cornerSplitter.survivingPaths
         require(cornerPieces.count == 2,
                 "a removal starting at a vertex leaves the piece before it and the tail")
+        require(cornerSplitter.removedIntervals(onSegment: 0).isEmpty,
+                "the just-grazed first segment of the corner repro is not cut")
         requirePath(cornerPieces[0], [cornerPoints[0], cornerPoints[1]],
                     "the piece before the vertex keeps both original points exactly")
         require(cornerPieces[1].count == 2,
@@ -208,8 +291,8 @@ extension ReaderChecks {
         let endingPoints = [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0),
                             CGPoint(x: 100, y: 100)]
         var endingSplitter = InkStrokeSplitter(points: endingPoints, reach: 10)
-        require(endingSplitter.remove(pointerFrom: CGPoint(x: 90, y: 0),
-                                      to: CGPoint(x: 90, y: 50)),
+        require(endingSplitter.remove(pointerFrom: CGPoint(x: 100, y: 0),
+                                      to: CGPoint(x: 100, y: 50)),
                 "a removal ending at a vertex cuts both segments it covers")
         let endingIntervals = endingSplitter.removedIntervals(onSegment: 0)
         require(endingIntervals.count == 1 && endingIntervals[0].upperBound == 1,
@@ -221,13 +304,13 @@ extension ReaderChecks {
                 "the shortened stroke keeps the two points on its side of the removed span")
         requirePath([endingPieces[0][0]], [endingPoints[0]],
                     "the piece before the cut keeps its original first point")
-        requireClose(endingPieces[0][1].x, 80,
+        requireClose(endingPieces[0][1].x, 90,
                      "the piece before the vertex ends on the reach boundary", tolerance: 1e-6)
         require(endingPieces[1].count == 2,
                 "the second segment's tail is its own piece")
         require(endingPieces[1][0].x == endingPoints[1].x,
                 "the second segment's tail keeps the original x exactly")
-        requireClose(endingPieces[1][0].y, 50,
+        requireClose(endingPieces[1][0].y, 60,
                      "the second segment's tail starts where it leaves the reach",
                      tolerance: 1e-6)
         requirePath([endingPieces[1][1]], [endingPoints[2]],
