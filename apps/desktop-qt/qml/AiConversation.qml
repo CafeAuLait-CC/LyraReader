@@ -35,7 +35,7 @@ AiReadingScrollView {
         if ([Qt.Key_Up, Qt.Key_PageUp, Qt.Key_Home].indexOf(event.key) >= 0) followTail = false;
         event.accepted = false;
     }
-    onScrollIntent: function(dx, dy) { if (dy > 0) followTail = false; }
+    onScrollIntent: function(dx, dy) { if (dy < 0) followTail = false; }
     Connections {
         target: conversation.contentItem
         function onMovementStarted() { conversation.followTail = false; }
