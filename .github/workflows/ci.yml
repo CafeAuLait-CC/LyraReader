@@ -201,6 +201,15 @@ jobs:
       - name: Check out the merge result
         uses: actions/checkout@v5
 
+      - name: Prepare gate diagnostics
+        run: |
+          mkdir -p build/ci-qt
+          {
+            uname -a
+            printf 'Merge result: %s\n' "$GITHUB_SHA"
+            printf 'Runner: %s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
+          } > build/ci-qt/bootstrap.log
+
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -221,7 +230,7 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.3'
-          arch: gcc_64
+          arch: linux_gcc_64
           modules: qtshadertools
           cache: 'true'
 
