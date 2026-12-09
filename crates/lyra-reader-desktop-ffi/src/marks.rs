@@ -259,6 +259,114 @@ fn validate(v: &Value, pages: u32) -> Result<bool, String> {
     Ok(true)
 }
 
+/// The pre-unification Qt adoption rule, kept byte-for-byte until the shared rule replaces it.
+///
+/// This is the Linux-only mapping of a PDF annotation to the annotation-cache entry the Qt shell
+/// edits. It is the frozen oracle for `desktop-annotation-adoption-golden.json`; nothing new may
+/// call it once `file_adopt` goes through `lyra-reader-ffi::adopt_file_annotation`.
+fn legacy_file_adoption(
+    a: &AnnotationRecord,
+    identity: &str,
+    created_at: f64,
+    pages: u32,
+) -> Result<Value, String> {
+    if a.is_reply {
+        return Err(
+            "Replies stay attached to their thread and cannot be adopted separately".into(),
+        );
+    }
+    if !a.visible || a.drawing == "skipped" {
+        return Err("This file annotation is hidden or not drawn".into());
+    }
+    let k = match a.kind.as_str() {
+        "stamp"
+            if a.stamp
+                .as_ref()
+                .is_some_and(|s| s.text.as_deref().is_some_and(|t| !t.trim().is_empty())) =>
+        {
+            "stamp"
+        }
+        "stamp" if a.stamp.as_ref().is_some_and(|s| !s.image.is_empty()) => "signature",
+        "line" if a.line_arrow => "arrow",
+        "text" => "stickyNote",
+        "freeText" => "textBox",
+        kind if AnnotationKind::from_record_kind(kind).is_some() => kind,
+        _ => return Err("This annotation kind can be deleted but cannot be edited".into()),
+    };
+    let c = a.color.unwrap_or(AnnotationColorRecord {
+        red: 232,
+        green: 188,
+        blue: 85,
+    });
+    let mut entry = json!({"id":identity,"kind":k,"page":a.page,"note":a.contents.clone().unwrap_or_default(),"createdAt":created_at,"color":format!("#{:02X}{:02X}{:02X}{:02X}",c.red,c.green,c.blue,(a.opacity.unwrap_or(1.0).clamp(0.0,1.0)*255.0).round()as u8),"fileIdentity":a.id});
+    let p = |v: &AnnotationPoint| json!({"x":v.x_pt,"y":v.y_pt});
+    match k {
+        "highlight" | "underline" | "strikeout" => {
+            entry["start"] = json!(0);
+            entry["end"] = json!(0);
+            let quads = if a.quads.is_empty() {
+                vec![AnnotationQuad {
+                    x_pt: a.x_pt,
+                    y_pt: a.y_pt,
+                    width_pt: a.width_pt,
+                    height_pt: a.height_pt,
+                }]
+            } else {
+                a.quads.clone()
+            };
+            entry["quads"] = json!(
+                quads
+                    .iter()
+                    .map(|q| json!({"x":q.x_pt,"y":q.y_pt,"width":q.width_pt,"height":q.height_pt}))
+                    .collect::<Vec<_>>()
+            );
+        }
+        "ink" => {
+            entry["version"] = json!(1);
+            entry["paths"] = json!(
+                a.ink_paths
+                    .iter()
+                    .map(|path| path.iter().map(p).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            );
+            entry["strokeWidth"] = json!(a.border_width_pt.unwrap_or(2.0).max(0.1));
+        }
+        "line" | "arrow" => {
+            entry["version"] = json!(1);
+            entry["lineStart"] = a.line_start.as_ref().map(p).ok_or("Missing line start")?;
+            entry["lineEnd"] = a.line_end.as_ref().map(p).ok_or("Missing line end")?;
+            entry["strokeWidth"] = json!(a.border_width_pt.unwrap_or(2.0).max(0.1));
+        }
+        _ => {
+            entry["version"] = json!(1);
+            entry["rect"] = json!({"x":a.x_pt,"y":a.y_pt,"width":a.width_pt.max(1.0),"height":a.height_pt.max(1.0)});
+            if k == "stickyNote" || k == "textBox" {
+                entry["fontSize"] = json!(a.font_size_pt.unwrap_or(14.0));
+                entry["textAlignment"] = json!(a.alignment);
+            } else if k == "stamp" {
+                let stamp = a.stamp.as_ref().ok_or("Missing stamp artwork")?;
+                entry["note"] = json!(stamp.text.clone().unwrap_or_default());
+                entry["stampStyle"] = json!(match stamp.style.as_str() {
+                    "approved" | "reviewed" | "draft" | "confidential" | "date" =>
+                        stamp.style.as_str(),
+                    _ => "custom",
+                });
+            } else if k == "signature" {
+                let stamp = a.stamp.as_ref().ok_or("Missing signature artwork")?;
+                entry["note"] = json!("");
+                entry["stampStyle"] = json!("signature");
+                entry["image"] = json!(crate::artwork::encode(&stamp.image));
+            } else {
+                entry["strokeWidth"] = json!(a.border_width_pt.unwrap_or(2.0).max(0.1));
+            }
+        }
+    }
+    if !validate(&entry, pages)? {
+        return Err("Unsupported file annotation geometry".into());
+    }
+    Ok(entry)
+}
+
 impl Marks {
     fn clean_snapshot(&self) -> CleanSnapshot {
         let mut annotations = Vec::new();
@@ -1707,34 +1815,6 @@ impl Marks {
                     .iter()
                     .find(|a| a.id == id)
                     .ok_or("File annotation not found")?;
-                if a.is_reply {
-                    return Err(
-                        "Replies stay attached to their thread and cannot be adopted separately"
-                            .into(),
-                    );
-                }
-                if !a.visible || a.drawing == "skipped" {
-                    return Err("This file annotation is hidden or not drawn".into());
-                }
-                let k = match a.kind.as_str() {
-                    "stamp"
-                        if a.stamp.as_ref().is_some_and(|s| {
-                            s.text.as_deref().is_some_and(|t| !t.trim().is_empty())
-                        }) =>
-                    {
-                        "stamp"
-                    }
-                    "stamp" if a.stamp.as_ref().is_some_and(|s| !s.image.is_empty()) => "signature",
-                    "line" if a.line_arrow => "arrow",
-                    "text" => "stickyNote",
-                    "freeText" => "textBox",
-                    kind if AnnotationKind::from_record_kind(kind).is_some() => kind,
-                    _ => {
-                        return Err(
-                            "This annotation kind can be deleted but cannot be edited".into()
-                        );
-                    }
-                };
                 let existing = self.entries.iter().find_map(|e| match e {
                     Entry::Known(v) if v["fileIdentity"] == id => {
                         v["id"].as_str().map(str::to_string)
@@ -1745,75 +1825,7 @@ impl Marks {
                     existing
                 } else {
                     let identity = uuid()?;
-                    let c = a.color.unwrap_or(AnnotationColorRecord {
-                        red: 232,
-                        green: 188,
-                        blue: 85,
-                    });
-                    let mut entry = json!({"id":identity,"kind":k,"page":a.page,"note":a.contents.clone().unwrap_or_default(),"createdAt":now(),"color":format!("#{:02X}{:02X}{:02X}{:02X}",c.red,c.green,c.blue,(a.opacity.unwrap_or(1.0).clamp(0.0,1.0)*255.0).round()as u8),"fileIdentity":id});
-                    let p = |v: &AnnotationPoint| json!({"x":v.x_pt,"y":v.y_pt});
-                    match k {
-                        "highlight" | "underline" | "strikeout" => {
-                            entry["start"] = json!(0);
-                            entry["end"] = json!(0);
-                            let quads = if a.quads.is_empty() {
-                                vec![AnnotationQuad {
-                                    x_pt: a.x_pt,
-                                    y_pt: a.y_pt,
-                                    width_pt: a.width_pt,
-                                    height_pt: a.height_pt,
-                                }]
-                            } else {
-                                a.quads.clone()
-                            };
-                            entry["quads"]=json!(quads.iter().map(|q|json!({"x":q.x_pt,"y":q.y_pt,"width":q.width_pt,"height":q.height_pt})).collect::<Vec<_>>());
-                        }
-                        "ink" => {
-                            entry["version"] = json!(1);
-                            entry["paths"] = json!(
-                                a.ink_paths
-                                    .iter()
-                                    .map(|path| path.iter().map(p).collect::<Vec<_>>())
-                                    .collect::<Vec<_>>()
-                            );
-                            entry["strokeWidth"] = json!(a.border_width_pt.unwrap_or(2.0).max(0.1));
-                        }
-                        "line" | "arrow" => {
-                            entry["version"] = json!(1);
-                            entry["lineStart"] =
-                                a.line_start.as_ref().map(p).ok_or("Missing line start")?;
-                            entry["lineEnd"] =
-                                a.line_end.as_ref().map(p).ok_or("Missing line end")?;
-                            entry["strokeWidth"] = json!(a.border_width_pt.unwrap_or(2.0).max(0.1));
-                        }
-                        _ => {
-                            entry["version"] = json!(1);
-                            entry["rect"] = json!({"x":a.x_pt,"y":a.y_pt,"width":a.width_pt.max(1.0),"height":a.height_pt.max(1.0)});
-                            if k == "stickyNote" || k == "textBox" {
-                                entry["fontSize"] = json!(a.font_size_pt.unwrap_or(14.0));
-                                entry["textAlignment"] = json!(a.alignment);
-                            } else if k == "stamp" {
-                                let stamp = a.stamp.as_ref().ok_or("Missing stamp artwork")?;
-                                entry["note"] = json!(stamp.text.clone().unwrap_or_default());
-                                entry["stampStyle"] = json!(match stamp.style.as_str() {
-                                    "approved" | "reviewed" | "draft" | "confidential" | "date" =>
-                                        stamp.style.as_str(),
-                                    _ => "custom",
-                                });
-                            } else if k == "signature" {
-                                let stamp = a.stamp.as_ref().ok_or("Missing signature artwork")?;
-                                entry["note"] = json!("");
-                                entry["stampStyle"] = json!("signature");
-                                entry["image"] = json!(crate::artwork::encode(&stamp.image));
-                            } else {
-                                entry["strokeWidth"] =
-                                    json!(a.border_width_pt.unwrap_or(2.0).max(0.1));
-                            }
-                        }
-                    }
-                    if !validate(&entry, self.page_count)? {
-                        return Err("Unsupported file annotation geometry".into());
-                    }
+                    let entry = legacy_file_adoption(a, &identity, now(), self.page_count)?;
                     self.change(|s| {
                         s.entries.push(Entry::Known(entry));
                         Ok(())
@@ -1984,5 +1996,163 @@ mod codec_checks {
         let decoded = decode_records(&serde_json::to_vec(&vec![&value]).unwrap(), 1).unwrap();
         let expected = rules::validate_annotation(&decoded.annotations[0], 1, &[]).unwrap_err();
         assert_eq!(validate(&value, 1).unwrap_err(), expected.to_string());
+    }
+}
+
+#[cfg(test)]
+mod adoption_checks {
+    use super::*;
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+    fn optional(value: &Value, key: &str) -> Option<Value> {
+        (!value[key].is_null()).then(|| value[key].clone())
+    }
+
+    fn drawing_for(kind: &str) -> &'static str {
+        match kind {
+            "highlight" | "underline" | "strikeout" | "squiggly" => "markup",
+            "text" => "noteIcon",
+            "freeText" => "freeText",
+            "stamp" => "stamp",
+            "ink" | "square" | "circle" | "line" | "arrow" => "geometry",
+            _ => "skipped",
+        }
+    }
+
+    fn qt_input(case: &Value) -> Value {
+        let input = &case["input"];
+        let kind = input["kind"].as_str().expect("kind");
+        let name = case["name"].as_str().expect("case name");
+        let page = input["page"].as_u64().expect("page");
+        let rect = &input["rect"];
+        let (visible, drawing, is_reply, skip_reason) = match name {
+            "unsupported-hidden" => (false, "skipped", false, Some("hidden")),
+            "unsupported-reply" => (true, "markup", true, None),
+            "unsupported-not-drawn" => (true, "skipped", false, Some("unmodelled")),
+            "unsupported-stamp-image-policy" => {
+                (true, "skipped", false, Some("stamp-image-unreadable"))
+            }
+            "unsupported-unknown-kind" | "unknown-kind-without-policy" => {
+                (true, "geometry", false, None)
+            }
+            _ => (true, drawing_for(kind), false, None),
+        };
+        let stamp = if kind == "stamp" {
+            let image = input["stamp_image_data"]
+                .as_str()
+                .filter(|encoded| !encoded.is_empty())
+                .map(|encoded| STANDARD.decode(encoded).expect("fixture stamp image"))
+                .unwrap_or_default();
+            Some(json!({
+                "text": optional(input, "stamp_text"),
+                "style": input["stamp_style"],
+                "image": image,
+                "image_encoding": if image.is_empty() { "" } else { "png" },
+                "image_width": if image.is_empty() { 0 } else { 1 },
+                "image_height": if image.is_empty() { 0 } else { 1 },
+                "image_error": if name == "unsupported-stamp-image-policy" {
+                    Some("stamp-image-unreadable")
+                } else {
+                    None
+                }
+            }))
+        } else {
+            None
+        };
+        let flags = AnnotationKind::from_document_kind(kind).flags();
+        json!({
+            "page": page,
+            "page_label": format!("Page {}", page + 1),
+            "id": input["file_identity"],
+            "parent_id": if is_reply { Some("nm:parent") } else { None },
+            "is_reply": is_reply,
+            "has_popup": false,
+            "kind": kind,
+            "x_pt": rect["x"],
+            "y_pt": rect["y"],
+            "width_pt": rect["width"],
+            "height_pt": rect["height"],
+            "quads": input["quads"].as_array().expect("quads").iter().map(|q| json!({
+                "x_pt": q["x"], "y_pt": q["y"], "width_pt": q["width"], "height_pt": q["height"]
+            })).collect::<Vec<_>>(),
+            "ink_paths": input["ink_paths"].as_array().expect("ink_paths").iter().map(|path| {
+                path.as_array().expect("stroke").iter().map(|p| json!({
+                    "x_pt": p["x"], "y_pt": p["y"]
+                })).collect::<Vec<_>>()
+            }).collect::<Vec<_>>(),
+            "line_start": input["line_start"].is_null().then_some(json!(null)).unwrap_or_else(|| json!({
+                "x_pt": input["line_start"]["x"], "y_pt": input["line_start"]["y"]
+            })),
+            "line_end": input["line_end"].is_null().then_some(json!(null)).unwrap_or_else(|| json!({
+                "x_pt": input["line_end"]["x"], "y_pt": input["line_end"]["y"]
+            })),
+            "line_arrow": input["line_arrow"],
+            "border_width_pt": optional(input, "border_width_pt"),
+            "color": optional(input, "color"),
+            "opacity": optional(input, "opacity"),
+            "blend": if matches!(kind, "highlight" | "underline" | "strikeout") { "multiply" } else { "normal" },
+            "contents": optional(input, "contents"),
+            "author": null,
+            "display_date": null,
+            "modified": null,
+            "font_size_pt": optional(input, "font_size_pt"),
+            "alignment": input["alignment"],
+            "stamp": stamp,
+            "drawing": drawing,
+            "skip_reason": skip_reason,
+            "visible": visible,
+            "is_markup": flags.is_markup,
+            "is_geometry": flags.is_geometry,
+            "is_note": flags.is_note,
+            "editable": input["unsupported_edit_reason"].is_null(),
+            "unsupported_reason": optional(input, "unsupported_edit_reason")
+        })
+    }
+
+    #[test]
+    #[ignore = "writes the frozen Qt adoption fixture once; replay lives in the adapter test"]
+    fn write_desktop_annotation_adoption_golden() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/annotation-adoption-matrix.json");
+        let matrix: Value =
+            serde_json::from_slice(&fs::read(path).expect("matrix")).expect("matrix JSON");
+        let id = "00000000-0000-0000-0000-000000000001";
+        let created_at = 800_000_000.125;
+        let cases: Vec<Value> = matrix["cases"]
+            .as_array()
+            .expect("cases")
+            .iter()
+            .map(|case| {
+                let input = qt_input(case);
+                let record: AnnotationRecord =
+                    serde_json::from_value(input.clone()).expect("annotation record");
+                let legacy = match legacy_file_adoption(&record, id, created_at, 3) {
+                    Ok(entry) => json!({"status": "adopted", "entry": entry}),
+                    Err(reason) => json!({"status": "refused", "reason": reason}),
+                };
+                json!({
+                    "name": case["name"],
+                    "input": input,
+                    "legacy": legacy,
+                    "oracle": case["expected"],
+                })
+            })
+            .collect();
+        let fixture = json!({
+            "version": 1,
+            "description": "Frozen pre-unification Qt file-annotation adoption, captured from the Linux-only rule before marks.rs called lyra-reader-ffi::adopt_file_annotation.",
+            "id": id,
+            "created_at": created_at,
+            "page_count": 3,
+            "cases": cases,
+        });
+        let output = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/desktop-annotation-adoption-golden.json");
+        fs::write(
+            &output,
+            serde_json::to_vec_pretty(&fixture).expect("serialize"),
+        )
+        .expect("write golden");
+        eprintln!("wrote {}", output.display());
     }
 }
