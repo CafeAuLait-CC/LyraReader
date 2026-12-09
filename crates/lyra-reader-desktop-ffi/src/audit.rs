@@ -1259,6 +1259,35 @@ mod tests {
     }
 
     #[test]
+    fn a_shared_pre_send_refusal_is_visible_in_the_qt_snapshot() {
+        let root = scratch("refusal");
+        let directory = root.join("Audit");
+        let update = trail_for(&directory).refuse(
+            AiAuditActionRecord::RegionQuestion,
+            "api.openai.com".to_string(),
+            "mock-model".to_string(),
+            AiAuditCodeRecord::NoApiKey,
+            SystemTime::now(),
+        );
+        assert_eq!(
+            update.records.as_ref().map(Vec::len),
+            Some(1),
+            "the shared refusal wrote one record"
+        );
+        assert_eq!(update.write_error, None);
+        let view = query(&root, &json!({"op": "audit_records"})).unwrap();
+        let row = &view["records"][0];
+        assert_eq!(row["action"], "region_question");
+        assert_eq!(row["outcome"], "refused");
+        assert_eq!(row["code"], "no_api_key");
+        assert_eq!(row["characters"], 0);
+        assert_eq!(row["pages"], json!([]));
+        assert_eq!(row["host"], "api.openai.com");
+        assert_eq!(row["local"], false);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn http_failures_and_privacy_match_the_shared_record() {
         let root = scratch("privacy");
         let plan = test_plan(vec![{
