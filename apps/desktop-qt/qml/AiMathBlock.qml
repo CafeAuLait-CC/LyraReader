@@ -20,7 +20,7 @@ ColumnLayout {
         wrapMode: TextEdit.Wrap; padding: 0; background: null
         font.pixelSize: 17; color: block.app.colors.textPrimary
         Accessible.name: qsTr("Mathematics: %1").arg(block.sourceText)
-        ContextMenu.menu: sourceMenu
+        ReadingContextMenu { menu: sourceMenu }
         Keys.onShortcutOverride: function(event) {
             if(event.key===Qt.Key_Menu || (event.key===Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))event.accepted=true;
         }

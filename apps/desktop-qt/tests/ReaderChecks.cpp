@@ -88,7 +88,6 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QtTest>
-#include <QContextMenuEvent>
 #include <functional>
 #include <thread>
 #include <vector>
@@ -8569,7 +8568,7 @@ TextArea { width: 230; font.family: "serif"; font.pixelSize: 18; padding: 0; wra
         };
         QTRY_VERIFY(targetVisible());
         const auto point=original->mapToScene(QPointF(8,8)).toPoint();
-        QContextMenuEvent context(QContextMenuEvent::Mouse,point,window->mapToGlobal(point));QCoreApplication::sendEvent(window,&context);
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,point);
         auto *menu=row->findChild<QObject *>("aiTranslationTermsMenu0");QVERIFY(menu);QTRY_VERIFY(menu->property("opened").toBool());
         QCOMPARE(menu->property("parent").value<QQuickItem *>(),original);
         QList<QQuickItem *> textControls;
@@ -8578,13 +8577,12 @@ TextArea { width: 230; font.family: "serif"; font.pixelSize: 18; padding: 0; wra
                     && item->property("textDocument").isValid())textControls.append(item);
             for(auto *child:item->childItems())collectText(child);
         };collectText(row);QVERIFY(textControls.size()>=6);
-        QQmlComponent menuProbe(&view.engine);
-        menuProbe.setData("import QtQml\nimport QtQuick.Controls\nQtObject { function menuFor(control) { return control.ContextMenu.menu; } }",QUrl());
-        QScopedPointer<QObject> probe(menuProbe.create());QVERIFY2(probe,qPrintable(menuProbe.errorString()));
         for(auto *control:textControls){
-            QVariant value;QVERIFY(QMetaObject::invokeMethod(probe.get(),"menuFor",Q_RETURN_ARG(QVariant,value),Q_ARG(QVariant,QVariant::fromValue(control))));
-            auto *attached=value.metaType()==QMetaType::fromType<QJSValue>()?value.value<QJSValue>().toQObject():value.value<QObject *>();
-            QVERIFY2(attached==menu,qPrintable(control->objectName()+": "+value.toString()));
+            auto *handler=control->findChild<QObject *>("readingContextMenu",Qt::FindDirectChildrenOnly);
+            QVERIFY2(handler,qPrintable(control->objectName()));
+            const auto value=handler->property("menu");
+            auto *bound=value.metaType()==QMetaType::fromType<QJSValue>()?value.value<QJSValue>().toQObject():value.value<QObject *>();
+            QVERIFY2(bound==menu,qPrintable(control->objectName()+": "+value.toString()));
         }
         QQmlExpression selectAll(QQmlEngine::contextForObject(menu),menu,QStringLiteral("itemAt(1)"));
         auto *selectAction=selectAll.evaluate().value<QObject *>();QVERIFY(selectAction && selectAction->property("enabled").toBool());
