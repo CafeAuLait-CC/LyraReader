@@ -2675,9 +2675,14 @@ mod tests {
     }
 
     fn tempdir() -> PathBuf {
+        // Tests run in parallel threads. The clock alone is not a unique name on every platform
+        // (two calls can observe the same tick), and a collision would let one test delete
+        // another test's session directory. The counter is process-wide and cheap.
+        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
         let path = std::env::temp_dir().join(format!(
-            "lyra-edit-transaction-test-{}-{}",
+            "lyra-edit-transaction-test-{}-{}-{}",
             std::process::id(),
+            SEQUENCE.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
