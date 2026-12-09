@@ -1998,6 +1998,23 @@ mod tests {
             "../../../tests/fixtures/desktop-text-adapter-golden.json"
         ))
         .unwrap();
+        // Exact adapter geometry is defined by the already frozen Swift text-domain input,
+        // not by whichever substitute renders the fixture's unembedded Helvetica on this host.
+        // Keep the historical output golden unchanged and still exercise the live document path.
+        let oracle: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/text-domain-oracle.json"
+        ))
+        .unwrap();
+        let semantic = |records: Value| {
+            let mut records = records;
+            for record in records.as_array_mut().unwrap() {
+                let object = record.as_object_mut().unwrap();
+                for key in ["rect", "line_rects", "source_font_pt"] {
+                    object.remove(key);
+                }
+            }
+            records
+        };
         let mut blocks = 0usize;
         let mut targets = 0usize;
         for case in golden.as_array().unwrap() {
@@ -2006,7 +2023,40 @@ mod tests {
             let expected = &case["translation"];
             let document = adapter_document(fixture);
             let _ = document.text_page(page).unwrap();
-            let adapter = TranslationPage::load(&document, page).unwrap().unwrap();
+            let live = TranslationPage::load(&document, page).unwrap().unwrap();
+            let name = format!("{}-p{page}", fixture.trim_end_matches(".pdf"));
+            let input = oracle["translation"]["pages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|input| input["name"] == name)
+                .unwrap_or_else(|| panic!("missing frozen character input for {fixture}"));
+            let chars = input["chars"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| {
+                    let row = value.as_array().unwrap();
+                    TextChar {
+                        unicode: u32::try_from(row[0].as_u64().unwrap()).unwrap(),
+                        x_pt: row[1].as_f64().unwrap(),
+                        y_pt: row[2].as_f64().unwrap(),
+                        width_pt: row[3].as_f64().unwrap(),
+                        height_pt: row[4].as_f64().unwrap(),
+                    }
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                live.chars.iter().map(|c| c.unicode).collect::<Vec<_>>(),
+                chars.iter().map(|c| c.unicode).collect::<Vec<_>>(),
+                "{fixture}.live character order"
+            );
+            assert_eq!(
+                semantic(serde_json::to_value(live.blocks()).unwrap()),
+                semantic(expected["blocks"].clone()),
+                "{fixture}.live block text and ranges"
+            );
+            let adapter = TranslationPage { page, chars };
             let actual_blocks = adapter.blocks();
             assert_eq!(
                 serde_json::to_value(&actual_blocks).unwrap(),
