@@ -149,6 +149,12 @@ public struct InkStrokeSplitter: Equatable, Sendable {
                     if current.isEmpty { current.append(point(at: cursor, on: index)) }
                     current.append(point(at: lower, on: index))
                     finishPiece()
+                } else if !current.isEmpty {
+                    // The removed interval starts at this segment's start, so the open piece
+                    // already ends at the vertex under the eraser. Close it before the surviving
+                    // tail below; appending that tail to it would bridge the erased span from
+                    // the vertex to the first point outside the reach.
+                    finishPiece()
                 }
                 cursor = max(cursor, upper)
                 if cursor >= 1 { break }
