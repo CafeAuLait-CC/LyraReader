@@ -227,11 +227,36 @@ impl LyraReaderDocumentTransaction {
         &self,
         operation: PageOperationRecord,
     ) -> Result<DocumentTransactionApplyRecord, LyraReaderFfiError> {
+        self.apply_avoiding(operation, Vec::new())
+    }
+
+    /// Applies the prepared page operation, stepping over live revision leases.
+    ///
+    /// `protected_urls` are revision URLs an immutable shell snapshot still reads (a render or
+    /// print source). The shared transaction picks the first chain number whose URL is not
+    /// protected; with no protected URLs this is exactly [`Self::apply`] and keeps the native
+    /// `rev-N` chain and manifest numbering. The adopted state records the chosen number, so
+    /// undo/redo snapshots and the recovery manifest remain valid.
+    pub fn apply_avoiding(
+        &self,
+        operation: PageOperationRecord,
+        protected_urls: Vec<String>,
+    ) -> Result<DocumentTransactionApplyRecord, LyraReaderFfiError> {
+        self.apply_inner(operation, &protected_urls)
+    }
+
+    fn apply_inner(
+        &self,
+        operation: PageOperationRecord,
+        protected_urls: &[String],
+    ) -> Result<DocumentTransactionApplyRecord, LyraReaderFfiError> {
         if let Some(reason) = &self.xfa_read_only_reason {
             return Err(LyraReaderError::new(ErrorCode::ReadOnly, reason.clone()).into());
         }
         let mut transaction = lock(&self.inner)?;
-        let target = transaction.next_revision().map_err(document_error)?;
+        let target = transaction
+            .next_revision_avoiding(protected_urls)
+            .map_err(document_error)?;
         let source = transaction.current_revision_path().ok_or_else(|| {
             document_error(lyra_reader_edit::transaction::TransactionError(
                 "the editing session's current revision is not a file URL".to_string(),

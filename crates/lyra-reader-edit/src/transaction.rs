@@ -12,7 +12,8 @@
 //! * the session directory layout (`rev-N.pdf`, the recovery manifest, and the annotation
 //!   records inside the session directory);
 //! * the revision number and URL chain, including a materialised-annotation revision (a
-//!   `marks-<uuid>.pdf` file the shell writes before it needs the marks in the PDF);
+//!   `marks-<uuid>.pdf` file the shell writes before it needs the marks in the PDF) and the
+//!   lease-aware allocation that keeps a live render/print snapshot's `rev-N.pdf` untouched;
 //! * the current page map (current page → original page), composed across operations;
 //! * one undo snapshot per page operation (the exact state before it, annotations and bookmarks
 //!   included), and the redo stack that a new operation clears;
@@ -582,21 +583,56 @@ impl DocumentTransaction {
 
     /// The next revision of the chain: `rev-<revision + 1>.pdf` in the session directory.
     ///
-    /// This keeps master's chain-number rule; the Linux branch's "skip files that still
-    /// exist" refinement needs a render-lease-aware contract and is deferred to phase 1.
+    /// This is the no-lease spelling of [`Self::next_revision_avoiding`]. It deliberately keeps
+    /// the native chain-number/manifest contract, including reusing a `rev-N.pdf` that an undo
+    /// branch or a crashed process left on disk; callers that hold immutable render leases pass
+    /// them to [`Self::next_revision_avoiding`].
     pub fn next_revision(&self) -> Result<RevisionTarget, TransactionError> {
-        let number = self
+        self.next_revision_avoiding(&[])
+    }
+
+    /// Selects the next revision while stepping over revision URLs a live lease protects.
+    ///
+    /// # Allocation rule
+    ///
+    /// The first candidate is `revision_number + 1`; candidates increase until one's URL is
+    /// neither in `protected` nor decodes to one of the protected paths. Only a lease makes a
+    /// number unavailable. An existing but unleased `rev-N.pdf` (an undo branch, a crash
+    /// leftover) is reused exactly as [`Self::next_revision`] does, so a caller with no leases
+    /// keeps the native chain numbering and byte-identical recovery manifests.
+    ///
+    /// The protected set is the caller's live render/print snapshot set, not "every file that
+    /// exists": a file is live only while a snapshot still reads it from that path. Skipping a
+    /// number does not renumber or reserve anything. The chosen number is adopted by
+    /// [`Self::apply_report`]/[`Self::commit_external`] and written to the recovery manifest
+    /// like any other revision number; undo/redo snapshots keep their recorded URLs and
+    /// numbers, so history stays valid. A later branch may still land on a skipped number once
+    /// no lease protects it.
+    pub fn next_revision_avoiding(
+        &self,
+        protected: &[String],
+    ) -> Result<RevisionTarget, TransactionError> {
+        let directory = file_url_path(&self.session.directory_url)
+            .unwrap_or_else(|| PathBuf::from(&self.session.directory_url));
+        let protected_paths: HashSet<PathBuf> = protected
+            .iter()
+            .filter_map(|url| file_url_path(url))
+            .collect();
+        let protected_urls: HashSet<&str> = protected.iter().map(String::as_str).collect();
+        let mut number = self
             .revision_number
             .checked_add(1)
             .ok_or_else(|| error("The editing revision number overflowed."))?;
-        let directory = file_url_path(&self.session.directory_url)
-            .unwrap_or_else(|| PathBuf::from(&self.session.directory_url));
-        let path = directory.join(format!("rev-{number}.pdf"));
-        Ok(RevisionTarget {
-            number,
-            url: format!("{}rev-{number}.pdf", self.session.directory_url),
-            path,
-        })
+        loop {
+            let url = format!("{}rev-{number}.pdf", self.session.directory_url);
+            let path = directory.join(format!("rev-{number}.pdf"));
+            if !protected_urls.contains(url.as_str()) && !protected_paths.contains(&path) {
+                return Ok(RevisionTarget { number, path, url });
+            }
+            number = number
+                .checked_add(1)
+                .ok_or_else(|| error("The editing revision number overflowed."))?;
+        }
     }
 
     /// Captures the pre-operation snapshot before the shell materialises annotations for this
@@ -1907,6 +1943,228 @@ mod tests {
         );
         transaction.close(true).unwrap();
         std::fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn no_lease_chain_is_unchanged_and_only_live_leases_skip_numbers() {
+        let root = tempdir();
+        let directory = root.join("session-lease");
+        fs::create_dir(&directory).unwrap();
+        let mut transaction = DocumentTransaction::start(test_request(&root, &directory)).unwrap();
+        let revision = |number: u32| {
+            path_file_url(&directory.join(format!("rev-{number}.pdf")), false).unwrap()
+        };
+        // An undone (or crashed) revision still occupies the path. The native chain reuses it;
+        // a lease set must not turn every existing file into a skip, or the frozen macOS
+        // manifest numbering changes.
+        fs::write(directory.join("rev-1.pdf"), b"left by an undo branch").unwrap();
+        assert_eq!(transaction.next_revision_avoiding(&[]).unwrap().number, 1);
+        // One live lease moves allocation to the next chain number.
+        let second = transaction.next_revision_avoiding(&[revision(1)]).unwrap();
+        assert_eq!(second.number, 2);
+        assert_eq!(second.path, directory.join("rev-2.pdf"));
+        assert_eq!(second.url, revision(2));
+        // Several consecutive leases skip the whole run.
+        let third = transaction
+            .next_revision_avoiding(&[revision(1), revision(2)])
+            .unwrap();
+        assert_eq!(third.number, 3);
+        // A lease on another revision file does not perturb this chain.
+        let marks = path_file_url(
+            &directory.join("marks-11111111-2222-3333-4444-555555555555.pdf"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            transaction.next_revision_avoiding(&[marks]).unwrap().number,
+            1
+        );
+        transaction.close(true).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_lease_on_an_undo_branch_keeps_the_manifest_and_history_valid() {
+        let root = tempdir();
+        let directory = root.join("session-branch");
+        fs::create_dir(&directory).unwrap();
+        let request = test_request(&root, &directory);
+        let mut transaction = DocumentTransaction::start(request.clone()).unwrap();
+        let revision = |number: u32| {
+            path_file_url(&directory.join(format!("rev-{number}.pdf")), false).unwrap()
+        };
+        for number in 1..=2 {
+            fs::write(directory.join(format!("rev-{number}.pdf")), b"revision").unwrap();
+            transaction
+                .begin_apply("Change", AnnotationState::default())
+                .unwrap();
+            transaction
+                .commit_external(
+                    revision(number),
+                    number,
+                    "Change",
+                    AnnotationState::default(),
+                )
+                .unwrap();
+        }
+        // Undo the second operation. The native chain would write rev-2.pdf again; the file
+        // also holds the snapshot being restored to, so it must stay reusable without a lease.
+        transaction
+            .undo(AnnotationState::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(transaction.state().revision_number, 1);
+        assert_eq!(
+            transaction.next_revision_avoiding(&[]).unwrap().number,
+            2,
+            "without a lease the existing rev-2.pdf is reused exactly as before"
+        );
+        // A live snapshot still rendering rev-2.pdf forces the new edit onto rev-3.
+        let target = transaction.next_revision_avoiding(&[revision(2)]).unwrap();
+        assert_eq!(target.number, 3);
+        assert!(!target.path.exists());
+        transaction
+            .begin_apply("Change", AnnotationState::default())
+            .unwrap();
+        let applied = transaction
+            .apply_report(
+                target,
+                &PageOperationReport {
+                    page_count: 1,
+                    page_map: vec![Some(0)],
+                    inserted_page: None,
+                },
+            )
+            .unwrap();
+        assert_eq!(applied.revision_number, 3);
+        assert_eq!(applied.revision_url, revision(3));
+        assert!(applied.can_undo);
+        assert!(!applied.can_redo, "a new operation clears the redo branch");
+        // History is not renumbered: the snapshots keep the chain numbers they recorded, and
+        // the new operation records the chain number it started from (rev-1), not the skipped
+        // rev-2 that belonged to the cleared redo branch.
+        assert_eq!(
+            transaction
+                .undo
+                .iter()
+                .map(|snapshot| snapshot.revision_number)
+                .collect::<Vec<_>>(),
+            vec![0, 1]
+        );
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(&request.recovery_path).unwrap()).unwrap();
+        assert_eq!(manifest["session"]["revisionNumber"], serde_json::json!(3));
+        assert_eq!(manifest["session"]["revisionURL"], revision(3));
+        assert_eq!(manifest["session"]["redo"], serde_json::json!([]));
+        // The adopted manifest is restorable; a skipped number is a normal chain step.
+        let mut restore = request.clone();
+        restore.restore = true;
+        let mut restored = DocumentTransaction::start(restore).unwrap();
+        assert_eq!(restored.state().revision_number, 3);
+        assert!(restored.can_undo());
+        transaction.close(false).unwrap();
+        restored.close(true).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn no_lease_sequence_keeps_the_native_chain_numbering_after_undo_and_redo() {
+        let root = tempdir();
+        let directory = root.join("session-native-chain");
+        fs::create_dir(&directory).unwrap();
+        let mut transaction = DocumentTransaction::start(test_request(&root, &directory)).unwrap();
+        let revision = |number: u32| {
+            path_file_url(&directory.join(format!("rev-{number}.pdf")), false).unwrap()
+        };
+        for number in 1..=3 {
+            fs::write(directory.join(format!("rev-{number}.pdf")), b"revision").unwrap();
+            transaction
+                .begin_apply("Change", AnnotationState::default())
+                .unwrap();
+            transaction
+                .commit_external(
+                    revision(number),
+                    number,
+                    "Change",
+                    AnnotationState::default(),
+                )
+                .unwrap();
+        }
+        for _ in 0..3 {
+            transaction
+                .undo(AnnotationState::default())
+                .unwrap()
+                .unwrap();
+        }
+        assert_eq!(transaction.state().revision_number, 0);
+        for _ in 0..2 {
+            transaction
+                .redo(AnnotationState::default())
+                .unwrap()
+                .unwrap();
+        }
+        assert_eq!(transaction.state().revision_number, 2);
+        // The native freeze expects the new operation after undo/redo to reuse rev-3.pdf,
+        // not to pick rev-4 because that file still exists.
+        let target = transaction.next_revision_avoiding(&[]).unwrap();
+        assert_eq!(target.number, 3);
+        assert_eq!(target.url, revision(3));
+        assert!(target.path.exists(), "the native chain reuses the file");
+        // A live lease on that same number is the only reason to move past the native chain.
+        assert_eq!(
+            transaction
+                .next_revision_avoiding(&[revision(3)])
+                .unwrap()
+                .number,
+            4
+        );
+        transaction
+            .begin_apply("Change", AnnotationState::default())
+            .unwrap();
+        transaction
+            .apply_report(
+                target,
+                &PageOperationReport {
+                    page_count: 1,
+                    page_map: vec![Some(0)],
+                    inserted_page: None,
+                },
+            )
+            .unwrap();
+        let state = transaction.state();
+        assert_eq!(state.revision_number, 3);
+        assert!(!state.can_redo, "the new operation clears the redo branch");
+        assert_eq!(
+            transaction
+                .undo
+                .iter()
+                .map(|snapshot| snapshot.revision_number)
+                .collect::<Vec<_>>(),
+            vec![0, 1, 2]
+        );
+        transaction.close(true).unwrap();
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn revision_allocation_reports_overflow_instead_of_wrapping() {
+        let root = tempdir();
+        let directory = root.join("session-overflow");
+        fs::create_dir(&directory).unwrap();
+        let mut transaction = DocumentTransaction::start(test_request(&root, &directory)).unwrap();
+        transaction.revision_number = u32::MAX;
+        assert!(transaction.next_revision().is_err());
+        assert!(transaction.next_revision_avoiding(&[]).is_err());
+        transaction.revision_number = u32::MAX - 1;
+        assert_eq!(
+            transaction.next_revision_avoiding(&[]).unwrap().number,
+            u32::MAX
+        );
+        let last = path_file_url(&directory.join(format!("rev-{}.pdf", u32::MAX)), false).unwrap();
+        let error = transaction.next_revision_avoiding(&[last]).unwrap_err();
+        assert!(error.0.contains("overflowed"), "{error}");
+        transaction.close(true).unwrap();
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
