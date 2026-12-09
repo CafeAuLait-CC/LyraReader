@@ -30,6 +30,7 @@
 #include "NativeCorpusChecks.h"
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QFileInfo>
 #include <QCryptographicHash>
 #include <QSaveFile>
 #include <QSysInfo>
@@ -5853,13 +5854,25 @@ private slots:
     }
     void freshReadersRestorePositionWithoutInheritingPageOperationTargets() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("transient-page-targets.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
-        NativeCorpus::Viewer first;QVERIFY(first.window);QSettings settings;const auto priorKeys=settings.allKeys();first.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=first.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());QVERIFY(settleReaderViewport(first.window));
+        NativeCorpus::Viewer first;QVERIFY(first.window);QSettings settings;first.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=first.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());QVERIFY(settleReaderViewport(first.window));
         QVERIFY(QMetaObject::invokeMethod(first.window,"navigate",Q_ARG(QVariant,1),Q_ARG(QVariant,50)));QVERIFY(settleReaderViewport(first.window));first.window->setProperty("selectedPages",QVariantList{0,2});QVERIFY(QMetaObject::invokeMethod(first.window,"saveReadingPosition"));
         QCOMPARE(first.workspace.viewState(reader).value("pageSelection").toList(),QVariantList({0,2}));
-        QStringList positionKeys;for(const auto &key:settings.allKeys())if(key.startsWith("reader/positions/") && !priorKeys.contains(key))positionKeys.append(key);QCOMPARE(positionKeys.size(),1);
-        auto durable=settings.value(positionKeys.first()).toMap();QVERIFY(!durable.contains("pageSelection") && !durable.contains("pageSelectionDocument"));
-        // Previously written transient fields must not become a fresh reader's target.
-        durable.insert("pageSelection",QVariantList{0,2});durable.insert("pageSelectionDocument",reader->fileUrl().toString());settings.setValue(positionKeys.first(),durable);settings.sync();QCOMPARE(settings.status(),QSettings::NoError);
+        // Saved positions now live in the shared identity store next to the settings file rather
+        // than under QSettings' path-hashed keys.
+        const auto storePath=QFileInfo(settings.fileName()).dir().absoluteFilePath(QFileInfo(settings.fileName()).completeBaseName()+QStringLiteral("-reading-positions.json"));
+        QFile store(storePath);QVERIFY(store.open(QIODevice::ReadOnly));const auto stored=QJsonDocument::fromJson(store.readAll()).object();store.close();
+        const auto identity=reader->data().value("document_identity").toMap();
+        const auto primary=QStringLiteral("readingPosition:v2:document:")+identity.value("document_id").toString();
+        const auto entries=stored.value("entries").toObject();
+        QVERIFY2(entries.contains(primary),"the position is stored under the engine DocumentId");
+        const auto payload=QJsonDocument::fromJson(entries.value(primary).toObject().value("text").toString().toUtf8()).object();
+        QVERIFY(!payload.contains("pageSelection") && !payload.contains("pageSelectionDocument"));
+        // Previously written transient fields in the historical key must not become a fresh
+        // reader's target; the migration adopts the position but the shell drops the targets.
+        QVariantMap durable{{"page",1},{"fitting",false},{"zoom",1},{"pageSelection",QVariantList{0,2}},{"pageSelectionDocument",reader->fileUrl().toString()}};
+        const auto legacyKey=QStringLiteral("reader/positions/")+QString::fromLatin1(QCryptographicHash::hash(QUrl::fromLocalFile(path).toEncoded(),QCryptographicHash::Sha256).toHex());
+        settings.setValue(legacyKey,durable);settings.sync();QCOMPARE(settings.status(),QSettings::NoError);
+        QVERIFY(QFile::remove(storePath));
         NativeCorpus::Viewer second;QVERIFY(second.window);second.workspace.openFile(QUrl::fromLocalFile(path));auto *fresh=second.workspace.activeReader();QTRY_VERIFY(fresh->pageCount()==3 && !fresh->pendingCommands());QVERIFY(settleReaderViewport(second.window));
         QCOMPARE(second.window->property("currentPage").toInt(),1);QVERIFY(second.window->property("selectedPages").toList().isEmpty());QCOMPARE(first.window->property("selectedPages").toList(),QVariantList({0,2}));QVERIFY(!reader->hasUnsavedChanges() && !fresh->hasUnsavedChanges());
     }

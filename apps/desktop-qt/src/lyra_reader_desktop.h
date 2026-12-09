@@ -37,6 +37,11 @@ bool lyra_reader_desktop_math_markup(const std::uint8_t *text,std::size_t len,
 bool lyra_reader_desktop_inspect_reasoning(const std::uint8_t *mode,std::size_t mode_len,
     const std::uint8_t *encoding,std::size_t encoding_len,LyraReaderBuffer *output,LyraReaderBuffer *error);
 bool lyra_reader_desktop_generation_defaults(LyraReaderBuffer *output,LyraReaderBuffer *error);
+// Synchronous saved-reading-position policy (identity keys, legacy migration, carry, prune).
+// JSON in/out over owned buffers; no document handle, PDFium, cache directory or UI work. The
+// request bytes are borrowed only for the call and bounded by the implementation.
+bool lyra_reader_desktop_reading_position(const std::uint8_t *request,std::size_t request_len,
+    LyraReaderBuffer *output,LyraReaderBuffer *error);
 bool lyra_reader_desktop_prereading_gate(
     const std::uint8_t *policy,std::size_t policy_len,
     const std::uint8_t *phase,std::size_t phase_len,bool ready,

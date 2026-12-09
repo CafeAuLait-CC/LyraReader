@@ -86,6 +86,7 @@ struct OpenResult {
     QVariantMap xfa;
     QVariantMap rules;
     QVariant historyLimit;
+    QVariantMap identity;
     QString revision;
     QString documentId;
     QString error;
@@ -265,6 +266,7 @@ void ReaderController::openFile(const QUrl &url, const QString &password) {
         m_data.insert(QStringLiteral("xfa_status"),result.xfa);
         m_data.insert(QStringLiteral("document_revision"),result.revision);
         m_data.insert(QStringLiteral("document_id"),result.documentId);
+        m_data.insert(QStringLiteral("document_identity"),result.identity);
         m_data.insert(QStringLiteral("annotation_rules"),result.rules);
         m_data.insert(QStringLiteral("ai_history_limit"),result.historyLimit);
         if(!result.recovery.value(QStringLiteral("error")).toString().isEmpty())setError(result.recovery.value(QStringLiteral("error")).toString());
@@ -308,6 +310,7 @@ void ReaderController::openFile(const QUrl &url, const QString &password) {
         result.historyLimit = object.value(QStringLiteral("ai_history_limit")).toVariant();
         result.revision = object.value(QStringLiteral("revision")).toString();
         result.documentId = object.value(QStringLiteral("document_id")).toString();
+        result.identity = object.value(QStringLiteral("document_identity")).toObject().toVariantMap();
         result.source=NativeRasterSource::prepare(result.document,false,&result.error);
         return result;
     }));
@@ -499,6 +502,7 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
         else if (operation==QStringLiteral("content_stage") || operation==QStringLiteral("page_stage") || operation==QStringLiteral("page_undo") || operation==QStringLiteral("page_redo") || operation==QStringLiteral("page_discard") || operation==QStringLiteral("page_apply") || operation==QStringLiteral("document_save") || operation==QStringLiteral("document_discard")) {
             const auto revision=outcome.result.toMap();
             const auto info=revision.value(QStringLiteral("info")).toMap();
+            const auto previousIdentity=m_data.value(QStringLiteral("document_identity")).toMap();
             // This is a shell viewport policy, not a second transaction history.
             // Undo/redo opt in only while the content-editing row owns the viewport.
             const bool contentRevision=operation==QStringLiteral("content_stage") ||
@@ -515,8 +519,18 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
             m_data.insert(QStringLiteral("xfa_status"),info.value(QStringLiteral("xfa_status")));
             m_data.insert(QStringLiteral("document_revision"),info.value(QStringLiteral("revision")));
             m_data.insert(QStringLiteral("document_id"),info.value(QStringLiteral("document_id")));
+            m_data.insert(QStringLiteral("document_identity"),info.value(QStringLiteral("document_identity")));
             m_data.insert(QStringLiteral("annotation_rules"),info.value(QStringLiteral("annotation_rules")));
             m_data.insert(QStringLiteral("ai_history_limit"),info.value(QStringLiteral("ai_history_limit")));
+            // A verified in-place revision can change the bytes and therefore the DocumentId.
+            // Hand the previous identity to the window before the reset so the live position is
+            // carried under the new identity (the Rust rule verifies the new primary first).
+            const auto currentIdentity=m_data.value(QStringLiteral("document_identity")).toMap();
+            if(!previousIdentity.value(QStringLiteral("document_id")).toString().isEmpty()
+                    && previousIdentity.value(QStringLiteral("document_id")).toString()!=currentIdentity.value(QStringLiteral("document_id")).toString()) {
+                emit documentIdentityReplaced(previousIdentity);
+                if(!current())return;
+            }
             setMetadataDraft({});if(!current())return;
             if(operation==QStringLiteral("document_discard") && arguments.contains(QStringLiteral("external_identity"))) {
                 setDocumentPropertiesDraft({});if(!current())return;

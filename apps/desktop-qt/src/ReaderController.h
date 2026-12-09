@@ -11,6 +11,7 @@
 #include <optional>
 #include <QUrl>
 #include <QVariantList>
+#include <QVariantMap>
 #include <memory>
 class CommandQueue;
 class NativeRasterSource;
@@ -283,6 +284,9 @@ signals:
     void fitPresentationChanged();
     void documentReset();
     void revisionAboutToChange(bool preserveViewport);
+    // A verified in-place save/replace changed the engine DocumentId. The argument is the
+    // previous `document_identity` map, so the window can carry the live reading position.
+    void documentIdentityReplaced(const QVariantMap &previousIdentity);
     void loadingChanged();
     void errorChanged();
     void passwordRequiredChanged();

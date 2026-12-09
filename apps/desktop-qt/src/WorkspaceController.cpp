@@ -11,6 +11,7 @@
 #include <QDir>
 #include <QUuid>
 #include <QSettings>
+#include <QJsonArray>
 #include <QJSValue>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -62,9 +63,127 @@ QVariantList normalizedRecents(const QVariantList &entries) {
 }
 QThreadPool *coverPool() {static QThreadPool pool;static const bool ready=[] {pool.setMaxThreadCount(1);return true;}();Q_UNUSED(ready);return &pool;}
 std::atomic_int &coverJobs(){static std::atomic_int jobs{0};return jobs;}
-QString positionKey(const ReaderController *reader) {
-    return QStringLiteral("reader/positions/") + QString::fromLatin1(QCryptographicHash::hash(
-        reader->fileUrl().toEncoded(), QCryptographicHash::Sha256).toHex());
+// ── Saved reading positions ──────────────────────────────────────────────────────────────────
+// The identity rule (DocumentId primary, content-SHA alias, canonical-path fallback, one-time
+// migration, verified carry, pruning) lives in Rust: lyra-reader-session::reading_position, the
+// port of the macOS ReadingPositionStore. This file only translates the Qt shell's inputs (the
+// open document's engine identity and its historical QSettings keys) and applies the returned
+// key retirements. No identity decision is made here.
+// The store lives next to the shell's own settings file, so a redirected or portable
+// configuration follows it (including the check suite's scratch directory). The identity keys
+// inside are the shared v2 shape, not QSettings keys.
+QString positionStorePath() {
+    // Re-resolved on every call: the check suite redirects QSettings to a scratch directory, and
+    // a cached first path would leak positions between test cases. The adapter creates the
+    // directory when it first writes.
+    const QFileInfo settings(QSettings().fileName());
+    if (settings.fileName().isEmpty()) return {};
+    return settings.dir().absoluteFilePath(settings.completeBaseName() + QStringLiteral("-reading-positions.json"));
+}
+bool &positionsPruned() {static bool pruned=false;return pruned;}
+QString legacyPositionHash(const QByteArray &encoded) {
+    return QString::fromLatin1(QCryptographicHash::hash(encoded, QCryptographicHash::Sha256).toHex());
+}
+// The engine identity of the open document. Rust computed the canonical path and the digest, so
+// the shell never has to guess how a symlink or a replacement is spelled.
+QJsonObject positionIdentity(const ReaderController *reader) {
+    QJsonObject identity;
+    const auto data = reader ? reader->data().value(QStringLiteral("document_identity")).toMap() : QVariantMap{};
+    const auto insert = [&](const char *field, const QString &value) {
+        if (!value.isEmpty()) identity.insert(QString::fromLatin1(field), value);
+    };
+    insert("canonical_path", data.value(QStringLiteral("canonical_path")).toString());
+    insert("document_id", data.value(QStringLiteral("document_id")).toString());
+    insert("content_sha256", data.value(QStringLiteral("sha256")).toString());
+    return identity;
+}
+// The Qt 29 historical index: reader/positions/<sha256(QUrl::toEncoded())>. Only the open
+// document's spellings are offered, in the order the rule should try them; the rule decides
+// whether an entry is adopted and which keys may be retired.
+QJsonArray legacyPositionEntries(const ReaderController *reader) {
+    QJsonArray result;
+    if (!reader || !reader->fileUrl().isLocalFile()) return result;
+    const auto path = reader->fileUrl().toLocalFile();
+    if (path.isEmpty()) return result;
+    QStringList spellings{QUrl::fromLocalFile(path).toEncoded(), QUrl::fromLocalFile(QDir::cleanPath(path)).toEncoded()};
+    const auto canonical = QFileInfo(path).canonicalFilePath();
+    if (!canonical.isEmpty()) spellings.append(QUrl::fromLocalFile(canonical).toEncoded());
+    QSettings settings;
+    QSet<QString> seen;
+    for (const auto &spelling : spellings) {
+        const auto key = QStringLiteral("reader/positions/") + legacyPositionHash(spelling);
+        if (seen.contains(key)) continue;
+        seen.insert(key);
+        if (!settings.contains(key)) continue;
+        const auto entry = QJsonValue::fromVariant(settings.value(key));
+        // A corrupt legacy value is left in QSettings; it is never offered as a position.
+        if (!entry.isObject()) continue;
+        result.append(QJsonObject{{QStringLiteral("key"), key}, {QStringLiteral("entry"), entry}});
+    }
+    return result;
+}
+bool callPositionRule(QJsonObject request, QJsonObject *reply, QString *error) {
+    const auto store = positionStorePath();
+    if (store.isEmpty()) {
+        *error = WorkspaceController::tr("The application configuration directory is unavailable.");
+        return false;
+    }
+    request.insert(QStringLiteral("store"), store);
+    const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    LyraReaderBuffer output{}, failure{};
+    const auto cleanup = qScopeGuard([&] {lyra_reader_desktop_buffer_free(output);lyra_reader_desktop_buffer_free(failure);});
+    if (!lyra_reader_desktop_reading_position(reinterpret_cast<const std::uint8_t *>(bytes.constData()),
+            std::size_t(bytes.size()), &output, &failure)) {
+        *error = failure.data ? QString::fromUtf8(reinterpret_cast<const char *>(failure.data), qsizetype(failure.len))
+                              : WorkspaceController::tr("The saved reading position could not be read.");
+        return false;
+    }
+    QJsonParseError parse;
+    const auto document = QJsonDocument::fromJson(
+        QByteArray::fromRawData(reinterpret_cast<const char *>(output.data), qsizetype(output.len)), &parse);
+    if (parse.error != QJsonParseError::NoError || !document.isObject()) {
+        *error = WorkspaceController::tr("The reading-position service returned an invalid response.");
+        return false;
+    }
+    *reply = document.object();
+    return true;
+}
+void applyLegacyPositionRemovals(const QJsonObject &reply) {
+    const auto removals = reply.value(QStringLiteral("legacy_removals")).toArray();
+    if (removals.isEmpty()) return;
+    QSettings settings;
+    for (const auto &removal : removals) {
+        const auto key = removal.toString();
+        // Only the historical position namespace is ever retired, and only after Rust verified
+        // the migrated primary.
+        if (key.startsWith(QStringLiteral("reader/positions/"))) settings.remove(key);
+    }
+    settings.sync();
+}
+void logPositionRuleNotes(const QJsonObject &reply) {
+    const auto warnings = reply.value(QStringLiteral("warnings")).toArray();
+    for (const auto &warning : warnings) qWarning().noquote() << "lyra-reader-position:" << warning.toString();
+}
+// A document the engine could not hash still has the canonical-path fallback identity; pass the
+// opened path so Rust can resolve it, exactly like the macOS store's canonical-path key.
+void mergePositionIdentity(QJsonObject &request, const ReaderController *reader, const QJsonObject &identity) {
+    if (!identity.isEmpty()) {
+        for (auto it = identity.begin(); it != identity.end(); ++it) request.insert(it.key(), it.value());
+        return;
+    }
+    if (reader && reader->fileUrl().isLocalFile()) request.insert(QStringLiteral("opened_path"), reader->fileUrl().toLocalFile());
+}
+bool hasPositionIdentity(const ReaderController *reader) {
+    return reader && (reader->fileUrl().isLocalFile() || !positionIdentity(reader).isEmpty());
+}
+QVariantMap storedPositionState(QVariantMap position) {
+    // Page-operation targets belong to the live tab snapshot, as before: a fresh reader restores
+    // its reading position without inheriting another tab's targets. Only this session-state
+    // filter changed shape; the identity decision stays in Rust.
+    position.remove(QStringLiteral("pageSelection"));
+    position.remove(QStringLiteral("pageSelectionAnchor"));
+    position.remove(QStringLiteral("pageSelectionDocument"));
+    return position;
 }
 
 struct TabDrop {
@@ -161,6 +280,7 @@ void WorkspaceController::connectReader(ReaderController *reader) {
         connect(reader,&ReaderController::documentChanged,this,&WorkspaceController::tabsChanged),
         connect(reader,&ReaderController::loadingChanged,this,&WorkspaceController::tabsChanged),
         connect(reader,&ReaderController::openFinished,this,[this,reader](bool success){if(success)remember(reader);}),
+        connect(reader,&ReaderController::documentIdentityReplaced,this,[this,reader](const QVariantMap &previous){carryReadingPosition(reader,previous);}),
         connect(reader,&ReaderController::pageReady,this,[this,reader](int page,double scale){if(page==0)rememberCover(reader,scale);}),
         connect(reader,&QObject::destroyed,this,[this,reader]{m_coverAttempts.remove(reader);})
     });
@@ -482,26 +602,88 @@ void WorkspaceController::closeTab(int index, bool discardPending) {
 void WorkspaceController::openInNewWindow(const QUrl &url,int page,double y) {emit newWindowRequested(url,page,std::isfinite(y)?qMax(0.0,y):0.0);}
 QVariantMap WorkspaceController::viewState(ReaderController *reader) const {
     if (m_views.contains(reader)) return m_views.value(reader);
-    QSettings settings;
-    auto position=settings.value(positionKey(reader)).toMap();
-    position.remove(QStringLiteral("pageSelection"));
-    position.remove(QStringLiteral("pageSelectionAnchor"));
-    position.remove(QStringLiteral("pageSelectionDocument"));
-    return position;
+    if (!hasPositionIdentity(reader)) return {};
+    const auto identity = positionIdentity(reader);
+    if (!positionsPruned()) {
+        positionsPruned() = true;
+        pruneReadingPositions();
+    }
+    QJsonObject request{{QStringLiteral("op"), QStringLiteral("load")},
+                        {QStringLiteral("legacy"), legacyPositionEntries(reader)}};
+    mergePositionIdentity(request, reader, identity);
+    QJsonObject reply;
+    QString error;
+    if (!callPositionRule(request, &reply, &error)) {
+        qWarning().noquote() << "lyra-reader-position:" << error;
+        return {};
+    }
+    applyLegacyPositionRemovals(reply);
+    logPositionRuleNotes(reply);
+    const auto value = reply.value(QStringLiteral("value"));
+    return value.isObject() ? storedPositionState(value.toObject().toVariantMap()) : QVariantMap{};
 }
 void WorkspaceController::saveViewState(ReaderController *reader, const QVariantMap &state) {
     if (!reader) return;
     m_views.insert(reader,state);
-    if (!reader->fileUrl().isEmpty()) {
-        QSettings settings;
-        auto position=state;
-        // Page-operation targets belong to the live tab snapshot. A fresh reader
-        // restores its reading position without inheriting another tab's targets.
-        position.remove(QStringLiteral("pageSelection"));
-        position.remove(QStringLiteral("pageSelectionAnchor"));
-        position.remove(QStringLiteral("pageSelectionDocument"));
-        settings.setValue(positionKey(reader),position);
+    if (!hasPositionIdentity(reader)) return;
+    const auto identity = positionIdentity(reader);
+    QJsonObject request{{QStringLiteral("op"), QStringLiteral("save")},
+                        {QStringLiteral("legacy"), legacyPositionEntries(reader)},
+                        {QStringLiteral("entry"), QJsonValue::fromVariant(storedPositionState(state))}};
+    mergePositionIdentity(request, reader, identity);
+    QJsonObject reply;
+    QString error;
+    if (!callPositionRule(request, &reply, &error)) {
+        // The live session keeps its in-memory snapshot; the persistent store is not overwritten.
+        qWarning().noquote() << "lyra-reader-position:" << error;
+        return;
     }
+    applyLegacyPositionRemovals(reply);
+    logPositionRuleNotes(reply);
+}
+void WorkspaceController::carryReadingPosition(ReaderController *reader, const QVariantMap &previous) {
+    if (!reader || !m_views.contains(reader)) return;
+    const auto identity = positionIdentity(reader);
+    const auto currentId = identity.value(QStringLiteral("document_id")).toString();
+    const auto previousId = previous.value(QStringLiteral("document_id")).toString();
+    // A carry needs a previous identity; without one there is nothing to move.
+    if (previousId.isEmpty() || currentId == previousId) return;
+    QJsonObject from{{QStringLiteral("document_id"), previousId}};
+    const auto previousCanonical = previous.value(QStringLiteral("canonical_path")).toString();
+    if (!previousCanonical.isEmpty()) from.insert(QStringLiteral("canonical_path"), previousCanonical);
+    const auto previousSha = previous.value(QStringLiteral("sha256")).toString();
+    if (!previousSha.isEmpty()) from.insert(QStringLiteral("content_sha256"), previousSha);
+    QJsonObject request{{QStringLiteral("op"), QStringLiteral("carry")},
+                        {QStringLiteral("from"), from},
+                        {QStringLiteral("legacy"), legacyPositionEntries(reader)},
+                        {QStringLiteral("entry"), QJsonValue::fromVariant(m_views.value(reader))}};
+    mergePositionIdentity(request, reader, identity);
+    QJsonObject reply;
+    QString error;
+    if (!callPositionRule(request, &reply, &error)) {
+        qWarning().noquote() << "lyra-reader-position:" << error;
+        return;
+    }
+    applyLegacyPositionRemovals(reply);
+    logPositionRuleNotes(reply);
+    if (!reply.value(QStringLiteral("carried")).toBool())
+        qWarning().noquote() << "lyra-reader-position: the position was not carried to the saved PDF; the previous entry was kept.";
+}
+void WorkspaceController::pruneReadingPositions() const {
+    QJsonArray live;
+    for (auto *reader : m_tabs) {
+        const auto identity = positionIdentity(reader);
+        if (!identity.value(QStringLiteral("document_id")).toString().isEmpty()) live.append(identity);
+    }
+    QJsonObject request{{QStringLiteral("op"), QStringLiteral("prune_if_needed")},
+                        {QStringLiteral("live"), live}};
+    QJsonObject reply;
+    QString error;
+    if (!callPositionRule(request, &reply, &error)) {
+        qWarning().noquote() << "lyra-reader-position:" << error;
+        return;
+    }
+    logPositionRuleNotes(reply);
 }
 void WorkspaceController::remember(ReaderController *reader) {
     QSettings settings;

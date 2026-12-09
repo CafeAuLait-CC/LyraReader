@@ -119,6 +119,9 @@ private:
     static QString readerTransferBlockReason(const ReaderController *reader,bool allowEmpty);
     void remember(ReaderController *reader);
     void rememberCover(ReaderController *reader,double scale);
+    // The saved reading position follows the engine identity (lyra-reader-session reading_position).
+    void carryReadingPosition(ReaderController *reader,const QVariantMap &previousIdentity);
+    void pruneReadingPositions() const;
     static void publishRecents(const QVariantList &entries);
     const QString m_windowTransferId;
     QList<ReaderController *> m_tabs;
