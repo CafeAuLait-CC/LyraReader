@@ -34,10 +34,10 @@ extension ReaderChecks {
                 "a discrete event after precise input uses its own units")
     }
 
-    /// Native-only contract: the production wheel normalization still lives in
-    /// `WheelMotion` (Swift), so there is no Rust implementation for a cargo-side contract
-    /// test yet. This fixture is intentionally left to the native suite until the wheel
-    /// policy moves to `lyra-reader-session`.
+    /// Native contract: `WheelMotion` is a thin adapter over the policy in
+    /// `lyra-reader-session`; `crates/lyra-reader-session/tests/wheel_gestures.rs` replays this
+    /// same fixture through the production policy on every platform. This check still owns the
+    /// end-to-end AppState/canvas behaviour (no tail, clamping, zoom conversion).
     @MainActor static func wheelGestureReplayChecks(root: URL) throws {
         struct Event: Decodable { let t: Double; let dy: CGFloat; let precise: Bool }
         struct Gesture: Decodable { let mode: String; let events: [Event] }
