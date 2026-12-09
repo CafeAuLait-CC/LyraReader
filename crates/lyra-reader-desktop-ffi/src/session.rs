@@ -248,16 +248,21 @@ impl SessionDirectory {
             path: path.to_path_buf(),
         })
     }
+    /// URLs of revisions immutable render/print snapshots still hold open.
+    ///
+    /// Revision allocation must skip these paths, and garbage collection must retain them.
+    pub fn protected_revision_urls(&self) -> Result<Vec<String>, String> {
+        lock(&self.files.revisions)
+            .map_err(|e| e.to_string())?
+            .keys()
+            .map(|path| {
+                lyra_reader_edit::transaction::path_file_url(path, false).map_err(|e| e.to_string())
+            })
+            .collect()
+    }
     pub fn collect_garbage(&self) -> Result<(), String> {
         if let Some(control) = &self.control {
-            let protected = lock(&self.files.revisions)
-                .map_err(|e| e.to_string())?
-                .keys()
-                .map(|p| {
-                    lyra_reader_edit::transaction::path_file_url(p, false)
-                        .map_err(|e| e.to_string())
-                })
-                .collect::<Result<Vec<_>, _>>()?;
+            let protected = self.protected_revision_urls()?;
             control.mutate(|h| h.collect_revision_garbage(protected))?;
         }
         Ok(())

@@ -478,7 +478,17 @@ impl DesktopDocument {
                         // while its prepared snapshot remains the single undo step.
                         clean.owns_session();
                     }
-                    control.mutate(|h| h.apply(operation))
+                    // A render/print snapshot may still read the chain number this edit would
+                    // otherwise reuse (for example after an undo branch). The shared transaction
+                    // steps over exactly those live URLs; without leases it keeps the native
+                    // chain numbering byte-for-byte.
+                    let protected = edits
+                        .directory
+                        .as_ref()
+                        .map(|directory| directory.protected_revision_urls())
+                        .transpose()?
+                        .unwrap_or_default();
+                    control.mutate(|h| h.apply_avoiding(operation, protected))
                 })();
                 let outcome = match staged {
                     Ok(value) => value,
