@@ -31,7 +31,7 @@ Item {
     readonly property string savedText:entry ? String(entry.note || entry.contents || "") : ""
     readonly property int textLimit:120000
     readonly property bool tooLong:savedText.length>textLimit
-    readonly property bool canEdit:!!entry && app.annotationNoteKind(entry) && app.canModifyPdf && !tooLong && !Logic.annotationUnsupportedReason(entry).length
+    readonly property bool canEdit:!!entry && app.annotationNoteKind(entry) && app.canModifyPdf && !tooLong && !Logic.unsupportedReason(entry).length
     readonly property var frame:entry ? app.documentCanvas.pageFrame(entry.page,app.documentCanvas.placementEpoch) : null
     property int returnBodyEpoch:-1
     function restoreReadingFocus() {
@@ -179,7 +179,7 @@ Item {
                     contentItem:Rectangle {implicitWidth:10;implicitHeight:28;radius:4;color:app.colors.noteFg;opacity:bar.pressed || bar.active ? 1 : .85}
                 }
             }
-            Label {visible:text.length>0;Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;color:app.colors.noteFg;text:paper.error || (paper.editor.current && paper.editor.noteOnly && paper.editor.error || "") || (paper.tooLong ? qsTr("Showing the first %1 characters. Export annotations to read the complete note.").arg(paper.textLimit) : !paper.canEdit ? Logic.annotationUnsupportedReason(paper.entry) || qsTr("Read only") : "")}
+            Label {visible:text.length>0;Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;color:app.colors.noteFg;text:paper.error || (paper.editor.current && paper.editor.noteOnly && paper.editor.error || "") || (paper.tooLong ? qsTr("Showing the first %1 characters. Export annotations to read the complete note.").arg(paper.textLimit) : !paper.canEdit ? Logic.unsupportedReason(paper.entry) || qsTr("Read only") : "")}
             RowLayout {
                 objectName:"annotationNoteActions";visible:paper.editing;Layout.fillWidth:true;spacing:8
                 Item {Layout.fillWidth:true}

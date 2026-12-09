@@ -56,39 +56,10 @@ function contains(rect, x, y) {
 }
 function hex(n) { return Math.round(Math.max(0,Math.min(255,n))).toString(16).padStart(2,"0") }
 function normalized(a, foreign) {
-    const b=Object.assign({},a)
-    b.foreign=foreign
-    if (foreign) {
-        b.kind=a.kind==="text" ? "stickyNote" : a.kind==="freeText" ? "textBox" : a.kind==="line" && a.line_arrow ? "arrow" : a.kind
-        b.rect={x:a.x_pt,y:a.y_pt,width:a.width_pt,height:a.height_pt}
-        b.paths=(a.ink_paths || []).map(function(path){return path.map(function(p){return {x:p.x_pt,y:p.y_pt}})})
-        b.lineStart=a.line_start ? {x:a.line_start.x_pt,y:a.line_start.y_pt} : null
-        b.lineEnd=a.line_end ? {x:a.line_end.x_pt,y:a.line_end.y_pt} : null
-        b.strokeWidth=a.border_width_pt || 2
-        b.fontSize=a.font_size_pt || 14
-        b.note=a.contents || ""
-        if(a.kind==="stamp" && a.stamp) {
-            b.kind=a.stamp.text && a.stamp.text.trim().length ? "stamp" : "signature"
-            b.note=b.kind==="stamp" ? a.stamp.text : ""
-            b.stampStyle=a.stamp.style || "custom"
-            b.image=a.stamp.image || ""
-            b.imageError=a.stamp.image_error || ""
-        }
-        const c=a.color || {red:232,green:188,blue:85}
-        b.color="#"+hex(c.red)+hex(c.green)+hex(c.blue)+hex((a.opacity===null || a.opacity===undefined ? 1 : a.opacity)*255)
-        b.visible=a.visible && a.drawing!=="skipped"
-    } else b.visible=true
-    b.quads=(a.quads || []).map(function(q){return {x:q.x_pt===undefined ? q.x : q.x_pt,y:q.y_pt===undefined ? q.y : q.y_pt,width:q.width_pt===undefined ? q.width : q.width_pt,height:q.height_pt===undefined ? q.height : q.height_pt}})
-    if (!b.rect || !(b.rect.width>0 && b.rect.height>0)) {
-        const points=[]
-        for (const q of b.quads) points.push({x:q.x,y:q.y},{x:q.x+q.width,y:q.y+q.height})
-        for (const path of b.paths || []) for (const p of path) points.push(p)
-        if (b.lineStart && b.lineEnd) points.push(b.lineStart,b.lineEnd)
-        if (points.length) {
-            const left=Math.min.apply(null,points.map(function(p){return p.x})),top=Math.min.apply(null,points.map(function(p){return p.y}))
-            b.rect={x:left,y:top,width:Math.max(.1,Math.max.apply(null,points.map(function(p){return p.x}))-left),height:Math.max(.1,Math.max.apply(null,points.map(function(p){return p.y}))-top)}
-        }
-    }
+    // The Rust adapter supplies every field the canvas reads, including a display rect and the
+    // cache kind. This function only copies the record and marks its ownership.
+    const b = Object.assign({}, a)
+    b.foreign = !!foreign
     return b
 }
 function color(a) {
@@ -210,14 +181,9 @@ function annotationDate(modified) {
     const match=/^(?:D:)?(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})/.exec(modified)
     return match ? match[1]+"-"+match[2]+"-"+match[3]+" "+match[4]+":"+match[5] : modified
 }
-function annotationUnsupportedReason(a) {
-    if(!a || !a.foreign)return ""
-    if(a.is_reply)return "This is a reply. Edit or delete the annotation at the top of its thread; the replies stay attached."
-    if(!a.visible)return a.imageError || "This annotation is hidden or is not drawn by the reader."
-    if(["highlight","underline","strikeout","stickyNote","textBox","ink","square","circle","line","arrow","stamp","signature"].indexOf(a.kind)<0)return "This annotation kind has no editable model yet."
-    if(a.kind==="ink" && (!a.paths || !a.paths.length))return "This ink annotation has no editable paths."
-    if((a.kind==="line" || a.kind==="arrow") && (!a.lineStart || !a.lineEnd))return "This line annotation has no editable endpoints."
-    return ""
+function unsupportedReason(a) {
+    // The shared reader states the editability sentence; the adapter does not re-derive it.
+    return a && a.unsupported_reason ? String(a.unsupported_reason) : ""
 }
 
 // Provider text is escaped before adding our formatting and local page links.

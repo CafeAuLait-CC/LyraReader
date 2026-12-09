@@ -1519,7 +1519,7 @@ ApplicationWindow {
             operationStatus=readOnlyReason;
             return;
         }
-        const reason = Logic.annotationUnsupportedReason(annotation);
+        const reason = Logic.unsupportedReason(annotation);
         if (reason.length) {
             selectedAnnotation = annotation;
             operationStatus = reason;

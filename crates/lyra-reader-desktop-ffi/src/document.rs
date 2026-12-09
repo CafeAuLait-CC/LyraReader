@@ -5369,7 +5369,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .find(|a| a["kind"] == "freeText")
+            .find(|a| a["kind"] == "textBox")
             .unwrap();
         let adopted = doc
             .command(json!({"op":"file_adopt","id":annotation["id"]}))

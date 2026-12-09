@@ -268,7 +268,14 @@
         "fontSize": 14,
         "note": "fallback"
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#808080FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        }
+      ]
     },
     {
       "input": {
@@ -556,7 +563,14 @@
         "fontSize": 14,
         "note": "raw negative rect"
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#808080FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        }
+      ]
     },
     {
       "input": {
@@ -928,7 +942,24 @@
         "fontSize": 14,
         "note": "a sticky note"
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#FFCC3399",
+          "field": "entry.color",
+          "legacy": "#E8BC5599"
+        },
+        {
+          "adopted": 0,
+          "field": "entry.fontSize",
+          "legacy": 14
+        },
+        {
+          "adopted": null,
+          "field": "entry.textAlignment",
+          "legacy": "left"
+        }
+      ]
     },
     {
       "input": {
@@ -1044,7 +1075,34 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#FFCC33FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        },
+        {
+          "adopted": 0,
+          "field": "entry.fontSize",
+          "legacy": 14
+        },
+        {
+          "adopted": 0.5,
+          "field": "entry.rect.height",
+          "legacy": 1
+        },
+        {
+          "adopted": 0.5,
+          "field": "entry.rect.width",
+          "legacy": 1
+        },
+        {
+          "adopted": null,
+          "field": "entry.textAlignment",
+          "legacy": "left"
+        }
+      ]
     },
     {
       "input": {
@@ -1160,7 +1218,41 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": null,
+          "field": "entry",
+          "legacy": {
+            "color": "#E8BC55FF",
+            "createdAt": 800000000.125,
+            "fileIdentity": "nm:sticky-note-zero-width",
+            "fontSize": 14,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "kind": "stickyNote",
+            "note": "",
+            "page": 1,
+            "rect": {
+              "height": 22,
+              "width": 1,
+              "x": 10,
+              "y": 20
+            },
+            "textAlignment": "left",
+            "version": 1
+          }
+        },
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": null
+        },
+        {
+          "adopted": "refused",
+          "field": "status",
+          "legacy": "adopted"
+        }
+      ]
     },
     {
       "input": {
@@ -1276,7 +1368,24 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#FFCC33FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        },
+        {
+          "adopted": 0,
+          "field": "entry.fontSize",
+          "legacy": 14
+        },
+        {
+          "adopted": null,
+          "field": "entry.textAlignment",
+          "legacy": "left"
+        }
+      ]
     },
     {
       "input": {
@@ -1392,7 +1501,29 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#FFCC33FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        },
+        {
+          "adopted": 0,
+          "field": "entry.fontSize",
+          "legacy": 14
+        },
+        {
+          "adopted": 19,
+          "field": "entry.rect.y",
+          "legacy": 20
+        },
+        {
+          "adopted": null,
+          "field": "entry.textAlignment",
+          "legacy": "left"
+        }
+      ]
     },
     {
       "input": {
@@ -1508,7 +1639,14 @@
         "fontSize": 14,
         "note": "Hello"
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#808080FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        }
+      ]
     },
     {
       "input": {
@@ -1607,7 +1745,41 @@
         "fontSize": 0.25,
         "note": "small"
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": {
+            "color": "#808080FF",
+            "createdAt": 800000000.125,
+            "fileIdentity": "nm:text-box-font-low",
+            "fontSize": 1,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "kind": "textBox",
+            "note": "small",
+            "page": 1,
+            "rect": {
+              "height": 50,
+              "width": 100,
+              "x": 10,
+              "y": 20
+            },
+            "textAlignment": "left",
+            "version": 1
+          },
+          "field": "entry",
+          "legacy": null
+        },
+        {
+          "adopted": null,
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: textBox annotation has incomplete or non-finite geometry"
+        },
+        {
+          "adopted": "adopted",
+          "field": "status",
+          "legacy": "refused"
+        }
+      ]
     },
     {
       "input": {
@@ -1710,7 +1882,41 @@
         "fontSize": 900,
         "note": "large"
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": {
+            "color": "#1B7F3BFF",
+            "createdAt": 800000000.125,
+            "fileIdentity": "nm:text-box-font-high-centred",
+            "fontSize": 400,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "kind": "textBox",
+            "note": "large",
+            "page": 1,
+            "rect": {
+              "height": 50,
+              "width": 100,
+              "x": 10,
+              "y": 20
+            },
+            "textAlignment": "center",
+            "version": 1
+          },
+          "field": "entry",
+          "legacy": null
+        },
+        {
+          "adopted": null,
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: textBox annotation has incomplete or non-finite geometry"
+        },
+        {
+          "adopted": "adopted",
+          "field": "status",
+          "legacy": "refused"
+        }
+      ]
     },
     {
       "input": {
@@ -1826,7 +2032,14 @@
         "fontSize": 12.5,
         "note": "fractional"
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#808080FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        }
+      ]
     },
     {
       "input": {
@@ -1925,7 +2138,14 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: textBox annotation has incomplete or non-finite geometry"
+        }
+      ]
     },
     {
       "input": {
@@ -2024,7 +2244,41 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": {
+            "color": "#808080FF",
+            "createdAt": 800000000.125,
+            "fileIdentity": "nm:text-box-one-point",
+            "fontSize": 14,
+            "id": "00000000-0000-0000-0000-000000000001",
+            "kind": "textBox",
+            "note": "",
+            "page": 1,
+            "rect": {
+              "height": 1,
+              "width": 1,
+              "x": 10,
+              "y": 20
+            },
+            "textAlignment": "left",
+            "version": 1
+          },
+          "field": "entry",
+          "legacy": null
+        },
+        {
+          "adopted": null,
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: textBox annotation has incomplete or non-finite geometry"
+        },
+        {
+          "adopted": "adopted",
+          "field": "status",
+          "legacy": "refused"
+        }
+      ]
     },
     {
       "input": {
@@ -2178,7 +2432,19 @@
         "fontSize": 14,
         "note": "ink note"
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#808080FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        },
+        {
+          "adopted": 1,
+          "field": "entry.strokeWidth",
+          "legacy": 2
+        }
+      ]
     },
     {
       "input": {
@@ -2510,7 +2776,60 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": {
+            "color": "#808080FF",
+            "createdAt": 800000000.125,
+            "fileIdentity": "nm:ink-border-high-degenerate-rect",
+            "id": "00000000-0000-0000-0000-000000000001",
+            "kind": "ink",
+            "note": "",
+            "page": 1,
+            "paths": [
+              [
+                {
+                  "x": 0,
+                  "y": 0
+                },
+                {
+                  "x": 1,
+                  "y": 1
+                }
+              ],
+              [
+                {
+                  "x": 2,
+                  "y": 2
+                },
+                {
+                  "x": 3,
+                  "y": 3
+                },
+                {
+                  "x": 4,
+                  "y": 4
+                }
+              ]
+            ],
+            "strokeWidth": 200,
+            "version": 1
+          },
+          "field": "entry",
+          "legacy": null
+        },
+        {
+          "adopted": null,
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: ink annotation has incomplete or non-finite geometry"
+        },
+        {
+          "adopted": "adopted",
+          "field": "status",
+          "legacy": "refused"
+        }
+      ]
     },
     {
       "input": {
@@ -2609,7 +2928,18 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": "This ink annotation has no editable paths."
+      "legacy_ui_reason": "This ink annotation has no editable paths.",
+      "differences": [
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: ink annotation has incomplete or non-finite geometry"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "This ink annotation has no editable paths.",
+        "adopted": ""
+      }
     },
     {
       "input": {
@@ -2724,7 +3054,34 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#808080FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        },
+        {
+          "adopted": 48,
+          "field": "entry.rect.height",
+          "legacy": 50
+        },
+        {
+          "adopted": 98,
+          "field": "entry.rect.width",
+          "legacy": 100
+        },
+        {
+          "adopted": 11,
+          "field": "entry.rect.x",
+          "legacy": 10
+        },
+        {
+          "adopted": 21,
+          "field": "entry.rect.y",
+          "legacy": 20
+        }
+      ]
     },
     {
       "input": {
@@ -2839,7 +3196,39 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#808080FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        },
+        {
+          "adopted": 49,
+          "field": "entry.rect.height",
+          "legacy": 50
+        },
+        {
+          "adopted": 99,
+          "field": "entry.rect.width",
+          "legacy": 100
+        },
+        {
+          "adopted": 10.5,
+          "field": "entry.rect.x",
+          "legacy": 10
+        },
+        {
+          "adopted": 20.5,
+          "field": "entry.rect.y",
+          "legacy": 20
+        },
+        {
+          "adopted": 1,
+          "field": "entry.strokeWidth",
+          "legacy": 2
+        }
+      ]
     },
     {
       "input": {
@@ -2954,7 +3343,40 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": null,
+          "field": "entry",
+          "legacy": {
+            "color": "#E8BC55FF",
+            "createdAt": 800000000.125,
+            "fileIdentity": "nm:square-zero-size",
+            "id": "00000000-0000-0000-0000-000000000001",
+            "kind": "square",
+            "note": "",
+            "page": 1,
+            "rect": {
+              "height": 50,
+              "width": 1,
+              "x": 10,
+              "y": 20
+            },
+            "strokeWidth": 2,
+            "version": 1
+          }
+        },
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": null
+        },
+        {
+          "adopted": "refused",
+          "field": "status",
+          "legacy": "adopted"
+        }
+      ]
     },
     {
       "input": {
@@ -3069,7 +3491,34 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#808080FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        },
+        {
+          "adopted": 3,
+          "field": "entry.rect.height",
+          "legacy": 4
+        },
+        {
+          "adopted": 4,
+          "field": "entry.rect.width",
+          "legacy": 1
+        },
+        {
+          "adopted": 5.5,
+          "field": "entry.rect.x",
+          "legacy": 10
+        },
+        {
+          "adopted": 20.5,
+          "field": "entry.rect.y",
+          "legacy": 20
+        }
+      ]
     },
     {
       "input": {
@@ -3184,7 +3633,40 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": null,
+          "field": "entry",
+          "legacy": {
+            "color": "#E8BC55FF",
+            "createdAt": 800000000.125,
+            "fileIdentity": "nm:square-inset-collapses",
+            "id": "00000000-0000-0000-0000-000000000001",
+            "kind": "square",
+            "note": "",
+            "page": 1,
+            "rect": {
+              "height": 10,
+              "width": 10,
+              "x": 10,
+              "y": 20
+            },
+            "strokeWidth": 200,
+            "version": 1
+          }
+        },
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": null
+        },
+        {
+          "adopted": "refused",
+          "field": "status",
+          "legacy": "adopted"
+        }
+      ]
     },
     {
       "input": {
@@ -3458,7 +3940,19 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#808080FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        },
+        {
+          "adopted": 1,
+          "field": "entry.strokeWidth",
+          "legacy": 2
+        }
+      ]
     },
     {
       "input": {
@@ -3593,7 +4087,46 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": null,
+          "field": "entry",
+          "legacy": {
+            "color": "#E8BC55FF",
+            "createdAt": 800000000.125,
+            "fileIdentity": "nm:line-arrow-policy-refusal",
+            "id": "00000000-0000-0000-0000-000000000001",
+            "kind": "arrow",
+            "lineEnd": {
+              "x": 3,
+              "y": 4
+            },
+            "lineStart": {
+              "x": 1,
+              "y": 2
+            },
+            "note": "",
+            "page": 1,
+            "strokeWidth": 2,
+            "version": 1
+          }
+        },
+        {
+          "adopted": "LyraReader has no editable model for a /arrow annotation yet.",
+          "field": "reason",
+          "legacy": null
+        },
+        {
+          "adopted": "refused",
+          "field": "status",
+          "legacy": "adopted"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "",
+        "adopted": "LyraReader has no editable model for a /arrow annotation yet."
+      }
     },
     {
       "input": {
@@ -3701,7 +4234,18 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": "This line annotation has no editable endpoints."
+      "legacy_ui_reason": "This line annotation has no editable endpoints.",
+      "differences": [
+        {
+          "adopted": "This line annotation carries no /L endpoints.",
+          "field": "reason",
+          "legacy": "Missing line end"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "This line annotation has no editable endpoints.",
+        "adopted": "This line annotation carries no /L endpoints."
+      }
     },
     {
       "input": {
@@ -3805,7 +4349,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -3832,10 +4376,17 @@
         "fontSize": 14,
         "note": "APPROVED",
         "stampStyle": "approved",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#1B7F3BCC",
+          "field": "entry.color",
+          "legacy": "#E8BC55CC"
+        }
+      ]
     },
     {
       "input": {
@@ -3939,7 +4490,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -3966,10 +4517,17 @@
         "fontSize": 14,
         "note": "Hello 世界",
         "stampStyle": "sparkle",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#808080FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        }
+      ]
     },
     {
       "input": {
@@ -4073,7 +4631,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -4100,10 +4658,22 @@
         "fontSize": 14,
         "note": "Confidential",
         "stampStyle": "CONFIDENTIAL",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#B3261EFF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        },
+        {
+          "adopted": "confidential",
+          "field": "entry.stampStyle",
+          "legacy": "custom"
+        }
+      ]
     },
     {
       "input": {
@@ -4211,7 +4781,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -4238,7 +4808,7 @@
         "fontSize": 14,
         "note": "X",
         "stampStyle": "reviewed",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
       "legacy_ui_reason": ""
@@ -4340,18 +4910,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [
-            137,
-            80,
-            78,
-            71,
-            13,
-            10,
-            26,
-            10,
-            0,
-            255
-          ],
+          "image": "iVBORw0KGgoA/w==",
           "image_encoding": "png",
           "image_error": null,
           "image_height": 1,
@@ -4378,21 +4937,44 @@
         "fontSize": 14,
         "note": "",
         "stampStyle": "approved",
-        "image": [
-          137,
-          80,
-          78,
-          71,
-          13,
-          10,
-          26,
-          10,
-          0,
-          255
-        ],
+        "image": "iVBORw0KGgoA/w==",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": {
+            "color": "#808080FF",
+            "createdAt": 800000000.125,
+            "fileIdentity": "nm:stamp-image-only-signature",
+            "id": "00000000-0000-0000-0000-000000000001",
+            "image": "iVBORw0KGgoA/w==",
+            "kind": "signature",
+            "note": "",
+            "page": 1,
+            "rect": {
+              "height": 50,
+              "width": 100,
+              "x": 10,
+              "y": 20
+            },
+            "stampStyle": "signature",
+            "version": 1
+          },
+          "field": "entry",
+          "legacy": null
+        },
+        {
+          "adopted": null,
+          "field": "reason",
+          "legacy": "unexpected end of file"
+        },
+        {
+          "adopted": "adopted",
+          "field": "status",
+          "legacy": "refused"
+        }
+      ]
     },
     {
       "input": {
@@ -4507,18 +5089,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [
-            137,
-            80,
-            78,
-            71,
-            13,
-            10,
-            26,
-            10,
-            0,
-            255
-          ],
+          "image": "iVBORw0KGgoA/w==",
           "image_encoding": "png",
           "image_error": null,
           "image_height": 1,
@@ -4545,21 +5116,17 @@
         "fontSize": 14,
         "note": "REVIEWED",
         "stampStyle": "reviewed",
-        "image": [
-          137,
-          80,
-          78,
-          71,
-          13,
-          10,
-          26,
-          10,
-          0,
-          255
-        ],
+        "image": "iVBORw0KGgoA/w==",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#1F5FA8FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        }
+      ]
     },
     {
       "input": {
@@ -4647,7 +5214,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -4674,10 +5241,17 @@
         "fontSize": 14,
         "note": "",
         "stampStyle": "custom",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: stamp annotation has incomplete or non-finite geometry"
+        }
+      ]
     },
     {
       "input": {
@@ -4765,7 +5339,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -4792,10 +5366,17 @@
         "fontSize": 14,
         "note": "",
         "stampStyle": "custom",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: stamp annotation has incomplete or non-finite geometry"
+        }
+      ]
     },
     {
       "input": {
@@ -4883,7 +5464,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -4910,10 +5491,17 @@
         "fontSize": 14,
         "note": "X",
         "stampStyle": "custom",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: stamp annotation has incomplete or non-finite geometry"
+        }
+      ]
     },
     {
       "input": {
@@ -5012,18 +5600,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [
-            137,
-            80,
-            78,
-            71,
-            13,
-            10,
-            26,
-            10,
-            0,
-            255
-          ],
+          "image": "iVBORw0KGgoA/w==",
           "image_encoding": "png",
           "image_error": null,
           "image_height": 1,
@@ -5050,21 +5627,17 @@
         "fontSize": 14,
         "note": "",
         "stampStyle": "custom",
-        "image": [
-          137,
-          80,
-          78,
-          71,
-          13,
-          10,
-          26,
-          10,
-          0,
-          255
-        ],
+        "image": "iVBORw0KGgoA/w==",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: signature annotation has incomplete or non-finite geometry"
+        }
+      ]
     },
     {
       "input": {
@@ -5152,7 +5725,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -5179,10 +5752,17 @@
         "fontSize": 14,
         "note": "",
         "stampStyle": "custom",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: stamp annotation has incomplete or non-finite geometry"
+        }
+      ]
     },
     {
       "input": {
@@ -5286,7 +5866,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -5313,10 +5893,17 @@
         "fontSize": 14,
         "note": "2026-12-08",
         "stampStyle": "date",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#334155FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        }
+      ]
     },
     {
       "input": {
@@ -5420,7 +6007,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -5447,10 +6034,17 @@
         "fontSize": 14,
         "note": "DRAFT",
         "stampStyle": "draft",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#6B728000",
+          "field": "entry.color",
+          "legacy": "#E8BC5500"
+        }
+      ]
     },
     {
       "input": {
@@ -5554,7 +6148,7 @@
         "quads": [],
         "skip_reason": null,
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": null,
           "image_height": 0,
@@ -5581,10 +6175,17 @@
         "fontSize": 14,
         "note": "DRAFT",
         "stampStyle": "draft",
-        "image": [],
+        "image": "",
         "imageError": ""
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#6B7280FF",
+          "field": "entry.color",
+          "legacy": "#E8BC55FF"
+        }
+      ]
     },
     {
       "input": {
@@ -5700,7 +6301,24 @@
         "fontSize": 14,
         "note": "negative"
       },
-      "legacy_ui_reason": ""
+      "legacy_ui_reason": "",
+      "differences": [
+        {
+          "adopted": "#FFCC3300",
+          "field": "entry.color",
+          "legacy": "#E8BC5500"
+        },
+        {
+          "adopted": 0,
+          "field": "entry.fontSize",
+          "legacy": 14
+        },
+        {
+          "adopted": null,
+          "field": "entry.textAlignment",
+          "legacy": "left"
+        }
+      ]
     },
     {
       "input": {
@@ -5799,7 +6417,18 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": "This annotation kind has no editable model yet."
+      "legacy_ui_reason": "This annotation kind has no editable model yet.",
+      "differences": [
+        {
+          "adopted": "LyraReader has no editable model for /Squiggly; editing it would have to change the mark's subtype.",
+          "field": "reason",
+          "legacy": "This annotation kind can be deleted but cannot be edited"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "This annotation kind has no editable model yet.",
+        "adopted": "LyraReader has no editable model for /Squiggly; editing it would have to change the mark's subtype."
+      }
     },
     {
       "input": {
@@ -5898,7 +6527,18 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": "This annotation kind has no editable model yet."
+      "legacy_ui_reason": "This annotation kind has no editable model yet.",
+      "differences": [
+        {
+          "adopted": "LyraReader has no editable model for a /Polygon annotation yet.",
+          "field": "reason",
+          "legacy": "This annotation kind can be deleted but cannot be edited"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "This annotation kind has no editable model yet.",
+        "adopted": "LyraReader has no editable model for a /Polygon annotation yet."
+      }
     },
     {
       "input": {
@@ -5997,7 +6637,18 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": "This annotation kind has no editable model yet."
+      "legacy_ui_reason": "This annotation kind has no editable model yet.",
+      "differences": [
+        {
+          "adopted": "This annotation has no geometry the reader can edit.",
+          "field": "reason",
+          "legacy": "This annotation kind can be deleted but cannot be edited"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "This annotation kind has no editable model yet.",
+        "adopted": ""
+      }
     },
     {
       "input": {
@@ -6096,7 +6747,18 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": "This annotation is hidden or is not drawn by the reader."
+      "legacy_ui_reason": "This annotation is hidden or is not drawn by the reader.",
+      "differences": [
+        {
+          "adopted": "This annotation is hidden by the file (/F).",
+          "field": "reason",
+          "legacy": "This file annotation is hidden or not drawn"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "This annotation is hidden or is not drawn by the reader.",
+        "adopted": "This annotation is hidden by the file (/F)."
+      }
     },
     {
       "input": {
@@ -6195,7 +6857,18 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": "This is a reply. Edit or delete the annotation at the top of its thread; the replies stay attached."
+      "legacy_ui_reason": "This is a reply. Edit or delete the annotation at the top of its thread; the replies stay attached.",
+      "differences": [
+        {
+          "adopted": "This is a reply. Edit or delete the annotation at the top of the thread; the replies stay attached to it.",
+          "field": "reason",
+          "legacy": "Replies stay attached to their thread and cannot be adopted separately"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "This is a reply. Edit or delete the annotation at the top of its thread; the replies stay attached.",
+        "adopted": "This is a reply. Edit or delete the annotation at the top of the thread; the replies stay attached to it."
+      }
     },
     {
       "input": {
@@ -6294,7 +6967,18 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": "This annotation is hidden or is not drawn by the reader."
+      "legacy_ui_reason": "This annotation is hidden or is not drawn by the reader.",
+      "differences": [
+        {
+          "adopted": "This annotation is not drawn by the reader.",
+          "field": "reason",
+          "legacy": "This file annotation is hidden or not drawn"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "This annotation is hidden or is not drawn by the reader.",
+        "adopted": "This annotation is not drawn by the reader."
+      }
     },
     {
       "input": {
@@ -6393,7 +7077,18 @@
         "fontSize": 14,
         "note": ""
       },
-      "legacy_ui_reason": "This ink annotation has no editable paths."
+      "legacy_ui_reason": "This ink annotation has no editable paths.",
+      "differences": [
+        {
+          "adopted": "This ink annotation carries no /InkList to move or draw.",
+          "field": "reason",
+          "legacy": "Invalid annotation records: entry 1: field 'kind' is invalid: ink annotation has incomplete or non-finite geometry"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "This ink annotation has no editable paths.",
+        "adopted": "This ink annotation carries no /InkList to move or draw."
+      }
     },
     {
       "input": {
@@ -6481,7 +7176,7 @@
         "quads": [],
         "skip_reason": "stamp-image-unreadable",
         "stamp": {
-          "image": [],
+          "image": "",
           "image_encoding": "",
           "image_error": "stamp-image-unreadable",
           "image_height": 0,
@@ -6508,10 +7203,21 @@
         "fontSize": 14,
         "note": "",
         "stampStyle": "custom",
-        "image": [],
+        "image": "",
         "imageError": "stamp-image-unreadable"
       },
-      "legacy_ui_reason": "stamp-image-unreadable"
+      "legacy_ui_reason": "stamp-image-unreadable",
+      "differences": [
+        {
+          "adopted": "This stamp's picture could not be decoded (bad zlib stream), so it can be deleted here but not moved, resized or edited.",
+          "field": "reason",
+          "legacy": "This file annotation is hidden or not drawn"
+        }
+      ],
+      "ui_reason": {
+        "legacy": "stamp-image-unreadable",
+        "adopted": "This stamp's picture could not be decoded (bad zlib stream), so it can be deleted here but not moved, resized or edited."
+      }
     }
   ],
   "created_at": 800000000.125,

@@ -420,7 +420,7 @@ Item {
         LyraMenuItem {
             objectName:"editAnnotationTextAction"
             text:qsTr("Edit Annotation Text")
-            enabled:app.canModifyPdf && !!app.selectedAnnotation && app.selectedAnnotation.kind==="textBox" && !Logic.annotationUnsupportedReason(app.selectedAnnotation).length
+            enabled:app.canModifyPdf && !!app.selectedAnnotation && app.selectedAnnotation.kind==="textBox" && !Logic.unsupportedReason(app.selectedAnnotation).length
             onTriggered:app.selectAnnotation(app.selectedAnnotation,true)
         }
         LyraMenuItem {
@@ -1027,8 +1027,8 @@ Item {
             }
             Label {
                 textFormat: Text.PlainText
-                visible: !!app.selectedAnnotation && Logic.annotationUnsupportedReason(app.selectedAnnotation).length > 0
-                text: Logic.annotationUnsupportedReason(app.selectedAnnotation)
+                visible: !!app.selectedAnnotation && Logic.unsupportedReason(app.selectedAnnotation).length > 0
+                text: Logic.unsupportedReason(app.selectedAnnotation)
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 color: app.colors.warningFg
@@ -1080,7 +1080,7 @@ Item {
                 }
                 Button {
                     text: qsTr("Delete Annotation")
-                    enabled: app.canModifyPdf && !!app.selectedAnnotation && !Logic.annotationUnsupportedReason(app.selectedAnnotation).length
+                    enabled: app.canModifyPdf && !!app.selectedAnnotation && !Logic.unsupportedReason(app.selectedAnnotation).length
                     onClicked: {
                         app.deleteSelectedAnnotation();
                         annotation.close();

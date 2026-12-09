@@ -99,6 +99,228 @@ pub fn annotations(records: Vec<AnnotationRecord>) -> Result<Value, String> {
     Ok(Value::Array(result))
 }
 
+fn json_number(value: f64) -> Value {
+    if value.is_finite()
+        && value.fract() == 0.0
+        && value >= i64::MIN as f64
+        && value <= i64::MAX as f64
+    {
+        json!(value as i64)
+    } else {
+        json!(value)
+    }
+}
+
+fn field(value: &Value, key: &str) -> Value {
+    value[key].as_f64().map(json_number).unwrap_or(Value::Null)
+}
+
+fn point(value: &Value) -> Value {
+    json!({"x": field(value, "x_pt"), "y": field(value, "y_pt")})
+}
+
+fn rect(value: &Value) -> Value {
+    json!({
+        "x": field(value, "x_pt"),
+        "y": field(value, "y_pt"),
+        "width": field(value, "width_pt"),
+        "height": field(value, "height_pt"),
+    })
+}
+
+fn quad(value: &Value) -> Value {
+    rect(value)
+}
+
+fn display_color(value: &Value) -> String {
+    let color = value["color"].as_object();
+    let channel = |name: &str, fallback: u8| {
+        color
+            .and_then(|color| color.get(name))
+            .and_then(Value::as_u64)
+            .and_then(|value| u8::try_from(value).ok())
+            .unwrap_or(fallback)
+    };
+    let alpha = (value["opacity"].as_f64().unwrap_or(1.0) * 255.0)
+        .round()
+        .clamp(0.0, 255.0) as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}{:02x}",
+        channel("red", 232),
+        channel("green", 188),
+        channel("blue", 85),
+        alpha
+    )
+}
+
+/// The Qt view model for one annotation the PDF carries, before adoption.
+///
+/// This is the projection `ReaderLogic.normalized` used to compute in JavaScript: the display
+/// kind, the raw-or-computed box, the field names the canvas and sidebar read, and the fallback
+/// colour, stroke and font the Linux adapter has always shown for a file annotation. It is a
+/// presentation projection, not the adoption rule: `file_adopt` runs the shared
+/// `lyra-reader-edit::adoption` rules through the FFI and stores the record it returns.
+fn display_annotation(mut value: Value) -> Value {
+    let kind = match value["kind"].as_str().unwrap_or("") {
+        "text" => "stickyNote",
+        "freeText" => "textBox",
+        "line" if value["line_arrow"].as_bool() == Some(true) => "arrow",
+        "stamp" if value["stamp"].is_object() => {
+            if value["stamp"]["text"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty())
+            {
+                "stamp"
+            } else {
+                "signature"
+            }
+        }
+        other => other,
+    };
+    let stamp = value["stamp"].as_object();
+    let has_stamp = stamp.is_some();
+    let note = if has_stamp {
+        if kind == "stamp" {
+            value["stamp"]["text"].as_str().unwrap_or("").to_string()
+        } else {
+            String::new()
+        }
+    } else {
+        value["contents"].as_str().unwrap_or("").to_string()
+    };
+    let stamp_style = stamp
+        .and_then(|stamp| stamp.get("style"))
+        .and_then(Value::as_str)
+        .filter(|style| !style.is_empty())
+        .unwrap_or("custom")
+        .to_string();
+    let image = stamp
+        .and_then(|stamp| stamp.get("image"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let image_error = stamp
+        .and_then(|stamp| stamp.get("image_error"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let paths: Vec<Value> = value["ink_paths"]
+        .as_array()
+        .map(|paths| {
+            paths
+                .iter()
+                .map(|path| {
+                    Value::Array(
+                        path.as_array()
+                            .map(|points| points.iter().map(point).collect())
+                            .unwrap_or_default(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let line_start = value["line_start"]
+        .is_object()
+        .then(|| point(&value["line_start"]));
+    let line_end = value["line_end"]
+        .is_object()
+        .then(|| point(&value["line_end"]));
+    // The Linux view model has always shown a file annotation with these display fallbacks.
+    // They are not the adoption rule: `file_adopt` takes the shared rule's defaults and clamps.
+    let stroke_width = value["border_width_pt"]
+        .as_f64()
+        .filter(|width| *width != 0.0)
+        .unwrap_or(2.0);
+    let font_size = value["font_size_pt"]
+        .as_f64()
+        .filter(|size| *size != 0.0)
+        .unwrap_or(14.0);
+    let mut bounds = rect(&value);
+    if !(bounds["width"].as_f64().unwrap_or(0.0) > 0.0
+        && bounds["height"].as_f64().unwrap_or(0.0) > 0.0)
+    {
+        let mut points: Vec<(f64, f64)> = Vec::new();
+        if let Some(quads) = value["quads"].as_array() {
+            for quad in quads {
+                if let (Some(x), Some(y), Some(width), Some(height)) = (
+                    quad["x_pt"].as_f64(),
+                    quad["y_pt"].as_f64(),
+                    quad["width_pt"].as_f64(),
+                    quad["height_pt"].as_f64(),
+                ) {
+                    points.push((x, y));
+                    points.push((x + width, y + height));
+                }
+            }
+        }
+        for path in &paths {
+            for point in path.as_array().into_iter().flatten() {
+                if let (Some(x), Some(y)) = (point["x"].as_f64(), point["y"].as_f64()) {
+                    points.push((x, y));
+                }
+            }
+        }
+        if let (Some(start), Some(end)) = (&line_start, &line_end)
+            && let (Some(x1), Some(y1), Some(x2), Some(y2)) = (
+                start["x"].as_f64(),
+                start["y"].as_f64(),
+                end["x"].as_f64(),
+                end["y"].as_f64(),
+            )
+        {
+            points.push((x1, y1));
+            points.push((x2, y2));
+        }
+        if let Some((left, top)) = points
+            .iter()
+            .copied()
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1)))
+        {
+            let right = points.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+            let bottom = points.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+            bounds = json!({
+                "x": json_number(left),
+                "y": json_number(top),
+                "width": json_number((right - left).max(0.1)),
+                "height": json_number((bottom - top).max(0.1)),
+            });
+        }
+    }
+    let visible =
+        value["visible"].as_bool().unwrap_or(false) && value["drawing"].as_str() != Some("skipped");
+    let quads: Vec<Value> = value["quads"]
+        .as_array()
+        .map(|quads| quads.iter().map(quad).collect())
+        .unwrap_or_default();
+    value["kind"] = json!(kind);
+    value["rect"] = bounds;
+    value["paths"] = Value::Array(paths);
+    value["lineStart"] = line_start.unwrap_or(Value::Null);
+    value["lineEnd"] = line_end.unwrap_or(Value::Null);
+    value["strokeWidth"] = json_number(stroke_width);
+    value["fontSize"] = json_number(font_size);
+    value["note"] = json!(note);
+    if has_stamp {
+        value["stampStyle"] = json!(stamp_style);
+        value["image"] = json!(image);
+        value["imageError"] = json!(image_error);
+    }
+    value["color"] = json!(display_color(&value));
+    value["visible"] = json!(visible);
+    value["quads"] = Value::Array(quads);
+    value
+}
+
+/// The `file_annotations` list in the shape `ReaderLogic.normalized` used to assemble.
+pub fn file_annotations(records: Vec<AnnotationRecord>) -> Result<Value, String> {
+    let Value::Array(records) = annotations(records)? else {
+        return Err("The annotation list is not an array".into());
+    };
+    Ok(Value::Array(
+        records.into_iter().map(display_annotation).collect(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
