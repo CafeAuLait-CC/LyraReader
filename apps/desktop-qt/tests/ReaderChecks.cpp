@@ -11319,12 +11319,23 @@ QtObject {
         auto *chip=visualItem(window->contentItem(),"translationChip");QVERIFY(chip && chip->isVisible());
         auto *primary=visualItem(chip,"translationPrimary");auto *full=visualItem(chip,"translationDisclosure");QVERIFY(primary && full && full->isVisible());
         QCOMPARE(chip->height(),22.);QVERIFY(chip->width()>=48);QCOMPARE(QQmlProperty(primary,"font.pixelSize").read().toInt(),10);QCOMPARE(QQmlProperty(primary,"font.weight").read().toInt(),int(QFont::Medium));QCOMPARE(primary->property("text").toString(),QString("Show original"));
-        window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);primary->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);
-        QTRY_VERIFY(reader->translationOverlays().first().toMap().value("original").toBool());QTRY_VERIFY((chip=visualItem(window->contentItem(),"translationChip")) && (primary=visualItem(chip,"translationPrimary")) && primary->hasActiveFocus());
+        // The canvas is in passage order; the cache DTO is sorted by opaque ID.
+        // Match the actual control, rather than assuming both first entries agree.
+        const auto overlayId=chip->parentItem()->property("passageId").toString();QVERIFY(!overlayId.isEmpty());
+        const auto selectedOverlay=[&]() -> QVariantMap {
+            for(const auto &entry:reader->translationOverlays())if(entry.toMap().value("id").toString()==overlayId)return entry.toMap();
+            return {};
+        };
+        QVERIFY(!selectedOverlay().isEmpty());const auto beforeToggle=reader->translationOverlays();
+        QSignalSpy toggles(chip,SIGNAL(toggleRequested()));QVERIFY(toggles.isValid());
+        window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);primary->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(primary->hasActiveFocus());QTest::keyClick(window,Qt::Key_Space);
+        QTRY_COMPARE(toggles.size(),1);
+        for(const auto &entry:beforeToggle)if(entry.toMap().value("id").toString()!=overlayId)QVERIFY(reader->translationOverlays().contains(entry));
+        QTRY_VERIFY(selectedOverlay().value("original").toBool());QTRY_VERIFY((chip=visualItem(window->contentItem(),"translationChip")) && (primary=visualItem(chip,"translationPrimary")) && primary->hasActiveFocus());
         QCOMPARE(primary->property("text").toString(),QString("Translate"));full=visualItem(chip,"translationDisclosure");QVERIFY(full && !full->isVisible());QCOMPARE(server.requests.size(),parts.size());
-        QTest::keyClick(window,Qt::Key_Space);QTRY_VERIFY(!reader->translationOverlays().first().toMap().value("original").toBool());QTRY_VERIFY((chip=visualItem(window->contentItem(),"translationChip")) && (full=visualItem(chip,"translationDisclosure")) && full->isVisible());
+        QTest::keyClick(window,Qt::Key_Space);QTRY_VERIFY(!selectedOverlay().value("original").toBool());QTRY_VERIFY((chip=visualItem(window->contentItem(),"translationChip")) && (full=visualItem(chip,"translationDisclosure")) && full->isVisible());
         primary=visualItem(chip,"translationPrimary");QVERIFY(primary);auto *chipAccessible=QAccessible::queryAccessibleInterface(primary);QVERIFY(chipAccessible);QVERIFY(chipAccessible->text(QAccessible::Description).contains("synthetic-inplace"));QVERIFY(chipAccessible->text(QAccessible::Description).contains("Page 1"));
-        const auto coverBeforeDisclosure=reader->translationOverlays().first().toMap();full->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);
+        const auto coverBeforeDisclosure=selectedOverlay();full->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);
         auto *translationLayer=visualItem(window->contentItem(),"translationLayer0");QVERIFY(translationLayer);auto *disclosure=translationLayer->findChild<QObject *>("translationFullText");QVERIFY(disclosure);QTRY_VERIFY(disclosure->property("visible").toBool());QVERIFY(!disclosure->property("modal").toBool());QCOMPARE(disclosure->property("width").toDouble(),440.);QCOMPARE(disclosure->property("height").toDouble(),260.);
         auto *disclosed=translationLayer->findChild<QObject *>("translationDisclosureText");auto *source=translationLayer->findChild<QObject *>("translationDisclosureSource");QVERIFY(disclosed && source);QVERIFY(disclosed->property("text").toString().size()>1000);QCOMPARE(source->property("text").toString(),coverBeforeDisclosure.value("target").toMap().value("source_text").toString());
         const auto chipEvidence=qEnvironmentVariable("LYRA_READER_INLINE_CHIP_EVIDENCE");if(!chipEvidence.isEmpty()){QVERIFY(QDir().mkpath(chipEvidence));QVERIFY(window->grabWindow().save(chipEvidence+"/chip-disclosure-"+theme+".png"));}
@@ -11336,11 +11347,11 @@ QtObject {
         delayedFocus.evaluate();QVERIFY2(!delayedFocus.hasError(),qPrintable(delayedFocus.error().toString()));
         primary->forceActiveFocus(Qt::TabFocusReason);QCoreApplication::processEvents();
         QTRY_VERIFY(primary->hasActiveFocus());
-        QTest::keyClick(window,Qt::Key_Space);QTRY_VERIFY(reader->translationOverlays().first().toMap().value("original").toBool());
-        const auto toggled=reader->translationOverlays().first().toMap();QVERIFY(toggled.value("original").toBool());reader->toggleTranslation(toggled.value("id").toString());
-        const auto cover=reader->translationOverlays().first().toMap();const auto id=cover.value("id").toString();
-        reader->toggleTranslation(id);QVERIFY(reader->translationOverlays().first().toMap().value("original").toBool());
-        reader->toggleTranslation(id);QVERIFY(!reader->translationOverlays().first().toMap().value("original").toBool());
+        QTest::keyClick(window,Qt::Key_Space);QTRY_VERIFY(selectedOverlay().value("original").toBool());
+        const auto toggled=selectedOverlay();QVERIFY(toggled.value("original").toBool());reader->toggleTranslation(toggled.value("id").toString());
+        const auto cover=selectedOverlay();const auto id=cover.value("id").toString();
+        reader->toggleTranslation(id);QVERIFY(selectedOverlay().value("original").toBool());
+        reader->toggleTranslation(id);QVERIFY(!selectedOverlay().value("original").toBool());
         QCOMPARE(server.requests.size(),parts.size());
         const auto rect=cover.value("target").toMap().value("rect").toMap();
         const QRectF bounds(rect.value("x_pt").toDouble(),rect.value("y_pt").toDouble(),rect.value("width_pt").toDouble(),rect.value("height_pt").toDouble());
