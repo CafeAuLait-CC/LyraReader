@@ -72,6 +72,21 @@ struct Row {
     end: usize,
 }
 
+/// One authoritative row in content points, including its following inter-row gap.
+///
+/// `first_page` and `page_count` index the same layout's placements; a facing pair is one row.
+/// `height_pt` includes the gap that follows the row (the last row has none) so the heights add
+/// up to [`DocumentLayout::content_height_pt`]. `bottom_pt` stays the paper bottom, which is
+/// what a page-foot gap needs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageRow {
+    pub top_pt: f64,
+    pub bottom_pt: f64,
+    pub height_pt: f64,
+    pub first_page: usize,
+    pub page_count: usize,
+}
+
 /// Layout of a whole document at a given zoom.
 ///
 /// The layout is computed for a *zoom-independent* point space: the shell multiplies by
@@ -146,6 +161,24 @@ impl DocumentLayout {
 
     pub fn placements(&self) -> &[PagePlacement] {
         &self.placements
+    }
+
+    /// Borrow the existing row index without re-grouping pages by approximate Y in a shell.
+    ///
+    /// The last row has no trailing gap. No row snapshot or page data is allocated.
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = PageRow> + '_ {
+        self.rows.iter().enumerate().map(|(index, row)| PageRow {
+            top_pt: row.top_pt,
+            bottom_pt: row.bottom_pt,
+            height_pt: row.bottom_pt - row.top_pt
+                + if index + 1 < self.rows.len() {
+                    self.gap_pt
+                } else {
+                    0.0
+                },
+            first_page: row.start,
+            page_count: row.end - row.start,
+        })
     }
 
     /// Top edge of a page (for "go to page" and for scroll anchoring).
@@ -376,6 +409,73 @@ mod tests {
         assert_eq!(layout.content_width_pt(), 595.0);
         // max scroll keeps the last page's bottom at the viewport bottom
         assert_eq!(layout.clamp_scroll(9999.0, 800.0), 1750.0);
+    }
+
+    #[test]
+    fn row_packets_preserve_fractional_gaps_without_a_trailing_gap() {
+        assert_eq!(DocumentLayout::new([], 12.5).rows().len(), 0);
+        let layout = DocumentLayout::new([(100.0, 80.0), (200.0, 240.0), (150.0, 120.0)], 12.5);
+        let rows: Vec<_> = layout.rows().collect();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows[0],
+            PageRow {
+                top_pt: 0.0,
+                bottom_pt: 80.0,
+                height_pt: 92.5,
+                first_page: 0,
+                page_count: 1
+            }
+        );
+        assert_eq!(
+            rows[1],
+            PageRow {
+                top_pt: 92.5,
+                bottom_pt: 332.5,
+                height_pt: 252.5,
+                first_page: 1,
+                page_count: 1
+            }
+        );
+        assert_eq!(
+            rows[2],
+            PageRow {
+                top_pt: 345.0,
+                bottom_pt: 465.0,
+                height_pt: 120.0,
+                first_page: 2,
+                page_count: 1
+            }
+        );
+        assert_eq!(
+            rows.iter().map(|row| row.height_pt).sum::<f64>(),
+            layout.content_height_pt()
+        );
+    }
+
+    #[test]
+    fn facing_rows_use_the_taller_partner() {
+        let layout = DocumentLayout::new_with_mode(
+            [
+                (100.0, 80.0),
+                (200.0, 240.0),
+                (150.0, 500.0),
+                (120.0, 140.0),
+            ],
+            12.5,
+            LayoutMode::Facing,
+        );
+        let rows: Vec<_> = layout.rows().collect();
+        assert_eq!(rows.len(), 3);
+        assert_eq!((rows[0].first_page, rows[0].page_count), (0, 1));
+        assert_eq!((rows[1].first_page, rows[1].page_count), (1, 2));
+        assert_eq!((rows[1].top_pt, rows[1].bottom_pt), (92.5, 592.5));
+        assert_eq!((rows[2].first_page, rows[2].page_count), (3, 1));
+        assert_eq!((rows[2].top_pt, rows[2].bottom_pt), (605.0, 745.0));
+        assert_eq!(
+            rows.iter().map(|row| row.height_pt).sum::<f64>(),
+            layout.content_height_pt()
+        );
     }
 
     #[test]
