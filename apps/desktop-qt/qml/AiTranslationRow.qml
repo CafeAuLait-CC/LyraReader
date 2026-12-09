@@ -31,7 +31,7 @@ Item {
     readonly property bool collapsed: !isActive && !isExpanded
     function focusDisclosure() { answerPreview.focusAction(); }
     function focusAnswer() { answerView.focusAnswer(); }
-    ContextMenu.menu: termsMenu
+    ReadingContextMenu { menu: termsMenu }
     Component.onCompleted: if (!isActive) task.needEntry(recordId)
     onRecordIdChanged: {
         if (task && typeof task.releaseTermRow === "function") task.releaseTermRow(row);
@@ -95,7 +95,7 @@ Item {
                     wrapMode: TextEdit.Wrap; padding: 0; background: null
                     color: app.colors.textSecondary; font.pixelSize: 14
                     Accessible.name: qsTr("Original passage")
-                    ContextMenu.menu: termsMenu
+                    ReadingContextMenu { menu: termsMenu }
                     Keys.onShortcutOverride: function(event) {
                         if(event.key===Qt.Key_Menu || (event.key===Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))event.accepted=true;
                     }

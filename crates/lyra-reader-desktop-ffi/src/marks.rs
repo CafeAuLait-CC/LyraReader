@@ -2155,6 +2155,13 @@ mod adoption_checks {
                     assert_eq!(expected["status"].as_str(), Some("adopted"), "{name}");
                     js_numbers(&mut entry);
                     assert_eq!(entry, oracle_entry(expected, &palette), "{name}");
+                    let cache = serde_json::to_vec(&vec![entry]).expect("cache bytes");
+                    records::decode(
+                        &cache,
+                        golden["page_count"].as_u64().unwrap() as usize,
+                        &palette,
+                    )
+                    .unwrap_or_else(|error| panic!("{name} must survive cache reload: {error}"));
                 }
                 Err(reason) => {
                     assert_eq!(expected["status"].as_str(), Some("refused"), "{name}");

@@ -17,6 +17,7 @@
 #include <QJsonObject>
 #include <QQmlEngine>
 #include <QScopeGuard>
+#include <QByteArray>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QWindow>
@@ -105,7 +106,7 @@ QJsonArray legacyPositionEntries(const ReaderController *reader) {
     if (!reader || !reader->fileUrl().isLocalFile()) return result;
     const auto path = reader->fileUrl().toLocalFile();
     if (path.isEmpty()) return result;
-    QStringList spellings{QUrl::fromLocalFile(path).toEncoded(), QUrl::fromLocalFile(QDir::cleanPath(path)).toEncoded()};
+    QList<QByteArray> spellings{QUrl::fromLocalFile(path).toEncoded(), QUrl::fromLocalFile(QDir::cleanPath(path)).toEncoded()};
     const auto canonical = QFileInfo(path).canonicalFilePath();
     if (!canonical.isEmpty()) spellings.append(QUrl::fromLocalFile(canonical).toEncoded());
     QSettings settings;

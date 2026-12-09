@@ -22,6 +22,8 @@ use std::sync::OnceLock;
 /// [`PdfiumBackend`] own its `PdfDocument<'static>` without self-referential
 /// lifetime tricks.
 static PDFIUM: OnceLock<Pdfium> = OnceLock::new();
+static RAW_PDFIUM_BINDINGS: OnceLock<std::result::Result<Box<dyn PdfiumLibraryBindings>, String>> =
+    OnceLock::new();
 
 /// Candidate locations for the PDFium dynamic library, in priority order.
 pub fn library_candidates() -> Vec<PathBuf> {
@@ -147,6 +149,10 @@ pub(crate) fn pdfium_instance() -> Result<&'static Pdfium> {
             Ok(bindings) => {
                 // Another thread may have won the race; either way the facade is
                 // equivalent because the bindings are process-global.
+                // Bind the selected library before the facade initializes PDFium. The raw
+                // checked-image path shares its lifetime and the process-wide PDFIUM_LOCK.
+                let raw = Pdfium::bind_to_library(&candidate).map_err(|error| error.to_string());
+                let _ = RAW_PDFIUM_BINDINGS.set(raw);
                 let _ = PDFIUM.set(Pdfium::new(bindings));
                 if let Some(pdfium) = PDFIUM.get() {
                     return Ok(pdfium);
@@ -165,6 +171,25 @@ pub(crate) fn pdfium_instance() -> Result<&'static Pdfium> {
         attempts.join("\n  "),
         crate::PDFIUM_PATH_ENV
     )))
+}
+
+/// Uses the facade's exact library for operations requiring checked raw-buffer access.
+/// Binding symbols does not initialise a second PDFium instance. The process-wide facade
+/// keeps the library and global PDFium state alive; callers still take `PDFIUM_LOCK`.
+pub(crate) fn raw_pdfium_bindings() -> Result<&'static dyn PdfiumLibraryBindings> {
+    pdfium_instance()?;
+    match RAW_PDFIUM_BINDINGS.get() {
+        Some(Ok(bindings)) => Ok(bindings.as_ref()),
+        Some(Err(error)) => Err(LyraReaderError::new(
+            ErrorCode::BackendUnavailable,
+            "PDFium bitmap bindings are unavailable",
+        )
+        .with_detail(error.clone())),
+        None => Err(LyraReaderError::new(
+            ErrorCode::BackendUnavailable,
+            "PDFium bitmap bindings are not initialised",
+        )),
+    }
 }
 
 /// A link the shell can act on.
@@ -976,15 +1001,16 @@ impl PdfiumBackend {
         for pixel in pixels.as_chunks_mut::<4>().0 {
             pixel.copy_from_slice(&background);
         }
-        let mut bitmap =
-            PdfBitmap::from_bytes(width_px, height_px, PdfBitmapFormat::BGRA, &mut pixels)
-                .map_err(|error| {
-                    LyraReaderError::new(
-                        ErrorCode::RenderFailed,
-                        "could not allocate a tile bitmap",
-                    )
-                    .with_detail(format!("{error}"))
-                })?;
+        let mut bitmap = PdfBitmap::from_bytes(
+            width_px,
+            height_px,
+            raster_bitmap_format(request),
+            &mut pixels,
+        )
+        .map_err(|error| {
+            LyraReaderError::new(ErrorCode::RenderFailed, "could not allocate a tile bitmap")
+                .with_detail(format!("{error}"))
+        })?;
 
         page.render_into_bitmap_with_config(&mut bitmap, &config)
             .map_err(|error| {
@@ -1000,7 +1026,7 @@ impl PdfiumBackend {
                     ))
             })?;
 
-        Ok(tile_from_bitmap(&bitmap))
+        Ok(tile_from_bitmap(&bitmap, request))
     }
 }
 
@@ -1298,7 +1324,7 @@ impl DocumentBackend for PdfiumBackend {
                 ))
         })?;
 
-        let mut tile = tile_from_bitmap(&bitmap);
+        let mut tile = tile_from_bitmap(&bitmap, request);
         self.paint_link_borders(&page, request, &mut tile)?;
         Ok(tile)
     }
@@ -1337,6 +1363,16 @@ pub(crate) fn page_geometry(page: &PdfPage<'_>) -> PageGeometry {
     PageGeometry::new(media, crop, rotation, 1.0)
 }
 
+// LCD text needs an opaque destination: PDFium deliberately uses gray coverage on BGRA.
+// Keep alpha-bearing crops and the default/export path unchanged.
+fn raster_bitmap_format(request: &RasterRequest) -> PdfBitmapFormat {
+    if request.flags.lcd_text && request.background[3] == 255 {
+        PdfBitmapFormat::BGRx
+    } else {
+        PdfBitmapFormat::BGRA
+    }
+}
+
 /// Builds the render configuration shared by the whole-page and tile paths.
 ///
 /// The caller adds the target size (whole-page path) or a matrix and clip (tile path);
@@ -1348,11 +1384,11 @@ fn render_config(request: &RasterRequest) -> PdfRenderConfig {
         // conversion. `pdfium-render` defaults to `FPDF_REVERSE_BYTE_ORDER`, which would
         // hand us RGBA instead — hence the explicit `false`. The byte order is pinned by
         // the `rasterize_keeps_native_bgra_channel_order` test.
-        .set_format(PdfBitmapFormat::BGRA)
+        .set_format(raster_bitmap_format(request))
         .set_reverse_byte_order(false)
         .render_annotations(true)
         .render_form_data(request.flags.annotations)
-        .use_lcd_text_rendering(request.flags.lcd_text)
+        .use_lcd_text_rendering(request.flags.lcd_text && request.background[3] == 255)
         .limit_render_image_cache_size(request.flags.limit_image_cache)
         .clear_before_rendering(true)
         .set_clear_color(PdfColor::new(r, g, b, a))
@@ -1420,7 +1456,7 @@ fn checked_region_pixels(region: Rect, scale: f64) -> Result<(i32, i32)> {
 }
 
 /// Copies a PDFium bitmap into our own buffer.
-fn tile_from_bitmap(bitmap: &PdfBitmap) -> RasterTile {
+fn tile_from_bitmap(bitmap: &PdfBitmap, request: &RasterRequest) -> RasterTile {
     let width = bitmap.width();
     let height = bitmap.height();
     let stride = usize::try_from(width).unwrap_or(0) * 4;
@@ -1431,6 +1467,14 @@ fn tile_from_bitmap(bitmap: &PdfBitmap) -> RasterTile {
         // Defensive: a short buffer would otherwise be interpreted as a partially
         // transparent tile further down the pipeline.
         pixels.resize(expected, 0);
+    }
+
+    if raster_bitmap_format(request) == PdfBitmapFormat::BGRx {
+        // PDFium's unused BGRx byte is not alpha. Publish the same opaque BGRA
+        // contract without swapping or filtering the LCD color channels.
+        for pixel in pixels.as_chunks_mut::<4>().0 {
+            pixel[3] = 255;
+        }
     }
 
     RasterTile {
@@ -2854,6 +2898,77 @@ mod tests {
             .filter(|pixel| pixel[0] < 128 && pixel[1] < 128 && pixel[2] < 128)
             .count();
         assert!(dark > 0, "the tile looks empty");
+    }
+
+    #[test]
+    fn opaque_lcd_text_preserves_platform_text_and_the_bgra_contract() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let backend = PdfiumBackend::open(&crate::test_support::fixture("text-page.pdf"), None)
+            .expect("open fixture");
+        for region in [None, Some(Rect::new(0.0, 0.0, 595.0, 842.0))] {
+            let mut request = RasterRequest::full_page(PageIndex(0), 1.49);
+            request.region = region;
+            let gray = backend.rasterize(&request).expect("gray raster");
+            request.flags.lcd_text = true;
+            let lcd = backend.rasterize(&request).expect("opaque LCD raster");
+            assert_eq!(lcd.format, RasterFormat::Bgra8Premultiplied);
+            assert_eq!(lcd.size, gray.size);
+            let subpixels = gray
+                .pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(lcd.pixels.as_chunks::<4>().0.iter())
+                .filter(|(gray, lcd)| {
+                    gray[0] == gray[1]
+                        && gray[1] == gray[2]
+                        && lcd[..3].iter().max().expect("three channels")
+                            - lcd[..3].iter().min().expect("three channels")
+                            > 8
+                })
+                .count();
+            // PDFium's Apple native text path uses grayscale coverage; its own
+            // RenderHelloWorldWithFlags expectations distinguish IS_APPLE from AGG.
+            // Preserve the strict Linux LCD regression without assuming CoreGraphics
+            // paints RGB subpixels. Bitmap format and alpha remain common contracts.
+            #[cfg(target_os = "macos")]
+            assert_eq!(
+                subpixels, 0,
+                "Apple native text unexpectedly changed coverage"
+            );
+            #[cfg(not(target_os = "macos"))]
+            assert!(
+                subpixels > 100,
+                "LCD was lost on an alpha bitmap: {subpixels}"
+            );
+            assert_eq!(raster_bitmap_format(&request), PdfBitmapFormat::BGRx);
+            assert!(lcd.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+            let offset = (302.0 * 1.49) as usize * lcd.stride + (420.0 * 1.49) as usize * 4;
+            assert_eq!(
+                &lcd.pixels[offset..offset + 4],
+                &gray.pixels[offset..offset + 4]
+            );
+            // Transparent figure crops keep coverage; an LCD request cannot turn paper opaque.
+            request.background = [0, 0, 0, 0];
+            assert_eq!(raster_bitmap_format(&request), PdfBitmapFormat::BGRA);
+            let transparent_lcd = backend
+                .rasterize(&request)
+                .expect("transparent LCD request");
+            request.flags.lcd_text = false;
+            let transparent_gray = backend.rasterize(&request).expect("transparent crop");
+            assert_eq!(transparent_lcd.pixels, transparent_gray.pixels);
+            assert!(
+                transparent_gray
+                    .pixels
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|p| p[3] == 0)
+            );
+        }
     }
 
     #[test]

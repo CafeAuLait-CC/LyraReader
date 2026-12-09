@@ -18,9 +18,6 @@ ColumnLayout {
     property bool plainText: sent.kind === "reading_translation"
     property var citationPages: undefined
     property var readingMenu: null
-    function configureReadingMenu(control) {
-        if (readingMenu && control) control.ContextMenu.menu = readingMenu;
-    }
     function readingShortcut(event) {
         if (readingMenu && (event.key === Qt.Key_Menu
                 || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)))) event.accepted = true;
@@ -36,8 +33,6 @@ ColumnLayout {
     readonly property var rendered: collapsibleSummary ? ({}) : renderFor(outputText)
     readonly property var textControl: collapsibleSummary || !answerLoader.item ? null
         : (rendered.blocks || []).length ? answerLoader.item.textControl : answerLoader.item
-    onReadingMenuChanged: configureReadingMenu(textControl)
-    onTextControlChanged: configureReadingMenu(textControl)
     property Flickable viewport: null
     signal keyboardNavigation(int key)
     function scrollParent(dy) {
@@ -153,7 +148,7 @@ ColumnLayout {
         id: answer
     TextArea {
         id: answerArea
-        Component.onCompleted: result.configureReadingMenu(answerArea)
+        ReadingContextMenu { menu: result.readingMenu }
         objectName: result.answerName
         Layout.fillWidth: true
         readonly property var rendered: result.rendered

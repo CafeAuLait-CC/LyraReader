@@ -123,6 +123,19 @@ impl FileStore {
     }
 }
 
+impl Drop for FileStore {
+    fn drop(&mut self) {
+        // Closing one descriptor does not release flock while a concurrently spawned child
+        // still holds its inherited open-file description. End the transaction explicitly;
+        // private aliases must not prolong the store's exclusive write ownership.
+        if let Err(error) = fs2::FileExt::unlock(&self._lock) {
+            // Drop cannot return an error. Closing our descriptor still runs below, and a
+            // subsequent operation fails safely if an inherited descriptor retains the lock.
+            eprintln!("lyra-reader-position: could not release the completed store lock: {error}");
+        }
+    }
+}
+
 fn lock_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".lock");
@@ -662,6 +675,22 @@ mod tests {
             "viewportAnchor": {"page": page, "y": offset},
             "offset": offset,
         })
+    }
+
+    #[test]
+    fn dropping_a_store_releases_a_lock_retained_by_a_duplicated_descriptor() {
+        let fixture = Fixture::new();
+        let store = FileStore::open(&fixture.store()).unwrap();
+        // A concurrent process spawn can inherit the same open-file description until exec.
+        let inherited = store._lock.try_clone().unwrap();
+        assert!(FileStore::open(&fixture.store()).is_err());
+        drop(store);
+        let next = FileStore::open(&fixture.store())
+            .expect("a completed transaction must release its lock even while an alias is open");
+        drop(inherited);
+        assert!(FileStore::open(&fixture.store()).is_err());
+        drop(next);
+        assert!(FileStore::open(&fixture.store()).is_ok());
     }
 
     #[test]

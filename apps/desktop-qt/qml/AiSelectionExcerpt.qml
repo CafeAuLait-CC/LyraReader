@@ -106,7 +106,8 @@ Pane {
                                     event.accepted = true;
                                 }
                             }
-                            ContextMenu.menu: LyraMenu {
+                            ReadingContextMenu { menu: sourceMenu }
+                            LyraMenu {
                                 id: sourceMenu
                                 objectName: card.labelName + "Menu"
                                 parent: excerptDisplay

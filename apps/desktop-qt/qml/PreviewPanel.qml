@@ -234,6 +234,11 @@ Popup {
                         background: null
                         Accessible.name: qsTr("Section title")
                         Accessible.editable: false
+                        Accessible.readOnly: true
+                        Keys.onEscapePressed: function(event) {
+                            if (app.documentKeysEnabled) app.cancelReadingInteraction();
+                            else event.accepted = false;
+                        }
                     }
                     TextArea {
                         objectName: "previewSectionReference"
@@ -250,6 +255,11 @@ Popup {
                         background: null
                         Accessible.name: qsTr("Printed section reference")
                         Accessible.editable: false
+                        Accessible.readOnly: true
+                        Keys.onEscapePressed: function(event) {
+                            if (app.documentKeysEnabled) app.cancelReadingInteraction();
+                            else event.accepted = false;
+                        }
                     }
                     Label {
                         objectName: "previewSectionExplanation"
@@ -314,6 +324,11 @@ Popup {
                                 Layout.fillWidth: true
                                 readOnly: true
                                 Accessible.editable: false
+                                Accessible.readOnly: true
+                                Keys.onEscapePressed: function(event) {
+                                    if (app.documentKeysEnabled) app.cancelReadingInteraction();
+                                    else event.accepted = false;
+                                }
                                 selectByMouse: true
                                 selectByKeyboard: true
                                 wrapMode: Text.Wrap

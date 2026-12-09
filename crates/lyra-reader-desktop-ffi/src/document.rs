@@ -5103,18 +5103,27 @@ mod tests {
         assert!(before["paper_plan"].is_object());
         assert!(before["paper_plan"]["split_pt"].is_null()); // Full-page region belongs at the row foot.
         assert!(before["paper_plan"]["warning"].is_null());
-        let glyphs =
-            serde_json::to_value(doc.active().unwrap().text_page(0).unwrap().chars).unwrap();
+        // Paper placement consumes the caller's geometry snapshot. Keep this contract
+        // deterministic: the PDF's unembedded Helvetica can use host-specific substitutes.
+        let glyphs = json!([
+            {"x_pt":72,"y_pt":30,"width_pt":100,"height_pt":12},
+            {"x_pt":72,"y_pt":230,"width_pt":100,"height_pt":12}
+        ]);
         let text_request = json!({"op":"capture_region","page":0,"zoom":1,"rect":{"x":0,"y":0,"width":595,"height":100},"glyphs":glyphs});
         let text_region = source.query(text_request.clone()).unwrap();
         assert!(!text_region["text"].as_str().unwrap().trim().is_empty());
         assert_eq!(text_region["paper_plan"]["split_pt"], 100.0);
+        let mut crossing_request = text_request.clone();
+        crossing_request["glyphs"] = json!([{"x_pt":72,"y_pt":95,"width_pt":100,"height_pt":20}]);
+        let crossing = source.query(crossing_request).unwrap();
+        assert_eq!(crossing["paper_plan"]["split_pt"], 115.0);
+        assert_eq!(crossing["image_png"], text_region["image_png"]);
         let mut indexed_request = text_request.clone();
         indexed_request["indexed_regions"] =
             json!([{"x_pt":0,"y_pt":95,"width_pt":595,"height_pt":110}]);
         let indexed = source.query(indexed_request).unwrap();
         assert_eq!(indexed["image_png"], text_region["image_png"]);
-        assert_ne!(indexed["paper_plan"]["split_pt"], 100.0); // Never cut the already indexed figure.
+        assert_eq!(indexed["paper_plan"]["split_pt"], 242.0); // Never cut the already indexed figure.
         assert!(source.query(json!({"op":"capture_region","page":0,"zoom":1,"rect":{"x":0,"y":0,"width":595,"height":100},"indexed_regions":[{}]})).is_err());
         assert_eq!(
             (

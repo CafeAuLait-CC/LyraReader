@@ -1,5 +1,6 @@
 #include "PdfPrintJob.h"
 #include <QCoreApplication>
+#include <QSignalBlocker>
 #include <QFutureWatcher>
 #include <QPainter>
 #include <QImage>
@@ -38,7 +39,12 @@ public:
     explicit Job(QObject *parent):QObject(parent){}
     void finish(const QString &error={}) {
         if(painter){if(cancelled || !error.isEmpty())printer->abort();painter->end();painter.reset();}
-        if(progress){progress->close();progress->deleteLater();progress=nullptr;}
+        if(progress){
+            // Closing our finished progress window must not emit the user's Cancel action.
+            // A cancellation received before cleanup still keeps its original outcome.
+            const QSignalBlocker progressSignals(progress);
+            progress->close();progress->deleteLater();progress=nullptr;
+        }
         finished(error.isEmpty() && cancelled ? tr("Printing cancelled.") : error);
         deleteLater();
     }

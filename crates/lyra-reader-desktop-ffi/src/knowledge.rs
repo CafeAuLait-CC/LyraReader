@@ -469,7 +469,7 @@ impl DesktopDocument {
             "Standard".into(),
         )?);
         let worker_analysis = Arc::clone(&analysis);
-        let audit = crate::audit::observer(cache.root.clone(), &plan);
+        let audit_root = cache.root.clone();
         let cancel = CancellationToken::new();
         let worker_cancel = cancel.clone();
         let progress = Arc::new(Mutex::new(Progress {
@@ -494,6 +494,7 @@ impl DesktopDocument {
                         &worker_cancel,
                         |plan, emit| {
                             worker_cancel.check()?;
+                            let audit = crate::audit::reading_observer(audit_root.clone(), plan);
                             if use_chatgpt {
                                 lyra_reader_ai::openai::run_chatgpt_plan_audited(
                                     plan,

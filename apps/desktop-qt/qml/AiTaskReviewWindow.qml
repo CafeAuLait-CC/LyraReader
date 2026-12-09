@@ -177,6 +177,9 @@ ApplicationWindow {
                     }
                     onCursorRectangleChanged: if (review.cursorIntent) Qt.callLater(review.revealBodyCursor)
                     Keys.onPressed: function(event) {
+                        if (event.key === Qt.Key_Escape) {
+                            review.cancel(); event.accepted = true; return;
+                        }
                         if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home,
                              Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown].indexOf(event.key) >= 0)
                             review.requestBodyCursor();

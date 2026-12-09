@@ -783,9 +783,42 @@ impl RequestAudit for Audit {
 /// host, model and per-part counts; prompts, image bytes and document text never enter this
 /// projection.
 pub(super) fn observer(root: PathBuf, plan: &AiPlanRecord) -> Arc<dyn RequestAudit> {
+    projected_observer(root, plan_record(plan), audit_action(plan.action))
+}
+
+/// Each reading or consolidation plan is a distinct transport attempt. Project only metadata
+/// from the actual plan being sent; do not reuse the original multipart attempt after finish.
+pub(super) fn reading_observer(
+    root: PathBuf,
+    plan: &lyra_reader_ai::chat::ChatPlan,
+) -> Arc<dyn RequestAudit> {
+    let projection = AiAuditPlanRecord {
+        endpoint: plan.endpoint.clone(),
+        host: plan.host.clone(),
+        model: plan.model.clone(),
+        parts: plan
+            .parts
+            .iter()
+            .map(|part| AiAuditPlanPartRecord {
+                index: part.index,
+                characters: i64::try_from(part.request_characters).unwrap_or(i64::MAX),
+                pages: part.pages.iter().map(|page| i64::from(*page)).collect(),
+                image_width_px: part.image.as_ref().map(|image| i64::from(image.width_px)),
+                image_height_px: part.image.as_ref().map(|image| i64::from(image.height_px)),
+            })
+            .collect(),
+    };
+    projected_observer(root, projection, AiAuditActionRecord::Summarise)
+}
+
+fn projected_observer(
+    root: PathBuf,
+    projection: AiAuditPlanRecord,
+    action: AiAuditActionRecord,
+) -> Arc<dyn RequestAudit> {
     let directory = root.join("Audit");
     let trail = trail_for(&directory);
-    let attempt = trail.begin(plan_record(plan), audit_action(plan.action));
+    let attempt = trail.begin(projection, action);
     Arc::new(Audit {
         directory,
         trail,

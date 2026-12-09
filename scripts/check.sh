@@ -138,7 +138,8 @@ else
     ok "cargo test --workspace (${TESTS:-?} tests passed)"
   else
     bad "cargo test --workspace (see build/cargo-test.log)"
-    grep -E "^(error|failures)" "$ROOT/build/cargo-test.log" | head -10 | sed 's/^/      /'
+    # Keep test names and assertion details: the runner workspace is gone after CI finishes.
+    sed 's/^/      /' "$ROOT/build/cargo-test.log"
   fi
 
   if cargo clippy --version >/dev/null 2>&1; then
