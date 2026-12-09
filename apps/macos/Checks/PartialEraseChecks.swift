@@ -176,6 +176,135 @@ extension ReaderChecks {
         requirePath(outsideSplitter.survivingPaths[0], justOutside,
                     "a stroke entirely outside the reach keeps every point exactly")
 
+        // ── 1b. Every removal/segment boundary closes the piece on its left ────────────────
+        // A removal that starts exactly at a segment start must close the open piece there.
+        // With `(20, 20) → (10, 0) → (5, 20)` and a 10 pt reach at the origin, the first segment
+        // only grazes the reach at its far vertex while the second loses `[0, 4/17]`. The old
+        // loop left the first piece open, appended the second segment's tail to it, and returned
+        // the stroke intact: the erased vertex-to-tail span was bridged. The cut must lie on the
+        // second segment at `(150/17, 80/17) = (8.823529411…, 4.705882352…)`.
+        let cornerPoints = [CGPoint(x: 20, y: 20), CGPoint(x: 10, y: 0),
+                            CGPoint(x: 5, y: 20)]
+        var cornerSplitter = InkStrokeSplitter(points: cornerPoints, reach: 10)
+        require(cornerSplitter.remove(pointerFrom: .zero, to: .zero),
+                "a removal starting at a vertex cuts the stroke")
+        let cornerPieces = cornerSplitter.survivingPaths
+        require(cornerPieces.count == 2,
+                "a removal starting at a vertex leaves the piece before it and the tail")
+        requirePath(cornerPieces[0], [cornerPoints[0], cornerPoints[1]],
+                    "the piece before the vertex keeps both original points exactly")
+        require(cornerPieces[1].count == 2,
+                "the tail runs from the capsule boundary to the original last point")
+        requireClose(cornerPieces[1][0].x, 150.0 / 17.0,
+                     "the corner cut's x lies on the second segment", tolerance: 1e-6)
+        requireClose(cornerPieces[1][0].y, 80.0 / 17.0,
+                     "the corner cut's y lies on the second segment", tolerance: 1e-6)
+        requirePath([cornerPieces[1][1]], [cornerPoints[2]],
+                    "the tail keeps the original last point exactly")
+
+        // A removal that ends exactly at a vertex closes the piece before the vertex. The next
+        // segment is cut too because the pointer path runs alongside it, but its surviving tail
+        // starts after that cut instead of being appended across the removed vertex.
+        let endingPoints = [CGPoint(x: 0, y: 0), CGPoint(x: 100, y: 0),
+                            CGPoint(x: 100, y: 100)]
+        var endingSplitter = InkStrokeSplitter(points: endingPoints, reach: 10)
+        require(endingSplitter.remove(pointerFrom: CGPoint(x: 90, y: 0),
+                                      to: CGPoint(x: 90, y: 50)),
+                "a removal ending at a vertex cuts both segments it covers")
+        let endingIntervals = endingSplitter.removedIntervals(onSegment: 0)
+        require(endingIntervals.count == 1 && endingIntervals[0].upperBound == 1,
+                "the first segment's removed interval ends exactly at the vertex")
+        let endingPieces = endingSplitter.survivingPaths
+        require(endingPieces.count == 2,
+                "a removal ending at a vertex leaves the shortened stroke and the next segment")
+        require(endingPieces[0].count == 2,
+                "the shortened stroke keeps the two points on its side of the removed span")
+        requirePath([endingPieces[0][0]], [endingPoints[0]],
+                    "the piece before the cut keeps its original first point")
+        requireClose(endingPieces[0][1].x, 80,
+                     "the piece before the vertex ends on the reach boundary", tolerance: 1e-6)
+        require(endingPieces[1].count == 2,
+                "the second segment's tail is its own piece")
+        require(endingPieces[1][0].x == endingPoints[1].x,
+                "the second segment's tail keeps the original x exactly")
+        requireClose(endingPieces[1][0].y, 50,
+                     "the second segment's tail starts where it leaves the reach",
+                     tolerance: 1e-6)
+        requirePath([endingPieces[1][1]], [endingPoints[2]],
+                    "the second segment's tail keeps the original last point exactly")
+
+        // One removal can cover the end of one segment, all of the next and the start of a
+        // third. The two surviving pieces still meet the removed span exactly.
+        let spanningPoints = [CGPoint(x: 0, y: 0), CGPoint(x: 50, y: 0),
+                              CGPoint(x: 100, y: 0), CGPoint(x: 150, y: 0)]
+        var spanningSplitter = InkStrokeSplitter(points: spanningPoints, reach: 40)
+        require(spanningSplitter.remove(pointerFrom: CGPoint(x: 75, y: -50),
+                                        to: CGPoint(x: 75, y: 50)),
+                "a removal spanning several segments cuts the stroke")
+        require(spanningSplitter.touchedSegmentCount == 3,
+                "the spanning removal touches all three segments")
+        let spanningPieces = spanningSplitter.survivingPaths
+        require(spanningPieces.count == 2,
+                "a removal spanning several segments leaves the two outer pieces")
+        require(spanningPieces[0].count == 2 && spanningPieces[1].count == 2,
+                "both surviving pieces have one original end and one cut end")
+        requirePath([spanningPieces[0][0]], [spanningPoints[0]],
+                    "the first spanning piece keeps its original first point")
+        requireClose(spanningPieces[0][1].x, 35,
+                     "the first spanning piece ends on the reach boundary", tolerance: 1e-6)
+        requireClose(spanningPieces[1][0].x, 115,
+                     "the second spanning piece starts on the reach boundary",
+                     tolerance: 1e-6)
+        requirePath([spanningPieces[1][1]], [spanningPoints[3]],
+                    "the second spanning piece keeps its original last point")
+
+        // Removing the first or last point shortens one end and keeps the other end's original
+        // vertices. The removed end is one reach inside the old endpoint, not on it.
+        let endpointPoints = [CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 100),
+                              CGPoint(x: 300, y: 100)]
+        var firstPointSplitter = InkStrokeSplitter(points: endpointPoints, reach: 10)
+        require(firstPointSplitter.remove(pointerFrom: endpointPoints[0],
+                                          to: endpointPoints[0]),
+                "a removal at the first point shortens the stroke")
+        let firstPointPiece = firstPointSplitter.survivingPaths[0]
+        require(firstPointPiece.count == 3,
+                "a first-point cut keeps the two untouched vertices and the new end")
+        requireClose(firstPointPiece[0].x, 110,
+                     "the first-point cut sits one reach inside the old first point",
+                     tolerance: 1e-6)
+        requirePath(Array(firstPointPiece.dropFirst()), [endpointPoints[1], endpointPoints[2]],
+                    "the first-point cut keeps the untouched vertices exactly")
+
+        var lastPointSplitter = InkStrokeSplitter(points: endpointPoints, reach: 10)
+        require(lastPointSplitter.remove(pointerFrom: endpointPoints[2],
+                                         to: endpointPoints[2]),
+                "a removal at the last point shortens the stroke")
+        let lastPointPiece = lastPointSplitter.survivingPaths[0]
+        require(lastPointPiece.count == 3,
+                "a last-point cut keeps the two untouched vertices and the new end")
+        requirePath(Array(lastPointPiece.prefix(2)), [endpointPoints[0], endpointPoints[1]],
+                    "the last-point cut keeps the untouched vertices exactly")
+        requireClose(lastPointPiece[2].x, 290,
+                     "the last-point cut sits one reach inside the old last point",
+                     tolerance: 1e-6)
+
+        // A one-point path has no segment to carry an interval; touching it removes the point,
+        // and a pointer that misses it leaves it alone.
+        let singlePoint = CGPoint(x: 42, y: 43)
+        var singlePointSplitter = InkStrokeSplitter(points: [singlePoint], reach: 10)
+        require(!singlePointSplitter.remove(pointerFrom: .zero, to: .zero),
+                "a pointer far from a one-point stroke does not touch it")
+        require(singlePointSplitter.survivingPaths == [[singlePoint]],
+                "an untouched one-point stroke keeps its point exactly")
+        require(singlePointSplitter.remove(pointerFrom: singlePoint, to: singlePoint),
+                "a pointer on a one-point stroke removes it")
+        require(singlePointSplitter.survivingPaths.isEmpty,
+                "a touched one-point stroke has no surviving path")
+        require(singlePointSplitter.isFullyRemoved,
+                "a touched one-point stroke reports itself fully removed")
+        require(!singlePointSplitter.remove(pointerFrom: singlePoint, to: singlePoint),
+                "a repeated touch of a removed one-point stroke is a no-op")
+
         // ── 2. Middle split through the real gesture: two selectable, movable ink marks ─────
         let middleDocument = try copy(drawing, "middle.pdf")
         let middle = try makeState(middleDocument)
@@ -920,6 +1049,26 @@ extension ReaderChecks {
             ?? commented.inkPaths[0][0]
         let barePoint = bare.inkPaths.first?.first(where: { $0.x == 300 })
             ?? bare.inkPaths[0][0]
+        // 0) The page carries a protected stroke and an erasable one, but this drag is far from
+        // both. Refusal belongs to the stroke the splitter would actually cut, not to the page.
+        let farUndo = review.undoStack.count
+        let farWrites = review.annotationWriteCount
+        let farAnnotations = review.annotations
+        let farPending = review.pendingFileDeletions
+        drag(reviewCanvas,
+             from: content(review, page: 0, CGPoint(x: 50, y: 450)),
+             through: [], to: content(review, page: 0, CGPoint(x: 80, y: 450)))
+        require(review.eraserRefusalNotice == nil,
+                "a drag far from a commented stroke does not refuse it")
+        require(review.statusMessage == "The eraser did not reach any ink",
+                "a drag far from review ink reports that it reached no ink")
+        require(review.annotations == farAnnotations
+                    && review.pendingFileDeletions == farPending,
+                "a drag far from review ink changes no annotation")
+        require(review.undoStack.count == farUndo,
+                "a drag far from review ink adds no undo step")
+        require(review.annotationWriteCount == farWrites,
+                "a drag far from review ink writes no annotation cache")
         // 1) The commented stroke alone: no halo, no cut, no cache write, no undo step.
         require(review.eraserTarget(atContentPoint: content(review, page: 0, commentedPoint))
                     == nil,
@@ -1091,6 +1240,20 @@ extension ReaderChecks {
         let adoptedWrites = adoptedReview.annotationWriteCount
         adoptedReview.toggleEraserTool()
         let adoptedReviewCanvas = makeCanvas(adoptedReview)
+        // A far drag on the same page must not show the banner even though the adopted stroke
+        // still owns its file-side review thread.
+        drag(adoptedReviewCanvas,
+             from: content(adoptedReview, page: 0, CGPoint(x: 50, y: 450)),
+             through: [], to: content(adoptedReview, page: 0, CGPoint(x: 80, y: 450)))
+        require(adoptedReview.eraserRefusalNotice == nil,
+                "a drag far from an adopted commented stroke does not refuse it")
+        require(adoptedReview.annotations == adoptedEntries
+                    && adoptedReview.pendingFileDeletions == adoptedPending,
+                "a drag far from adopted review ink changes no annotation")
+        require(adoptedReview.undoStack.count == adoptedUndo,
+                "a drag far from adopted review ink adds no undo step")
+        require(adoptedReview.annotationWriteCount == adoptedWrites,
+                "a drag far from adopted review ink writes no annotation cache")
         drag(adoptedReviewCanvas,
              from: content(adoptedReview, page: 0,
                            CGPoint(x: adoptedPoint.x, y: adoptedPoint.y - 30)),

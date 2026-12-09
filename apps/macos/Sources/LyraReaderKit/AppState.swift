@@ -7554,12 +7554,6 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             for annotation in base
             where annotation.kind == .ink && annotation.page == placement.index {
                 if eraserGestureRefusedRecordIDs.contains(annotation.id) { continue }
-                if let reason = inkAttachmentRefusal(for: annotation) {
-                    eraserGestureRefusedRecordIDs.insert(annotation.id)
-                    eraserRefusalNotice = reason
-                    statusMessage = reason
-                    continue
-                }
                 let reach = AnnotationGeometry.eraserReach(
                     strokeWidth: annotation.strokeWidth, zoom: zoom)
                 var split = eraserGestureRecordSplits[annotation.id]
@@ -7575,6 +7569,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                     pathChanged = true
                 }
                 if pathChanged {
+                    if let reason = inkAttachmentRefusal(for: annotation) {
+                        // Only a stroke the eraser would actually cut is refused: being on the
+                        // touched page is not enough. Once refused, this gesture leaves it whole.
+                        eraserGestureRefusedRecordIDs.insert(annotation.id)
+                        eraserRefusalNotice = reason
+                        statusMessage = reason
+                        continue
+                    }
                     split.survivingPaths = Self.survivingPaths(of: split.splitters)
                     eraserGestureRecordSplits[annotation.id] = split
                     changed = true
@@ -7585,14 +7587,6 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 && annotation.page == placement.index
                 && Self.documentAnnotationEditability(annotation) == .editable {
                 if eraserGestureRefusedDocumentIDs.contains(annotation.id) { continue }
-                if let reason = inkAttachmentRefusal(for: annotation) {
-                    // Refuse this stroke for the whole gesture: no cuts, no pending deletion,
-                    // no annotation-cache entry. Other strokes under the same drag still split.
-                    eraserGestureRefusedDocumentIDs.insert(annotation.id)
-                    eraserRefusalNotice = reason
-                    statusMessage = reason
-                    continue
-                }
                 let mark = documentInkMark(annotation)
                 let reach = AnnotationGeometry.eraserReach(
                     strokeWidth: mark.strokeWidth, zoom: zoom)
@@ -7609,6 +7603,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                     pathChanged = true
                 }
                 if pathChanged {
+                    if let reason = inkAttachmentRefusal(for: annotation) {
+                        // Refuse this stroke for the whole gesture: no cuts, no pending deletion,
+                        // no annotation-cache entry. Other strokes under the same drag still split.
+                        eraserGestureRefusedDocumentIDs.insert(annotation.id)
+                        eraserRefusalNotice = reason
+                        statusMessage = reason
+                        continue
+                    }
                     split.survivingPaths = Self.survivingPaths(of: split.splitters)
                     eraserGestureDocumentSplits[annotation.id] = split
                     changed = true
