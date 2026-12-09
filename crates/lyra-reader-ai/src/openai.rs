@@ -496,10 +496,19 @@ fn request_outcome(error: &AiError) -> RequestOutcome {
 }
 pub trait RequestAudit: Send + Sync {
     /// Called immediately before each HTTP attempt, including capability retries. Failure
-    /// prevents the request. A durable in-progress record survives an interrupted process.
+    /// prevents the request. A sink that wants an in-progress record can persist one here; a
+    /// part-accounting sink instead writes when [`Self::part_started`] or [`Self::finished`]
+    /// closes a part.
     fn started(&self) -> Result<(), AiError>;
-    /// Finalize the current attempt, or do nothing if no attempt is pending.
+    /// Finalize the current attempt. Called again after the run, so implementations must be
+    /// idempotent.
     fn finished(&self, outcome: RequestOutcome) -> Result<(), AiError>;
+    /// Called when the transport is about to send `index`. The default is a no-op so a sink that
+    /// only counts HTTP attempts keeps its previous behavior. A part-accounting sink uses this to
+    /// close the previous part as sent and to keep the plan's character/page counts attached.
+    fn part_started(&self, _index: u32) -> Result<(), AiError> {
+        Ok(())
+    }
 }
 
 /// The one production transport. Both `http://` and `https://` go through the same ureq agent;
@@ -1461,8 +1470,8 @@ fn run_audited_transport(
     };
     let mut audit_error = None;
     let outcome = run(&transport, &mut |event| {
-        if matches!(event, RunEvent::PartStarted { .. } | RunEvent::Done)
-            && let Err(error) = audit.finished(RequestOutcome::Sent)
+        if let RunEvent::PartStarted { index, .. } = event
+            && let Err(error) = audit.part_started(index)
         {
             audit_error = Some(error);
             cancel.cancel();
