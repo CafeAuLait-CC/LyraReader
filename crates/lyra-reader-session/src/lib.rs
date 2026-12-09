@@ -12,6 +12,11 @@
 //! The thumbnail page-selection policy is in [`page_selection`]: plain/shift/command clicks
 //! resolve to one sorted selection plus an extend anchor, and page commands ask the same module
 //! which pages to act on. The mouse-wheel/trackpad normalization policy is in [`wheel`].
+//!
+//! The saved-reading-position identity rule is in [`reading_position`]: one primary key per
+//! engine `DocumentId`, a content-SHA alias for a moved/renamed/copied file, a canonical-path
+//! fallback, one-time legacy migration, a verified carry across an explicit save, and bounded
+//! pruning. The macOS and Qt shells share that rule instead of each keeping a path-keyed format.
 
 pub mod anchor;
 pub mod command;
@@ -21,6 +26,7 @@ pub mod navigation;
 pub mod page_selection;
 pub mod paper;
 pub mod paper_document;
+pub mod reading_position;
 pub mod viewport;
 pub mod wheel;
 
