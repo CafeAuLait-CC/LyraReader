@@ -14,6 +14,16 @@ extension ReaderChecks {
     /// and neither the draft nor `/V` can acquire a newline.
     @MainActor
     static func multilineFormChecks(root: URL) async throws {
+        // The check runner is a command-line process whose default activation policy is
+        // `.prohibited`; AppKit only gives a field editor first-responder status while the app
+        // is active. A full-suite run can leave the policy restored to `.prohibited` by an
+        // earlier window check, so focus then depends on ordering (the single-line editor
+        // timed out in full runs while passing standalone). Adopt the shipping app's policy for
+        // this suite and restore the previous one on exit, like the viewport/canvas checks.
+        let previousPolicy = NSRunningApplication.current.activationPolicy
+        _ = NSApplication.shared.setActivationPolicy(.regular)
+        defer { _ = NSApplication.shared.setActivationPolicy(previousPolicy) }
+
         let fixture = root.appendingPathComponent("tests/fixtures/form-fields.pdf")
         let scratch = FileManager.default.temporaryDirectory
             .appendingPathComponent("lyra-reader-multiline-\(UUID())")
