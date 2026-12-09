@@ -2674,6 +2674,17 @@ def main() -> int:
 
     out_dir.mkdir(parents=True, exist_ok=True)
 
+    # Small adopted FreeText is valid even though newly placed text uses a larger UI minimum.
+    # The stamp also exposes the raw-annotation/typed-canvas ordering on first load.
+    (out_dir / "adoption-small-text.pdf").write_bytes(build_pdf(
+        [("BT /F1 16 Tf 72 740 Td (Synthetic adoption geometry) Tj ET", 0)],
+        annotations={0: [
+            b"<< /Type /Annot /Subtype /FreeText /Rect [100 400 101 401] /NM (small-text) /DA (/Helv 12 Tf 0 g) /Contents (Imported text) >>",
+            b"<< /Type /Annot /Subtype /Stamp /Rect [100 500 240 540] /NM (stamp) /Name /CONFIDENTIAL /Contents (Confidential) >>",
+        ]},
+    ))
+
+
     fixtures: dict[str, list[tuple[str, int]]] = {
         # 1) Single text page: the primary rendering smoke test.
         "text-page.pdf": [

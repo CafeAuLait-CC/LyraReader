@@ -64,6 +64,7 @@ set(LYRA_READER_QML_FILES qml/NoteBadge.qml qml/ContentResizeHandles.qml qml/Mai
 file(GLOB LYRA_READER_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/icons/*.svg")
 list(APPEND LYRA_READER_QML_FILES qml/AiTermPopup.qml qml/AiMathBlock.qml qml/ReadingTextToolTip.qml)
 list(APPEND LYRA_READER_QML_FILES qml/ExternalDocumentReload.qml)
+list(APPEND LYRA_READER_QML_FILES qml/RealSpinBox.qml)
 list(APPEND LYRA_READER_QML_FILES qml/LyraMenu.qml qml/LyraMenuItem.qml qml/LyraMenuSeparator.qml)
 list(APPEND LYRA_READER_QML_FILES qml/PageBookmarkFlag.qml qml/TranslationChip.qml qml/TranslationTextRegion.qml qml/TranslationPlacement.js)
 list(APPEND LYRA_READER_QML_FILES qml/ReadingPointingHand.qml)

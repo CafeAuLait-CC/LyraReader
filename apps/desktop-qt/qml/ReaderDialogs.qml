@@ -8,6 +8,7 @@ import "ReaderLogic.js" as Logic
 Item {
     id: dialogs
     required property var app
+    readonly property var annotationRules: app.currentReader.data.annotation_rules || null
     property alias settingsDialog: settings
     property alias informationDialog: information
     property alias formsDialog: forms
@@ -984,17 +985,15 @@ Item {
                             color: app.selectedAnnotation.color.slice(0, 7) + Logic.hex(value * 255)
                         })
                 }
-                SpinBox {
+                RealSpinBox {
                     objectName: "annotationStrokeWidth"
                     visible: app.selectedAnnotation && ["ink", "square", "circle", "line", "arrow"].indexOf(app.selectedAnnotation.kind) >= 0
-                    from: 1
-                    to: 32
-                    value: app.selectedAnnotation ? app.selectedAnnotation.strokeWidth || 2 : 2
-                    editable: true
+                    minimum: 0
+                    maximum: dialogs.annotationRules ? dialogs.annotationRules.max_border_width_pt : 0
+                    sourceValue: app.selectedAnnotation && Number.isFinite(app.selectedAnnotation.strokeWidth)
+                        ? app.selectedAnnotation.strokeWidth : dialogs.annotationRules ? dialogs.annotationRules.default_stroke_width_pt : 0
                     Accessible.name: qsTr("Annotation stroke width")
-                    onValueModified: app.updateSelectedAnnotation({
-                        strokeWidth: value
-                    })
+                    onPointsModified: function(points) { app.updateSelectedAnnotation({strokeWidth: points}); }
                 }
             }
             RowLayout {
@@ -1004,16 +1003,14 @@ Item {
                     textFormat: Text.PlainText
                     text: qsTr("Text size")
                 }
-                SpinBox {
+                RealSpinBox {
                     objectName: "annotationFontSize"
-                    from: 4
-                    to: 144
-                    value: app.selectedAnnotation ? app.selectedAnnotation.fontSize || 14 : 14
-                    editable: true
+                    minimum: dialogs.annotationRules ? dialogs.annotationRules.min_font_size_pt : 0
+                    maximum: dialogs.annotationRules ? dialogs.annotationRules.max_font_size_pt : 0
+                    sourceValue: app.selectedAnnotation && Number.isFinite(app.selectedAnnotation.fontSize) && app.selectedAnnotation.fontSize > 0
+                        ? app.selectedAnnotation.fontSize : dialogs.annotationRules ? dialogs.annotationRules.default_text_box_font_size_pt : 0
                     Accessible.name: qsTr("Text box font size")
-                    onValueModified: app.updateSelectedAnnotation({
-                        fontSize: value
-                    })
+                    onPointsModified: function(points) { app.updateSelectedAnnotation({fontSize: points}); }
                 }
                 ComboBox {
                     objectName: "annotationAlignment"

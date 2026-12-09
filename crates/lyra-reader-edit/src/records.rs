@@ -214,6 +214,10 @@ impl RecordAnnotation {
     /// on the page. The shell's Swift property delegates here through the FFI, so this is the only
     /// copy of the thresholds.
     pub fn has_valid_geometry(&self) -> bool {
+        let imported = self
+            .file_identity
+            .as_deref()
+            .is_some_and(|id| !id.is_empty());
         if !self.stroke_width.is_finite() || !(0.0..=200.0).contains(&self.stroke_width) {
             return false;
         }
@@ -242,9 +246,13 @@ impl RecordAnnotation {
                     _ => false,
                 }
             }
-            AnnotationKind::StickyNote => self
-                .shape_rect
-                .is_some_and(|rect| rect_finite(rect) && rect.width >= 1.0 && rect.height >= 1.0),
+            AnnotationKind::StickyNote => self.shape_rect.is_some_and(|rect| {
+                // The shared adoption rule accepts any positive imported note rectangle.
+                rect_finite(rect)
+                    && rect.width > 0.0
+                    && rect.height > 0.0
+                    && (imported || (rect.width >= 1.0 && rect.height >= 1.0))
+            }),
             AnnotationKind::Stamp => self.shape_rect.is_some_and(|rect| {
                 rect_finite(rect)
                     && rect.width >= 12.0
@@ -258,9 +266,13 @@ impl RecordAnnotation {
                     && !self.image_data.as_ref().is_none_or(Vec::is_empty)
             }),
             AnnotationKind::TextBox => self.shape_rect.is_some_and(|rect| {
+                // Imported FreeText can be smaller than the placement UI's 24 pt minimum.
+                // Adoption accepts a 1 pt box; its file identity keeps that geometry valid
+                // through cache encoding/reload without relaxing newly placed text boxes.
+                let minimum = if imported { 1.0 } else { 24.0 };
                 rect_finite(rect)
-                    && rect.width >= 24.0
-                    && rect.height >= 24.0
+                    && rect.width >= minimum
+                    && rect.height >= minimum
                     && self.font_size.is_finite()
                     && (1.0..=400.0).contains(&self.font_size)
             }),
@@ -1601,6 +1613,41 @@ mod tests {
             .join(name);
         std::fs::read(&path)
             .unwrap_or_else(|error| panic!("read golden {}: {error}", path.display()))
+    }
+
+    #[test]
+    fn one_point_adopted_text_boxes_round_trip_without_relaxing_new_placements() {
+        let bytes = br##"[{"id":"00000000-0000-0000-0000-000000000001","kind":"textBox","version":1,"page":0,"color":"#302B25FF","note":"Imported","createdAt":800000000,"rect":{"x":10,"y":20,"width":1,"height":1},"fontSize":12,"fileIdentity":"nm:source-note"}]"##;
+        let decoded = decode(bytes, 1, &[]).expect("valid adopted geometry");
+        assert_eq!(
+            decoded.annotations.len(),
+            1,
+            "a known adopted box must not be preserved as opaque"
+        );
+        let encoded = encode(
+            &decoded.annotations,
+            &decoded.bookmarks,
+            &decoded.slots,
+            &[],
+        )
+        .expect("encode adopted box");
+        let reopened = decode(&encoded, 1, &[]).expect("reload adopted box");
+        assert_eq!(reopened.annotations, decoded.annotations);
+        let mut note: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        note[0]["kind"] = serde_json::json!("stickyNote");
+        note[0]["rect"]["width"] = serde_json::json!(0.5);
+        note[0]["rect"]["height"] = serde_json::json!(0.5);
+        assert!(decode(&serde_json::to_vec(&note).unwrap(), 1, &[]).is_ok());
+        note[0].as_object_mut().unwrap().remove("fileIdentity");
+        assert!(decode(&serde_json::to_vec(&note).unwrap(), 1, &[]).is_err());
+        let mut value: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        value[0].as_object_mut().unwrap().remove("fileIdentity");
+        assert!(decode(&serde_json::to_vec(&value).unwrap(), 1, &[]).is_err());
+        value[0]["fileIdentity"] = serde_json::json!("nm:source-note");
+        for width in [0.0, -1.0, 0.5] {
+            value[0]["rect"]["width"] = serde_json::json!(width);
+            assert!(decode(&serde_json::to_vec(&value).unwrap(), 1, &[]).is_err());
+        }
     }
 
     #[test]

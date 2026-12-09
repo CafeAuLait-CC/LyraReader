@@ -464,7 +464,9 @@ ApplicationWindow {
     readonly property var activeSearchHit: searchIndex >= 0 && searchIndex < searchResults.length ? searchResults[searchIndex] : null
     readonly property var markState: currentReader.data.marks || {
         annotations: [],
-        file_annotations: currentReader.data.annotations || [],
+        // The raw annotations command retains PDF subtype DTOs. Only marks supplies the
+        // shared canvas projection (rect, cache kind, artwork); wait for that snapshot.
+        file_annotations: [],
         bookmarks: []
     }
     readonly property var bookmarks: markState.bookmarks || []

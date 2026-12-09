@@ -6930,7 +6930,13 @@ LyraMenu {
         const auto savedRect=savedQuads.first().toMap();
         QVERIFY(qAbs(savedRect.value("width_pt").toDouble()-bounds.value("width").toDouble())<0.05);
     }
+    void printingUsesImmutableEditedPagesAndKeepsTheSourceUntouched_data() {
+        QTest::addColumn<bool>("showProgress");
+        QTest::newRow("without-progress") << false;
+        QTest::newRow("visible-progress") << true;
+    }
     void printingUsesImmutableEditedPagesAndKeepsTheSourceUntouched() {
+        QFETCH(bool,showProgress);
         QTemporaryDir scratch;
         QVERIFY(scratch.isValid());
         const auto path=scratch.path()+"/original.pdf",output=scratch.path()+"/printed.pdf";
@@ -6948,7 +6954,7 @@ LyraMenu {
         printer->setFromTo(1,2);
         printer->setPrintRange(QPrinter::PageRange);
         bool done=false;QString printError;
-        PdfPrintJob::start(reader.documentHandle(),reader.pages(),printer,0,[&](QString error){printError=error;done=true;},false);
+        PdfPrintJob::start(reader.documentHandle(),reader.pages(),printer,0,[&](QString error){printError=error;done=true;},showProgress);
         reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
         QTRY_VERIFY_WITH_TIMEOUT(done,20000);
         QVERIFY2(printError.isEmpty(),qPrintable(printError));
@@ -7053,6 +7059,46 @@ LyraMenu {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/typed-reopen.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         QVERIFY(QMetaObject::invokeMethod(view.window,"setFillTool",Q_ARG(QVariant,"signature")));auto *type=visualItem(view.window->contentItem(),"typeSignatureButton");QVERIFY(type);QVERIFY(QMetaObject::invokeMethod(type,"clicked"));auto *dialog=view.window->findChild<QObject *>("typedSignatureDialog"),*name=view.window->findChild<QObject *>("typedSignatureName");QVERIFY(dialog && name);QTRY_VERIFY(dialog->property("opened").toBool());name->setProperty("text","Dana Example");QTRY_VERIFY(dialog->property("canPlace").toBool());const auto epoch=reader->documentGeneration();reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);QVERIFY(reader->documentGeneration()!=epoch);QTRY_VERIFY(!dialog->property("canPlace").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));QVERIFY(view.window->property("annotationTool").toString()!="signature");QVERIFY(!reader->hasUnsavedChanges());
         QVERIFY(QMetaObject::invokeMethod(view.window,"clearFillTool"));QVERIFY(QMetaObject::invokeMethod(view.window,"setFillTool",Q_ARG(QVariant,"signature")));QVERIFY(QMetaObject::invokeMethod(type,"clicked"));reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);QTRY_VERIFY(dialog->property("opened").toBool());name->setProperty("text","Late name");QVERIFY(!dialog->property("contextMatches").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));
+    }
+    void annotationInspectorKeepsSharedLimitsAndFractionalPointsWithoutWritingOnOpen() {
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|ReferenceError:|Binding loop|Unable to assign).*"));
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("inspector-points.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
+        NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());
+        auto *dialog=view.window->findChild<QObject *>("annotationEditor");QVERIFY(dialog);
+        const auto inspect=[&](QVariantMap entry,const QString &control,double points) {
+            const auto request=reader->submit("mark_create",{{"entry",entry}});Q_UNUSED(request);
+            QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));
+            const auto annotations=reader->data().value("marks").toMap().value("annotations").toList();QVERIFY(!annotations.isEmpty());
+            view.window->setProperty("selectedAnnotation",annotations.last());QVERIFY(QMetaObject::invokeMethod(dialog,"open"));QTRY_VERIFY(dialog->property("visible").toBool());
+            auto *field=dialog->findChild<QObject *>(control);QVERIFY(field);
+            const auto displayed=[&]{bool ok=false;const auto value=field->property("locale").value<QLocale>().toDouble(field->property("displayText").toString(),&ok);return ok && qAbs(value-points)<.001;};
+            QTRY_VERIFY2(displayed(),qPrintable(field->property("displayText").toString()));
+            QTest::qWait(100);QCOMPARE(reader->data().value("marks").toMap().value("annotations").toList(),annotations);
+            QVERIFY(QMetaObject::invokeMethod(dialog,"close"));
+        };
+        for(double points:{1.,12.5,400.}){inspect({{"kind","textBox"},{"page",0},{"version",1},{"rect",QVariantMap{{"x",70},{"y",100},{"width",120},{"height",60}}},{"fontSize",points},{"note","Synthetic text"},{"color","#302B25FF"}},"annotationFontSize",points);if(QTest::currentTestFailed())return;}
+        for(double points:{.1,1.,200.}){inspect({{"kind","square"},{"page",0},{"version",1},{"rect",QVariantMap{{"x",70},{"y",200},{"width",120},{"height",60}}},{"strokeWidth",points},{"note",""},{"color","#88611BFF"}},"annotationStrokeWidth",points);if(QTest::currentTestFailed())return;}
+    }
+    void smallFileTextAdoptionSurvivesCacheReloadAndPdfSave() {
+        QTest::failOnWarning(QRegularExpression(".*(TypeError:|ReferenceError:|Binding loop|Unable to assign).*"));
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("small-file-text.pdf");
+        QVERIFY(QFile::copy(root+"/tests/fixtures/adoption-small-text.pdf",path));
+        NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
+        const auto files=reader->data().value("marks").toMap().value("file_annotations").toList();QCOMPARE(files.size(),2);QString id;
+        for(const auto &v:files)if(v.toMap().value("kind").toString()=="textBox")id=v.toMap().value("id").toString();QVERIFY(!id.isEmpty());
+        reader->submit("file_adopt",{{"id",id}});QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));
+        const auto annotations=reader->data().value("marks").toMap().value("annotations").toList();QCOMPARE(annotations.size(),1);
+        QCOMPARE(annotations.first().toMap().value("rect").toMap().value("width").toDouble(),1.);
+        {ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(reopened.pageCount()==1 && !reopened.pendingCommands());
+         QCOMPARE(reopened.data().value("marks").toMap().value("annotations").toList().size(),1);QVERIFY(reopened.error().isEmpty());}
+        QVERIFY(QMetaObject::invokeMethod(view.window,"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        QTRY_VERIFY(!reader->hasUnsavedChanges());QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));
+        ReaderController saved;saved.openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(saved.pageCount()==1 && !saved.pendingCommands());
+        saved.submit("annotations");QTRY_COMPARE(saved.pendingCommands(),0);bool found=false;
+        for(const auto &v:saved.data().value("annotations").toList())if(v.toMap().value("kind").toString()=="freeText"){
+            found=true;QVERIFY(qAbs(v.toMap().value("width_pt").toDouble()-1.)<.01);QCOMPARE(v.toMap().value("contents").toString(),QString("Imported text"));}
+        QVERIFY(found);
     }
     void stampsAndSignaturesUseNativeGesturesAndPreserveTransparentPixels() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());
