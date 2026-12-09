@@ -6,7 +6,7 @@ use lyra_reader_ai::translation::{
     Cache, Entry, MAX_ANSWER_BYTES, MAX_BYTES, MAX_CONCURRENT, PROMPT_VERSION, cache_key,
 };
 use lyra_reader_core::Rect;
-use lyra_reader_ffi::{api::*, translation::TranslationTargetRecord};
+use lyra_reader_ffi::api::*;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -31,6 +31,65 @@ pub(crate) use revisions::RevisionChange;
 
 const FILE: &str = "translations.json";
 const DEFAULT_LANGUAGE: &str = "English";
+
+/// One prepared page's characters for the shared translation block/target functions.
+///
+/// The Linux desktop bridge used to expose this through Linux-only
+/// `LyraReaderDocument::text_translation_*` methods. Master now owns the rules as pure
+/// `api::translation_blocks` / `api::translation_targets` functions over a page value, so this
+/// adapter keeps the document-specific parts: the typed "not prepared" answer and one page
+/// transfer reused by every row of an inspect/retry operation.
+struct TranslationPage {
+    page: u32,
+    chars: Vec<TextChar>,
+}
+
+impl TranslationPage {
+    /// Resolve the page exactly like the retired document methods: an unknown page is an error,
+    /// a page the selection cache has not warmed yet is the typed `None` (never a PDFium read).
+    fn load(document: &Arc<LyraReaderDocument>, page: u32) -> Result<Option<Self>, String> {
+        if document
+            .prepared_selection_text_page(page)
+            .map_err(|error| error.to_string())?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let text_page = document
+            .text_page(page)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(Self {
+            page,
+            chars: text_page.chars,
+        }))
+    }
+
+    fn blocks(&self) -> Vec<TranslationTargetRecord> {
+        lyra_reader_ffi::api::translation_blocks(self.page, self.chars.clone())
+            .into_iter()
+            .map(block_target)
+            .collect()
+    }
+
+    fn targets(&self, start: u32, end: u32) -> Vec<TranslationTargetRecord> {
+        lyra_reader_ffi::api::translation_targets(self.page, self.chars.clone(), start, end)
+    }
+}
+
+/// The shared block record has no `is_block` flag (a block is always a block); the Qt overlay
+/// stores blocks and free targets in one table, so it keeps the historical flag set to `true`.
+fn block_target(block: TranslationBlockRecord) -> TranslationTargetRecord {
+    TranslationTargetRecord {
+        page: block.page,
+        start: block.start,
+        end: block.end,
+        rect: block.rect,
+        line_rects: block.line_rects,
+        source_text: block.source_text,
+        source_font_pt: block.source_font_pt,
+        is_block: true,
+    }
+}
 
 #[derive(Default)]
 struct Store {
@@ -250,10 +309,7 @@ impl Translations {
                 .text_page(selection.page)
                 .map_err(|e| e.to_string())?;
         }
-        // The ordinary shared resolver validates the complete selection first.
-        document
-            .text_translation_targets(selection.page, selection.start, selection.end)
-            .map_err(|e| e.to_string())?
+        let page = TranslationPage::load(document, selection.page)?
             .ok_or("The translation text page is not prepared.")?;
         let first = selection.start.min(selection.end);
         let last = selection.start.max(selection.end);
@@ -272,10 +328,7 @@ impl Translations {
                     "Only failed passages inside the current selection can be retried.".into(),
                 );
             }
-            let current = document
-                .text_translation_targets(old.page, old.start, old.end)
-                .map_err(|e| e.to_string())?
-                .ok_or("The translation text page was evicted.")?;
+            let current = page.targets(old.start, old.end);
             let expected = serde_json::to_value(old).map_err(|e| e.to_string())?;
             let mut found = None;
             for target in current {
@@ -318,10 +371,9 @@ impl Translations {
                     .text_page(selection.page)
                     .map_err(|e| e.to_string())?;
             }
-            document
-                .text_translation_targets(selection.page, selection.start, selection.end)
-                .map_err(|e| e.to_string())?
+            TranslationPage::load(document, selection.page)?
                 .ok_or("The translation text page is not prepared.")?
+                .targets(selection.start, selection.end)
         };
         if targets.is_empty() {
             return Err("The selection has no text to translate.".into());
@@ -744,16 +796,12 @@ impl Translations {
         if !document.text_page_prepared(page) {
             document.text_page(page).map_err(|e| e.to_string())?;
         }
-        let blocks = document
-            .text_translation_blocks(page)
-            .map_err(|e| e.to_string())?
+        let translation_page = TranslationPage::load(document, page)?
             .ok_or("The translation page is not prepared.")?;
-        let characters = document
-            .prepared_selection_text_page(page)
-            .map_err(|e| e.to_string())?
-            .ok_or("The translation page was evicted during validation.")?
-            .chars()
-            .len();
+        let blocks = translation_page.blocks();
+        // Same character count the retired cache-handle lookup answered with: a page transfer
+        // holds the selection cache's full character vector, including whitespace.
+        let characters = translation_page.chars.len();
         let mut valid = Vec::new();
         let mut stale = 0usize;
         for entry in entries {
@@ -771,10 +819,7 @@ impl Translations {
                     stale += 1;
                     continue;
                 }
-                let targets = document
-                    .text_translation_targets(page, start, end)
-                    .map_err(|e| e.to_string())?
-                    .ok_or("The translation page was evicted during validation.")?;
+                let targets = translation_page.targets(start, end);
                 targets.iter().find(matches).cloned()
             } else {
                 None
@@ -1104,10 +1149,10 @@ mod tests {
         let mut cache = Cache::default();
         for page in 0..document.page_count() {
             let text = document.text_page(page).unwrap();
-            let target = document
-                .text_translation_targets(page, 0, text.chars.len() as u32 - 1)
+            let target = TranslationPage::load(&document, page)
                 .unwrap()
                 .unwrap()
+                .targets(0, text.chars.len() as u32 - 1)
                 .remove(0);
             let rect = Rect::new(
                 target.rect.x_pt,
@@ -1934,5 +1979,74 @@ mod tests {
             fs::read(fixture.cache.directory.join(FILE)).unwrap(),
             b"foreign bytes"
         );
+    }
+    fn adapter_document(name: &str) -> Arc<LyraReaderDocument> {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures")
+            .join(name);
+        LyraReaderEngine::new()
+            .open_document(path.to_string_lossy().into_owned(), None)
+            .unwrap()
+    }
+
+    /// The Qt overlay consumed these records before the Linux-only document methods were
+    /// removed. The golden is the old adapter's serialized output; the shared master records
+    /// plus the local block conversion must keep reproducing it field for field.
+    #[test]
+    fn shared_translation_records_match_the_pre_unification_qt_adapter() {
+        let golden: Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/desktop-text-adapter-golden.json"
+        ))
+        .unwrap();
+        let mut blocks = 0usize;
+        let mut targets = 0usize;
+        for case in golden.as_array().unwrap() {
+            let fixture = case["fixture"].as_str().unwrap();
+            let page = u32::try_from(case["page"].as_u64().unwrap()).unwrap();
+            let expected = &case["translation"];
+            let document = adapter_document(fixture);
+            let _ = document.text_page(page).unwrap();
+            let adapter = TranslationPage::load(&document, page).unwrap().unwrap();
+            let actual_blocks = adapter.blocks();
+            assert_eq!(
+                serde_json::to_value(&actual_blocks).unwrap(),
+                expected["blocks"],
+                "{fixture}.blocks"
+            );
+            blocks += actual_blocks.len();
+            assert_eq!(
+                serde_json::to_value(adapter.targets(0, adapter.chars.len() as u32 - 1)).unwrap(),
+                expected["targets_all"],
+                "{fixture}.targets_all"
+            );
+            for (index, expected_targets) in expected["targets_per_block"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .enumerate()
+            {
+                let block = &actual_blocks[index];
+                assert_eq!(
+                    serde_json::to_value(adapter.targets(block.start, block.end)).unwrap(),
+                    *expected_targets,
+                    "{fixture}.targets_per_block[{index}]"
+                );
+            }
+            for target_case in expected["target_cases"].as_array().unwrap() {
+                let selection = target_case["selection"].as_array().unwrap();
+                let start = u32::try_from(selection[0].as_u64().unwrap()).unwrap();
+                let end = u32::try_from(selection[1].as_u64().unwrap()).unwrap();
+                let actual = adapter.targets(start, end);
+                assert_eq!(
+                    serde_json::to_value(&actual).unwrap(),
+                    target_case["targets"],
+                    "{fixture}.target_cases[{}]",
+                    target_case["label"].as_str().unwrap()
+                );
+                targets += actual.len();
+            }
+        }
+        assert_eq!(blocks, 6, "golden block count");
+        assert_eq!(targets, 14, "golden free/block target count");
     }
 }

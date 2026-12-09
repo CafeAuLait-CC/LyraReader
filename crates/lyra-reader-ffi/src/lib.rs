@@ -48,9 +48,7 @@ pub mod format;
 mod index_cache;
 pub mod navigation;
 pub mod page_selection;
-pub mod passages;
 pub mod transaction;
-pub mod translation;
 pub mod wheel;
 pub use api::{DocumentSummary, LyraReaderDocument, LyraReaderEngine, LyraReaderFfiError};
 pub use navigation::{
