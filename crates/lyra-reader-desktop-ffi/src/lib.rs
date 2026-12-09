@@ -28,6 +28,7 @@ mod prereading;
 mod quit;
 mod reading_history;
 mod reading_notes;
+mod reading_position;
 mod region;
 mod region_export;
 mod region_store;

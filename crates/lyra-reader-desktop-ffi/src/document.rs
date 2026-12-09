@@ -665,13 +665,26 @@ impl DesktopDocument {
     }
     pub fn info(&self) -> Result<Value, String> {
         let current = self.active()?;
-        let document_id = self
-            .marks
-            .lock()
-            .map_err(|_| "Annotation state is unavailable")?
-            .cache_location()
-            .ok()
-            .and_then(|cache| cache.document_id().map(str::to_owned));
+        let (document_id, document_identity) = {
+            let marks = self
+                .marks
+                .lock()
+                .map_err(|_| "Annotation state is unavailable")?;
+            match marks.cache_location() {
+                Ok(cache) => (
+                    cache.document_id().map(str::to_owned),
+                    cache.document_identity().map(|identity| {
+                        json!({
+                            "document_id": identity.document_id,
+                            "canonical_path": identity.canonical_path,
+                            "sha256": identity.sha256,
+                            "size": identity.size,
+                        })
+                    }),
+                ),
+                Err(_) => (None, None),
+            }
+        };
         let layout = self
             .layout
             .read()
@@ -684,6 +697,11 @@ impl DesktopDocument {
         // Private revisions keep the source cache's identity. An unavailable cache leaves
         // this optional decoration unknown rather than blocking document reading.
         value["document_id"] = json!(document_id);
+        // The Qt shell keys saved reading positions on the engine identity, exactly like the
+        // macOS shell. `document_id` alone is an irreversible hash; the canonical path and the
+        // content digest are what let a position follow a move/rename while a replaced revision
+        // at the same path does not inherit it.
+        value["document_identity"] = document_identity.unwrap_or(Value::Null);
         value["rows"] = rows;
         value["mode"] = json!(layout_mode_name(layout.mode()));
         Ok(value)
@@ -2029,6 +2047,7 @@ mod tests {
             "The layout row snapshot exceeds its geometry limit"
         );
     }
+    use sha2::Digest;
     use std::{
         fs,
         path::PathBuf,
@@ -3560,13 +3579,35 @@ mod tests {
     fn home_identity_tracks_source_bytes_across_private_revisions_and_save() {
         let fixture = Fixture::new("text-page.pdf");
         let doc = fixture.open();
-        let source = doc.info().unwrap()["document_id"].clone();
+        let opened = doc.info().unwrap();
+        let source = opened["document_id"].clone();
+        // The reading-position identity needs the two halves of the DocumentId, not just the
+        // irreversible key: the canonical path and the content digest.
+        let identity = opened["document_identity"].clone();
+        assert_eq!(identity["document_id"], source);
+        assert_eq!(
+            Path::new(identity["canonical_path"].as_str().unwrap()),
+            fixture.path.canonicalize().unwrap().as_path()
+        );
+        let bytes = fs::read(&fixture.path).unwrap();
+        assert_eq!(identity["size"].as_u64().unwrap(), bytes.len() as u64);
+        assert_eq!(
+            identity["sha256"].as_str().unwrap(),
+            sha2::Sha256::digest(&bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>()
+        );
         let staged = doc
             .command(
                 json!({"op":"page_stage","operation":{"Rotate":{"pages":[0],"quarter_turns":1}}}),
             )
             .unwrap();
         assert_eq!(staged["info"]["document_id"], source);
+        assert_eq!(
+            staged["info"]["document_identity"], identity,
+            "a private revision keeps the source cache's identity"
+        );
         assert_ne!(
             doc.active().unwrap().document_id(),
             source.as_str().unwrap()
@@ -3579,6 +3620,14 @@ mod tests {
         assert_eq!(
             saved["info"]["document_id"],
             doc.active().unwrap().document_id()
+        );
+        assert_ne!(
+            saved["info"]["document_identity"]["sha256"], identity["sha256"],
+            "a verified in-place save changes the bytes a reading position is keyed on"
+        );
+        assert_eq!(
+            saved["info"]["document_identity"]["canonical_path"], identity["canonical_path"],
+            "the path half is unchanged by an in-place save"
         );
     }
 

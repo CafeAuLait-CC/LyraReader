@@ -237,6 +237,11 @@ impl DocumentCache {
             .as_ref()
             .map(|identity| identity.document_id.as_str())
     }
+    /// The source's full engine identity (canonical path, digests), for identity-keyed
+    /// shell state such as the saved reading position.
+    pub fn document_identity(&self) -> Option<&DocumentIdentityRecord> {
+        self.identity.as_ref()
+    }
     pub fn open(document: &Path, root: &Path) -> Result<Self, String> {
         Self::open_with_identity(document, root, None)
     }
