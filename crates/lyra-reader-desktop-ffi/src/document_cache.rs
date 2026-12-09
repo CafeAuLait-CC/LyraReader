@@ -87,7 +87,7 @@ pub(super) fn legacy_key(path: &Path) -> String {
         .collect()
 }
 
-fn private_directory(path: &Path) -> Result<(), String> {
+pub(super) fn private_directory(path: &Path) -> Result<(), String> {
     let mut options = fs::DirBuilder::new();
     options.recursive(true);
     #[cfg(unix)]

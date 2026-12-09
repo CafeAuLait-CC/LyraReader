@@ -177,7 +177,6 @@ const FAIL_FAST_SITES: &[(&str, usize)] = &[
     ("crates/lyra-reader-ffi/src/api.rs", 3),
     // Linux desktop transport: every mutex acquisition fails fast with a typed message, so
     // these are policy-consistent direct locks listed for visibility, not exemptions.
-    ("crates/lyra-reader-desktop-ffi/src/audit.rs", 2),
     ("crates/lyra-reader-desktop-ffi/src/chatgpt_auth.rs", 1),
     ("crates/lyra-reader-desktop-ffi/src/connection_test.rs", 1),
     ("crates/lyra-reader-desktop-ffi/src/document.rs", 42),

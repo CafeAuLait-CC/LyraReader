@@ -1,0 +1,14 @@
+{
+  "file_lines": 4,
+  "row_keys": [
+    "action",
+    "at_unix_ms",
+    "code",
+    "duration_ms",
+    "http_status",
+    "id",
+    "local",
+    "outcome",
+    "version"
+  ]
+}

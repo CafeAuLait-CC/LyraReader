@@ -47,6 +47,9 @@ impl RequestAudit for TrackedRequest {
     fn finished(&self, outcome: RequestOutcome) -> Result<(), AiError> {
         self.audit.finished(outcome)
     }
+    fn part_started(&self, index: u32) -> Result<(), AiError> {
+        self.audit.part_started(index)
+    }
 }
 pub(super) fn track_request(
     audit: Arc<dyn RequestAudit>,

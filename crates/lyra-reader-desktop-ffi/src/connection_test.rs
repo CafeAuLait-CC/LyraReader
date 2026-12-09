@@ -141,10 +141,8 @@ impl Service {
                         return Err("Prepare the connection test before starting it.".into());
                     }
                     let plan = state.plan.clone().ok_or("The connection test is missing")?;
-                    let audit = crate::audit::connection_test_observer(
-                        crate::document_cache::default_root()?,
-                        plan.is_local,
-                    );
+                    let audit =
+                        crate::audit::observer(crate::document_cache::default_root()?, &plan);
                     state.started = Some(Instant::now());
                     match start_ai_request_audited(plan, api_key, false, Some(audit)) {
                         Ok(request) => {

@@ -469,7 +469,7 @@ impl DesktopDocument {
             "Standard".into(),
         )?);
         let worker_analysis = Arc::clone(&analysis);
-        let audit = crate::audit::observer(cache.root.clone(), plan.action, plan.is_local);
+        let audit = crate::audit::observer(cache.root.clone(), &plan);
         let cancel = CancellationToken::new();
         let worker_cancel = cancel.clone();
         let progress = Arc::new(Mutex::new(Progress {

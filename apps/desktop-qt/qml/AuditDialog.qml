@@ -25,16 +25,16 @@ Dialog {
         const names={summarise:qsTr("Summary"),selection_question:qsTr("Selection question"),translation:qsTr("Translation"),document_chat:qsTr("Document chat"),region_question:qsTr("Region question"),summary_layer:qsTr("Layered summary"),connection_test:qsTr("Connection test")};
         return names[key] || qsTr("Unknown action");
     }
-    function outcomeName(key){return key==="sent" ? qsTr("Completed") : key==="failed" ? qsTr("Failed") : key==="cancelled" ? qsTr("Stopped") : qsTr("Pending or interrupted");}
+    function outcomeName(key){return key==="sent" ? qsTr("Completed") : key==="failed" ? qsTr("Failed") : key==="cancelled" ? qsTr("Stopped") : key==="refused" ? qsTr("Refused before sending") : qsTr("Pending or interrupted");}
     function durationText(value){return value>9007199254740991 ? qsTr("About %1 ms").arg(value) : qsTr("%1 ms").arg(value);}
     function codeName(key) {
-        const names={http_error:qsTr("HTTP error"),unauthorized:qsTr("Authorization"),rate_limited:qsTr("Rate limited"),offline:qsTr("Offline"),local_server:qsTr("Local server"),unreachable:qsTr("Unreachable"),timeout:qsTr("Timeout"),protocol:qsTr("Protocol"),settings:qsTr("Settings"),other:qsTr("Other")};
+        const names={no_endpoint:qsTr("No endpoint"),no_api_key:qsTr("No API key"),signed_out:qsTr("Signed out"),connection_changed:qsTr("Connection changed"),keychain_unavailable:qsTr("Credential store unavailable"),vision_unsupported:qsTr("Image input unsupported"),empty_context:qsTr("Empty context"),nothing_relevant:qsTr("Nothing relevant"),invalid_settings:qsTr("Invalid settings"),not_configured:qsTr("Not configured"),http_error:qsTr("HTTP error"),unauthorized:qsTr("Authorization"),rate_limited:qsTr("Rate limited"),offline:qsTr("Offline"),local_server:qsTr("Local server"),unreachable:qsTr("Unreachable"),timeout:qsTr("Timeout"),protocol:qsTr("Protocol"),protocol_error:qsTr("Protocol"),unsupported_capability:qsTr("Unsupported capability"),provider_error:qsTr("Provider error"),settings:qsTr("Settings"),other:qsTr("Other")};
         return key ? names[key] || qsTr("Unknown result") : "";
     }
     contentItem:ColumnLayout {
         spacing:8
-        Label {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Stored only on this device. Each entry records an audited HTTP attempt, including retries: time, action, local/remote endpoint category, result and duration.");color:audit.colors.textSecondary}
-        Label {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("No document text, questions, answers, filenames, paths, host/model names, image bytes or credentials are stored here. Viewing or clearing this trail sends nothing.");color:audit.colors.textSecondary}
+        Label {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("Stored only on this device. Each entry records an audited HTTP attempt, including retries: time, action, endpoint host, model, local/remote endpoint category, result and duration.");color:audit.colors.textSecondary}
+        Label {Layout.fillWidth:true;wrapMode:Text.Wrap;text:qsTr("No document text, questions, answers, filenames, paths, image bytes or credentials are stored here. Viewing or clearing this trail sends nothing.");color:audit.colors.textSecondary}
         Label {objectName:"auditError";text:audit.error;visible:text.length>0;Layout.fillWidth:true;wrapMode:Text.Wrap;color:audit.colors.warningFg;textFormat:Text.PlainText}
         RowLayout {
             Layout.fillWidth:true

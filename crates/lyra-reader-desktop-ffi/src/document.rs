@@ -1662,7 +1662,7 @@ impl DesktopDocument {
                     .map(Path::to_path_buf)
                     .map(Ok)
                     .unwrap_or_else(crate::document_cache::default_root)?;
-                let audit = crate::audit::observer(root, plan.action, plan.is_local);
+                let audit = crate::audit::observer(root, &plan);
                 let (audit, provenance) =
                     if plan.action == AiActionRecord::RegionQuestion && plan.parts.len() == 1 {
                         if let Some((id, turn)) = r
@@ -2824,11 +2824,7 @@ mod tests {
         let doc = fixture.open();
         let id = saved_region(&doc);
         let turn = crate::marks::uuid().unwrap();
-        let audit = crate::audit::observer(
-            fixture.directory.clone(),
-            AiActionRecord::RegionQuestion,
-            true,
-        );
+        let audit = crate::audit::test_observer(fixture.directory.clone());
         let (audit, proof) =
             crate::region_store::track_request(audit, id.clone(), turn.clone(), vec![1]);
         audit.started().unwrap();

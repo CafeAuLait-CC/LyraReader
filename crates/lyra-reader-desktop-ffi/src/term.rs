@@ -141,8 +141,7 @@ impl TermService {
                 }
                 // Dispatch only the stored, fully compared typed plan. The native caller cannot
                 // swap the body, source pages, endpoint or connection after review.
-                let audit =
-                    crate::audit::observer(self.audit_root.clone(), plan.action, plan.is_local);
+                let audit = crate::audit::observer(self.audit_root.clone(), &plan);
                 let job = if account.is_some() {
                     start_chatgpt_request_audited(
                         plan,

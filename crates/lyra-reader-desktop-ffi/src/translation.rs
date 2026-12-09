@@ -588,7 +588,7 @@ impl Translations {
                 .audit_root
                 .as_ref()
                 .ok_or("The translation audit directory is unavailable.")?;
-            let observer = crate::audit::observer(root.clone(), plan.action, plan.is_local);
+            let observer = crate::audit::observer(root.clone(), &plan);
             let job = if self.account.is_some() {
                 start_chatgpt_request_audited(plan, key.clone(), observer)
             } else {
