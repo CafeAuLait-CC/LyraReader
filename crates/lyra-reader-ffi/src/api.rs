@@ -55,7 +55,9 @@ use lyra_reader_pdfium::{
     read_embedded_bookmarks, split_pages,
 };
 use lyra_reader_render::plan as render_plan;
-use lyra_reader_session::{DocumentLayout, LayoutMode};
+use lyra_reader_session::{
+    DisplayLayout, DocumentLayout, LayoutAnchor, LayoutMode, PaperGap, Presentation,
+};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -684,6 +686,36 @@ impl ReaderLayout {
             Self::Facing => LayoutMode::Facing,
         }
     }
+}
+
+/// Display-only vertical space the shell adds around the engine's rows.
+///
+/// The inset is in content points (the preset inset divided by zoom). The extra row gap is the
+/// temporary Fit Page spacing, already reduced by the reader's preferred page gap. Neither
+/// changes the engine's layout; [`LyraReaderDocument::display_content_height_pt`] composes them
+/// with it.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct LayoutPresentationRecord {
+    pub inset_pt: f64,
+    pub extra_row_gap_pt: f64,
+}
+
+/// One conversation card's inserted gap, in display space.
+///
+/// `split_pt` is a page-local inside-page tear; `None` is a gap at the page's row foot. The
+/// typed record replaces the shell's former `tearSplitPt`/`regionGapHeightPt` arithmetic.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct PaperGapRecord {
+    pub page: u32,
+    pub split_pt: Option<f64>,
+    pub gap_pt: f64,
+}
+
+/// A reading position: page under the viewport top and offset from its display top.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct LayoutAnchorRecord {
+    pub page: u32,
+    pub offset_y_pt: f64,
 }
 
 /// The engine handle owned by the shell.
@@ -4208,6 +4240,213 @@ impl LyraReaderDocument {
             }
         };
         Ok(ai_plan_record(plan))
+    }
+}
+
+impl LyraReaderDocument {
+    /// Composes the cached engine layout with the shell's display-only space.
+    ///
+    /// `paper_gaps` borrows the caller's records for the duration of the closure; the shell
+    /// rebuilds that small list from its open conversation cards on each call.
+    fn display_layout_with<T>(
+        &self,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: &[PaperGapRecord],
+        body: impl FnOnce(&DisplayLayout<'_>) -> T,
+    ) -> T {
+        let base = self.layout(layout, gap_pt);
+        let presentation = Presentation {
+            inset_pt: presentation.inset_pt,
+            extra_row_gap_pt: presentation.extra_row_gap_pt,
+        };
+        let gaps: Vec<PaperGap> = paper_gaps
+            .iter()
+            .map(|gap| PaperGap {
+                page: gap.page,
+                split_pt: gap.split_pt,
+                gap_pt: gap.gap_pt,
+            })
+            .collect();
+        let display = DisplayLayout::new(&base, presentation, &gaps);
+        body(&display)
+    }
+}
+
+/// Reading anchors and display-only scroll normalization.
+///
+/// These are the portable rules the macOS shell used to keep in `AppState`: the page under the
+/// viewport top plus the offset inside it, restoring that anchor after a layout change, the
+/// display content height, and the offset saved as the reading position once conversation gaps
+/// and Fit Page spacing are removed. See `lyra_reader_session::anchor` for the implementation.
+#[uniffi::export]
+impl LyraReaderDocument {
+    /// The page under `display_y_pt` and the offset from that page's display top.
+    ///
+    /// `fallback_page` names the place when the probe falls between two pages (an inter-page
+    /// gap); the shell passes the page it showed before, matching the historical behaviour.
+    pub fn reading_layout_anchor(
+        &self,
+        display_y_pt: f64,
+        fallback_page: u32,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<LayoutAnchorRecord> {
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display
+                .anchor(display_y_pt, fallback_page)
+                .map(|anchor| LayoutAnchorRecord {
+                    page: anchor.page,
+                    offset_y_pt: anchor.offset_y_pt,
+                })
+        })
+    }
+
+    /// The scroll offset that restores `anchor`, clamped to the display content range.
+    ///
+    /// `viewport_height_pt` is in content points (the shell divides the pixel viewport by the
+    /// effective zoom before asking), so the returned offset is directly assignable.
+    pub fn restore_reading_layout_anchor(
+        &self,
+        anchor: LayoutAnchorRecord,
+        viewport_height_pt: f64,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<f64> {
+        let anchor = LayoutAnchor {
+            page: anchor.page,
+            offset_y_pt: anchor.offset_y_pt,
+        };
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.restore_scroll_y_pt(anchor, viewport_height_pt)
+        })
+    }
+
+    /// The page under a display point, or `None` when the point falls between two rows.
+    pub fn display_page_at(
+        &self,
+        display_y_pt: f64,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<u32> {
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.current_page(display_y_pt)
+        })
+    }
+
+    /// The reading position to persist: display space minus insets, fitted gaps and card gaps.
+    ///
+    /// `fallback_page` has the same meaning as in [`Self::reading_layout_anchor`].
+    pub fn unshifted_paper_scroll_y(
+        &self,
+        display_y_pt: f64,
+        fallback_page: u32,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<f64> {
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.unshifted_scroll_y_pt(display_y_pt, fallback_page)
+        })
+    }
+
+    /// A page's display top (engine top plus insets, fitted row gaps and card gaps).
+    pub fn display_page_top_pt(
+        &self,
+        page: u32,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<f64> {
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.display_page_top_pt(page)
+        })
+    }
+
+    /// The Fit Page row shift of a page (`row × extra row gap`), in content points.
+    pub fn fitted_page_shift_pt(
+        &self,
+        page: u32,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+    ) -> Option<f64> {
+        self.display_layout_with(layout, gap_pt, presentation, &[], |display| {
+            display.fitted_row_shift_pt(page)
+        })
+    }
+
+    /// Total scrolling height including both document insets, fitted row gaps and card gaps.
+    pub fn display_content_height_pt(
+        &self,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> f64 {
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.content_height_pt()
+        })
+    }
+
+    /// The display top of a paper gap (a card's inserted space), by index in `paper_gaps`.
+    pub fn paper_gap_top_pt(
+        &self,
+        index: u32,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<f64> {
+        let index = usize::try_from(index).ok()?;
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.paper_gap_top_pt(index)
+        })
+    }
+
+    /// Pages overlapping a display viewport, in reading order, with display tops.
+    ///
+    /// The placements report `None` for a page whose size PDFium could not measure, exactly as
+    /// [`Self::visible_pages_for`] does; the shell applies its historical fallback size.
+    // UniFFI generates one Swift label per argument; grouping them in a record would only move
+    // the same values into a struct at every call site.
+    #[allow(clippy::too_many_arguments)]
+    pub fn display_visible_pages(
+        &self,
+        scroll_y_pt: f64,
+        viewport_height_pt: f64,
+        margin_pt: f64,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Vec<PagePlacementRecord> {
+        let sizes = self.page_sizes();
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display
+                .visible_pages(scroll_y_pt, viewport_height_pt, margin_pt)
+                .into_iter()
+                .map(|page| {
+                    let size = sizes.get(page.index as usize).copied().flatten();
+                    PagePlacementRecord {
+                        index: page.index,
+                        top_pt: page.top_pt,
+                        left_pt: page.left_pt,
+                        width_pt: size.map(|(width, _)| width),
+                        height_pt: size.map(|(_, height)| height),
+                    }
+                })
+                .collect()
+        })
     }
 }
 
