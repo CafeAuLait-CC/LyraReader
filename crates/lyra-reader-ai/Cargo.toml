@@ -16,6 +16,10 @@ lyra-reader-core = { workspace = true }
 unicode-segmentation = { workspace = true }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
+# The local audit trail stores `at` with the exact ISO-8601 shape Swift's JSONEncoder wrote
+# (whole seconds, UTC, `Z`). chrono owns the civil-date arithmetic; no `clock` feature is needed
+# because the trail reads `SystemTime` and formats it.
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 # The layered summary cache is keyed by a hash of exactly the page text a request sends, so
 # editing one section invalidates that section and nothing else. SHA-256 is already in the
 # workspace through the document layer; using the same digest keeps the key stable.
@@ -26,6 +30,7 @@ ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
 rustls-native-certs = "0.8"
 
 [dev-dependencies]
+tempfile = "3"
 # A loopback TLS server with a generated CA, so the HTTPS path is exercised by a test rather
 # than only by the system-trust path at runtime.
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }

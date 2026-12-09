@@ -243,6 +243,7 @@ extension ReaderChecks {
         try await auditMultiPartPlanChecks(root: root)
         try await auditLayeredSummaryBatchChecks(root: root)
         try await auditStorageChecks()
+        try await auditFileCompatibilityChecks(root: root)
         try await auditClearChecks()
         try await auditPanelMinimumWidthCheck(root: root)
         try await auditInventoryChecks(root: root)
@@ -984,6 +985,101 @@ extension ReaderChecks {
     }
 
     // MARK: - Storage bounds
+
+    /// The Rust layer must read the file the previous Swift implementation wrote, preserve the
+    /// exact bytes of retained lines while rotating, and keep unknown members from a newer
+    /// writer. The fixtures were produced by the pre-refactor Swift encoder.
+    @MainActor
+    private static func auditFileCompatibilityChecks(root: URL) async throws {
+        let fixtures = root.appendingPathComponent(
+            "crates/lyra-reader-ai/tests/fixtures/audit", isDirectory: true)
+
+        // 1. A normal append-only file written by the old implementation.
+        let readDirectory = makeAuditDirectory()
+        defer { removeAuditDirectory(readDirectory) }
+        try FileManager.default.createDirectory(at: readDirectory, withIntermediateDirectories: true)
+        let golden = try Data(contentsOf: fixtures.appendingPathComponent("swift-append.jsonl"))
+        try golden.write(to: readDirectory.appendingPathComponent("ai-requests.jsonl"))
+        let readTrail = AIAuditTrail(directory: readDirectory)
+        require(readTrail.records.count == 3,
+                "the new layer reads all three pre-refactor records: \(readTrail.records.count)")
+        require(readTrail.records.first?.characters == 9000,
+                "the newest pre-refactor record is first")
+        require(readTrail.records.last?.image == AIAuditImage(widthPixels: 640, heightPixels: 480),
+                "the pre-refactor image size round-trips")
+        require(readTrail.records.last?.at == ISO8601DateFormatter().date(from: "2026-01-02T03:04:05Z"),
+                "the ISO-8601 timestamp round-trips")
+
+        // Appending to that file keeps every original byte, then adds exactly one line.
+        readTrail.append(AIAuditRecord(
+            at: Date(timeIntervalSince1970: 1_767_323_200),
+            action: .translation,
+            host: "audit.example",
+            model: "mock-model",
+            characters: 12,
+            pages: [7],
+            image: nil,
+            outcome: .sent,
+            code: nil,
+            durationMilliseconds: 4
+        ))
+        let appended = try Data(contentsOf: readTrail.fileURL)
+        require(appended.starts(with: golden),
+                "appending keeps the pre-refactor bytes at the front of the file")
+        require(appended.count > golden.count && appended.last == 0x0A,
+                "the appended record is a complete final line")
+
+        // 2. Rotation keeps the newest raw lines and unknown members, oldest-first drop.
+        let rotateDirectory = makeAuditDirectory()
+        defer { removeAuditDirectory(rotateDirectory) }
+        try FileManager.default.createDirectory(at: rotateDirectory, withIntermediateDirectories: true)
+        let unknown = try Data(contentsOf: fixtures.appendingPathComponent("unknown-fields.jsonl"))
+        var combined = golden
+        combined.append(unknown)
+        try combined.write(to: rotateDirectory.appendingPathComponent("ai-requests.jsonl"))
+        let rotateTrail = AIAuditTrail(directory: rotateDirectory, maxRecords: 2)
+        require(rotateTrail.records.count == 2,
+                "loading a file over the count bound rotates it: \(rotateTrail.records.count)")
+        require(rotateTrail.records.first?.model == "future-model",
+                "the newest record survives rotation")
+        require(rotateTrail.records.first?.characters == 7,
+                "the newer schema record's known fields decode")
+        let rotated = try Data(contentsOf: rotateTrail.fileURL)
+        require(rotated.range(of: unknown) != nil,
+                "rotation keeps a newer writer's unknown members verbatim")
+        require(rotated.last == 0x0A, "rotation leaves no partial line")
+        let rotatedLines = rotated.split(separator: 0x0A).count
+        require(rotatedLines == 2, "rotation keeps exactly the count bound: \(rotatedLines)")
+
+        // 3. The pre-refactor rotation wrote retained records newest-first. The first write after
+        // loading such a file migrates it to append order without losing a line.
+        let legacyDirectory = makeAuditDirectory()
+        defer { removeAuditDirectory(legacyDirectory) }
+        try FileManager.default.createDirectory(at: legacyDirectory, withIntermediateDirectories: true)
+        let legacy = try Data(contentsOf: fixtures.appendingPathComponent("swift-rotated.jsonl"))
+        try legacy.write(to: legacyDirectory.appendingPathComponent("ai-requests.jsonl"))
+        let legacyTrail = AIAuditTrail(directory: legacyDirectory)
+        require(legacyTrail.records.count == 3, "the legacy rotated file loads all three records")
+        legacyTrail.append(AIAuditRecord(
+            at: Date(timeIntervalSince1970: 1_767_323_300),
+            action: .documentChat,
+            host: "audit.example",
+            model: "mock-model",
+            characters: 5,
+            pages: [8],
+            image: nil,
+            outcome: .cancelled,
+            code: nil,
+            durationMilliseconds: 2
+        ))
+        let migrated = try Data(contentsOf: legacyTrail.fileURL)
+        require(migrated.starts(with: golden),
+                "the migration rewrites the legacy rotation in append order")
+        require(migrated.count > golden.count,
+                "the migration keeps the new record after the rewritten history")
+        require(legacyTrail.records.count == 4 && legacyTrail.records.first?.characters == 5,
+                "the migrated trail still lists the newest record first")
+    }
 
     @MainActor
     private static func auditStorageChecks() async throws {

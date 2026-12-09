@@ -273,6 +273,158 @@ public struct AIAuditRecord: Codable, Equatable, Sendable {
     }
 }
 
+// MARK: - Rust bridge
+
+// The record schema, validation, attempt accounting, append/rotation and corrupt-line policy
+// live in Rust (`lyra-reader-ai::audit`). The Swift layer only chooses the file location and
+// presents the typed records; these conversions are the whole bridge.
+
+extension AIAuditAction {
+    init(_ action: AiAuditActionRecord) {
+        switch action {
+        case .summarise: self = .summarise
+        case .selectionQuestion: self = .selectionQuestion
+        case .translation: self = .translation
+        case .documentChat: self = .documentChat
+        case .regionQuestion: self = .regionQuestion
+        case .summaryLayer: self = .summaryLayer
+        }
+    }
+
+    var record: AiAuditActionRecord {
+        switch self {
+        case .summarise: return .summarise
+        case .selectionQuestion: return .selectionQuestion
+        case .translation: return .translation
+        case .documentChat: return .documentChat
+        case .regionQuestion: return .regionQuestion
+        case .summaryLayer: return .summaryLayer
+        }
+    }
+}
+
+extension AIAuditOutcome {
+    init(_ outcome: AiAuditOutcomeRecord) {
+        switch outcome {
+        case .sent: self = .sent
+        case .refused: self = .refused
+        case .failed: self = .failed
+        case .cancelled: self = .cancelled
+        }
+    }
+
+    var record: AiAuditOutcomeRecord {
+        switch self {
+        case .sent: return .sent
+        case .refused: return .refused
+        case .failed: return .failed
+        case .cancelled: return .cancelled
+        }
+    }
+}
+
+extension AIAuditCode {
+    init(_ code: AiAuditCodeRecord) {
+        switch code {
+        case .noEndpoint: self = .noEndpoint
+        case .noApiKey: self = .noApiKey
+        case .signedOut: self = .signedOut
+        case .connectionChanged: self = .connectionChanged
+        case .keychainUnavailable: self = .keychainUnavailable
+        case .visionUnsupported: self = .visionUnsupported
+        case .emptyContext: self = .emptyContext
+        case .nothingRelevant: self = .nothingRelevant
+        case .invalidSettings: self = .invalidSettings
+        case .notConfigured: self = .notConfigured
+        case .unauthorized: self = .unauthorized
+        case .rateLimited: self = .rateLimited
+        case .httpError: self = .httpError
+        case .unreachable: self = .unreachable
+        case .offline: self = .offline
+        case .localServer: self = .localServer
+        case .timeout: self = .timeout
+        case .protocolError: self = .protocolError
+        case .unsupportedCapability: self = .unsupportedCapability
+        case .providerError: self = .providerError
+        case .other: self = .other
+        }
+    }
+
+    var record: AiAuditCodeRecord {
+        switch self {
+        case .noEndpoint: return .noEndpoint
+        case .noApiKey: return .noApiKey
+        case .signedOut: return .signedOut
+        case .connectionChanged: return .connectionChanged
+        case .keychainUnavailable: return .keychainUnavailable
+        case .visionUnsupported: return .visionUnsupported
+        case .emptyContext: return .emptyContext
+        case .nothingRelevant: return .nothingRelevant
+        case .invalidSettings: return .invalidSettings
+        case .notConfigured: return .notConfigured
+        case .unauthorized: return .unauthorized
+        case .rateLimited: return .rateLimited
+        case .httpError: return .httpError
+        case .unreachable: return .unreachable
+        case .offline: return .offline
+        case .localServer: return .localServer
+        case .timeout: return .timeout
+        case .protocolError: return .protocolError
+        case .unsupportedCapability: return .unsupportedCapability
+        case .providerError: return .providerError
+        case .other: return .other
+        }
+    }
+}
+
+extension AIAuditImage {
+    init(_ image: AiAuditImageRecord) {
+        self.init(
+            widthPixels: Int(clamping: image.widthPx),
+            heightPixels: Int(clamping: image.heightPx)
+        )
+    }
+
+    var record: AiAuditImageRecord {
+        AiAuditImageRecord(
+            widthPx: Int64(clamping: widthPixels),
+            heightPx: Int64(clamping: heightPixels)
+        )
+    }
+}
+
+extension AIAuditRecord {
+    init(_ entry: AiAuditEntryRecord) {
+        self.init(
+            at: entry.at,
+            action: AIAuditAction(entry.action),
+            host: entry.host,
+            model: entry.model,
+            characters: Int(clamping: entry.characters),
+            pages: entry.pages.map { Int(clamping: $0) },
+            image: entry.image.map { AIAuditImage($0) },
+            outcome: AIAuditOutcome(entry.outcome),
+            code: entry.code.map { AIAuditCode($0) },
+            durationMilliseconds: Int(clamping: entry.durationMs)
+        )
+    }
+
+    var entry: AiAuditEntryRecord {
+        AiAuditEntryRecord(
+            at: at,
+            action: action.record,
+            host: host,
+            model: model,
+            characters: Int64(clamping: characters),
+            pages: pages.map { Int64(clamping: $0) },
+            image: image?.record,
+            outcome: outcome.record,
+            code: code?.record,
+            durationMs: Int64(clamping: durationMilliseconds)
+        )
+    }
+}
+
 // MARK: - Storage
 
 /// The local, bounded audit trail.
@@ -280,7 +432,8 @@ public struct AIAuditRecord: Codable, Equatable, Sendable {
 /// The file is `<application cache>/LyraReader/Audit/ai-requests.jsonl`, so it is per macOS
 /// user and never beside a PDF. Each attempt appends one JSON line. At the bound the file is
 /// rewritten with the newest records only; that rotation is the one non-append operation.
-/// Clears truncate the file to zero bytes.
+/// Clears truncate the file to zero bytes. The schema, bounds, rotation and corrupt-line policy
+/// live in Rust; this class chooses the directory, keeps the observable list and shows errors.
 @MainActor
 public final class AIAuditTrail: ObservableObject {
     /// Newest records kept. The count bound and the byte bound are applied together.
@@ -308,25 +461,18 @@ public final class AIAuditTrail: ObservableObject {
     @Published public private(set) var lastError: String?
 
     public let fileURL: URL
-    private let maxRecords: Int
-    private let maxBytes: Int
-    private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
+    private let trail: LyraReaderAuditTrail
 
     public init(directory: URL? = nil, maxRecords: Int = AIAuditTrail.maximumRecords,
                 maxBytes: Int = AIAuditTrail.maximumBytes) {
         let root = directory ?? Self.defaultDirectory
         self.fileURL = root.appendingPathComponent("ai-requests.jsonl", isDirectory: false)
-        self.maxRecords = max(1, maxRecords)
-        self.maxBytes = max(1, maxBytes)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        self.encoder = encoder
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        self.decoder = decoder
-        load()
+        self.trail = LyraReaderAuditTrail(
+            directory: root.path,
+            maxRecords: UInt32(clamping: max(1, maxRecords)),
+            maxBytes: UInt64(clamping: max(1, maxBytes))
+        )
+        reload()
     }
 
     public var isEmpty: Bool { records.isEmpty }
@@ -334,25 +480,13 @@ public final class AIAuditTrail: ObservableObject {
     /// Append one record, rotating first if this record would cross the bound.
     public func append(_ record: AIAuditRecord) {
         do {
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            let line = try encodedLine(record)
-            if !FileManager.default.fileExists(atPath: fileURL.path) {
-                FileManager.default.createFile(atPath: fileURL.path, contents: nil)
-            }
-            let handle = try FileHandle(forWritingTo: fileURL)
-            defer { try? handle.close() }
-            try handle.seekToEnd()
-            try handle.write(contentsOf: line)
-            records.insert(record, at: 0)
-            lastError = nil
-            if records.count > maxRecords || fileByteCount() > maxBytes {
-                rotate()
+            let outcome = try trail.append(entry: record.entry)
+            records = outcome.records.map { AIAuditRecord($0) }
+            lastError = outcome.rotationError.map {
+                "The local audit trail could not be rotated: \($0)"
             }
         } catch {
-            lastError = "The local audit record could not be written: \(error.localizedDescription)"
+            lastError = "The local audit record could not be written: \(Self.message(error))"
         }
     }
 
@@ -361,46 +495,46 @@ public final class AIAuditTrail: ObservableObject {
     public func clear() {
         records = []
         do {
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            if FileManager.default.fileExists(atPath: fileURL.path) {
-                let handle = try FileHandle(forWritingTo: fileURL)
-                try handle.truncate(atOffset: 0)
-                try handle.close()
-            } else {
-                FileManager.default.createFile(atPath: fileURL.path, contents: Data())
-            }
+            try trail.clear()
             lastError = nil
         } catch {
-            lastError = "The local audit trail could not be cleared: \(error.localizedDescription)"
+            lastError = "The local audit trail could not be cleared: \(Self.message(error))"
         }
     }
 
     /// Re-read the file. Used after an external truncation and by checks.
-    public func reload() { load() }
+    public func reload() {
+        let warning = trail.reload()
+        // `reload` has already replaced the in-memory mirror from the file; only an earlier
+        // panic can make `records` unreadable, and the warning above reports that state. The
+        // file stays the source of truth for the next reload.
+        records = (try? trail.records())?.map { AIAuditRecord($0) } ?? []
+        if let warning {
+            lastError = "The local audit trail could not be rotated: \(warning)"
+        }
+    }
 
     /// Start timing one request attempt. The attempt is only written when `finish` is called,
     /// so an abandoned preview never leaves a record.
     func begin(plan: AiPlanRecord, kind: AIAuditAction) -> AIAuditAttempt {
         let parts = plan.parts.map { part in
-            AIAuditPart(
-                index: Int(part.index),
-                characters: Int(clamping: part.requestCharacters),
-                pages: part.pages.map(Int.init),
-                image: part.image.map {
-                    AIAuditImage(widthPixels: Int($0.widthPx), heightPixels: Int($0.heightPx))
-                }
+            AiAuditPlanPartRecord(
+                index: part.index,
+                characters: Int64(clamping: part.requestCharacters),
+                pages: part.pages.map { Int64(clamping: $0) },
+                imageWidthPx: part.image.map { Int64(clamping: $0.widthPx) },
+                imageHeightPx: part.image.map { Int64(clamping: $0.heightPx) }
             )
         }
+        let planRecord = AiAuditPlanRecord(
+            endpoint: plan.endpoint,
+            host: plan.host,
+            model: plan.model,
+            parts: parts
+        )
         return AIAuditAttempt(
             trail: self,
-            kind: kind,
-            host: Self.host(plan: plan),
-            model: plan.model,
-            parts: parts,
-            startedAt: Date()
+            attempt: trail.begin(plan: planRecord, action: kind.record)
         )
     }
 
@@ -408,91 +542,37 @@ public final class AIAuditTrail: ObservableObject {
     /// characters and no pages: nothing left this Mac.
     func refuse(kind: AIAuditAction, host: String, model: String,
                 code: AIAuditCode, startedAt: Date) {
-        append(AIAuditRecord(
-            at: startedAt,
-            action: kind,
+        apply(trail.refuse(
+            action: kind.record,
             host: host,
             model: model,
-            characters: 0,
-            pages: [],
-            image: nil,
-            outcome: .refused,
-            code: code,
-            durationMilliseconds: elapsedMilliseconds(since: startedAt)
+            code: code.record,
+            startedAt: startedAt
         ))
     }
 
-    // MARK: File
-
-    private func encodedLine(_ record: AIAuditRecord) throws -> Data {
-        var data = try encoder.encode(record)
-        data.append(0x0A)
-        return data
-    }
-
-    private func load() {
-        guard let data = try? Data(contentsOf: fileURL) else {
-            records = []
-            return
+    /// Apply one attempt event: publish the records Rust returned and surface its errors.
+    func apply(_ update: AiAuditAttemptUpdateRecord) {
+        if let updated = update.records {
+            records = updated.map { AIAuditRecord($0) }
         }
-        var decoded: [AIAuditRecord] = []
-        for line in data.split(separator: 0x0A) where !line.isEmpty {
-            if let record = try? decoder.decode(AIAuditRecord.self, from: Data(line)) {
-                decoded.append(record)
-            }
-        }
-        records = decoded.reversed()
-        if records.count > maxRecords || data.count > maxBytes {
-            rotate()
-        }
-    }
-
-    /// Keep the newest records that fit both bounds and replace the file atomically. The newest
-    /// record is always kept even if it alone is larger than the byte bound.
-    private func rotate() {
-        var kept: [AIAuditRecord] = []
-        var data = Data()
-        for record in records {
-            guard let line = try? encodedLine(record) else { continue }
-            if !kept.isEmpty && (kept.count >= maxRecords || data.count + line.count > maxBytes) {
-                break
-            }
-            kept.append(record)
-            data.append(line)
-        }
-        do {
-            try data.write(to: fileURL, options: .atomic)
-            records = kept
+        if let error = update.writeError {
+            lastError = "The local audit record could not be written: \(error)"
+        } else if let error = update.rotationError {
+            lastError = "The local audit trail could not be rotated: \(error)"
+        } else if update.records != nil {
             lastError = nil
-        } catch {
-            lastError = "The local audit trail could not be rotated: \(error.localizedDescription)"
         }
     }
 
-    private func fileByteCount() -> Int {
-        (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0
+    private static func message(_ error: Error) -> String {
+        switch error {
+        case let AiAuditError.Write(message), let AiAuditError.Clear(message):
+            return message
+        default:
+            return error.localizedDescription
+        }
     }
-
-    // MARK: Derivation (counts only)
-
-    private func elapsedMilliseconds(since start: Date) -> Int {
-        max(0, Int((Date().timeIntervalSince(start) * 1000).rounded()))
-    }
-
-    /// Host of the exact endpoint the transport will contact. For the ChatGPT plan transport
-    /// this is the fixed `api.openai.com/v1/responses` endpoint, because the plan record was
-    /// converted before it reached this hook.
-    private static func host(plan: AiPlanRecord) -> String {
-        URL(string: plan.endpoint)?.host ?? plan.host
-    }
-}
-
-/// One part of a previewed plan, reduced to counts and page numbers at attempt start.
-struct AIAuditPart {
-    let index: Int
-    let characters: Int
-    let pages: [Int]
-    let image: AIAuditImage?
 }
 
 /// The in-flight half of one attempt. One record is written per part that actually starts:
@@ -506,92 +586,24 @@ struct AIAuditPart {
 /// scheduled late, or the provider is slow to respond). Timing from the part's own first event
 /// reported 25 ms for a request that was actually open for 120 ms. Every record for one attempt
 /// therefore carries the whole interval from approval to its terminal event, including the wait
-/// before the transport produced its first part.
+/// before the transport produced its first part. Rust holds that anchor and the per-part
+/// accounting; this wrapper only observes the transport events.
 @MainActor
 final class AIAuditAttempt {
     private let trail: AIAuditTrail
-    private let kind: AIAuditAction
-    private let host: String
-    private let model: String
-    private let parts: [AIAuditPart]
-    private let startedAt: Date
-    private var currentPart: Int?
-    private var recordedParts: Set<Int> = []
-    private var startedAnyPart = false
-    private var refusalRecorded = false
-    private var finished = false
+    private let attempt: LyraReaderAuditAttempt
 
-    init(trail: AIAuditTrail, kind: AIAuditAction, host: String, model: String,
-         parts: [AIAuditPart], startedAt: Date) {
+    init(trail: AIAuditTrail, attempt: LyraReaderAuditAttempt) {
         self.trail = trail
-        self.kind = kind
-        self.host = host
-        self.model = model
-        self.parts = parts
-        self.startedAt = startedAt
+        self.attempt = attempt
     }
 
     func markPartStarted(_ index: Int) {
-        guard !finished, currentPart != index else { return }
-        if let previous = currentPart {
-            // The transport started a later part, so the previous part completed. Its duration
-            // ends here; it still covers the attempt's queue wait.
-            record(part: previous, outcome: .sent, code: nil)
-        }
-        currentPart = index
-        startedAnyPart = true
+        trail.apply(attempt.partStarted(index: UInt32(clamping: index)))
     }
 
     func finish(_ outcome: AIAuditOutcome, code: AIAuditCode?) {
-        guard !finished else { return }
-        finished = true
-        if let currentPart {
-            record(part: currentPart, outcome: outcome, code: code)
-            self.currentPart = nil
-            return
-        }
-        // No part started: this is a refusal before sending (or a transport that stopped before
-        // its first part). One zero-count record documents the attempt without inventing pages.
-        guard !startedAnyPart, !refusalRecorded else { return }
-        refusalRecorded = true
-        trail.append(AIAuditRecord(
-            at: startedAt,
-            action: kind,
-            host: host,
-            model: model,
-            characters: 0,
-            pages: [],
-            image: nil,
-            outcome: outcome,
-            code: code,
-            durationMilliseconds: elapsedMilliseconds()
-        ))
-    }
-
-    private func record(part index: Int, outcome: AIAuditOutcome, code: AIAuditCode?) {
-        guard !recordedParts.contains(index),
-              let part = parts.first(where: { $0.index == index })
-        else { return }
-        recordedParts.insert(index)
-        trail.append(AIAuditRecord(
-            at: startedAt,
-            action: kind,
-            host: host,
-            model: model,
-            characters: part.characters,
-            pages: Array(Set(part.pages)).sorted(),
-            image: part.image,
-            outcome: outcome,
-            code: code,
-            durationMilliseconds: elapsedMilliseconds()
-        ))
-    }
-
-    /// The whole interval this attempt has been open, in milliseconds. The attempt is created at
-    /// the audited start site, so this includes the wait before any part event and, for a
-    /// cancelled request, the time the reader had it in flight.
-    private func elapsedMilliseconds() -> Int {
-        max(0, Int((Date().timeIntervalSince(startedAt) * 1000).rounded()))
+        trail.apply(attempt.finish(outcome: outcome.record, code: code?.record))
     }
 }
 
