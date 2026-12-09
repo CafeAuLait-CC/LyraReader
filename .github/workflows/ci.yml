@@ -278,6 +278,7 @@ jobs:
             readingMathSourceMenuAndInlineHintsUseNativeControls \
             translationTermsUseAnIndependentReviewedPopover \
             readingSourceCardsSelectAndCopyCanonicalNativeRanges \
+            deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop \
             -o -,txt -o build/desktop-qt-debug/Testing/qt-compatibility.xml,xml \
             2>&1 | tee build/ci-qt/compatibility.log
 

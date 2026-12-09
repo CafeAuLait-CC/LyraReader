@@ -14923,16 +14923,26 @@ QtObject {
         view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *first=view.workspace.activeReader();QTRY_VERIFY(first->pageCount()==1 && !first->pendingCommands());QVERIFY(settleRasterWork(first));
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QVERIFY(reader!=first);QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());
         if(facing){QVERIFY(QMetaObject::invokeMethod(window,"setPageLayout",Q_ARG(QVariant,"Facing")));QTRY_COMPARE(reader->pendingCommands(),0);}
-        window->setProperty("fitting",false);window->setProperty("zoom",3.6576/window->effectiveDevicePixelRatio());QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,7),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));
+        // This measures an idle deep-zoom scene, after initial location restoration.
+        // A pending restore can otherwise replace the target page after navigation.
+        QVERIFY(settleReaderViewport(window));
+        window->setProperty("fitting",false);window->setProperty("zoom",3.6576/window->effectiveDevicePixelRatio());QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,7),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));QCOMPARE(window->property("currentPage").toInt(),7);
         QVERIFY(QMetaObject::invokeMethod(window,"focusReadingView"));auto *list=visualItem(window->contentItem(),"pageList");QVERIFY(list);
         const auto settle=[&]{return reader->pendingRasters()==0 && visualItem(window->contentItem(),"pdfPage7") && visualItem(window->contentItem(),"pdfPage7")->property("texturesReady").toBool();};
-        QTRY_VERIFY_WITH_TIMEOUT(settle(),15000);QTest::qWait(600);
+        const auto settleState=[&] {
+            auto *target=visualItem(window->contentItem(),"pdfPage7");
+            return QString("page=%1 restoring=%2 pendingRasters=%3 targetExists=%4 texturesReady=%5 zoom=%6")
+                .arg(window->property("currentPage").toInt()).arg(window->property("positionRestoring").toBool())
+                .arg(reader->pendingRasters()).arg(target!=nullptr).arg(target && target->property("texturesReady").toBool())
+                .arg(window->property("zoom").toDouble());
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(settle(),qPrintable(settleState()),15000);QTest::qWait(600);
         const auto point=list->mapToScene(QPointF(list->width()/2,list->height()/2));
         for(int step=0;step<3;++step) {
             const auto previous=window->property("zoom").toDouble();
             QWheelEvent wheel(point,window->mapToGlobal(point.toPoint()),{},QPoint(0,step==2 ? -120 : 120),Qt::NoButton,step==1 ? Qt::NoModifier : Qt::ControlModifier,Qt::NoScrollPhase,false);
             QGuiApplication::sendEvent(window,&wheel);if(step!=1)QTRY_VERIFY(!qFuzzyCompare(window->property("zoom").toDouble(),previous));
-            QVERIFY(settleReaderViewport(window));QTRY_VERIFY_WITH_TIMEOUT(settle(),15000);QTest::qWait(600);
+            QVERIFY(settleReaderViewport(window));QTRY_VERIFY2_WITH_TIMEOUT(settle(),qPrintable(settleState()),15000);QTest::qWait(600);
             QSignalSpy frames(window,&QQuickWindow::frameSwapped);QTest::qWait(400);
             qInfo()<<"Deep settled step"<<step<<"scene queue callbacks"<<frames.count();
             QVERIFY2(frames.count()<=4,qPrintable(QString("A settled deep-zoom scene kept animating at step %1").arg(step)));
