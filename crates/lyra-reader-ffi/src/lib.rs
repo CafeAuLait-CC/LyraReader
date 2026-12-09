@@ -49,6 +49,7 @@ mod index_cache;
 pub mod navigation;
 pub mod page_selection;
 pub mod transaction;
+pub mod wheel;
 pub use api::{DocumentSummary, LyraReaderDocument, LyraReaderEngine, LyraReaderFfiError};
 pub use navigation::{
     LyraReaderNavigationHistory, NavigationHistorySnapshotRecord, ReaderLocationRecord,
@@ -62,6 +63,7 @@ pub use transaction::{
     DocumentTransactionStateRecord, LyraReaderDocumentTransaction, retarget_recovery_manifest,
     start_document_transaction,
 };
+pub use wheel::{WheelPolicyConstants, wheel_motion_delta, wheel_policy_constants};
 
 /// Location of a document's disposable derived index, for cache management and diagnostics.
 pub fn document_index_cache_path(document: &std::path::Path) -> std::path::PathBuf {

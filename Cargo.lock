@@ -1006,6 +1006,7 @@ name = "lyra-reader-session"
 version = "0.0.0"
 dependencies = [
  "lyra-reader-core",
+ "serde_json",
 ]
 
 [[package]]

@@ -11,3 +11,7 @@ workspace = true
 
 [dependencies]
 lyra-reader-core = { workspace = true }
+
+[dev-dependencies]
+# The committed real-gesture fixture is JSON; the replay test must parse it exactly.
+serde_json = "1"
