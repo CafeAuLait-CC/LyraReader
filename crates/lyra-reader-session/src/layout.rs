@@ -73,7 +73,11 @@ struct Row {
 }
 
 /// One authoritative row in content points, including its following inter-row gap.
+///
 /// `first_page` and `page_count` index the same layout's placements; a facing pair is one row.
+/// `height_pt` includes the gap that follows the row (the last row has none) so the heights add
+/// up to [`DocumentLayout::content_height_pt`]. `bottom_pt` stays the paper bottom, which is
+/// what a page-foot gap needs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageRow {
     pub top_pt: f64,
@@ -160,7 +164,8 @@ impl DocumentLayout {
     }
 
     /// Borrow the existing row index without re-grouping pages by approximate Y in a shell.
-    /// No row snapshot or page data is allocated; the last row has no trailing gap.
+    ///
+    /// The last row has no trailing gap. No row snapshot or page data is allocated.
     pub fn rows(&self) -> impl ExactSizeIterator<Item = PageRow> + '_ {
         self.rows.iter().enumerate().map(|(index, row)| PageRow {
             top_pt: row.top_pt,
@@ -383,6 +388,29 @@ fn build_facing(sizes: Vec<(f64, f64)>, gap: f64, max_width: f64) -> DocumentLay
 mod tests {
     use super::*;
 
+    /// Three A4 pages with the default 12 pt gap.
+    fn three_pages() -> DocumentLayout {
+        DocumentLayout::new([(595.0, 842.0); 3], 12.0)
+    }
+
+    fn three_facing_pages() -> DocumentLayout {
+        DocumentLayout::new_with_mode([(595.0, 842.0); 3], 12.0, LayoutMode::Facing)
+    }
+
+    #[test]
+    fn pages_stack_with_a_gap_and_no_trailing_gap() {
+        let layout = three_pages();
+        assert_eq!(layout.page_count(), 3);
+        assert_eq!(layout.page_top_pt(0), Some(0.0));
+        assert_eq!(layout.page_top_pt(1), Some(854.0));
+        assert_eq!(layout.page_top_pt(2), Some(1708.0));
+        // 3 × 842 + 2 × 12
+        assert_eq!(layout.content_height_pt(), 2550.0);
+        assert_eq!(layout.content_width_pt(), 595.0);
+        // max scroll keeps the last page's bottom at the viewport bottom
+        assert_eq!(layout.clamp_scroll(9999.0, 800.0), 1750.0);
+    }
+
     #[test]
     fn row_packets_preserve_fractional_gaps_without_a_trailing_gap() {
         assert_eq!(DocumentLayout::new([], 12.5).rows().len(), 0);
@@ -420,13 +448,13 @@ mod tests {
             }
         );
         assert_eq!(
-            rows.iter().map(|r| r.height_pt).sum::<f64>(),
+            rows.iter().map(|row| row.height_pt).sum::<f64>(),
             layout.content_height_pt()
         );
     }
 
     #[test]
-    fn facing_row_packets_use_the_taller_partner_and_cover_every_page_once() {
+    fn facing_rows_use_the_taller_partner() {
         let layout = DocumentLayout::new_with_mode(
             [
                 (100.0, 80.0),
@@ -437,62 +465,17 @@ mod tests {
             12.5,
             LayoutMode::Facing,
         );
-        let pages = layout.placements().to_vec();
         let rows: Vec<_> = layout.rows().collect();
         assert_eq!(rows.len(), 3);
+        assert_eq!((rows[0].first_page, rows[0].page_count), (0, 1));
+        assert_eq!((rows[1].first_page, rows[1].page_count), (1, 2));
+        assert_eq!((rows[1].top_pt, rows[1].bottom_pt), (92.5, 592.5));
+        assert_eq!((rows[2].first_page, rows[2].page_count), (3, 1));
+        assert_eq!((rows[2].top_pt, rows[2].bottom_pt), (605.0, 745.0));
         assert_eq!(
-            rows[1],
-            PageRow {
-                top_pt: 92.5,
-                bottom_pt: 592.5,
-                height_pt: 512.5,
-                first_page: 1,
-                page_count: 2
-            }
-        );
-        assert_eq!(
-            rows[2],
-            PageRow {
-                top_pt: 605.0,
-                bottom_pt: 745.0,
-                height_pt: 140.0,
-                first_page: 3,
-                page_count: 1
-            }
-        );
-        let indices: Vec<_> = rows
-            .iter()
-            .flat_map(|r| r.first_page..r.first_page + r.page_count)
-            .collect();
-        assert_eq!(indices, [0, 1, 2, 3]);
-        assert_eq!(layout.placements(), pages);
-        assert_eq!(
-            rows.iter().map(|r| r.height_pt).sum::<f64>(),
+            rows.iter().map(|row| row.height_pt).sum::<f64>(),
             layout.content_height_pt()
         );
-    }
-
-    /// Three A4 pages with the default 12 pt gap.
-    fn three_pages() -> DocumentLayout {
-        DocumentLayout::new([(595.0, 842.0); 3], 12.0)
-    }
-
-    fn three_facing_pages() -> DocumentLayout {
-        DocumentLayout::new_with_mode([(595.0, 842.0); 3], 12.0, LayoutMode::Facing)
-    }
-
-    #[test]
-    fn pages_stack_with_a_gap_and_no_trailing_gap() {
-        let layout = three_pages();
-        assert_eq!(layout.page_count(), 3);
-        assert_eq!(layout.page_top_pt(0), Some(0.0));
-        assert_eq!(layout.page_top_pt(1), Some(854.0));
-        assert_eq!(layout.page_top_pt(2), Some(1708.0));
-        // 3 × 842 + 2 × 12
-        assert_eq!(layout.content_height_pt(), 2550.0);
-        assert_eq!(layout.content_width_pt(), 595.0);
-        // max scroll keeps the last page's bottom at the viewport bottom
-        assert_eq!(layout.clamp_scroll(9999.0, 800.0), 1750.0);
     }
 
     #[test]

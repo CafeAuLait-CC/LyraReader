@@ -40,9 +40,11 @@ use lyra_reader_ai::openai::{
 use lyra_reader_ai::{SummaryOutlineEntry, plan_summary_sections};
 use lyra_reader_core::{
     AnnotationAlignment, AnnotationDrawing, DocumentBackend, ENGINE_VERSION, EngineConfig,
-    ErrorCode, PageGeometry, PageIndex, Point, RasterRequest, RawAnnotationLine, Transform2D,
+    ErrorCode, MAX_PAGE_EDGE_PX, PageGeometry, PageIndex, Point, RasterRequest, RawAnnotationLine,
+    Transform2D,
 };
 use lyra_reader_edit::{
+    adoption as annotation_adoption,
     kind::{AnnotationKind as TaxonomyKind, WriteKind as TaxonomyWriteKind},
     records as annotation_records, rules as annotation_rules,
 };
@@ -53,7 +55,9 @@ use lyra_reader_pdfium::{
     read_embedded_bookmarks, split_pages,
 };
 use lyra_reader_render::plan as render_plan;
-use lyra_reader_session::{DocumentLayout, LayoutMode};
+use lyra_reader_session::{
+    DisplayLayout, DocumentLayout, LayoutAnchor, LayoutMode, PaperGap, Presentation,
+};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -729,6 +733,36 @@ impl ReaderLayout {
     }
 }
 
+/// Display-only vertical space the shell adds around the engine's rows.
+///
+/// The inset is in content points (the preset inset divided by zoom). The extra row gap is the
+/// temporary Fit Page spacing, already reduced by the reader's preferred page gap. Neither
+/// changes the engine's layout; [`LyraReaderDocument::display_content_height_pt`] composes them
+/// with it.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct LayoutPresentationRecord {
+    pub inset_pt: f64,
+    pub extra_row_gap_pt: f64,
+}
+
+/// One conversation card's inserted gap, in display space.
+///
+/// `split_pt` is a page-local inside-page tear; `None` is a gap at the page's row foot. The
+/// typed record replaces the shell's former `tearSplitPt`/`regionGapHeightPt` arithmetic.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct PaperGapRecord {
+    pub page: u32,
+    pub split_pt: Option<f64>,
+    pub gap_pt: f64,
+}
+
+/// A reading position: page under the viewport top and offset from its display top.
+#[derive(Clone, Copy, Debug, PartialEq, uniffi::Record)]
+pub struct LayoutAnchorRecord {
+    pub page: u32,
+    pub offset_y_pt: f64,
+}
+
 /// The engine handle owned by the shell.
 ///
 /// It carries no per-document state yet, so it is cheap to construct and safe to hand
@@ -1211,50 +1245,6 @@ pub fn plan_tiles(request: TilePlanRequestRecord) -> Option<TilePlanRecord> {
 #[uniffi::export]
 pub fn selection_copy_text(text: String) -> String {
     lyra_reader_text::normalize_copied_text(&text)
-}
-
-#[derive(Clone, Copy, Debug, uniffi::Enum)]
-pub enum PageSelectionIntent {
-    Replace,
-    Toggle,
-    Extend,
-}
-
-#[derive(Clone, Debug, serde::Serialize, uniffi::Record)]
-pub struct PageSelectionState {
-    pub pages: Vec<u32>,
-    pub anchor: Option<u32>,
-}
-
-#[uniffi::export]
-pub fn page_selection_limit() -> u64 {
-    lyra_reader_session::page_selection::PAGE_SELECTION_LIMIT as u64
-}
-
-/// Update explicit edit targets without navigating or opening any document.
-#[uniffi::export]
-pub fn update_page_selection(
-    page_count: u32,
-    selection: PageSelectionState,
-    page: u32,
-    intent: PageSelectionIntent,
-) -> Result<PageSelectionState, LyraReaderFfiError> {
-    use lyra_reader_session::page_selection as policy;
-    let result = policy::update_page_selection(
-        page_count,
-        &selection.pages,
-        selection.anchor,
-        page,
-        match intent {
-            PageSelectionIntent::Replace => policy::PageSelectionIntent::Replace,
-            PageSelectionIntent::Toggle => policy::PageSelectionIntent::Toggle,
-            PageSelectionIntent::Extend => policy::PageSelectionIntent::Extend,
-        },
-    )?;
-    Ok(PageSelectionState {
-        pages: result.pages,
-        anchor: result.anchor,
-    })
 }
 
 /// `Page 3`, `Pages 1-3`, `Pages 1, 3, 5` (1-based, sorted and de-duplicated).
@@ -2076,6 +2066,19 @@ impl LyraReaderDocument {
         document_identity_record(&self.document_id)
     }
 
+    /// The SHA-256 of the bytes this handle was opened from.
+    ///
+    /// This is the content half of [`Self::document_id`], computed once by the same sequential
+    /// read that produced the id. The shell keeps its reading position per document, and a
+    /// position should follow the paper across a move or rename (the path half changes) while a
+    /// different revision at the old path must not inherit it (the content half changes). The
+    /// shell therefore stores the position under [`Self::document_id`] and uses this digest as a
+    /// fallback key for the same bytes at another path. Exposing it here avoids a second full
+    /// read of a large PDF from Swift.
+    pub fn content_sha256(&self) -> String {
+        self.document_id.content.sha256.clone()
+    }
+
     pub fn page_count(&self) -> u32 {
         self.backend.page_count()
     }
@@ -2472,6 +2475,7 @@ impl LyraReaderDocument {
         self.text_pages
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure page-text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .contains(page)
     }
@@ -2505,6 +2509,7 @@ impl LyraReaderDocument {
             .text_pages
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure page-text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         TextPageCacheStats {
             entries: cache.entries.len() as u32,
@@ -4488,6 +4493,213 @@ impl LyraReaderDocument {
     }
 }
 
+impl LyraReaderDocument {
+    /// Composes the cached engine layout with the shell's display-only space.
+    ///
+    /// `paper_gaps` borrows the caller's records for the duration of the closure; the shell
+    /// rebuilds that small list from its open conversation cards on each call.
+    fn display_layout_with<T>(
+        &self,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: &[PaperGapRecord],
+        body: impl FnOnce(&DisplayLayout<'_>) -> T,
+    ) -> T {
+        let base = self.layout(layout, gap_pt);
+        let presentation = Presentation {
+            inset_pt: presentation.inset_pt,
+            extra_row_gap_pt: presentation.extra_row_gap_pt,
+        };
+        let gaps: Vec<PaperGap> = paper_gaps
+            .iter()
+            .map(|gap| PaperGap {
+                page: gap.page,
+                split_pt: gap.split_pt,
+                gap_pt: gap.gap_pt,
+            })
+            .collect();
+        let display = DisplayLayout::new(&base, presentation, &gaps);
+        body(&display)
+    }
+}
+
+/// Reading anchors and display-only scroll normalization.
+///
+/// These are the portable rules the macOS shell used to keep in `AppState`: the page under the
+/// viewport top plus the offset inside it, restoring that anchor after a layout change, the
+/// display content height, and the offset saved as the reading position once conversation gaps
+/// and Fit Page spacing are removed. See `lyra_reader_session::anchor` for the implementation.
+#[uniffi::export]
+impl LyraReaderDocument {
+    /// The page under `display_y_pt` and the offset from that page's display top.
+    ///
+    /// `fallback_page` names the place when the probe falls between two pages (an inter-page
+    /// gap); the shell passes the page it showed before, matching the historical behaviour.
+    pub fn reading_layout_anchor(
+        &self,
+        display_y_pt: f64,
+        fallback_page: u32,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<LayoutAnchorRecord> {
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display
+                .anchor(display_y_pt, fallback_page)
+                .map(|anchor| LayoutAnchorRecord {
+                    page: anchor.page,
+                    offset_y_pt: anchor.offset_y_pt,
+                })
+        })
+    }
+
+    /// The scroll offset that restores `anchor`, clamped to the display content range.
+    ///
+    /// `viewport_height_pt` is in content points (the shell divides the pixel viewport by the
+    /// effective zoom before asking), so the returned offset is directly assignable.
+    pub fn restore_reading_layout_anchor(
+        &self,
+        anchor: LayoutAnchorRecord,
+        viewport_height_pt: f64,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<f64> {
+        let anchor = LayoutAnchor {
+            page: anchor.page,
+            offset_y_pt: anchor.offset_y_pt,
+        };
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.restore_scroll_y_pt(anchor, viewport_height_pt)
+        })
+    }
+
+    /// The page under a display point, or `None` when the point falls between two rows.
+    pub fn display_page_at(
+        &self,
+        display_y_pt: f64,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<u32> {
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.current_page(display_y_pt)
+        })
+    }
+
+    /// The reading position to persist: display space minus insets, fitted gaps and card gaps.
+    ///
+    /// `fallback_page` has the same meaning as in [`Self::reading_layout_anchor`].
+    pub fn unshifted_paper_scroll_y(
+        &self,
+        display_y_pt: f64,
+        fallback_page: u32,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<f64> {
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.unshifted_scroll_y_pt(display_y_pt, fallback_page)
+        })
+    }
+
+    /// A page's display top (engine top plus insets, fitted row gaps and card gaps).
+    pub fn display_page_top_pt(
+        &self,
+        page: u32,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<f64> {
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.display_page_top_pt(page)
+        })
+    }
+
+    /// The Fit Page row shift of a page (`row × extra row gap`), in content points.
+    pub fn fitted_page_shift_pt(
+        &self,
+        page: u32,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+    ) -> Option<f64> {
+        self.display_layout_with(layout, gap_pt, presentation, &[], |display| {
+            display.fitted_row_shift_pt(page)
+        })
+    }
+
+    /// Total scrolling height including both document insets, fitted row gaps and card gaps.
+    pub fn display_content_height_pt(
+        &self,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> f64 {
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.content_height_pt()
+        })
+    }
+
+    /// The display top of a paper gap (a card's inserted space), by index in `paper_gaps`.
+    pub fn paper_gap_top_pt(
+        &self,
+        index: u32,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Option<f64> {
+        let index = usize::try_from(index).ok()?;
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display.paper_gap_top_pt(index)
+        })
+    }
+
+    /// Pages overlapping a display viewport, in reading order, with display tops.
+    ///
+    /// The placements report `None` for a page whose size PDFium could not measure, exactly as
+    /// [`Self::visible_pages_for`] does; the shell applies its historical fallback size.
+    // UniFFI generates one Swift label per argument; grouping them in a record would only move
+    // the same values into a struct at every call site.
+    #[allow(clippy::too_many_arguments)]
+    pub fn display_visible_pages(
+        &self,
+        scroll_y_pt: f64,
+        viewport_height_pt: f64,
+        margin_pt: f64,
+        layout: ReaderLayout,
+        gap_pt: f64,
+        presentation: LayoutPresentationRecord,
+        paper_gaps: Vec<PaperGapRecord>,
+    ) -> Vec<PagePlacementRecord> {
+        let sizes = self.page_sizes();
+        self.display_layout_with(layout, gap_pt, presentation, &paper_gaps, |display| {
+            display
+                .visible_pages(scroll_y_pt, viewport_height_pt, margin_pt)
+                .into_iter()
+                .map(|page| {
+                    let size = sizes.get(page.index as usize).copied().flatten();
+                    PagePlacementRecord {
+                        index: page.index,
+                        top_pt: page.top_pt,
+                        left_pt: page.left_pt,
+                        width_pt: size.map(|(width, _)| width),
+                        height_pt: size.map(|(_, height)| height),
+                    }
+                })
+                .collect()
+        })
+    }
+}
+
 #[uniffi::export]
 impl LyraReaderDocument {
     /// Inspect one layered-summary level without building prompts or wire bodies. The panel
@@ -4874,6 +5086,7 @@ impl LyraReaderDocument {
             .text_pages
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure selection-text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         cache.loads += 1;
         cache.insert(page, value, bytes);
@@ -4899,6 +5112,7 @@ impl LyraReaderDocument {
             .text_pages
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure selection-text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(value) = cache.get(page) {
             return Ok(Some(value));
@@ -5397,6 +5611,7 @@ impl LyraReaderDocument {
             .ai_text
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure AI text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&page)
         {
@@ -5426,6 +5641,7 @@ impl LyraReaderDocument {
         self.ai_text
             // Pure cache (immutable entries keyed by page): poisoning can only cost a miss.
             .lock()
+            // poison-exempt: pure AI text cache; poisoning can only cost a miss.
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .insert(page, (text.clone(), chars.clone()));
         Ok((text, chars))
@@ -6582,12 +6798,6 @@ fn micros(duration: Duration) -> u64 {
     u64::try_from(duration.as_micros()).unwrap_or(u64::MAX)
 }
 
-/// Largest edge length a single page texture may have.
-///
-/// 8192 is safe across the Metal/Vulkan/DX12 backends we target; the pixel-count clamp
-/// below is usually the tighter of the two.
-const MAX_PAGE_EDGE_PX: f64 = 8192.0;
-
 /// Reduces `scale` so that the resulting bitmap stays within the engine's budget.
 fn clamp_scale(page_size_pt: (f64, f64), requested: f64) -> f64 {
     let config = EngineConfig::default();
@@ -6598,6 +6808,7 @@ fn clamp_scale(page_size_pt: (f64, f64), requested: f64) -> f64 {
 
     let requested_pixels = width_pt * requested * height_pt * requested;
     let budget = config.full_page_max_pixels as f64;
+    let edge = f64::from(MAX_PAGE_EDGE_PX);
     let mut scale = requested;
 
     if requested_pixels > budget {
@@ -6605,8 +6816,26 @@ fn clamp_scale(page_size_pt: (f64, f64), requested: f64) -> f64 {
     }
 
     let longest_edge = width_pt.max(height_pt) * scale;
-    if longest_edge > MAX_PAGE_EDGE_PX {
-        scale *= MAX_PAGE_EDGE_PX / longest_edge;
+    if longest_edge > edge {
+        scale *= edge / longest_edge;
+    }
+
+    // PDFium's bitmap is `ceil(width × scale) × ceil(height × scale)`, so a real-valued area
+    // that exactly fills the budget can round both edges up past it. The backend rejects any
+    // bitmap over the budget, so shrink until the *integer* bitmap fits; otherwise a clamped
+    // request would be refused instead of rendered.
+    for _ in 0..16 {
+        let width_px = (width_pt * scale).ceil();
+        let height_px = (height_pt * scale).ceil();
+        let pixels = width_px * height_px;
+        if width_px <= edge && height_px <= edge && pixels <= budget {
+            break;
+        }
+        if width_px > edge || height_px > edge {
+            scale *= edge / width_px.max(height_px);
+        } else {
+            scale *= (budget / pixels).sqrt();
+        }
     }
 
     scale
@@ -6967,6 +7196,66 @@ pub struct CachedAnnotationRecord {
     pub image_data: Option<Vec<u8>>,
 }
 
+/// One annotation the PDF carries, in the shape the adoption rule consumes.
+///
+/// This mirrors the read model's fields that adoption uses; the shell maps its
+/// `DocumentAnnotation` to this record without deciding any rule. `rect` and `quads` are
+/// page-local view space at 100%, the same convention as the annotation cache.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct FileAnnotationAdoptionInput {
+    /// The file's identity for this annotation (`nm:<NM>` or `fp:<fingerprint>`), copied to
+    /// the cache entry's `fileIdentity`.
+    pub file_identity: String,
+    pub page: i64,
+    /// The kind string the reader reported (`highlight`, `text`, `freeText`, `stamp`, …).
+    pub kind: String,
+    /// `/Rect` in view space, unstandardised.
+    pub rect: AnnotationRecordRect,
+    /// `/QuadPoints` in view space; empty when the file states none.
+    pub quads: Vec<AnnotationRecordRect>,
+    /// `/InkList`, one polyline per stroke.
+    pub ink_paths: Vec<Vec<AnnotationPoint>>,
+    /// `/L` endpoints, when the kind is a line.
+    pub line_start: Option<AnnotationPoint>,
+    pub line_end: Option<AnnotationPoint>,
+    pub line_arrow: bool,
+    /// `/BS /W`, when the file states one.
+    pub border_width_pt: Option<f64>,
+    /// `/C`, when the file states one. Its alpha is ignored: the adopted mark's alpha comes
+    /// from `/CA`.
+    pub color: Option<AnnotationRecordColor>,
+    /// `/CA`; `None` reads as opaque.
+    pub opacity: Option<f64>,
+    pub contents: Option<String>,
+    /// `/DA` font size, when the file states one.
+    pub font_size_pt: Option<f64>,
+    /// `/Q`: `left`, `center` or `right`.
+    pub alignment: String,
+    /// `/Stamp` words, when the file carries them.
+    pub stamp_text: Option<String>,
+    /// `/Stamp` style name as reported.
+    pub stamp_style: String,
+    /// A `/Stamp`'s encoded picture, when the file carries one.
+    pub stamp_image_data: Option<Vec<u8>>,
+    /// The editability sentence the read path already computed, when the annotation cannot be
+    /// edited. Adoption returns it unchanged instead of re-deriving the policy.
+    pub unsupported_edit_reason: Option<String>,
+}
+
+/// The result of adopting one annotation the PDF carries.
+///
+/// `Adopted` is the record the shell appends to the annotation cache; `Refused` is the sentence
+/// the shell shows, taken from the read path's editability decision or from the geometry rule.
+// The adopted variant is a whole cache record. That record is the value the caller needs, and
+// adoption happens once per user gesture, so boxing it would add an allocation to the FFI
+// boundary without a measurable benefit.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq, uniffi::Enum)]
+pub enum FileAnnotationAdoption {
+    Adopted { record: CachedAnnotationRecord },
+    Refused { reason: String },
+}
+
 /// One user bookmark as `annotations.json` stores it.
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct CachedBookmarkRecord {
@@ -7255,7 +7544,7 @@ pub fn annotation_rules() -> AnnotationRulesRecord {
         stamp_version: 1,
         signature_version: 1,
         default_stroke_width_pt: 2.0,
-        default_text_box_font_size_pt: 14.0,
+        default_text_box_font_size_pt: annotation_rules::DEFAULT_TEXT_BOX_FONT_SIZE_PT,
         sticky_note_width_pt: 22.0,
         sticky_note_height_pt: 22.0,
         default_stamp_width_pt: 150.0,
@@ -7298,6 +7587,11 @@ fn cached_color(color: annotation_records::PaletteColor) -> AnnotationRecordColo
 
 fn edit_point(point: AnnotationRecordPoint) -> annotation_records::StoredPoint {
     annotation_records::StoredPoint::new(point.x, point.y)
+}
+
+/// The read model's view-space point is the cache's stored point under a different field name.
+fn edit_view_point(point: AnnotationPoint) -> annotation_records::StoredPoint {
+    annotation_records::StoredPoint::new(point.x_pt, point.y_pt)
 }
 
 fn cached_point(point: annotation_records::StoredPoint) -> AnnotationRecordPoint {
@@ -7394,6 +7688,93 @@ fn cached_annotation(record: &annotation_records::RecordAnnotation) -> CachedAnn
         stamp_style: record.stamp_style.clone(),
         image_data: record.image_data.clone(),
     }
+}
+
+/// Adopts one annotation the PDF carries into the editable annotation cache.
+///
+/// The rules (kind, geometry, colour, stroke, font, stamp text-versus-picture and the geometry
+/// refusal) live in `lyra-reader-edit::adoption`; this export only converts the typed boundary
+/// records. `id` is the shell's new cache identity (a UUID string) and `created_at` is
+/// Foundation's seconds-since-2001 interval, so the returned record is exactly the entry the
+/// shell appends and writes.
+#[uniffi::export]
+pub fn adopt_file_annotation(
+    input: FileAnnotationAdoptionInput,
+    id: String,
+    created_at: f64,
+) -> FileAnnotationAdoption {
+    let FileAnnotationAdoptionInput {
+        file_identity,
+        page,
+        kind,
+        rect,
+        quads,
+        ink_paths,
+        line_start,
+        line_end,
+        line_arrow,
+        border_width_pt,
+        color,
+        opacity,
+        contents,
+        font_size_pt,
+        alignment,
+        stamp_text,
+        stamp_style,
+        stamp_image_data,
+        unsupported_edit_reason,
+    } = input;
+    let rect = edit_rect(rect);
+    let quads: Vec<_> = quads.into_iter().map(edit_rect).collect();
+    let ink_paths: Vec<Vec<_>> = ink_paths
+        .into_iter()
+        .map(|path| path.into_iter().map(edit_view_point).collect())
+        .collect();
+    let color = color.map(|color| {
+        annotation_records::PaletteColor::new(color.red, color.green, color.blue, color.alpha)
+    });
+    let adopted = annotation_adoption::adopt(
+        &annotation_adoption::AdoptionInput {
+            file_identity: &file_identity,
+            page,
+            kind: &kind,
+            rect,
+            quads: &quads,
+            ink_paths: &ink_paths,
+            line_start: line_start.map(edit_view_point),
+            line_end: line_end.map(edit_view_point),
+            line_arrow,
+            border_width_pt,
+            color,
+            opacity,
+            contents: contents.as_deref(),
+            font_size_pt,
+            alignment: &alignment,
+            stamp_text: stamp_text.as_deref(),
+            stamp_style: &stamp_style,
+            stamp_image_data: stamp_image_data.as_deref(),
+            unsupported_edit_reason: unsupported_edit_reason.as_deref(),
+        },
+        &id,
+        created_at,
+    );
+    match adopted {
+        annotation_adoption::Adoption::Adopted(record) => FileAnnotationAdoption::Adopted {
+            record: cached_annotation(&record),
+        },
+        annotation_adoption::Adoption::Refused(refusal) => FileAnnotationAdoption::Refused {
+            reason: refusal.reason,
+        },
+    }
+}
+
+/// The ink colour a stamp style is drawn and adopted with.
+///
+/// The shell's `StampStyle.color` reads this table instead of keeping a second copy of the
+/// palette; `None` means the file's style name is unknown and the neutral fallback applies.
+#[uniffi::export]
+pub fn stamp_style_ink_color(style: String) -> Option<AnnotationRecordColor> {
+    annotation_adoption::stamp_style_color(&style).map(cached_color)
 }
 
 fn edit_bookmark(record: CachedBookmarkRecord) -> annotation_records::RecordBookmark {
@@ -8656,6 +9037,7 @@ pub struct TextPage {
 }
 
 /// One closed character range into a page's text layer.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct TextRange {
     pub start: u32,
@@ -8685,6 +9067,393 @@ fn text_page_record(
         has_unicode_map_error: model.has_unicode_map_error,
         selection_excluded_indices,
     }
+}
+
+/// One rectangle in view/page-local points (top-left origin) for text-domain records.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+pub struct TextRectRecord {
+    pub x_pt: f64,
+    pub y_pt: f64,
+    pub width_pt: f64,
+    pub height_pt: f64,
+}
+
+/// One paragraph block a Translate command can act on.
+///
+/// `start`/`end` are **inclusive** character indices into the page's `TextPage.chars`; the shell
+/// keeps using its existing closed ranges. Rectangles are in view space at 100% zoom.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TranslationBlockRecord {
+    pub page: u32,
+    pub start: u32,
+    pub end: u32,
+    pub rect: TextRectRecord,
+    /// Line rectangles in visual order (top-to-bottom, then left-to-right).
+    pub line_rects: Vec<TextRectRecord>,
+    pub source_text: String,
+    pub source_font_pt: f64,
+}
+
+/// One translation target: a whole block (`is_block`) or a free selection over the selection
+/// lines. `start`/`end` are inclusive.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct TranslationTargetRecord {
+    pub page: u32,
+    pub start: u32,
+    pub end: u32,
+    pub rect: TextRectRecord,
+    pub line_rects: Vec<TextRectRecord>,
+    pub source_text: String,
+    pub source_font_pt: f64,
+    pub is_block: bool,
+}
+
+/// One character that contributed to the annotation map text.
+///
+/// `start`/`end` are UTF-16 offsets into [`AnnotationTextMapRecord::text`] (`end` exclusive).
+#[derive(Debug, Clone, Copy, uniffi::Record)]
+pub struct AnnotationMapCharRecord {
+    pub char_index: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// The annotation map's text and PDF-character-index offsets. Tokenization stays in the shell.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AnnotationTextMapRecord {
+    pub text: String,
+    /// One entry per page character that produced text (including collapsed whitespace).
+    pub offsets: Vec<AnnotationMapCharRecord>,
+}
+
+/// One annotation whose page geometry should resolve to a passage span.
+///
+/// `quads` are view-space boxes (file-owned or adopted). When non-empty they take precedence
+/// over `start`/`end`, which are inclusive character indices used by reader-created marks.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AnnotationSpanRequestRecord {
+    pub id: String,
+    pub quads: Vec<TextRectRecord>,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// One resolved passage span. `range` is `None` when no quad/character produced text; the
+/// annotation is then omitted from the sidebar, exactly like the Swift reference.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AnnotationSpanRecord {
+    pub id: String,
+    pub range: Option<TextRange>,
+}
+
+/// One merged passage cluster, ready to display.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AnnotationClusterRecord {
+    pub start: u32,
+    pub end: u32,
+    /// Map-text slice for the cluster (UTF-16 offsets, half-open).
+    pub text: String,
+    /// Request ids in cluster order.
+    pub ids: Vec<String>,
+    /// Indices into the input `spans` array, in cluster order.
+    pub mark_indices: Vec<u32>,
+}
+
+/// The map and spans for one page, computed from one character array transfer.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AnnotationPageRecord {
+    pub text_map: AnnotationTextMapRecord,
+    pub spans: Vec<AnnotationSpanRecord>,
+}
+
+fn text_rect_record(rect: lyra_reader_core::Rect) -> TextRectRecord {
+    TextRectRecord {
+        x_pt: rect.min_x(),
+        y_pt: rect.min_y(),
+        width_pt: rect.size.width,
+        height_pt: rect.size.height,
+    }
+}
+
+fn text_char_value(character: &TextChar) -> lyra_reader_text::CharBox {
+    lyra_reader_text::CharBox {
+        rect: lyra_reader_core::Rect::new(
+            character.x_pt,
+            character.y_pt,
+            character.width_pt,
+            character.height_pt,
+        ),
+        origin: lyra_reader_core::Point::new(character.x_pt, character.y_pt),
+        unicode: character.unicode,
+        font_size: character.height_pt,
+        logical_order: 0,
+    }
+}
+
+fn annotation_map_text_record(map: lyra_reader_text::AnnotationTextMap) -> AnnotationTextMapRecord {
+    AnnotationTextMapRecord {
+        text: map.text,
+        offsets: map
+            .chars
+            .into_iter()
+            .map(|character| AnnotationMapCharRecord {
+                char_index: character.char_index,
+                start: character.start,
+                end: character.end,
+            })
+            .collect(),
+    }
+}
+
+fn annotation_span_record(span: lyra_reader_text::AnnotationSpan) -> AnnotationSpanRecord {
+    AnnotationSpanRecord {
+        id: span.id,
+        range: span.range.map(|range| TextRange {
+            start: range.start,
+            end: range.end,
+        }),
+    }
+}
+
+fn annotation_span_request(
+    request: &AnnotationSpanRequestRecord,
+) -> lyra_reader_text::AnnotationSpanRequest {
+    lyra_reader_text::AnnotationSpanRequest {
+        id: request.id.clone(),
+        quads: request
+            .quads
+            .iter()
+            .map(|quad| {
+                lyra_reader_core::Rect::new(quad.x_pt, quad.y_pt, quad.width_pt, quad.height_pt)
+            })
+            .collect(),
+        range: (request.start, request.end),
+    }
+}
+
+/// Paragraph blocks for one page's text layer.
+///
+/// This is the one implementation of the block rule: the card, the translation command and the
+/// cached-entry validator all call it. It does not cap the page or the target count; an empty or
+/// blank page returns an empty array.
+#[uniffi::export]
+pub fn translation_blocks(page: u32, chars: Vec<TextChar>) -> Vec<TranslationBlockRecord> {
+    let text_page = lyra_reader_text::TextPage {
+        page: PageIndex(page),
+        chars: chars.iter().map(text_char_value).collect(),
+        blocks: Vec::new(),
+        text: String::new(),
+        is_generated: false,
+        has_unicode_map_error: false,
+    };
+    lyra_reader_text::translation_blocks(page, &text_page)
+        .into_iter()
+        .map(|block| TranslationBlockRecord {
+            page: block.page,
+            start: block.range.0,
+            end: block.range.1,
+            rect: text_rect_record(block.rect),
+            line_rects: block.line_rects.into_iter().map(text_rect_record).collect(),
+            source_text: block.source_text,
+            source_font_pt: block.source_font_pt,
+        })
+        .collect()
+}
+
+/// Translation targets for an inclusive selection range.
+#[uniffi::export]
+pub fn translation_targets(
+    page: u32,
+    chars: Vec<TextChar>,
+    start: u32,
+    end: u32,
+) -> Vec<TranslationTargetRecord> {
+    let text_page = lyra_reader_text::TextPage {
+        page: PageIndex(page),
+        chars: chars.iter().map(text_char_value).collect(),
+        blocks: Vec::new(),
+        text: String::new(),
+        is_generated: false,
+        has_unicode_map_error: false,
+    };
+    lyra_reader_text::translation_targets(page, (start, end), &text_page)
+        .into_iter()
+        .map(|target| TranslationTargetRecord {
+            page: target.page,
+            start: target.range.0,
+            end: target.range.1,
+            rect: text_rect_record(target.rect),
+            line_rects: target
+                .line_rects
+                .into_iter()
+                .map(text_rect_record)
+                .collect(),
+            source_text: target.source_text,
+            source_font_pt: target.source_font_pt,
+            is_block: target.is_block,
+        })
+        .collect()
+}
+
+/// Trim whitespace/newlines from both ends of an inclusive character range.
+///
+/// The result stays aligned with the page's character indices (nothing is normalised). `None`
+/// means the range is empty, all whitespace or wholly outside the page, which Swift represents
+/// as `nil`; callers must not fall back to a page-wide selection.
+#[uniffi::export]
+pub fn translation_trimmed_range(chars: Vec<TextChar>, start: u32, end: u32) -> Option<TextRange> {
+    let text_page = lyra_reader_text::TextPage {
+        page: PageIndex(0),
+        chars: chars.iter().map(text_char_value).collect(),
+        blocks: Vec::new(),
+        text: String::new(),
+        is_generated: false,
+        has_unicode_map_error: false,
+    };
+    lyra_reader_text::trimmed_range(&text_page.chars, (start, end)).map(|range| TextRange {
+        start: range.0,
+        end: range.1,
+    })
+}
+
+/// Title of a bibliography entry, or `None` when the entry has no clear title.
+#[uniffi::export]
+pub fn reference_citation_title(raw: String) -> Option<String> {
+    lyra_reader_text::citation_title(&raw)
+}
+
+/// Display-title case for the citation card heading.
+#[uniffi::export]
+pub fn reference_display_title(title: String) -> String {
+    lyra_reader_text::display_title(&title)
+}
+
+/// Annotation map text and offsets for one page's text layer.
+#[uniffi::export]
+pub fn annotation_text_map(chars: Vec<TextChar>) -> AnnotationTextMapRecord {
+    let page_chars: Vec<_> = chars.iter().map(text_char_value).collect();
+    annotation_map_text_record(lyra_reader_text::annotation_text_map(&page_chars))
+}
+
+/// Annotation map and spans for one page, in one character-array transfer.
+#[uniffi::export]
+pub fn annotation_page(
+    chars: Vec<TextChar>,
+    requests: Vec<AnnotationSpanRequestRecord>,
+) -> AnnotationPageRecord {
+    let page_chars: Vec<_> = chars.iter().map(text_char_value).collect();
+    let map = lyra_reader_text::annotation_text_map(&page_chars);
+    let resolved_requests: Vec<_> = requests.iter().map(annotation_span_request).collect();
+    let spans = lyra_reader_text::annotation_spans(&map, &resolved_requests)
+        .into_iter()
+        .map(annotation_span_record)
+        .collect();
+    AnnotationPageRecord {
+        text_map: annotation_map_text_record(map),
+        spans,
+    }
+}
+
+/// Resolve page quads to the span from the first to the last covered character.
+#[uniffi::export]
+pub fn annotation_span_overlapping(
+    chars: Vec<TextChar>,
+    regions: Vec<TextRectRecord>,
+) -> Option<TextRange> {
+    let page_chars: Vec<_> = chars.iter().map(text_char_value).collect();
+    let map = lyra_reader_text::annotation_text_map(&page_chars);
+    let regions: Vec<_> = regions
+        .iter()
+        .map(|region| {
+            lyra_reader_core::Rect::new(region.x_pt, region.y_pt, region.width_pt, region.height_pt)
+        })
+        .collect();
+    lyra_reader_text::annotation_span_overlapping(&map, &regions).map(|range| TextRange {
+        start: range.start,
+        end: range.end,
+    })
+}
+
+/// Resolve an inclusive character-index range to a UTF-16 span.
+#[uniffi::export]
+pub fn annotation_span_indices(chars: Vec<TextChar>, start: u32, end: u32) -> Option<TextRange> {
+    let page_chars: Vec<_> = chars.iter().map(text_char_value).collect();
+    let map = lyra_reader_text::annotation_text_map(&page_chars);
+    lyra_reader_text::annotation_span_indices(&map, (start, end)).map(|range| TextRange {
+        start: range.start,
+        end: range.end,
+    })
+}
+
+/// Expand a span to every sentence it touches, using the tokenizer ranges from the shell.
+#[uniffi::export]
+pub fn annotation_sentence_containing(
+    sentences: Vec<TextRange>,
+    start: u32,
+    end: u32,
+) -> TextRange {
+    let sentences: Vec<_> = sentences
+        .into_iter()
+        .map(|range| lyra_reader_text::Utf16Range::new(range.start, range.end))
+        .collect();
+    let range = lyra_reader_text::annotation_sentence_containing(
+        &sentences,
+        lyra_reader_text::Utf16Range::new(start, end),
+    );
+    TextRange {
+        start: range.start,
+        end: range.end,
+    }
+}
+
+/// Expand, sort and merge resolved spans into display clusters.
+///
+/// `text` is the map text from [`annotation_page`]/[`annotation_text_map`]; each cluster's text
+/// is sliced from it by UTF-16 offsets. The shell supplies the tokenizer's sentence ranges.
+#[uniffi::export]
+pub fn annotation_clusters(
+    text: String,
+    spans: Vec<AnnotationSpanRecord>,
+    sentences: Vec<TextRange>,
+) -> Vec<AnnotationClusterRecord> {
+    let resolved: Vec<(usize, lyra_reader_text::Utf16Range)> = spans
+        .iter()
+        .enumerate()
+        .filter_map(|(index, span)| {
+            span.range.map(|range| {
+                (
+                    index,
+                    lyra_reader_text::Utf16Range::new(range.start, range.end),
+                )
+            })
+        })
+        .collect();
+    let marks: Vec<_> = resolved.iter().map(|(_, range)| *range).collect();
+    let sentences: Vec<_> = sentences
+        .into_iter()
+        .map(|range| lyra_reader_text::Utf16Range::new(range.start, range.end))
+        .collect();
+    lyra_reader_text::annotation_clusters(&marks, &sentences)
+        .into_iter()
+        .map(|cluster| AnnotationClusterRecord {
+            start: cluster.range.start,
+            end: cluster.range.end,
+            text: lyra_reader_text::annotation_text_slice(&text, cluster.range),
+            ids: cluster
+                .marks
+                .iter()
+                .map(|mark| spans[resolved[*mark].0].id.clone())
+                .collect(),
+            mark_indices: cluster
+                .marks
+                .iter()
+                .map(|mark| resolved[*mark].0 as u32)
+                .collect(),
+        })
+        .collect()
 }
 
 /// One rasterized tile of a page.
@@ -9502,6 +10271,7 @@ impl AiJob {
         self.events.lock().unwrap_or_else(|poisoned| {
             // This is a reconstructible delivery queue, not document state. A
             // poisoned byte ledger cannot be reused; fail explicitly and cancel.
+            // poison-exempt: reconstructible AI delivery queue; cleared and the request cancelled.
             let mut queue = poisoned.into_inner();
             queue.records.clear();
             queue.bytes = 0;
@@ -11378,7 +12148,7 @@ mod tests {
         // The edge cap covers long, narrow pages whose pixel count alone would pass.
         let narrow = clamp_scale((20.0, 20_000.0), 1.0);
         assert!(
-            20_000.0 * narrow <= MAX_PAGE_EDGE_PX * 1.01,
+            20_000.0 * narrow <= f64::from(MAX_PAGE_EDGE_PX) * 1.01,
             "edge not clamped: {narrow}"
         );
     }
@@ -11997,6 +12767,116 @@ mod tests {
         assert_eq!(
             document_annotation_kind_flags("stamp".to_string()).record_kind,
             Some("stamp".to_string())
+        );
+    }
+
+    /// The typed adoption record survives the cache codec and comes back unchanged.
+    ///
+    /// This is the FFI round trip the shell relies on: `adopt_file_annotation` produces the
+    /// record, `encode_annotation_cache` writes it, and `decode_annotation_cache` reads the same
+    /// typed fields back. A field added to one side only fails here before it can reach disk.
+    #[test]
+    fn the_adopted_record_round_trips_through_the_cache_codec() {
+        let adopted = adopt_file_annotation(
+            FileAnnotationAdoptionInput {
+                file_identity: "nm:round-trip".to_string(),
+                page: 3,
+                kind: "square".to_string(),
+                rect: AnnotationRecordRect {
+                    x: 10.0,
+                    y: 20.0,
+                    width: 100.0,
+                    height: 50.0,
+                },
+                quads: Vec::new(),
+                ink_paths: Vec::new(),
+                line_start: None,
+                line_end: None,
+                line_arrow: false,
+                border_width_pt: Some(2.0),
+                color: Some(AnnotationRecordColor {
+                    red: 0x60,
+                    green: 0xA0,
+                    blue: 0xF0,
+                    alpha: 0xFF,
+                }),
+                opacity: Some(0.5),
+                contents: Some("round trip".to_string()),
+                font_size_pt: None,
+                alignment: "left".to_string(),
+                stamp_text: None,
+                stamp_style: String::new(),
+                stamp_image_data: None,
+                unsupported_edit_reason: None,
+            },
+            "00000000-0000-0000-0000-000000000001".to_string(),
+            800_000_000.125,
+        );
+        let FileAnnotationAdoption::Adopted { record } = adopted else {
+            panic!("an editable square must be adopted: {adopted:?}");
+        };
+        assert_eq!(record.kind, "square");
+        assert_eq!(record.page, 3);
+        assert_eq!(record.color.alpha, 128);
+        assert_eq!(
+            record.shape_rect,
+            Some(AnnotationRecordRect {
+                x: 11.0,
+                y: 21.0,
+                width: 98.0,
+                height: 48.0,
+            })
+        );
+        let slots = vec![CachedAnnotationSlot::Annotation {
+            id: record.id.clone(),
+        }];
+        let bytes = encode_annotation_cache(vec![record.clone()], Vec::new(), slots, Vec::new())
+            .expect("encode the adopted record");
+        let decoded =
+            decode_annotation_cache(bytes, 10, Vec::new()).expect("decode the adopted record");
+        assert_eq!(decoded.annotations, vec![record]);
+        assert_eq!(decoded.slots.len(), 1);
+        assert_eq!(decoded.preserved_count, 0);
+    }
+
+    /// A refusal crosses as the sentence the shell already shows, not as an empty record.
+    #[test]
+    fn a_refused_adoption_carries_its_reason() {
+        let refused = adopt_file_annotation(
+            FileAnnotationAdoptionInput {
+                file_identity: "nm:no-text".to_string(),
+                page: 0,
+                kind: "stamp".to_string(),
+                rect: AnnotationRecordRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 150.0,
+                    height: 50.0,
+                },
+                quads: Vec::new(),
+                ink_paths: Vec::new(),
+                line_start: None,
+                line_end: None,
+                line_arrow: false,
+                border_width_pt: None,
+                color: None,
+                opacity: None,
+                contents: None,
+                font_size_pt: None,
+                alignment: "left".to_string(),
+                stamp_text: Some("   ".to_string()),
+                stamp_style: "approved".to_string(),
+                stamp_image_data: None,
+                unsupported_edit_reason: None,
+            },
+            "00000000-0000-0000-0000-000000000002".to_string(),
+            0.0,
+        );
+        assert_eq!(
+            refused,
+            FileAnnotationAdoption::Refused {
+                reason: "This annotation has no geometry the reader can edit.".to_string(),
+            }
         );
     }
 }

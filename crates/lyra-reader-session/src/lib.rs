@@ -8,7 +8,12 @@
 //!
 //! The navigation-history state machine is in [`navigation`]; the shell drives it through the
 //! FFI object `LyraReaderNavigationHistory` and keeps only published mirrors of the stacks.
+//!
+//! The thumbnail page-selection policy is in [`page_selection`]: plain/shift/command clicks
+//! resolve to one sorted selection plus an extend anchor, and page commands ask the same module
+//! which pages to act on. The mouse-wheel/trackpad normalization policy is in [`wheel`].
 
+pub mod anchor;
 pub mod command;
 pub mod ink;
 pub mod layout;
@@ -17,13 +22,19 @@ pub mod page_selection;
 pub mod paper;
 pub mod paper_document;
 pub mod viewport;
+pub mod wheel;
 
+pub use anchor::{DisplayLayout, LayoutAnchor, PaperGap, Presentation};
 pub use command::{Anchor, Command, Event, Layout, Zoom};
 pub use layout::{DocumentLayout, LayoutMode, PagePlacement, PageRow};
 pub use navigation::{
     NAVIGATION_HISTORY_LIMIT, NavigationHistory, ReaderLocation, ReaderSelection,
 };
+pub use page_selection::{
+    PageSelection, post_page_edit_anchor, selected_page_indices, update_page_selection,
+};
 pub use viewport::{
     MAX_ZOOM_PERCENT, MIN_ZOOM_PERCENT, Viewport, ZOOM_PRESET_INSET_PT, ZoomRequest, clamp_scroll,
     fit_page_on_viewport_change, fit_page_spacing, resolve_zoom_percent,
 };
+pub use wheel::{POINTS_PER_LINE, WheelMotion};

@@ -18,6 +18,13 @@ package final class DocumentTransactionSession: @unchecked Sendable {
     package private(set) var canUndo: Bool
     package private(set) var canRedo: Bool
 
+    /// Injection point for the native checks.
+    ///
+    /// A failed `cancelApply` comes from an FFI failure (a poisoned transaction lock, or a handle
+    /// that can no longer be used), which the checks cannot produce from Swift. Setting this
+    /// makes the check-only failure observable so the `AppState` recovery path can be exercised.
+    nonisolated(unsafe) package static var cancelPreparedOverride: (() throws -> Void)?
+
     private init(
         handle: LyraReaderDocumentTransaction,
         state: DocumentTransactionStateRecord
@@ -50,8 +57,14 @@ package final class DocumentTransactionSession: @unchecked Sendable {
         try handle.beginApply(label: label, input: input)
     }
 
-    package func cancelPrepared() {
-        try? handle.cancelApply()
+    /// Forgets the snapshot captured by ``prepare(label:input:)`` after the command failed.
+    ///
+    /// Throws instead of discarding the failure: a prepared snapshot that is not cleared can be
+    /// consumed by the next apply as if it belonged to that operation, which would restore the
+    /// wrong undo state. The caller must end the session when this fails.
+    package func cancelPrepared() throws {
+        if let override = Self.cancelPreparedOverride { try override() }
+        try handle.cancelApply()
     }
 
     /// Writes `rev-N.pdf` and adopts it. Runs on the transaction queue; the PDF stage call and
@@ -128,8 +141,8 @@ package final class DocumentTransactionSession: @unchecked Sendable {
         return state
     }
 
-    package func close(deleteFiles: Bool) {
-        try? handle.close(deleteFiles: deleteFiles)
+    package func close(deleteFiles: Bool) throws {
+        try handle.close(deleteFiles: deleteFiles)
     }
 
     private static func record(_ operation: PageEditOperation) -> PageOperationRecord {

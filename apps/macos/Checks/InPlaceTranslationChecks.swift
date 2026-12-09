@@ -76,6 +76,7 @@ private final class TranslationTornPage: NSView {
 extension ReaderChecks {
     @MainActor
     static func inPlaceTranslationChecks(root: URL) async throws {
+        try await inPlaceTranslationTargetChecks(root: root)
         try await inPlaceTranslationCacheAndToggleChecks(root: root)
         try await inPlaceTranslationTabAndRelaunchChecks(root: root)
         try await inPlaceTranslationKeyAndEditChecks(root: root)
@@ -84,6 +85,60 @@ extension ReaderChecks {
         try await inPlaceTranslationRegionTearChecks(root: root)
         try inPlaceTranslationTearGeometryChecks()
         try inPlaceTranslationLayoutAndChipChecks()
+    }
+
+    // MARK: - Targets on a real page
+
+    /// The selection→targets rule on the real text-page fixture: a whole-page selection becomes
+    /// one target per block in block order, a block selection stays a block, a partial selection
+    /// is one free target, and a range past the page clamps instead of failing or widening to
+    /// the whole page. These are the fields the translation cache key and the provider request
+    /// use, so they are asserted without a screenshot.
+    @MainActor
+    private static func inPlaceTranslationTargetChecks(root: URL) async throws {
+        let engine = try RustEngine()
+        _ = try engine.openDocument(
+            at: root.appendingPathComponent("tests/fixtures/text-page.pdf"))
+        guard let page = try? await engine.textPage(0), !page.chars.isEmpty else {
+            fatalError("text-page.pdf has no text layer")
+        }
+        let blocks = TranslationBlockDetector.blocks(page: 0, textPage: page)
+        require(blocks.count >= 2, "the real fixture has more than one paragraph block")
+
+        let whole = TranslationTargetResolver.targets(
+            page: 0, range: 0...(page.chars.count - 1), textPage: page)
+        require(whole.count == blocks.count && whole.allSatisfy(\.isBlock),
+                "a whole-page selection is one target per block")
+        require(whole.map(\.range) == blocks.map(\.range),
+                "block targets keep the block order and ranges")
+        require(whole.map(\.rect) == blocks.map(\.rect),
+                "block targets keep the block rectangles")
+        require(whole.allSatisfy {
+            !$0.sourceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                && $0.sourceFontPt >= 7 && $0.sourceFontPt <= 18
+        }, "block targets carry trimmed source text and a clamped font size")
+
+        let only = TranslationTargetResolver.targets(
+            page: 0, range: blocks[0].range, textPage: page)
+        require(only.count == 1 && only[0].isBlock && only[0].range == blocks[0].range
+                    && only[0].sourceText == blocks[0].sourceText,
+                "selecting exactly one block produces that one block target")
+
+        let partialUpper = min(blocks[0].range.lowerBound + 4, blocks[0].range.upperBound)
+        if partialUpper > blocks[0].range.lowerBound {
+            let partial = TranslationTargetResolver.targets(
+                page: 0, range: blocks[0].range.lowerBound...partialUpper, textPage: page)
+            require(partial.count == 1 && !partial[0].isBlock,
+                    "a partial block selection is one free target")
+            require(partial[0].range.lowerBound >= blocks[0].range.lowerBound
+                        && partial[0].range.upperBound <= partialUpper,
+                    "a free target is trimmed but stays inside the selection")
+        }
+
+        let clamped = TranslationTargetResolver.targets(
+            page: 0, range: 0...100_000, textPage: page)
+        require(clamped.count == whole.count,
+                "an out-of-page selection clamps to the page instead of failing or widening")
     }
 
     // MARK: - Fixtures

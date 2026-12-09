@@ -605,33 +605,25 @@ extension AppState {
         regionCards.reduce(0) { $0 + regionGapHeightPt($1) }
     }
 
-    /// Which page row a card is inserted after. Continuous layout is one page per row; facing
-    /// layout pairs pages 2–3, 4–5, … after the cover.
-    func regionRow(forPage page: Int) -> Int {
-        guard layoutMode == .facing else { return max(0, page) }
-        if page <= 0 { return 0 }
-        return 1 + (page - 1) / 2
-    }
-
-    func regionFirstPage(inRow row: Int) -> Int {
-        guard layoutMode == .facing else { return row }
-        return row <= 0 ? 0 : 2 * row - 1
-    }
-
-    /// Bottom of a layout row in the engine's unshifted content space.
-    private func regionEngineRowBottom(row: Int) -> CGFloat {
-        let next = regionFirstPage(inRow: row + 1)
-        if let document, next >= 0, next < document.pageCount {
-            return engine.pageTopPt(next, gapPt: pageGapPt, layout: layoutMode) - pageGapPt
-        }
-        return engine.contentHeightPt(gapPt: pageGapPt, layout: layoutMode)
-    }
-
-    /// Height of every card inserted in an earlier row.
-    private func regionShift(beforeRow row: Int) -> CGFloat {
-        regionCards
-            .filter { regionRow(forPage: $0.attachment.page) < row }
-            .reduce(0) { $0 + regionGapHeightPt($1) }
+    /// The display-only geometry inputs the engine needs for anchor/normalization queries.
+    ///
+    /// The open cards are passed in their array order: a row-foot gap's earlier same-row cards
+    /// contribute to its top, exactly as the card list is drawn.
+    var displayLayoutState: DisplayLayoutState {
+        DisplayLayoutState(
+            pageCount: document?.pageCount ?? 0,
+            layoutMode: layoutMode,
+            gapPt: pageGapPt,
+            insetPt: documentInsetPt,
+            extraRowGapPt: fittedPageExtraGapPt,
+            paperGaps: regionCards.map { card in
+                PaperGap(
+                    page: card.attachment.page,
+                    splitPt: card.tearSplitPt,
+                    gapPt: regionGapHeightPt(card)
+                )
+            }
+        )
     }
 
     /// Page top with region-card gaps and the document's content-space edge padding.
@@ -639,11 +631,11 @@ extension AppState {
     /// The paper inset is a real offset in content space: the first row starts below it, and
     /// the last row ends above the bottom inset. `scrollYPt` therefore keeps the ordinary
     /// `0…(content − viewport)` range and can never become negative to show that padding.
+    ///
+    /// The arithmetic lives in `lyra-reader-session`; an unknown page keeps the engine's
+    /// historical zero placement rather than trapping a pointer path.
     func displayPageTop(_ page: Int) -> CGFloat {
-        let engineTop = engine.pageTopPt(page, gapPt: pageGapPt, layout: layoutMode)
-            + documentInsetPt + fittedPageShift(page)
-        guard !regionCards.isEmpty else { return engineTop }
-        return engineTop + regionShift(beforeRow: regionRow(forPage: page))
+        engine.displayPageTopPt(page: page, state: displayLayoutState) ?? 0
     }
 
     /// Content Y where a card's gap starts.
@@ -653,93 +645,27 @@ extension AppState {
     }
 
     func regionGapTop(for card: AIRegionCard) -> CGFloat? {
-        guard document != nil else { return nil }
-        // An inside-page tear: the gap starts at the page point itself, not at the page's foot.
-        // `displayPageTop` already includes every gap from earlier rows; a facing partner in the
-        // same row is independent of this page's tear, so no same-row addition belongs here.
-        if let split = card.tearSplitPt {
-            return displayPageTop(card.attachment.page) + split
-        }
-        let row = regionRow(forPage: card.attachment.page)
-        var top = regionEngineRowBottom(row: row) + regionShift(beforeRow: row)
-            + documentInsetPt + fittedPageShift(card.attachment.page)
-        for earlier in regionCards {
-            guard earlier.id != card.id else { break }
-            guard regionRow(forPage: earlier.attachment.page) == row else { continue }
-            top += regionGapHeightPt(earlier)
-        }
-        return top
+        guard document != nil,
+              let index = regionCards.firstIndex(where: { $0.id == card.id })
+        else { return nil }
+        return engine.paperGapTopPt(index: index, state: displayLayoutState)
     }
 
     /// The visible pages with the gap shifts applied.
     ///
-    /// The engine is asked for a window widened by the total gap, then each placement is moved
-    /// by the gaps above it. This is a superset of what the shifted viewport needs, and the
-    /// filter below hands on exactly the pages that touch the viewport plus its prefetch margin.
+    /// The engine widens its band query for the display-only space and returns the shifted
+    /// placements; the shell no longer re-derives row tops or re-filters them.
     func regionVisiblePages(
         scrollYPt scroll: CGFloat,
         viewportHeightPt height: CGFloat,
         marginPt margin: CGFloat
     ) -> [PagePlacement] {
-        guard !regionCards.isEmpty || documentInsetPt > 0 || fittedPageExtraGapPt > 0 else {
-            return engine.visiblePages(
-                scrollYPt: scroll,
-                viewportHeightPt: height,
-                gapPt: pageGapPt,
-                marginPt: margin,
-                layout: layoutMode
-            )
-        }
-        let raw: [PagePlacement]
-        if fittedPageExtraGapPt > 0, let document {
-            // Invert the monotonic row tops instead of widening the query by every fitted gap
-            // in a long document. Only a viewport-sized band plus one row reaches the engine.
-            let rowCount = regionRow(forPage: document.pageCount - 1) + 1
-            var low = 0
-            var high = rowCount
-            while low < high {
-                let mid = (low + high) / 2
-                if displayPageTop(regionFirstPage(inRow: mid)) <= scroll - margin {
-                    low = mid + 1
-                } else {
-                    high = mid
-                }
-            }
-            let row = max(0, low - 1)
-            let first = regionFirstPage(inRow: row)
-            let baseTop = engine.pageTopPt(first, gapPt: pageGapPt, layout: layoutMode)
-            let rowHeight = regionEngineRowBottom(row: row) - baseTop
-            raw = engine.visiblePages(scrollYPt: baseTop,
-                viewportHeightPt: height + 2 * margin + rowHeight + pageGapPt + regionGapTotalPt,
-                gapPt: pageGapPt, marginPt: 0, layout: layoutMode)
-        } else {
-            // Ordinary padding is a uniform translation; retain the engine's direct band
-            // query instead of performing a row search on every normal scroll update.
-            let totalGap = regionGapTotalPt + documentInsetPt
-            raw = engine.visiblePages(
-                scrollYPt: max(0, scroll - totalGap), viewportHeightPt: height + totalGap,
-                gapPt: pageGapPt, marginPt: margin, layout: layoutMode)
-        }
-        let top = scroll - margin
-        let bottom = scroll + height + margin
-        return raw.compactMap { placement in
-            let shift = regionShift(beforeRow: regionRow(forPage: placement.index))
-                + documentInsetPt + fittedPageShift(placement.index)
-            let shifted = PagePlacement(
-                index: placement.index,
-                topPt: placement.topPt + shift,
-                leftPt: placement.leftPt,
-                widthPt: placement.widthPt,
-                heightPt: placement.heightPt
-            )
-            // A torn page's display extends past its paper height by the gap: scrolled into the
-            // last card-height of its bottom segment, the page is still on screen even though its
-            // paper rect ends above the viewport.
-            let displayHeight = shifted.heightPt + (activePageTears[placement.index]?.gapPt ?? 0)
-            return shifted.topPt < bottom && shifted.topPt + displayHeight > top
-                ? shifted
-                : nil
-        }
+        engine.displayVisiblePages(
+            scrollYPt: scroll,
+            viewportHeightPt: height,
+            marginPt: margin,
+            state: displayLayoutState
+        )
     }
 
     var regionViewportHeightContentPt: CGFloat {
@@ -748,39 +674,31 @@ extension AppState {
 
     /// The page the viewport top names, with gaps treated as part of the card's page.
     func regionCurrentPage(at scroll: CGFloat) -> Int {
-        for card in regionCards {
-            guard let top = regionGapTop(for: card) else { continue }
-            let bottom = top + regionGapHeightPt(card)
-            if scroll >= top && scroll < bottom {
-                return card.attachment.page
-            }
-        }
-        let placements = regionVisiblePages(
-            scrollYPt: scroll,
-            viewportHeightPt: 1,
-            marginPt: 0
-        )
-        guard !placements.isEmpty else { return max(0, currentPage - 1) }
-        let above = placements.filter { $0.topPt <= scroll + 0.5 }
-        if let best = above.max(by: { $0.topPt < $1.topPt }) { return best.index }
-        return placements.first?.index ?? 0
+        // A viewport inside an inter-page gap has no page of its own; the page the reader was
+        // already on is the historical answer.
+        engine.displayPage(atDisplayYPt: scroll, state: displayLayoutState)
+            ?? max(0, currentPage - 1)
     }
 
     /// The scroll offset a document would have if no card gap existed below it. Persisted reading
     /// positions use this, so quitting with a card open does not make the next launch jump down
     /// by the card's height (history is session-only and the gap will not be there).
     func regionUnshiftedScrollYPt(_ y: CGFloat) -> CGFloat {
-        guard !regionCards.isEmpty || documentInsetPt > 0 || fittedPageExtraGapPt > 0 else { return y }
-        let page = regionCurrentPage(at: y + documentInsetPt)
-        // A viewport in leading padding still names the paper's top. Store paper coordinates
-        // so ordinary edge padding and temporary fitted spacing cannot shift a restored position.
-        let position = max(y, displayPageTop(page))
-        var result = position - documentInsetPt - fittedPageShift(page)
-        for card in regionCards {
-            guard let top = regionGapTop(for: card) else { continue }
-            if position >= top { result -= min(regionGapHeightPt(card), position - top) }
-        }
-        return max(0, result)
+        guard document != nil else { return y }
+        // With no display-only space the engine returns `y` unchanged, including a negative or
+        // out-of-range value; that identity is part of the frozen contract.
+        return currentUnshiftedReadingOffset(displayYPt: y) ?? y
+    }
+
+    /// The display→paper reading offset from the live engine layout, or nil when the engine has
+    /// closed its document (the verified-write window before a reopen).
+    func currentUnshiftedReadingOffset(displayYPt: CGFloat) -> CGFloat? {
+        guard document != nil else { return nil }
+        return engine.unshiftedPaperScrollY(
+            displayYPt: displayYPt,
+            fallbackPage: max(0, currentPage - 1),
+            state: displayLayoutState
+        )
     }
 
     private func regionClampScroll(_ value: CGFloat) -> CGFloat {
@@ -796,8 +714,7 @@ extension AppState {
             reloadVisiblePages()
             return
         }
-        let base = engine.contentHeightPt(gapPt: pageGapPt, layout: layoutMode)
-        contentHeightPt = base + regionGapTotalPt + presentationSpaceTotalPt
+        contentHeightPt = displayContentHeight()
         if !preservingScroll {
             scrollYPt = regionClampScroll(scrollYPt)
         }

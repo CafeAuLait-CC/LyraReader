@@ -15,6 +15,8 @@ workspace = true
 [dependencies]
 lyra-reader-runtime = { path = "../lyra-reader-runtime" }
 serde_json = { version = "1", features = ["raw_value"] }
+# The Qt shell owns the sentence tokenizer; the shared text domain only consumes its ranges.
+unicode-segmentation = { workspace = true }
 
 lyra-reader-ffi = { workspace = true, features = ["desktop-json"] }
 lyra-reader-session = { workspace = true }

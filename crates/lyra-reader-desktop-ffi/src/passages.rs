@@ -6,6 +6,7 @@ use lyra_reader_ffi::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+use unicode_segmentation::UnicodeSegmentation;
 const MAX_ENTRIES: usize = 512;
 const MAX_REGIONS: usize = 8192;
 const MAX_OUTPUT: usize = 1 << 20;
@@ -27,6 +28,35 @@ struct ResolvedEntry {
     end: u32,
     span: AnnotationContextSpanRecord,
 }
+/// The native sentence ranges the shared context expander needs: sentences per paragraph,
+/// with the collapsed `\n\n` paragraph separators excluded. This is the Qt shell's tokenizer,
+/// not page geometry, so it stays in the Linux desktop adapter.
+fn sentence_spans(text: &str) -> Vec<AnnotationContextSpanRecord> {
+    let mut spans = Vec::new();
+    let mut base = 0u32;
+    for paragraph in text.split("\n\n") {
+        let mut units = 0u32;
+        for (_, sentence) in paragraph.split_sentence_bound_indices() {
+            let count = sentence.encode_utf16().count() as u32;
+            if !sentence.trim().is_empty() {
+                spans.push(AnnotationContextSpanRecord {
+                    start: base + units,
+                    end: base + units + count,
+                });
+            }
+            units += count;
+        }
+        base += units + 2;
+    }
+    if spans.is_empty() && !text.is_empty() {
+        spans.push(AnnotationContextSpanRecord {
+            start: 0,
+            end: text.encode_utf16().count() as u32,
+        });
+    }
+    spans
+}
+
 pub(super) fn query(
     engine: &LyraReaderDocument,
     page: u32,
@@ -66,6 +96,7 @@ pub(super) fn query(
     {
         return Err("Annotation context exceeds the page geometry work budget.".into());
     }
+    let sentences = sentence_spans(&map.text());
     let mut rows = Vec::new();
     let mut warnings = Vec::new();
     let mut used = 0usize;
@@ -86,7 +117,9 @@ pub(super) fn query(
             let Some(span) = span else {
                 return Ok(None);
             };
-            let context = map.context_span(span, None).map_err(|e| e.to_string())?;
+            let context = map
+                .context_span(span, Some(sentences.clone()))
+                .map_err(|e| e.to_string())?;
             let quote = map.text_in_span(span).map_err(|e| e.to_string())?;
             let text = map.text_in_span(context).map_err(|e| e.to_string())?;
             let bytes = quote

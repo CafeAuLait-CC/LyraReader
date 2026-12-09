@@ -97,6 +97,9 @@ pub unsafe extern "C" fn lyra_reader_desktop_selection_rects(
             else {
                 return Ok(CacheStatus::NotPrepared);
             };
+            // Native drag endpoints may be reversed; normalize at the adapter boundary
+            // because the shared layout treats a reversed range as empty.
+            let (start, end) = (start.min(end), start.max(end));
             let rects: Box<[Rect]> = prepared
                 .layout()
                 .selection_rects(start, end)

@@ -78,7 +78,15 @@ public enum FileOpenPolicy {
     /// then produces the authoritative "this is not a PDF" error, which is reported to the
     /// reader. The reverse is also allowed — a file with no `.pdf` extension is accepted when it
     /// starts with the PDF header.
-    public static func refusal(for url: URL, fileManager: FileManager = .default) -> FileOpenRefusal? {
+    ///
+    /// `headerReader` is the header probe; the native checks replace it to exercise the
+    /// "readable file whose bytes cannot be read" case (a TOCTOU or I/O failure) without a
+    /// filesystem race. Production uses ``hasPDFHeader(_:)``.
+    public static func refusal(
+        for url: URL,
+        fileManager: FileManager = .default,
+        headerReader: (URL) throws -> Bool = hasPDFHeader
+    ) -> FileOpenRefusal? {
         guard url.isFileURL else { return .notAFile }
         var isDirectory: ObjCBool = false
         guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
@@ -87,14 +95,24 @@ public enum FileOpenPolicy {
         if isDirectory.boolValue { return .isDirectory }
         guard fileManager.isReadableFile(atPath: url.path) else { return .unreadable }
         if url.pathExtension.lowercased() == "pdf" { return nil }
-        return hasPDFHeader(url) ? nil : .notPDF
+        do {
+            return try headerReader(url) ? nil : .notPDF
+        } catch {
+            // Opening or reading the file failed even though it passed the readable check: that
+            // is an I/O failure, not evidence that the file is a different format. Reporting
+            // `.notPDF` here would tell the reader their document is something it is not.
+            return .unreadable
+        }
     }
 
     /// Whether the file starts with the PDF header (within ``pdfHeaderScanLimit`` bytes).
-    public static func hasPDFHeader(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+    ///
+    /// Throws when the file cannot be opened or read. An empty or non-PDF head returns `false`:
+    /// the caller must be able to tell "read it, and it is not a PDF" from "could not read it".
+    public static func hasPDFHeader(_ url: URL) throws -> Bool {
+        let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
-        guard let head = try? handle.read(upToCount: pdfHeaderScanLimit) else { return false }
+        guard let head = try handle.read(upToCount: pdfHeaderScanLimit) else { return false }
         return head.range(of: Data("%PDF-".utf8)) != nil
     }
 }

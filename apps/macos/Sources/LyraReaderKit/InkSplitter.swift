@@ -19,8 +19,12 @@ import Foundation
 /// * The boundary is found by bisection, not by snapping to a sample. The check below uses 48
 ///   halvings, which puts the cut within ~1e-14 of a segment's length — far below the f32
 ///   coordinates a PDF stores, so it cannot visibly reshape an end.
-/// * A graze that only touches the stroke tangentially is ignored: the two cut points would be
-///   the same point, and splitting there would add an invisible seam for nothing.
+/// * A graze that only touches the stroke at exactly `reach` is ignored: the cut requires the
+///   closest approach to be strictly inside the reach by `reachEpsilonPagePoints`. A pointer path
+///   that merely grazes the boundary cannot cut a hairline seam into the stroke.
+/// * A removed span narrower than `minimumCutWidthPagePoints` is also discarded as a
+///   floating-point artifact. This is a cut-width floor, not a merge tolerance: two genuine
+///   intervals separated by surviving ink remain two cuts.
 ///
 /// The stroke is drawn with round caps and joins (the canvas' `lineCap`/`lineJoin` and the PDF
 /// appearance stream's `1 J 1 j`). A cut therefore gives the new end its normal round cap, which
@@ -67,9 +71,10 @@ public struct InkStrokeSplitter: Equatable, Sendable {
         guard reach.isFinite, reach >= 0 else { return false }
         guard !points.isEmpty else { return false }
         if points.count == 1 {
+            let distance = AnnotationGeometry.distance(
+                points[0], toSegmentFrom: start, to: end)
             guard !removesPoint,
-                  AnnotationGeometry.distance(points[0], toSegmentFrom: start, to: end) <= reach
-            else { return false }
+                  distance < reach - Self.reachEpsilonPagePoints else { return false }
             removesPoint = true
             return true
         }
@@ -149,6 +154,12 @@ public struct InkStrokeSplitter: Equatable, Sendable {
                     if current.isEmpty { current.append(point(at: cursor, on: index)) }
                     current.append(point(at: lower, on: index))
                     finishPiece()
+                } else if !current.isEmpty {
+                    // The removed interval starts at this segment's start, so the open piece
+                    // already ends at the vertex under the eraser. Close it before the surviving
+                    // tail below; appending that tail to it would bridge the erased span from
+                    // the vertex to the first point outside the reach.
+                    finishPiece()
                 }
                 cursor = max(cursor, upper)
                 if cursor >= 1 { break }
@@ -192,7 +203,10 @@ public struct InkStrokeSplitter: Equatable, Sendable {
         guard let closest = closestApproach(
             first, second, pointerStart, pointerEnd
         ) else { return nil }
-        if closest.distance > reach + 1e-9 { return nil }
+        // Cutting is for a pointer path that passes *through* the reach, not one that merely
+        // touches its boundary. The margin keeps the decision stable against the last few bits of
+        // the closest-approach calculation.
+        guard closest.distance < reach - Self.reachEpsilonPagePoints else { return nil }
 
         func distanceAt(_ parameter: Double) -> CGFloat {
             let t = CGFloat(min(max(parameter, 0), 1))
@@ -203,10 +217,9 @@ public struct InkStrokeSplitter: Equatable, Sendable {
         }
 
         let middle = min(max(closest.parameter, 0), 1)
-        // The exact closest approach is inside the capsule; if floating-point rounding puts its
-        // distance a hair over the reach, treat it as the boundary point rather than dropping a
-        // genuine hit.
-        guard distanceAt(middle) <= reach + 1e-7 else { return nil }
+        // Re-evaluate at the chosen parameter: a point at or outside the boundary is a graze, not
+        // a cut, even when the candidate search found it first.
+        guard distanceAt(middle) < reach - Self.reachEpsilonPagePoints else { return nil }
 
         let lower: Double
         if distanceAt(0) <= reach {
@@ -234,9 +247,16 @@ public struct InkStrokeSplitter: Equatable, Sendable {
             upper = inside
         }
 
-        // A tangent removes a zero-length piece. Ignoring it keeps the stroke one piece and
-        // avoids an invisible seam; see the type comment.
-        guard upper - lower > parameterEpsilon else { return nil }
+        // A tangent can leave a zero-width or hairline interval when the boundary arithmetic
+        // rounds. Discard spans below the page-point floor; this check is deliberately separate
+        // from `merge`, so two genuine cuts with surviving ink between them are never joined.
+        let parameterWidth = upper - lower
+        guard parameterWidth > parameterEpsilon else { return nil }
+        let dx = second.x - first.x
+        let dy = second.y - first.y
+        let segmentLength = (dx * dx + dy * dy).squareRoot()
+        guard parameterWidth * Double(segmentLength)
+                > Double(Self.minimumCutWidthPagePoints) else { return nil }
         return lower...upper
     }
 
@@ -312,6 +332,14 @@ public struct InkStrokeSplitter: Equatable, Sendable {
         removed[index] = merged
         return true
     }
+
+    /// Page-point margin below the reach that a cut must actually penetrate. An exact tangent is
+    /// not a cut; 1e-9 pt is far below a PDF's f32 coordinate resolution.
+    private static let reachEpsilonPagePoints: CGFloat = 1e-9
+
+    /// Shortest removed span that counts as a cut, in page points. 1e-6 pt is far below a raster
+    /// pixel and below the f32 coordinate precision that a PDF can store.
+    private static let minimumCutWidthPagePoints: CGFloat = 1e-6
 
     /// Parameter units below this are the same point. 1e-12 of a 10 000 pt segment is 1e-8 pt,
     /// far below any raster or PDF f32 coordinate.

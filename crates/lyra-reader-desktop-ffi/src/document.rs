@@ -15,6 +15,21 @@ use std::{
     sync::{Arc, Mutex, RwLock},
 };
 
+/// Whether two spellings name the same file.
+///
+/// The engine reports canonical paths, while a native file dialog (and a macOS `/var` temp
+/// directory) may keep a symlinked ancestor. Comparing raw strings would then mistake the
+/// original document for a private revision.
+pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (left.canonicalize(), right.canonicalize()) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
 pub struct DesktopDocument {
     external_monitor: Mutex<crate::external_document::Monitor>,
     pub(super) engine: RwLock<Arc<LyraReaderDocument>>,
@@ -301,7 +316,8 @@ pub(super) fn reference_preview_value(resolved: Vec<ResolvedReference>) -> Resul
     // Decorate only the disposable preview response, never the index/cache record format.
     let mut rows = Vec::with_capacity(resolved.len());
     for entry in resolved {
-        let heading = lyra_reader_text::reference_preview_heading(&entry.reference.text);
+        let heading = lyra_reader_text::citation_title(&entry.reference.text)
+            .map(|title| lyra_reader_text::display_title(&title));
         let mut row = serde_json::to_value(&entry).map_err(|error| error.to_string())?;
         let reference = row
             .get_mut("reference")
@@ -633,7 +649,7 @@ impl DesktopDocument {
     pub(super) fn source_signature(&self, current: &LyraReaderDocument) -> SignatureStatusRecord {
         // A private editing revision is unsigned; the source must retain its original protection.
         // Discard can reopen a source replaced outside the app, so refresh that source's status.
-        if Path::new(&current.path()) == self.original_path {
+        if same_path(Path::new(&current.path()), &self.original_path) {
             current.signature_status()
         } else {
             self.original_signature.clone()
@@ -641,7 +657,7 @@ impl DesktopDocument {
     }
     pub(super) fn source_xfa(&self, current: &LyraReaderDocument) -> XfaStatusRecord {
         // Cached working PDFs must not erase the source form's read-only contract.
-        if Path::new(&current.path()) == self.original_path {
+        if same_path(Path::new(&current.path()), &self.original_path) {
             current.xfa_status()
         } else {
             self.original_xfa.clone()
@@ -930,7 +946,7 @@ impl DesktopDocument {
             && (_write_guard
                 .as_ref()
                 .is_some_and(|edits| edits.has_session())
-                || d.path() != self.original_path.to_string_lossy())
+                || !same_path(Path::new(&d.path()), &self.original_path))
         {
             return Err(
                 "Apply or discard the staged page changes before replacing the original PDF".into(),
@@ -4573,7 +4589,12 @@ mod tests {
         );
         assert_eq!(fs::read(&fixture.path).unwrap(), original);
         let undone = doc.command(json!({"op":"page_undo"})).unwrap();
-        assert_eq!(undone["info"]["revision"], json!(fixture.path));
+        assert_eq!(
+            Path::new(undone["info"]["revision"].as_str().unwrap())
+                .canonicalize()
+                .unwrap(),
+            fixture.path.canonicalize().unwrap()
+        );
         assert_eq!(undone["marks"]["annotations"].as_array().unwrap().len(), 1);
         doc.command(json!({"op":"page_redo"})).unwrap();
         let saved = doc.command(json!({"op":"document_save"})).unwrap();
@@ -5936,7 +5957,12 @@ mod tests {
                 Ok(report)
             })
             .unwrap();
-        assert_eq!(Path::new(&report.destination_path), destination);
+        // macOS temp directories are reached through `/var`, a symlink to `/private/var`;
+        // the engine reports the canonical spelling while the fixture keeps the raw one.
+        assert_eq!(
+            Path::new(&report.destination_path).canonicalize().unwrap(),
+            destination.canonicalize().unwrap()
+        );
         assert!(destination.exists());
         assert!(
             published
@@ -6717,6 +6743,9 @@ mod tests {
                 let mut stream=loop {match listener.accept(){Ok((stream,_))=>break stream,Err(error) if error.kind()==std::io::ErrorKind::WouldBlock=>{
                     assert!(Instant::now()<deadline,"No synthetic request arrived");std::thread::sleep(Duration::from_millis(1));
                 },Err(error)=>panic!("{error}")}};
+                // macOS inherits O_NONBLOCK from the non-blocking listener onto accepted
+                // sockets; the synthetic server reads a blocking, bounded request.
+                stream.set_nonblocking(false).unwrap();
                 stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
                 let mut bytes=Vec::new();let mut chunk=[0u8;4096];
                 let body=loop {

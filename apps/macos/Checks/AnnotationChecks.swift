@@ -246,6 +246,11 @@ extension ReaderChecks {
 
         // ── 3. Typing coalesces disk writes; memory and undo stay immediate ──
         let typing = try fixture("typing.pdf")
+        // Give this copy bytes no other check's fixture shares, so its content-keyed reading
+        // position cannot be adopted by (or adopt) another suite's copy of the same paper.
+        var typingBytes = try Data(contentsOf: typing)
+        typingBytes.append(Data("\n% lyra-annotation-typing-\(UUID().uuidString)\n".utf8))
+        try typingBytes.write(to: typing)
         let noteAnnotation = AppState.Annotation(id: UUID(), page: 0, start: 0, end: 3,
             color: AppState.highlightPalette[0].color, note: "", createdAt: Date())
         try encoder.encode([noteAnnotation]).write(to: records(of: typing))
@@ -300,12 +305,17 @@ extension ReaderChecks {
         require(typingState.annotations.first?.note == timed, "the throttled text is in memory")
 
         // ── 4. A document switch and a tab close flush what is pending ──
-        let keyBeforeOpen = "readingPosition:" + typing.path
-        UserDefaults.standard.removeObject(forKey: keyBeforeOpen)
+        let positionIdentity = ReadingPositionIdentity(
+            url: typing,
+            documentId: typingState.document?.documentId,
+            contentSha256: typingState.document?.contentSha256)
+        defer { ReadingPositionStore.remove(positionIdentity, defaults: AppState.readingPositionDefaults) }
+        ReadingPositionStore.remove(positionIdentity, defaults: AppState.readingPositionDefaults)
         typingState.scroll(toFraction: 0.4) // debounced: only in memory until a flush point
         let switchPosition = typingState.scrollYPt - AppState.zoomPresetInsetPt / typingState.zoomFactor
         require(switchPosition > 0, "the document scrolled before the switch")
-        require(UserDefaults.standard.object(forKey: keyBeforeOpen) == nil,
+        require(ReadingPositionStore.primaryOffset(
+            for: positionIdentity, defaults: AppState.readingPositionDefaults) == nil,
                 "the scrolled position is still only in memory")
         typingState.updateNote(timed + "!", for: noteAnnotation.id) // immediate write, opens a window
         typingState.updateNote(timed + "!!", for: noteAnnotation.id) // now only in memory
@@ -318,12 +328,15 @@ extension ReaderChecks {
         require(flushedAtSwitch.first?.note == timed + "!!",
                 "the switch wrote the pending text to its own annotation cache before leaving it")
         require(typingState.annotationWriteCount == 0, "the write counter is per document")
-        require(UserDefaults.standard.object(forKey: keyBeforeOpen) != nil,
+        require(ReadingPositionStore.primaryOffset(
+            for: positionIdentity, defaults: AppState.readingPositionDefaults) != nil,
                 "switching documents flushes the pending reading position")
         typingState.newTab(url: typing)
         require(typingState.annotations.first?.note == timed + "!!",
                 "the note flushed at the switch is on disk")
-        require(abs(UserDefaults.standard.double(forKey: keyBeforeOpen) - Double(switchPosition)) < 0.5,
+        require(abs((ReadingPositionStore.primaryOffset(
+        for: positionIdentity, defaults: AppState.readingPositionDefaults) ?? -1)
+                    - Double(switchPosition)) < 0.5,
                 "the flushed position is the paper point the document had, without edge padding")
 
         // Closing the (active) tab flushes too.

@@ -109,7 +109,7 @@ extension ReaderChecks {
 }
 
 /// Controlled responses model non-cancellable work already executing on the engine queue.
-@MainActor private final class ContentScrollEngine: PDFEngine {
+@MainActor final class ContentScrollEngine: PDFEngine {
     let version = "content scroll regression"
     var waiting: [Int: CheckedContinuation<PDFContentPage, Error>] = [:]
     var previewWaiting: CheckedContinuation<ContentDragPreview, Error>?

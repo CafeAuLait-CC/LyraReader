@@ -17,6 +17,9 @@ serde = { version = "1", features = ["derive"] }
 # extended grapheme clusters, not Unicode scalars.
 unicode-segmentation = { workspace = true }
 serde_json = { version = "1", features = ["raw_value"] }
+# The local audit trail stores `at` with the exact ISO-8601 shape Swift's JSONEncoder wrote
+# (whole seconds, UTC, `Z`). chrono owns the civil-date arithmetic; no `clock` feature is needed
+# because the trail reads `SystemTime` and formats it.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 base64 = "0.23"
 httparse = "1.10"
@@ -33,6 +36,7 @@ ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
 rustls-native-certs = "0.8"
 
 [dev-dependencies]
+tempfile = "3"
 # A loopback TLS server with a generated CA, so the HTTPS path is exercised by a test rather
 # than only by the system-trust path at runtime.
 rcgen = { version = "0.13", default-features = false, features = ["ring"] }

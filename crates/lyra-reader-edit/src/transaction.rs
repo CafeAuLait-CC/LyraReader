@@ -954,6 +954,12 @@ impl DocumentTransaction {
 
     /// Deletes the session directory and its recovery manifest (on Save, Replace or Discard).
     /// `delete_files == false` keeps them for a failed cleanup the shell will retry.
+    /// Ends the session. `delete_files` retires the session directory and recovery manifest;
+    /// false keeps them for the shell's cleanup-retry message after a failed save.
+    ///
+    /// The session is closed before cleanup runs, so a failure still leaves it inactive. The
+    /// error is reported instead of discarded: the document and its edits are kept, but the
+    /// reader must know the retired working files are still on disk.
     pub fn close(&mut self, delete_files: bool) -> Result<(), TransactionError> {
         self.pending = None;
         self.pending_state_changed = false;
@@ -2383,6 +2389,47 @@ mod tests {
         assert_eq!(fs::read(&request.recovery_path).unwrap(), bytes);
         next.close(true).unwrap();
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn close_reports_retired_files_it_cannot_remove() {
+        let directory = tempdir();
+        let request = StartRequest {
+            original_url: "file:///tmp/original.pdf".to_string(),
+            directory_url: format!("file://{}/", directory.display()),
+            recovery_path: directory.join("session.json"),
+            original_records_url: "file:///tmp/annotations.json".to_string(),
+            title: "T".to_string(),
+            page_count: 1,
+            original_rotations: vec![0],
+            original_signature_json: "{\"evidence\":[],\"signed\":false}".to_string(),
+            source_size: 1,
+            source_modified: Some(700_000_000.0),
+            source_sha256: "x".to_string(),
+            annotations_json: "[]".to_string(),
+            bookmarks_json: "[]".to_string(),
+            slots_json: "[]".to_string(),
+            deletions_json: "[]".to_string(),
+            erased_ink_json: "[]".to_string(),
+            annotation_dirty: false,
+            current_page: 0,
+            selection: vec![],
+            cache_directory_prefix: directory.display().to_string(),
+            restore: false,
+        };
+        let mut transaction = DocumentTransaction::start(request).unwrap();
+        // Replace the session directory with a regular file so retirement cannot remove it.
+        fs::remove_dir_all(&directory).unwrap();
+        fs::write(&directory, b"not a directory").unwrap();
+        let error = transaction.close(true).unwrap_err();
+        assert!(
+            error.0.contains("could not be removed"),
+            "close names the retired files it could not remove: {}",
+            error.0
+        );
+        // The session is closed even when cleanup fails, so a retry cannot resurrect it.
+        assert!(!transaction.active);
+        fs::remove_file(&directory).ok();
     }
 
     fn tempdir() -> PathBuf {

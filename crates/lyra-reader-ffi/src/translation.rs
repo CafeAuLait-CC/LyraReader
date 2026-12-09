@@ -1,42 +1,52 @@
-//! Typed translation geometry over the shared selection implementation.
+//! Typed translation geometry over the shared `lyra-reader-text` block/target rules.
+//!
+//! The Linux desktop FFI keeps its cache-only document methods and value adapters; the
+//! paragraph and target rules themselves come from `lyra_reader_text` (master), not from a
+//! second implementation in this crate. Rectangles cross the boundary as the shared
+//! [`TextRectRecord`] the rest of master's text domain uses.
+pub use crate::api::TranslationTargetRecord;
 use crate::api::{
     AiSourceRectRecord, ErrorSeverity, LyraReaderDocument, LyraReaderFfiError, TextChar,
+    TextRectRecord,
 };
 use lyra_reader_core::{PageIndex, Point, Rect};
-use lyra_reader_text::{CharBox, SelectionTextPage, TextPage, TranslationTarget};
+use lyra_reader_text::{CharBox, TextPage, TranslationBlock, TranslationTarget};
 
-#[derive(Clone, Debug, uniffi::Record)]
-#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
-pub struct TranslationTargetRecord {
-    pub page: u32,
-    pub start: u32,
-    pub end: u32,
-    pub rect: AiSourceRectRecord,
-    pub line_rects: Vec<AiSourceRectRecord>,
-    pub source_text: String,
-    pub source_font_pt: f64,
-    pub is_block: bool,
-}
-fn rect(r: Rect) -> AiSourceRectRecord {
-    AiSourceRectRecord {
+fn rect(r: Rect) -> TextRectRecord {
+    TextRectRecord {
         x_pt: r.min_x(),
         y_pt: r.min_y(),
         width_pt: r.size.width,
         height_pt: r.size.height,
     }
 }
-fn record(t: TranslationTarget) -> TranslationTargetRecord {
+
+fn record(target: TranslationTarget) -> TranslationTargetRecord {
     TranslationTargetRecord {
-        page: t.page,
-        start: t.start,
-        end: t.end,
-        rect: rect(t.rect),
-        line_rects: t.line_rects.into_iter().map(rect).collect(),
-        source_text: t.source_text,
-        source_font_pt: t.source_font_pt,
-        is_block: t.is_block,
+        page: target.page,
+        start: target.range.0,
+        end: target.range.1,
+        rect: rect(target.rect),
+        line_rects: target.line_rects.into_iter().map(rect).collect(),
+        source_text: target.source_text,
+        source_font_pt: target.source_font_pt,
+        is_block: target.is_block,
     }
 }
+
+fn block_record(block: TranslationBlock) -> TranslationTargetRecord {
+    TranslationTargetRecord {
+        page: block.page,
+        start: block.range.0,
+        end: block.range.1,
+        rect: rect(block.rect),
+        line_rects: block.line_rects.into_iter().map(rect).collect(),
+        source_text: block.source_text,
+        source_font_pt: block.source_font_pt,
+        is_block: true,
+    }
+}
+
 fn invalid(message: String) -> LyraReaderFfiError {
     LyraReaderFfiError::InvalidArgument {
         message,
@@ -47,17 +57,26 @@ fn invalid(message: String) -> LyraReaderFfiError {
 #[uniffi::export]
 impl LyraReaderDocument {
     /// Cache-only paragraph inspection, also used to validate restored overlay geometry.
+    ///
+    /// The shared block rule runs on the prepared page's text layer; the page is only
+    /// extracted if the selection cache says it is already loaded, preserving the
+    /// "not prepared" answer for callers.
     pub fn text_translation_blocks(
         &self,
         page: u32,
     ) -> Result<Option<Vec<TranslationTargetRecord>>, LyraReaderFfiError> {
-        let Some(text) = self.prepared_selection_text_page(page)? else {
+        if self.prepared_selection_text_page(page)?.is_none() {
             return Ok(None);
-        };
-        lyra_reader_text::translation_blocks(&text)
-            .map(|v| Some(v.into_iter().map(record).collect()))
-            .map_err(invalid)
+        }
+        let text = self.extract_text_page(page)?;
+        Ok(Some(
+            lyra_reader_text::translation_blocks(page, &text)
+                .into_iter()
+                .map(block_record)
+                .collect(),
+        ))
     }
+
     /// Cache-only target resolution; callers prepare text asynchronously on an explicit action.
     pub fn text_translation_targets(
         &self,
@@ -65,19 +84,20 @@ impl LyraReaderDocument {
         start: u32,
         end: u32,
     ) -> Result<Option<Vec<TranslationTargetRecord>>, LyraReaderFfiError> {
-        let Some(text) = self.prepared_selection_text_page(page)? else {
+        if self.prepared_selection_text_page(page)?.is_none() {
             return Ok(None);
-        };
-        lyra_reader_text::translation_targets(&text, start, end)
-            .map(|targets| Some(targets.into_iter().map(record).collect()))
-            .map_err(invalid)
+        }
+        let text = self.extract_text_page(page)?;
+        Ok(Some(
+            lyra_reader_text::translation_targets(page, (start, end), &text)
+                .into_iter()
+                .map(record)
+                .collect(),
+        ))
     }
 }
 
-fn selection_page(
-    page: u32,
-    chars: Vec<TextChar>,
-) -> Result<SelectionTextPage, LyraReaderFfiError> {
+fn selection_page(page: u32, chars: Vec<TextChar>) -> Result<TextPage, LyraReaderFfiError> {
     if chars.len() > 1 << 20 {
         return Err(invalid(
             "This page has too many translation characters.".into(),
@@ -93,11 +113,14 @@ fn selection_page(
             logical_order: 0,
         })
         .collect();
-    Ok(SelectionTextPage::new(TextPage {
+    Ok(TextPage {
         page: PageIndex(page),
         chars,
-        ..Default::default()
-    }))
+        blocks: Vec::new(),
+        text: String::new(),
+        is_generated: false,
+        has_unicode_map_error: false,
+    })
 }
 
 #[uniffi::export]
@@ -106,9 +129,10 @@ pub fn translation_blocks_for_text(
     chars: Vec<TextChar>,
 ) -> Result<Vec<TranslationTargetRecord>, LyraReaderFfiError> {
     let text = selection_page(page, chars)?;
-    lyra_reader_text::translation_blocks(&text)
-        .map(|targets| targets.into_iter().map(record).collect())
-        .map_err(invalid)
+    Ok(lyra_reader_text::translation_blocks(page, &text)
+        .into_iter()
+        .map(block_record)
+        .collect())
 }
 
 /// Value-only adapter for synthetic text pages and platform-independent reference checks.
@@ -121,9 +145,12 @@ pub fn translation_targets_for_text(
     end: u32,
 ) -> Result<Vec<TranslationTargetRecord>, LyraReaderFfiError> {
     let text = selection_page(page, chars)?;
-    lyra_reader_text::translation_targets(&text, start, end)
-        .map(|targets| targets.into_iter().map(record).collect())
-        .map_err(invalid)
+    Ok(
+        lyra_reader_text::translation_targets(page, (start, end), &text)
+            .into_iter()
+            .map(record)
+            .collect(),
+    )
 }
 
 /// Stable legacy identity shared by native hosts. No file access or network activity.

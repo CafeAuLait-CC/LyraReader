@@ -112,7 +112,7 @@ impl Translations {
         self.running = false;
         self.token.clear();
         self.source = Weak::new();
-        let override_path = if Path::new(&next.path()) != original_path {
+        let override_path = if !crate::document::same_path(Path::new(&next.path()), original_path) {
             Some(revision_path(
                 next,
                 &session

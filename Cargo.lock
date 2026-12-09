@@ -921,6 +921,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "subtle",
+ "tempfile",
  "unicode-segmentation",
  "ureq",
 ]
@@ -967,6 +968,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "unicode-segmentation",
 ]
 
 [[package]]
@@ -1057,6 +1059,7 @@ name = "lyra-reader-session"
 version = "0.0.0"
 dependencies = [
  "lyra-reader-core",
+ "serde_json",
 ]
 
 [[package]]
@@ -1065,6 +1068,8 @@ version = "0.0.0"
 dependencies = [
  "lyra-reader-core",
  "serde",
+ "serde_json",
+ "unicode-properties",
  "unicode-segmentation",
 ]
 
@@ -2674,9 +2679,9 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zune-core"
-version = "0.5.1"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb8a0807f7c01457d0379ba880ba6322660448ddebc890ce29bb64da71fb40f9"
+checksum = "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18"
 
 [[package]]
 name = "zune-jpeg"

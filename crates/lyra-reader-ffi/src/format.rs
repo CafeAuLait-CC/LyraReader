@@ -22,13 +22,13 @@
 /// Conservative paper-title heading; the complete citation remains unchanged.
 #[uniffi::export]
 pub fn reference_preview_title(raw: String) -> Option<String> {
-    lyra_reader_text::reference_preview_title(&raw).map(std::borrow::Cow::into_owned)
+    lyra_reader_text::citation_title(&raw)
 }
 
 /// Native citation-card title case applied only to a bounded, unambiguous title.
 #[uniffi::export]
 pub fn reference_preview_heading(raw: String) -> Option<String> {
-    lyra_reader_text::reference_preview_heading(&raw)
+    lyra_reader_text::citation_title(&raw).map(|title| lyra_reader_text::display_title(&title))
 }
 
 /// `Page 3`, `Pages 1-3`, `Pages 1, 3, 5` for 1-based pages.

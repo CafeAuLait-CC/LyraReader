@@ -465,7 +465,10 @@ impl GpuContext {
         self.queue.submit(Some(encoder.finish()));
         self.queue.present(frame);
 
-        let center_pixel = readback.and_then(|buffer| self.read_back_pixel(&buffer));
+        let center_pixel = match &readback {
+            Some(buffer) => self.read_back_pixel(buffer)?,
+            None => None,
+        };
 
         self.frames_rendered += 1;
         let surface_frame_index = {
@@ -583,19 +586,37 @@ impl GpuContext {
         self.queue.submit(Some(encoder.finish()));
 
         let slice = buffer.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |_| {});
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-
-        let mut pixels = Vec::with_capacity(pixel_bytes);
-        {
-            let data = slice
-                .get_mapped_range()
-                .expect("buffer is mapped after poll");
-            for row in 0..size {
-                let start = (row * bytes_per_row) as usize;
-                pixels.extend_from_slice(&data[start..start + (size * 4) as usize]);
+        let (map_sender, map_receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            // The receiver is alive until `require_mapped` has read this send; an error would
+            // only mean the readback already returned through the poll path.
+            let _ = map_sender.send(result);
+        });
+        let poll = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let mapped = crate::readback::require_mapped(
+            "the offscreen probe result",
+            poll,
+            map_receiver.try_recv().ok(),
+        )
+        .and_then(|()| {
+            slice.get_mapped_range().map_err(|error| {
+                crate::readback::mapping_failed("the offscreen probe result", error)
+            })
+        });
+        let data = match mapped {
+            Ok(data) => data,
+            Err(error) => {
+                // Safe even when the map never completed: `unmap` clears the mapping state.
+                buffer.unmap();
+                return Err(error);
             }
+        };
+        let mut pixels = Vec::with_capacity(pixel_bytes);
+        for row in 0..size {
+            let start = (row * bytes_per_row) as usize;
+            pixels.extend_from_slice(&data[start..start + (size * 4) as usize]);
         }
+        drop(data);
         buffer.unmap();
         Ok(pixels)
     }
@@ -663,22 +684,41 @@ impl GpuContext {
         self.pipelines.get(&format)
     }
 
-    fn read_back_pixel(&self, buffer: &wgpu::Buffer) -> Option<[u8; 4]> {
+    fn read_back_pixel(&self, buffer: &wgpu::Buffer) -> Result<Option<[u8; 4]>> {
         let slice = buffer.slice(..4);
-        slice.map_async(wgpu::MapMode::Read, |_| {});
-        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
-        let pixel = {
-            let data = slice
+        let (map_sender, map_receiver) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            // The receiver is alive until `require_mapped` has read this send; an error would
+            // only mean the readback already returned through the poll path.
+            let _ = map_sender.send(result);
+        });
+        let poll = self.device.poll(wgpu::PollType::wait_indefinitely());
+        let mapped = crate::readback::require_mapped(
+            "the surface centre pixel",
+            poll,
+            map_receiver.try_recv().ok(),
+        )
+        .and_then(|()| {
+            slice
                 .get_mapped_range()
-                .expect("buffer is mapped after poll");
-            if data.len() < 4 {
-                None
-            } else {
-                Some([data[0], data[1], data[2], data[3]])
+                .map_err(|error| crate::readback::mapping_failed("the surface centre pixel", error))
+        });
+        let pixel = match mapped {
+            Ok(data) => {
+                if data.len() < 4 {
+                    None
+                } else {
+                    Some([data[0], data[1], data[2], data[3]])
+                }
+            }
+            Err(error) => {
+                // Safe even when the map never completed: `unmap` clears the mapping state.
+                buffer.unmap();
+                return Err(error);
             }
         };
         buffer.unmap();
-        pixel
+        Ok(pixel)
     }
 }
 

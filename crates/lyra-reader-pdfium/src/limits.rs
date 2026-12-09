@@ -37,6 +37,22 @@ pub(crate) fn page_count(value: c_int) -> Result<u32> {
     })
 }
 
+/// A count reported by a PDFium enumeration.
+///
+/// `FPDFPage_CountObjects`, `FPDFPage_GetAnnotCount` and `FPDFText_CountChars` all return `-1`
+/// when they fail. Treating that as "nothing there" would silently turn an unreadable page or
+/// annotation list into empty data, so the failure stays an error naming the count and what it
+/// was supposed to count.
+pub(crate) fn count(value: c_int, what: &str) -> Result<c_int> {
+    if value < 0 {
+        return Err(LyraReaderError::new(
+            ErrorCode::CorruptDocument,
+            format!("PDFium reported a negative {what} ({value}) instead of a non-negative count"),
+        ));
+    }
+    Ok(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -63,5 +79,17 @@ mod tests {
         );
         assert_eq!(page_count(0).expect("an empty document is valid"), 0);
         assert_eq!(page_count(7).expect("a page count"), 7);
+    }
+
+    #[test]
+    fn a_negative_enumeration_count_is_an_error_not_an_empty_list() {
+        let error = count(-1, "object count on page 3").expect_err("a sentinel must not be zero");
+        assert_eq!(error.code, ErrorCode::CorruptDocument);
+        assert!(
+            error.message.contains("-1") && error.message.contains("object count on page 3"),
+            "the error must name the cause and the value: {error}"
+        );
+        assert_eq!(count(0, "object count").expect("zero is valid"), 0);
+        assert_eq!(count(7, "character count").expect("a count"), 7);
     }
 }

@@ -70,9 +70,8 @@ public struct TranslationPaperColor: Equatable, Sendable {
 /// same PDF cannot produce a different key. The page is included because the same sentence at the
 /// same coordinates on two pages is still two translations.
 public struct TranslationCacheKey: Hashable, Sendable {
-    public static let promptVersion = inplaceTranslationPromptVersion()
+    public static let promptVersion = "inplace-translation-v1"
 
-    private let rustDigest: String
     public let sourceHash: String
     public let page: Int
     public let rectXHundredths: Int
@@ -84,17 +83,7 @@ public struct TranslationCacheKey: Hashable, Sendable {
     public let promptVersion: String
 
     public init(sourceText: String, page: Int, rect: CGRect, language: String, model: String,
-                promptVersion: String = TranslationCacheKey.promptVersion) throws {
-        guard let checkedPage = UInt32(exactly: page) else {
-            throw NSError(domain: "LyraReader", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "The translation page is invalid."])
-        }
-        // Rust validates representability before the diagnostic facts below convert to Int.
-        self.rustDigest = try inplaceTranslationCacheKey(
-            source: sourceText, page: checkedPage,
-            rect: AiSourceRectRecord(xPt: Double(rect.minX), yPt: Double(rect.minY),
-                                     widthPt: Double(rect.width), heightPt: Double(rect.height)),
-            language: language, model: model, version: promptVersion)
+                promptVersion: String = TranslationCacheKey.promptVersion) {
         let digest = SHA256.hash(data: Data(sourceText.utf8))
             .map { String(format: "%02x", $0) }.joined()
         self.sourceHash = digest
@@ -109,8 +98,8 @@ public struct TranslationCacheKey: Hashable, Sendable {
     }
 
     public init(entry: InPlaceTranslation, language: String, model: String,
-                promptVersion: String = TranslationCacheKey.promptVersion) throws {
-        try self.init(sourceText: entry.sourceText, page: entry.page, rect: entry.rect,
+                promptVersion: String = TranslationCacheKey.promptVersion) {
+        self.init(sourceText: entry.sourceText, page: entry.page, rect: entry.rect,
                   language: language, model: model, promptVersion: promptVersion)
     }
 
@@ -119,8 +108,21 @@ public struct TranslationCacheKey: Hashable, Sendable {
     }
 
     /// The stable cache filename/dictionary key. SHA-256 of a canonical, locale-free string.
-    public var digest: String { rustDigest }
-
+    public var digest: String {
+        let canonical = [
+            sourceHash,
+            String(page),
+            String(rectXHundredths),
+            String(rectYHundredths),
+            String(rectWidthHundredths),
+            String(rectHeightHundredths),
+            language,
+            model,
+            promptVersion,
+        ].joined(separator: "\u{1F}")
+        return SHA256.hash(data: Data(canonical.utf8))
+            .map { String(format: "%02x", $0) }.joined()
+    }
 }
 
 /// One cached translation. This is what lives in the document edit cache and survives relaunch.
@@ -245,22 +247,56 @@ public struct TranslationBlock: Equatable, Sendable {
 }
 
 public enum TranslationBlockDetector {
-    public static func blocks(page: Int, textPage: TextPage) throws -> [TranslationBlock] {
-        try textPage.translationBlocks().map { value in
-            TranslationBlock(page: page, range: Int(value.start)...Int(value.end),
-                             rect: value.translationRect, lineRects: value.translationLineRects,
-                             sourceText: value.sourceText, sourceFontPt: CGFloat(value.sourceFontPt))
+    /// The largest vertical gap, as a multiple of the median line height, that still reads as
+    /// the same paragraph. The value lives in `lyra-reader-text`; this constant is only the
+    /// documented number the overlay's typography and the prompt builder refer to.
+    public static let gapFactor: CGFloat = 0.8
+
+    /// Paragraph blocks for one page's text layer.
+    ///
+    /// The rule lives in `lyra-reader-text` (single owner with the Linux shell); this wrapper
+    /// only converts the page's boxes and the typed records. There is no page or target cap.
+    public static func blocks(page: Int, textPage: TextPage) -> [TranslationBlock] {
+        translationBlocks(page: UInt32(page), chars: textDomainChars(textPage)).map { record in
+            TranslationBlock(
+                page: Int(record.page),
+                range: Int(record.start)...Int(record.end),
+                rect: textDomainRect(record.rect),
+                lineRects: record.lineRects.map(textDomainRect),
+                sourceText: record.sourceText,
+                sourceFontPt: CGFloat(record.sourceFontPt))
         }
+    }
+
+    /// Strip leading and trailing whitespace/newlines from a character range without changing
+    /// the characters in between. The page string and the selection indices stay aligned:
+    /// nothing is normalised, so the hash is a hash of the text the provider would receive.
+    public static func trimmedRange(_ range: ClosedRange<Int>,
+                                    in textPage: TextPage) -> ClosedRange<Int>? {
+        guard let trimmed = translationTrimmedRange(
+            chars: textDomainChars(textPage),
+            start: UInt32(clamping: range.lowerBound),
+            end: UInt32(clamping: range.upperBound))
+        else { return nil }
+        return Int(trimmed.start)...Int(trimmed.end)
     }
 }
 
-private extension TranslationTargetRecord {
-    var translationRect: CGRect {
-        CGRect(x: rect.xPt, y: rect.yPt, width: rect.widthPt, height: rect.heightPt)
+/// One page's character boxes in the FFI record shape. The text-domain functions are pure
+/// (no document handle), so a test or preview page without a Rust selection handle works too.
+func textDomainChars(_ page: TextPage) -> [LyraReaderBindings.TextChar] {
+    page.chars.map { character in
+        LyraReaderBindings.TextChar(
+            unicode: character.unicode,
+            xPt: Double(character.xPt),
+            yPt: Double(character.yPt),
+            widthPt: Double(character.widthPt),
+            heightPt: Double(character.heightPt))
     }
-    var translationLineRects: [CGRect] {
-        lineRects.map { CGRect(x: $0.xPt, y: $0.yPt, width: $0.widthPt, height: $0.heightPt) }
-    }
+}
+
+func textDomainRect(_ rect: LyraReaderBindings.TextRectRecord) -> CGRect {
+    CGRect(x: rect.xPt, y: rect.yPt, width: rect.widthPt, height: rect.heightPt)
 }
 
 /// What one explicit Translate command will translate. A paragraph block is one target; a free
@@ -287,14 +323,32 @@ public struct TranslationTarget: Equatable, Sendable {
 }
 
 public enum TranslationTargetResolver {
-    /// Rust owns paragraph grouping, exact scalar extraction and whole-block coverage.
+    /// Turn the reader's selection into one or more translation targets.
+    ///
+    /// If the selection's non-whitespace characters are exactly the union of one or more whole
+    /// paragraph blocks, each block becomes a target (a multi-paragraph selection is a batch of
+    /// block requests). Anything else — part of a paragraph, a table row, a line crossing a
+    /// gutter — is a free selection and becomes one target over the selected line rectangles.
+    ///
+    /// The decision and every rectangle come from `lyra-reader-text`; this wrapper only
+    /// converts the typed records. An empty/blank selection returns no target (never a
+    /// page-wide fallback).
     public static func targets(page: Int, range: ClosedRange<Int>,
-                               textPage: TextPage) throws -> [TranslationTarget] {
-        try textPage.translationTargets(in: range).map { value in
-            TranslationTarget(page: page, range: Int(value.start)...Int(value.end),
-                              rect: value.translationRect, lineRects: value.translationLineRects,
-                              sourceText: value.sourceText, sourceFontPt: CGFloat(value.sourceFontPt),
-                              isBlock: value.isBlock)
+                               textPage: TextPage) -> [TranslationTarget] {
+        translationTargets(
+            page: UInt32(page),
+            chars: textDomainChars(textPage),
+            start: UInt32(clamping: range.lowerBound),
+            end: UInt32(clamping: range.upperBound)
+        ).map { record in
+            TranslationTarget(
+                page: Int(record.page),
+                range: Int(record.start)...Int(record.end),
+                rect: textDomainRect(record.rect),
+                lineRects: record.lineRects.map(textDomainRect),
+                sourceText: record.sourceText,
+                sourceFontPt: CGFloat(record.sourceFontPt),
+                isBlock: record.isBlock)
         }
     }
 }

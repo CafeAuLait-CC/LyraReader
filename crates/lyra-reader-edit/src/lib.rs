@@ -6,6 +6,8 @@
 //!
 //! - [`kind`] is the annotation-kind taxonomy: the cache name, the PDF name, the drawing and
 //!   editability flags, and the write kind a shell request becomes.
+//! - [`adoption`] is the rule set that turns an annotation the PDF carries into the editable
+//!   cached mark: kind, geometry, colour, stroke, font and stamp text-versus-picture.
 //! - [`records`] decodes and encodes the durable annotation cache (`annotations.json`), including
 //!   the forward-compatible handling of entries this build does not understand.
 //! - [`rules`] holds the annotation and bookmark limits the shell enforces at creation and
@@ -17,6 +19,7 @@
 //! signature consequences of that choice belong to `lyra-reader-pdfium` and the shell; this crate
 //! does not define a save policy.
 
+pub mod adoption;
 pub mod draft;
 pub mod kind;
 pub mod records;
@@ -24,6 +27,9 @@ pub mod rules;
 pub mod text_edit;
 pub mod transaction;
 
+pub use adoption::{
+    Adoption, AdoptionInput, AdoptionRefusal, adopt, stamp_style_color, stamp_style_name,
+};
 pub use kind::{Drawing, KindFlags, WriteKind};
 pub use records::{
     Contents, PaletteColor, RecordAnnotation, RecordBookmark, RecordError, Slot, StoredPoint,

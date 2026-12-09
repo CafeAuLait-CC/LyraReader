@@ -1042,6 +1042,9 @@ mod tests {
                 while !s.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((mut socket, _)) => {
+                            // macOS inherits O_NONBLOCK from the non-blocking listener onto
+                            // accepted sockets; the worker reads a blocking, bounded request.
+                            socket.set_nonblocking(false).unwrap();
                             let (b, p, a, s, h) =
                                 (b.clone(), p.clone(), a.clone(), s.clone(), h.clone());
                             children.push(thread::spawn(move||{
@@ -1635,10 +1638,25 @@ mod tests {
             .unwrap();
         assert!(server.bodies.lock().unwrap().is_empty());
         let token = &preview["plan"]["token"];
+        // Hold every response until all three admitted jobs are in flight. A 160 ms delay
+        // window is too small to distinguish the concurrency contract from test scheduling
+        // on a loaded machine; the hold makes the peak assertion deterministic.
+        server.hold.store(true, Ordering::SeqCst);
         fixture
             .document
             .command(json!({"op":"translation_start","token":token,"api_key":"synthetic"}))
             .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while server.peak.load(Ordering::SeqCst) < 3 {
+            assert!(
+                Instant::now() < deadline,
+                "three translation requests did not arrive: peak={} bodies={}",
+                server.peak.load(Ordering::SeqCst),
+                server.bodies.lock().unwrap().len()
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        server.hold.store(false, Ordering::SeqCst);
         let state = wait(&fixture.document, token);
         assert!(
             state["rows"]

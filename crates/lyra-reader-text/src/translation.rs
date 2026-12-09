@@ -1,305 +1,353 @@
-//! Translation targets over the same cached lines, stops and scalar indices as selection.
-//! No PDFium, source normalization, prompt construction or platform drawing belongs here.
-use crate::{SelectionTextPage, is_swift_whitespace_or_newline};
+//! In-place translation paragraph blocks and translation targets.
+//!
+//! This is the Swift reference (`TranslationBlockDetector.blocks` and
+//! `TranslationTargetResolver.targets`) moved to Rust without changing its answers. The rules are
+//! deliberately kept, including the ones that look arbitrary:
+//!
+//! * a line is a selection line built by [`crate::SelectionLayout`], not a second line parser;
+//!   its character range is the span from the first to the last stop that a box intersects;
+//! * a block is a group of lines with the same 20 pt column, horizontal overlap and a vertical
+//!   gap between `-0.5` and `median line height × 0.8`. A block's line rectangles keep their
+//!   visual order (top-to-bottom, then left-to-right);
+//! * whitespace at the ends of a block is trimmed but the characters in between are untouched,
+//!   so the source text and its character range stay aligned with the page;
+//! * the result is sorted by `min_y` (with the historical half-point tolerance) and then `min_x`;
+//! * a selection made of whole blocks becomes one target per block, in block order; anything else
+//!   is one free target over the selected line rectangles.
+//!
+//! There is **no page-size or target-count cap**: the shell's existing limits are selection and
+//! prompt limits, not domain limits. An empty page, a blank selection or a selection outside the
+//! page simply yields no block/target instead of an error.
+//!
+//! Character indices and ranges are **inclusive** on both ends (`start..=end`), matching the
+//! Swift shell's `ClosedRange<Int>` and the FFI record's `start`/`end` fields.
+
+use crate::TextPage;
+use crate::selection::{SelectionLayout, is_swift_whitespace_or_newline};
 use lyra_reader_core::Rect;
-use std::collections::BTreeSet;
 
-pub const MAX_TRANSLATION_TARGETS: usize = 24;
-const MAX_LINES: usize = 4096;
-const MAX_GLYPHS: usize = 1 << 20;
-const MAX_MEMBERSHIP_WORK: usize = 4 << 20;
+/// Largest vertical gap, as a multiple of the median line height, that still reads as one
+/// paragraph. The value is shared with the historical Rust block builder (0.8).
+pub const GAP_FACTOR: f64 = 0.8;
 
+/// One paragraph-level translation block.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TranslationBlock {
+    pub page: u32,
+    /// Inclusive character range into the page's text layer.
+    pub range: (u32, u32),
+    /// Union of the block's line rectangles.
+    pub rect: Rect,
+    /// Line rectangles in visual order.
+    pub line_rects: Vec<Rect>,
+    /// The exact text the provider would receive (trimmed only at the ends).
+    pub source_text: String,
+    /// Planned font size for the overlay, clamped to 7…18 pt.
+    pub source_font_pt: f64,
+}
+
+/// One thing an explicit Translate command will translate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TranslationTarget {
     pub page: u32,
-    pub start: u32,
-    pub end: u32,
+    /// Inclusive character range into the page's text layer.
+    pub range: (u32, u32),
     pub rect: Rect,
     pub line_rects: Vec<Rect>,
     pub source_text: String,
     pub source_font_pt: f64,
+    /// True when this target is a whole paragraph block; false for a free selection.
     pub is_block: bool,
 }
 
-fn finite(rect: Rect) -> bool {
-    [
-        rect.min_x(),
-        rect.min_y(),
-        rect.max_x(),
-        rect.max_y(),
-        rect.size.width,
-        rect.size.height,
-    ]
-    .iter()
-    .all(|value| value.is_finite())
-}
-
-pub fn translation_trimmed_range(
-    page: &SelectionTextPage,
-    start: u32,
-    end: u32,
-) -> Option<(u32, u32)> {
-    if start > end || end as usize >= page.chars().len() {
-        return None;
-    }
-    let whitespace = |i: u32| {
-        char::from_u32(page.chars()[i as usize]).is_none()
-            || is_swift_whitespace_or_newline(page.chars()[i as usize])
-    };
-    let mut lo = start;
-    let mut hi = end;
-    while lo <= hi && whitespace(lo) {
-        lo = lo.checked_add(1)?;
-    }
-    if lo > hi {
-        return None;
-    }
-    while hi > lo && whitespace(hi) {
-        hi -= 1;
-    }
-    Some((lo, hi))
-}
-
-fn rects(page: &SelectionTextPage, start: u32, end: u32) -> Vec<Rect> {
+/// The page's content characters: non-whitespace characters that carry a positive glyph box.
+///
+/// Whitespace here is the shell's `whitespacesAndNewlines`, which on macOS also contains
+/// U+200B; Python's `str.isspace` and `char::is_whitespace` are deliberately not used.
+fn content_indices(chars: &[crate::CharBox], range: (u32, u32)) -> Vec<u32> {
     let mut result = Vec::new();
-    for line in page.layout().lines() {
-        let mut run: Option<Rect> = None;
-        for stop in &line.stops {
-            if !(start..=end).contains(&stop.index) {
-                continue;
-            }
-            let next = Rect::new(
-                stop.rect.min_x(),
-                line.bounds.min_y(),
-                stop.rect.size.width,
-                line.bounds.size.height,
-            );
-            if let Some(current) = run {
-                let gap = (next.min_x() - current.max_x()).max(current.min_x() - next.max_x());
-                if gap <= line.bounds.size.height * 1.5 {
-                    run = Some(current.union(next));
-                } else {
-                    result.push(current);
-                    run = Some(next);
-                }
-            } else {
-                run = Some(next);
-            }
+    if chars.is_empty() {
+        return result;
+    }
+    let upper = chars.len() as u32 - 1;
+    let low = range.0;
+    let high = range.1.min(upper);
+    if low > high {
+        return result;
+    }
+    for index in low..=high {
+        let character = &chars[index as usize];
+        if is_swift_whitespace_or_newline(character.unicode) {
+            continue;
         }
-        if let Some(run) = run {
-            result.push(run);
+        if !(character.rect.size.width > 0.0 && character.rect.size.height > 0.0) {
+            continue;
         }
+        result.push(index);
     }
     result
 }
 
-fn before(a: Rect, b: Rect) -> bool {
-    if (a.min_y() - b.min_y()).abs() > 0.5 {
-        a.min_y() < b.min_y()
-    } else {
-        a.min_x() < b.min_x()
+/// Port of `TranslationBlockDetector.trimmedRange`.
+///
+/// The range is clamped to the page first (so a selection that reaches past the end still
+/// trims to the last real character), then whitespace/newline scalars at both ends are
+/// skipped. The interior is not touched or normalised: the provider must receive the same
+/// characters the page has. `None` means the clamped range is empty or all whitespace.
+pub fn trimmed_range(chars: &[crate::CharBox], range: (u32, u32)) -> Option<(u32, u32)> {
+    if chars.is_empty() {
+        return None;
     }
+    let upper_bound = chars.len() as u32 - 1;
+    let low = range.0.min(upper_bound);
+    let high = range.1.min(upper_bound);
+    if low > high {
+        return None;
+    }
+    let is_whitespace = |index: u32| {
+        let scalar = chars[index as usize].unicode;
+        char::from_u32(scalar).is_none_or(|c| is_swift_whitespace_or_newline(c as u32))
+    };
+    let mut lower = low;
+    while lower <= high && is_whitespace(lower) {
+        lower += 1;
+    }
+    if lower > high {
+        return None;
+    }
+    let mut upper = high;
+    while upper >= lower && is_whitespace(upper) {
+        if upper == lower {
+            return None;
+        }
+        upper -= 1;
+    }
+    if upper < lower {
+        return None;
+    }
+    Some((lower, upper))
 }
 
-/// Paragraphs used by explicit translation and lazy cache validation.
-pub fn translation_blocks(page: &SelectionTextPage) -> Result<Vec<TranslationTarget>, String> {
-    if page.chars().len() > MAX_GLYPHS || page.layout().lines().len() > MAX_LINES {
-        return Err(
-            "This page has too much text geometry for a bounded translation preview.".into(),
-        );
+/// Port of `TextPage.string(in:)` for the translation source text: clamp, drop characters the
+/// Swift model could not decode, and drop the excluded line-number gutter characters that
+/// selection already ignores.
+fn string_in_range(page: &TextPage, layout: &SelectionLayout, range: (u32, u32)) -> String {
+    if page.chars.is_empty() {
+        return String::new();
     }
-    for line in page.layout().lines() {
-        if !finite(line.bounds) || line.stops.iter().any(|s| !finite(s.rect)) {
-            return Err("The translation geometry is not finite; nothing was sent.".into());
+    let upper = page.chars.len() as u32 - 1;
+    if range.0 > range.1 || range.0 > upper {
+        return String::new();
+    }
+    let high = range.1.min(upper);
+    let mut text = String::new();
+    for index in range.0..=high {
+        if layout.excluded_indices().binary_search(&index).is_ok() {
+            continue;
+        }
+        if let Some(character) = char::from_u32(page.chars[index as usize].unicode) {
+            text.push(character);
         }
     }
-    if page.chars().is_empty() {
-        return Ok(Vec::new());
-    }
-    let all_end =
-        u32::try_from(page.chars().len() - 1).map_err(|_| "Too many translation characters")?;
-    if page
-        .chars()
-        .len()
-        .checked_mul(page.layout().lines().len())
-        .is_none_or(|work| work > 8 << 20)
-    {
-        return Err("This page exceeds the bounded translation geometry work budget.".into());
-    }
-    let mut lines = rects(page, 0, all_end)
-        .into_iter()
-        .filter(|r| r.size.width > 0.5 && r.size.height > 0.5)
-        .filter_map(|r| {
-            page.character_range(r)
-                .filter(|(s, e)| s <= e)
-                .map(|range| (r, range.0.0, range.1.0))
-        })
-        .collect::<Vec<_>>();
-    if lines.len() > MAX_LINES {
-        return Err("This page has too many translation lines.".into());
-    }
-    // A half-point tolerance is not a transitive total comparator. A bounded stable
-    // insertion order preserves the reference rule without passing it to slice::sort.
-    for i in 1..lines.len() {
-        let mut j = i;
-        while j > 0 && before(lines[j].0, lines[j - 1].0) {
-            lines.swap(j, j - 1);
-            j -= 1;
+    text
+}
+
+/// Lines of the page's selection model that have ink (`width` and `height` above 0.5 pt).
+fn selection_lines(layout: &SelectionLayout) -> Vec<(Rect, (u32, u32))> {
+    let mut lines = Vec::new();
+    for line in layout.lines() {
+        let rect = line.bounds;
+        if !(rect.size.width > 0.5 && rect.size.height > 0.5) {
+            continue;
         }
-    }
-    let mut heights = lines.iter().map(|l| l.0.size.height).collect::<Vec<_>>();
-    heights.sort_by(f64::total_cmp);
-    let median = heights.get(heights.len() / 2).copied().unwrap_or(10.0); // An empty page has no targets.
-    let mut groups: Vec<(Rect, Vec<Rect>, u32, u32)> = Vec::new();
-    for (r, lo, hi) in lines {
-        let found = groups.iter().position(|(_, rows, _, _)| {
-            rows.last().is_some_and(|previous| {
-                let gap = r.min_y() - previous.max_y();
-                (-0.5..=median * 0.8).contains(&gap)
-                    && r.min_x() < previous.max_x()
-                    && previous.min_x() < r.max_x()
-                    && (previous.min_x() / 20.0).round() == (r.min_x() / 20.0).round()
-            })
-        });
-        if let Some(i) = found {
-            let group = &mut groups[i];
-            group.0 = group.0.union(r);
-            group.1.push(r);
-            group.2 = group.2.min(lo);
-            group.3 = group.3.max(hi);
-        } else {
-            groups.push((r, vec![r], lo, hi));
-        }
-    }
-    let mut blocks = Vec::with_capacity(groups.len());
-    for (rect, line_rects, lo, hi) in groups {
-        let Some((start, end)) = translation_trimmed_range(page, lo, hi) else {
+        let Some(range) = layout.character_range(rect) else {
             continue;
         };
-        let source_text = page.string_in_range(start, end);
-        if source_text.trim().is_empty() {
-            continue;
-        }
-        blocks.push(TranslationTarget {
-            page: page.page().0,
-            start,
-            end,
-            rect,
-            line_rects,
-            source_text,
-            source_font_pt: median.clamp(7.0, 18.0),
-            is_block: true,
-        });
+        lines.push((rect, range));
     }
-    Ok(blocks)
+    lines
 }
 
-pub fn translation_targets(
-    page: &SelectionTextPage,
-    start: u32,
-    end: u32,
-) -> Result<Vec<TranslationTarget>, String> {
-    if start > end || end as usize >= page.chars().len() {
-        return Err("The translation range is outside the current page.".into());
+/// `Int((minX / 20).rounded())`: Swift rounds half away from zero before converting.
+fn column(rect: Rect) -> i64 {
+    (rect.min_x() / 20.0).round() as i64
+}
+
+/// Port of `TranslationBlockDetector.blocks(page:textPage:)`.
+pub fn blocks(page: u32, text_page: &TextPage) -> Vec<TranslationBlock> {
+    if text_page.chars.is_empty() {
+        return Vec::new();
     }
-    let Some((start, end)) = translation_trimmed_range(page, start, end) else {
-        return Ok(Vec::new());
-    };
-    let blocks = translation_blocks(page)?;
-    let mut content = page
-        .layout()
-        .lines()
-        .iter()
-        .flat_map(|l| &l.stops)
-        .filter(|s| {
-            s.rect.size.width > 0.0
-                && s.rect.size.height > 0.0
-                && char::from_u32(page.chars()[s.index as usize]).is_some()
-                && !is_swift_whitespace_or_newline(page.chars()[s.index as usize])
-        })
-        .map(|s| s.index)
-        .collect::<BTreeSet<_>>();
-    // Preserve the native resolver's coverage classification: it counted positive-geometry
-    // gutter glyphs even though string extraction omits them. A whole-page range containing
-    // gutter text outside all paragraph spans remains one free selection. Do not silently
-    // turn this historical whole-span behaviour into a different request batch.
-    content.extend(
-        page.layout()
-            .excluded_indices()
-            .iter()
-            .copied()
-            .filter(|i| {
-                char::from_u32(page.chars()[*i as usize]).is_some()
-                    && !is_swift_whitespace_or_newline(page.chars()[*i as usize])
-            }),
-    );
-    let selected = content.range(start..=end).copied().collect::<BTreeSet<_>>();
-    let mut covered = BTreeSet::new();
-    let mut whole = Vec::new();
-    let mut work = 0usize;
-    for block in blocks {
-        if block.start < start || block.end > end {
-            continue;
-        }
-        work = work
-            .checked_add((block.end - block.start) as usize + 1)
-            .filter(|n| *n <= MAX_MEMBERSHIP_WORK)
-            .ok_or("Overlapping translation paragraphs exceed the geometry work budget.")?;
-        let indices = content
-            .range(block.start..=block.end)
-            .copied()
-            .collect::<BTreeSet<_>>();
-        if indices.is_empty() || !indices.is_subset(&selected) {
-            continue;
-        }
-        covered.extend(indices);
-        whole.push(block);
+    let layout = SelectionLayout::build(&text_page.chars);
+    let mut lines = selection_lines(&layout);
+    if lines.is_empty() {
+        return Vec::new();
     }
-    if !whole.is_empty() && covered == selected {
-        if whole.len() > MAX_TRANSLATION_TARGETS {
-            return Err("Select at most 24 paragraphs for one translation preview.".into());
+    let mut heights: Vec<f64> = lines.iter().map(|(rect, _)| rect.size.height).collect();
+    heights.sort_by(f64::total_cmp);
+    let median_height = heights[heights.len() / 2];
+    let max_gap = median_height * GAP_FACTOR;
+    let median_font = median_height.clamp(7.0, 18.0);
+
+    // Swift sorts with a half-point vertical tolerance and then a horizontal tie-break. Sorting
+    // is stable here (Swift's is not specified for exact ties); the oracle has no exact-tie pair.
+    lines.sort_by(|lhs, rhs| {
+        if (lhs.0.min_y() - rhs.0.min_y()).abs() > 0.5 {
+            lhs.0.min_y().total_cmp(&rhs.0.min_y())
+        } else {
+            lhs.0.min_x().total_cmp(&rhs.0.min_x())
         }
-        for i in 1..whole.len() {
-            let mut j = i;
-            while j > 0 && before(whole[j].rect, whole[j - 1].rect) {
-                whole.swap(j, j - 1);
-                j -= 1;
+    });
+
+    struct Group {
+        rect: Rect,
+        lines: Vec<(Rect, (u32, u32))>,
+    }
+    let mut groups: Vec<Group> = Vec::new();
+    for line in lines {
+        let mut target: Option<usize> = None;
+        for (index, group) in groups.iter().enumerate() {
+            let Some(previous) = group.lines.last().map(|line| line.0) else {
+                continue;
+            };
+            let gap = line.0.min_y() - previous.max_y();
+            let overlaps = line.0.min_x() < previous.max_x() && previous.min_x() < line.0.max_x();
+            if gap >= -0.5 && gap <= max_gap && overlaps && column(previous) == column(line.0) {
+                target = Some(index);
+                break;
             }
         }
-        return Ok(whole);
+        if let Some(index) = target {
+            groups[index].rect = groups[index].rect.union(line.0);
+            groups[index].lines.push(line);
+        } else {
+            groups.push(Group {
+                rect: line.0,
+                lines: vec![line],
+            });
+        }
     }
-    let line_rects = rects(page, start, end);
-    let Some(first) = line_rects.first().copied() else {
-        return Ok(Vec::new());
+
+    let mut blocks: Vec<TranslationBlock> = groups
+        .into_iter()
+        .filter_map(|group| {
+            let lower = group.lines.iter().map(|line| line.1.0).min()?;
+            let upper = group.lines.iter().map(|line| line.1.1).max()?;
+            if lower > upper || upper as usize >= text_page.chars.len() {
+                return None;
+            }
+            let trimmed = trimmed_range(&text_page.chars, (lower, upper))?;
+            let source = string_in_range(text_page, &layout, trimmed);
+            if source
+                .trim_matches(|c: char| is_swift_whitespace_or_newline(c as u32))
+                .is_empty()
+            {
+                return None;
+            }
+            Some(TranslationBlock {
+                page,
+                range: trimmed,
+                rect: group.rect,
+                line_rects: group.lines.iter().map(|line| line.0).collect(),
+                source_text: source,
+                source_font_pt: median_font,
+            })
+        })
+        .collect();
+    blocks.sort_by(|lhs, rhs| {
+        if (lhs.rect.min_y() - rhs.rect.min_y()).abs() > 0.5 {
+            lhs.rect.min_y().total_cmp(&rhs.rect.min_y())
+        } else {
+            lhs.rect.min_x().total_cmp(&rhs.rect.min_x())
+        }
+    });
+    blocks
+}
+
+/// Port of `TranslationTargetResolver.targets(page:range:textPage:)`.
+///
+/// `range` is inclusive. A selection whose non-whitespace characters are exactly the union of
+/// whole blocks becomes one target per block; anything else (part of a paragraph, a table row, a
+/// line crossing a gutter) becomes one free target that keeps the selected line rectangles.
+pub fn targets(page: u32, range: (u32, u32), text_page: &TextPage) -> Vec<TranslationTarget> {
+    let Some(trimmed) = trimmed_range(&text_page.chars, range) else {
+        return Vec::new();
     };
-    let rect = line_rects
+    let blocks = blocks(page, text_page);
+    let selected = content_indices(&text_page.chars, trimmed);
+    let mut covered: Vec<u32> = Vec::new();
+    let mut whole: Vec<TranslationBlock> = Vec::new();
+    for block in blocks {
+        if trimmed.0 <= block.range.0 && block.range.1 <= trimmed.1 {
+            let indices = content_indices(&text_page.chars, block.range);
+            if indices.is_empty() || !indices.iter().all(|index| selected.contains(index)) {
+                continue;
+            }
+            for index in indices {
+                if !covered.contains(&index) {
+                    covered.push(index);
+                }
+            }
+            whole.push(block);
+        }
+    }
+    let mut sorted_selected = selected.clone();
+    sorted_selected.sort_unstable();
+    covered.sort_unstable();
+    if !whole.is_empty() && covered == sorted_selected {
+        return whole
+            .into_iter()
+            .map(|block| TranslationTarget {
+                page: block.page,
+                range: block.range,
+                rect: block.rect,
+                line_rects: block.line_rects,
+                source_text: block.source_text,
+                source_font_pt: block.source_font_pt,
+                is_block: true,
+            })
+            .collect();
+    }
+
+    let layout = SelectionLayout::build(&text_page.chars);
+    let line_rects = layout.selection_rects(trimmed.0, trimmed.1);
+    let Some(first) = line_rects.first().copied() else {
+        return Vec::new();
+    };
+    let union = line_rects
         .iter()
         .skip(1)
-        .fold(first, |union, r| union.union(*r));
-    if rect.size.width <= 0.5 || rect.size.height <= 0.5 {
-        return Ok(Vec::new());
+        .fold(first, |union, rect| union.union(*rect));
+    if !(union.size.width > 0.5 && union.size.height > 0.5) {
+        return Vec::new();
     }
-    let mut heights = line_rects
+    let source = string_in_range(text_page, &layout, trimmed);
+    if source
+        .trim_matches(|c: char| is_swift_whitespace_or_newline(c as u32))
+        .is_empty()
+    {
+        return Vec::new();
+    }
+    let mut heights: Vec<f64> = line_rects
         .iter()
-        .map(|r| r.size.height)
-        .filter(|h| *h > 0.0)
-        .collect::<Vec<_>>();
+        .map(|rect| rect.size.height)
+        .filter(|height| *height > 0.0)
+        .collect();
     heights.sort_by(f64::total_cmp);
-    let font = heights
-        .get(heights.len() / 2)
-        .copied()
-        .unwrap_or(10.0)
-        .clamp(7.0, 18.0);
-    Ok(vec![TranslationTarget {
-        page: page.page().0,
-        start,
-        end,
-        rect,
+    let font = if heights.is_empty() {
+        10.0
+    } else {
+        heights[heights.len() / 2].clamp(7.0, 18.0)
+    };
+    vec![TranslationTarget {
+        page,
+        range: trimmed,
+        rect: union,
         line_rects,
-        source_text: page.string_in_range(start, end),
+        source_text: source,
         source_font_pt: font,
         is_block: false,
-    }])
+    }]
 }
 
 #[cfg(test)]
@@ -307,161 +355,176 @@ mod tests {
     use super::*;
     use crate::{CharBox, TextPage};
     use lyra_reader_core::{PageIndex, Point};
-    fn page(rows: &[(f64, f64, &str)]) -> SelectionTextPage {
-        let mut chars = Vec::new();
-        for (x, y, text) in rows {
-            for (i, c) in text.chars().enumerate() {
-                chars.push(CharBox {
-                    rect: Rect::new(x + i as f64 * 5.0, *y, 5.0, 10.0),
-                    origin: Point::new(*x, *y),
-                    unicode: c as u32,
-                    font_size: 10.0,
-                    logical_order: 0,
-                });
-            }
-            chars.push(CharBox {
-                rect: Rect::default(),
-                origin: Point::default(),
-                unicode: 10,
-                font_size: 10.0,
-                logical_order: 0,
-            });
+
+    fn character(unicode: u32, x: f64, y: f64, width: f64, height: f64) -> CharBox {
+        CharBox {
+            rect: Rect::new(x, y, width, height),
+            origin: Point::new(x, y),
+            unicode,
+            font_size: height,
+            logical_order: 0,
         }
-        SelectionTextPage::new(TextPage {
-            page: PageIndex(2),
-            chars,
-            ..Default::default()
-        })
     }
-    #[test]
-    fn gutter_characters_keep_legacy_coverage_without_entering_the_sent_text() {
+
+    /// A page with two 10 pt lines at `y` and `y + 10`, each spelled from its text.
+    fn page(lines: &[(&str, f64)], x: f64) -> TextPage {
         let mut chars = Vec::new();
-        for row in 0..10 {
-            let y = 30.0 + f64::from(row) * 15.0;
-            for (text, x, size) in [
-                (format!("{:03}", row + 1), 10.0, 7.0),
-                ("Body text for translation".into(), 60.0, 10.0),
-            ] {
-                for (i, c) in text.chars().enumerate() {
-                    chars.push(CharBox {
-                        rect: Rect::new(x + i as f64 * size * 0.45, y, size * 0.45, size),
-                        origin: Point::new(x, y),
-                        unicode: c as u32,
-                        font_size: size,
-                        logical_order: 0,
-                    });
-                }
+        for (line, y) in lines {
+            let mut cursor = x;
+            for scalar in line.chars() {
+                chars.push(character(scalar as u32, cursor, *y, 5.0, 10.0));
+                cursor += 5.0;
             }
-            chars.push(CharBox {
-                rect: Rect::default(),
-                origin: Point::default(),
-                unicode: 10,
-                font_size: 0.0,
-                logical_order: 0,
-            });
+            chars.push(character(10, cursor, *y, 0.0, 0.0));
         }
-        let page = SelectionTextPage::new(TextPage {
+        TextPage {
             page: PageIndex(0),
             chars,
-            ..Default::default()
-        });
-        assert!(!page.layout().excluded_indices().is_empty());
-        let end = page.chars().len() as u32 - 1;
-        let targets = translation_targets(&page, 0, end).unwrap();
-        assert_eq!(targets.len(), 1);
-        assert!(!targets[0].is_block);
-        assert!(!targets[0].source_text.contains("001"));
-        assert_eq!(
-            targets[0].source_text,
-            page.string_in_range(targets[0].start, targets[0].end)
-        );
-        let block = translation_blocks(&page).unwrap().remove(0);
-        assert!(translation_targets(&page, block.start, block.end).unwrap()[0].is_block);
+            blocks: Vec::new(),
+            text: String::new(),
+            is_generated: false,
+            has_unicode_map_error: false,
+        }
     }
 
     #[test]
-    fn a_large_selection_is_rejected_instead_of_silently_omitting_paragraphs() {
-        let rows = (0..25)
-            .map(|i| (10.0, 10.0 + f64::from(i) * 40.0, "paragraph"))
-            .collect::<Vec<_>>();
-        let p = page(&rows);
-        let blocks = translation_blocks(&p).unwrap();
-        assert_eq!(blocks.len(), 25);
-        assert!(
-            translation_targets(&p, 0, p.chars().len() as u32 - 1)
-                .unwrap_err()
-                .contains("24")
-        );
-    }
-    #[test]
-    fn paragraph_inspection_and_selected_target_share_one_geometry() {
-        let p = page(&[
-            (10.0, 10.0, "paragraph one"),
-            (10.0, 22.0, "second line"),
-            (10.0, 60.0, "paragraph two"),
-        ]);
-        let blocks = translation_blocks(&p).unwrap();
-        assert_eq!(blocks.len(), 2);
-        assert_eq!(
-            blocks,
-            translation_targets(&p, 0, p.chars().len() as u32 - 1).unwrap()
-        );
-        for block in blocks {
+    fn gap_at_the_threshold_joins_and_past_it_splits() {
+        // A 10 pt line height gives max_gap = 8. The next line starts at previous.max_y + gap.
+        for (gap, expected_blocks) in [(8.0, 1), (8.01, 2)] {
+            let first_y = 20.0;
+            let second_y = first_y + 10.0 + gap;
+            let text = page(&[("First line", first_y), ("Second line", second_y)], 60.0);
             assert_eq!(
-                translation_targets(&p, block.start, block.end).unwrap(),
-                vec![block]
+                blocks(0, &text).len(),
+                expected_blocks,
+                "gap {gap} must produce {expected_blocks} block(s)"
             );
         }
     }
 
     #[test]
-    fn whole_paragraphs_split_but_a_partial_range_stays_one_request() {
-        let p = page(&[
-            (10.0, 10.0, "first line"),
-            (10.0, 22.0, "second line"),
-            (10.0, 60.0, "next paragraph"),
-        ]);
-        let targets = translation_targets(&p, 0, p.chars().len() as u32 - 1).unwrap();
-        assert_eq!(targets.len(), 2);
-        assert!(targets.iter().all(|t| t.is_block));
-        assert_eq!(targets[0].source_text, "first line\nsecond line");
-        assert_eq!(targets[0].rect, Rect::new(10.0, 10.0, 55.0, 22.0));
-        let free = translation_targets(&p, 2, 16).unwrap();
-        assert_eq!(free.len(), 1);
-        assert!(!free[0].is_block);
-        assert_eq!(free[0].source_text, p.string_in_range(2, 16));
+    fn a_negative_gap_within_half_a_point_joins_but_a_vertical_overlap_does_not() {
+        // gap >= -0.5 is the Swift rule; -0.49 joins and -0.51 splits.
+        for (gap, expected_blocks) in [(-0.49, 1), (-0.51, 2)] {
+            let text = page(
+                &[("First line", 20.0), ("Second line", 20.0 + 10.0 + gap)],
+                60.0,
+            );
+            assert_eq!(blocks(0, &text).len(), expected_blocks, "gap {gap}");
+        }
     }
+
     #[test]
-    fn source_keeps_interior_unicode_and_line_breaks() {
-        let p = page(&[(10.0, 10.0, "  α  β\r\nγ\u{202f}δ  ")]);
-        let end = p.chars().len() as u32 - 1;
-        let (s, e) = translation_trimmed_range(&p, 0, end).unwrap();
-        assert_eq!(p.string_in_range(s, e), "α  β\r\nγ\u{202f}δ");
-        assert!(
-            translation_targets(&p, 0, end)
-                .unwrap()
-                .iter()
-                .all(|t| !t.source_text.ends_with(' '))
+    fn the_column_rule_keeps_columns_apart_even_on_shared_baselines() {
+        // Content-stream order is one column after the other: the selection line builder joins
+        // only vertically overlapping glyphs, so the right column's first line starts a new
+        // line, and the block classifier then keeps the two columns apart by x.
+        let mut chars = Vec::new();
+        for (line_index, line_text) in ["Left column line", "left column two"].iter().enumerate() {
+            for (index, scalar) in line_text.chars().enumerate() {
+                chars.push(character(
+                    scalar as u32,
+                    60.0 + index as f64 * 5.0,
+                    20.0 + line_index as f64 * 10.0,
+                    5.0,
+                    10.0,
+                ));
+            }
+            chars.push(character(
+                10,
+                60.0 + line_text.chars().count() as f64 * 5.0,
+                20.0 + line_index as f64 * 10.0,
+                0.0,
+                0.0,
+            ));
+        }
+        for (line_index, line_text) in ["Right column line", "right column two"].iter().enumerate()
+        {
+            for (index, scalar) in line_text.chars().enumerate() {
+                chars.push(character(
+                    scalar as u32,
+                    330.0 + index as f64 * 5.0,
+                    20.0 + line_index as f64 * 10.0,
+                    5.0,
+                    10.0,
+                ));
+            }
+            chars.push(character(
+                10,
+                330.0 + line_text.chars().count() as f64 * 5.0,
+                20.0 + line_index as f64 * 10.0,
+                0.0,
+                0.0,
+            ));
+        }
+        let text = TextPage {
+            page: PageIndex(0),
+            chars,
+            blocks: Vec::new(),
+            text: String::new(),
+            is_generated: false,
+            has_unicode_map_error: false,
+        };
+        let found = blocks(0, &text);
+        assert_eq!(found.len(), 2, "columns must not merge: {found:?}");
+        assert!(found[0].rect.min_x() < found[1].rect.min_x());
+    }
+
+    #[test]
+    fn trimming_keeps_interior_spaces_and_removes_the_edges() {
+        let text = page(&[("  word  ", 20.0)], 60.0);
+        // Stop inside the word so the selection is not a whole block: this exercises the
+        // free-selection trimming path, not only the block builder's line range.
+        let targets = targets(0, (0, 4), &text);
+        assert_eq!(targets.len(), 1);
+        assert!(!targets[0].is_block);
+        assert_eq!(targets[0].source_text, "wor");
+        assert_eq!(
+            targets[0].range,
+            (2, 4),
+            "inclusive range starts at the first non-space character"
         );
     }
+
     #[test]
-    fn invalid_ranges_and_non_finite_geometry_do_not_become_empty_successes() {
-        let p = page(&[(10.0, 10.0, "text")]);
-        assert!(translation_targets(&p, 5, 2).is_err());
-        assert!(translation_targets(&p, 0, 999).is_err());
-        let p = page(&[(f64::NAN, 10.0, "text")]);
-        assert!(translation_targets(&p, 0, 3).is_err());
+    fn the_last_character_of_the_page_is_included_in_the_clamped_range() {
+        let mut text = page(&[("tail", 20.0)], 60.0);
+        // Drop the helper's trailing newline so the page ends on a letter.
+        text.chars.pop();
+        // A selection wholly past the page clamps to the page's last character, like Swift's
+        // `ClosedRange.clamped(to:)`, and is not rejected.
+        let targets = targets(0, (100, 200), &text);
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].range, (3, 3));
+        assert_eq!(targets[0].source_text, "l");
     }
+
     #[test]
-    fn columns_do_not_join_across_a_gutter() {
-        let p = page(&[
-            (10.0, 10.0, "left"),
-            (200.0, 10.0, "right"),
-            (10.0, 22.0, "left two"),
-            (200.0, 22.0, "right two"),
-        ]);
-        let t = translation_targets(&p, 0, p.chars().len() as u32 - 1).unwrap();
-        assert_eq!(t.len(), 2);
-        assert!(t[0].rect.max_x() < t[1].rect.min_x());
+    fn a_blank_selection_has_no_target_and_does_not_panic() {
+        let text = page(&[("   ", 20.0)], 60.0);
+        assert!(targets(0, (0, text.chars.len() as u32 - 1), &text).is_empty());
+    }
+
+    #[test]
+    fn an_empty_page_has_no_blocks_or_targets() {
+        let empty = TextPage {
+            page: PageIndex(0),
+            chars: Vec::new(),
+            blocks: Vec::new(),
+            text: String::new(),
+            is_generated: false,
+            has_unicode_map_error: false,
+        };
+        assert!(blocks(0, &empty).is_empty());
+        assert!(targets(0, (0, 0), &empty).is_empty());
+    }
+
+    #[test]
+    fn a_selection_beyond_the_page_is_clamped_not_rejected() {
+        let text = page(&[("Clamped", 20.0)], 60.0);
+        let targets = targets(0, (0, 10_000), &text);
+        assert_eq!(targets.len(), 1);
+        assert!(targets[0].range.1 < text.chars.len() as u32);
+        assert!(!targets[0].source_text.is_empty());
     }
 }

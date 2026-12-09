@@ -165,4 +165,22 @@ mod tests {
         assert_ne!(one.key(), two.key());
         let _ = fs::remove_dir_all(&directory);
     }
+
+    #[test]
+    fn the_content_component_is_the_sha256_of_the_bytes() {
+        let directory = scratch("content-digest");
+        let path = directory.join("digest.pdf");
+        let bytes = b"%PDF-1.7 the bytes the shell stores a reading position for";
+        fs::write(&path, bytes).expect("write");
+        let id = DocumentId::of(&path).expect("id");
+        let expected = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        // `LyraReaderDocument::content_sha256` returns this field, so the shell's content
+        // fallback key is the same digest `DocumentId` already hashed at open, not a second hash.
+        assert_eq!(id.content.sha256, expected);
+        assert_eq!(id.content.bytes as usize, bytes.len());
+        let _ = fs::remove_dir_all(&directory);
+    }
 }

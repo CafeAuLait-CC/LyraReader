@@ -1,7 +1,6 @@
 //! Typed native input for the shared, document-independent selection transition.
 use crate::{Buffer, run};
-use lyra_reader_ffi::api::PageSelectionState;
-use lyra_reader_session::page_selection::{self as policy, PageSelectionIntent};
+use lyra_reader_ffi::page_selection::{PageSelectionRecord, update_page_selection};
 
 #[repr(C)]
 pub struct SelectionRequest {
@@ -14,9 +13,13 @@ pub struct SelectionRequest {
     pub selected_len: usize,
 }
 
+/// Every `u32` page index is representable; the shared policy has no page-count cap. The
+/// exported value only bounds the C array length (which cannot exceed the document's pages).
+const MAX_PAGE_SELECTION: usize = u32::MAX as usize;
+
 #[unsafe(no_mangle)]
 pub extern "C" fn lyra_reader_desktop_page_selection_limit() -> usize {
-    lyra_reader_session::page_selection::PAGE_SELECTION_LIMIT
+    MAX_PAGE_SELECTION
 }
 
 /// # Safety
@@ -64,10 +67,10 @@ pub unsafe extern "C" fn lyra_reader_desktop_page_selection_update(
                     u32::try_from(value).map_err(|_| "The page selection anchor is invalid.")?,
                 ),
             };
-            let intent = match request.intent {
-                0 => PageSelectionIntent::Replace,
-                1 => PageSelectionIntent::Toggle,
-                2 => PageSelectionIntent::Extend,
+            let (extend, toggle) = match request.intent {
+                0 => (false, false),
+                1 => (false, true),
+                2 => (true, false),
                 _ => return Err("The page selection action is invalid.".into()),
             };
             if request.page_count == 0 || request.page >= request.page_count {
@@ -86,19 +89,21 @@ pub unsafe extern "C" fn lyra_reader_desktop_page_selection_update(
                 }
                 std::slice::from_raw_parts(request.selected, request.selected_len)
             };
-            let state = policy::update_page_selection(
+            let state = update_page_selection(
                 request.page_count,
-                selected,
-                anchor,
                 request.page,
-                intent,
-            )
+                PageSelectionRecord {
+                    pages: selected.to_vec(),
+                    anchor,
+                },
+                extend,
+                toggle,
+            );
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "pages": state.pages,
+                "anchor": state.anchor,
+            }))
             .map_err(|e| e.to_string())?;
-            let state = PageSelectionState {
-                pages: state.pages,
-                anchor: state.anchor,
-            };
-            let bytes = serde_json::to_vec(&state).map_err(|e| e.to_string())?;
             output.write(Buffer::owned(bytes));
             Ok(())
         })

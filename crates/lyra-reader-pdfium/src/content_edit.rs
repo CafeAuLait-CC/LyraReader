@@ -20,9 +20,6 @@ use std::path::Path;
 mod drag_preview;
 pub use drag_preview::{ContentDragPreview, content_drag_preview};
 mod flat;
-// This leaf alone accesses native bitmap pointers to validate stride before copying bytes.
-#[allow(unsafe_code)]
-mod image_pixels;
 mod layout;
 mod links;
 mod nested;
@@ -68,6 +65,41 @@ impl From<Rect> for ContentBox {
             height: r.size.height,
         }
     }
+}
+
+/// Pixel bounds of `crop` inside a bitmap of `width`×`height`.
+///
+/// The crop validator accepts `right`/`top` up to `1.000001` for producer rounding. Multiplying
+/// that by a wide bitmap and rounding can put `x` at `width + 1`; the old `width - x` arithmetic
+/// then underflowed (a debug panic, and a wrapped slice range in release). The starting pixel is
+/// therefore checked against the bitmap, and the far edge is clamped to the pixels that remain.
+fn crop_pixels(crop: &ContentBox, width: u32, height: u32) -> Result<(u32, u32, u32, u32)> {
+    if width == 0 || height == 0 {
+        return Err(failure("The crop target has no pixels."));
+    }
+    if !crop.valid() {
+        return Err(failure("The crop must lie inside the image."));
+    }
+
+    let width_f = f64::from(width);
+    let height_f = f64::from(height);
+    let x = (crop.x * width_f).round();
+    let y = (crop.y * height_f).round();
+    if x < 0.0 || y < 0.0 || x >= width_f || y >= height_f {
+        return Err(failure("The crop starts outside the image."));
+    }
+    let x = x as u32;
+    let y = y as u32;
+    let w = (crop.width * width_f).round().max(1.0);
+    let h = (crop.height * height_f).round().max(1.0);
+    // `as u32` saturates above `u32::MAX`; the `min` with the remaining pixels is what keeps
+    // the far edge inside the bitmap when the crop overhangs it by the rounding allowance.
+    let w = w.min(f64::from(width - x)) as u32;
+    let h = h.min(f64::from(height - y)) as u32;
+    if w == 0 || h == 0 {
+        return Err(failure("The crop has no image pixels."));
+    }
+    Ok((x, y, w, h))
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -726,23 +758,6 @@ fn build_revision(
             return Ok(output);
         }
     }
-    let mut crop_pixels = if let ContentCommand::CropImage { crop, .. } = command {
-        if !crop.valid()
-            || crop.x < 0.0
-            || crop.y < 0.0
-            || crop.right() > 1.000001
-            || crop.top() > 1.000001
-        {
-            return Err(failure("The crop must lie inside the image."));
-        }
-        let item = item.ok_or_else(|| failure("No image selected."))?;
-        if item.paths.len() != 1 || item.paths[0].len() != 1 {
-            return Err(failure("Select a top-level bitmap image to crop it."));
-        }
-        Some(image_pixels::read(bytes, index, &item.paths[0])?)
-    } else {
-        None
-    };
     // PDF contents arrays are one continuous program. PDFium regenerates dirty streams
     // independently, which can discard text/graphics state inherited by an untouched stream.
     // Give the edited page one stream before loading it; object order and operators stay intact.
@@ -939,39 +954,32 @@ fn build_revision(
         }
         ContentCommand::CropImage { crop, .. } => {
             let item = item.ok_or_else(|| failure("No image selected."))?;
+            if !crop.valid()
+                || crop.x < 0.0
+                || crop.y < 0.0
+                || crop.right() > 1.000001
+                || crop.top() > 1.000001
+            {
+                return Err(failure("The crop must lie inside the image."));
+            }
             if item.paths.len() != 1 || item.paths[0].len() != 1 {
                 return Err(failure("Select a top-level bitmap image to crop it."));
             }
-            let matrix = {
+            let (width, height, rgba, matrix) = {
                 let object = page.objects().get(item.paths[0][0]).map_err(pdf_error)?;
                 let image = object
                     .as_image_object()
                     .ok_or_else(|| failure("Cropping requires a bitmap image."))?;
-                image.matrix().map_err(pdf_error)?
+                let bitmap = image.get_raw_bitmap().map_err(pdf_error)?;
+                (
+                    bitmap.width() as u32,
+                    bitmap.height() as u32,
+                    bitmap.as_rgba_bytes(),
+                    image.matrix().map_err(pdf_error)?,
+                )
             };
-            let image_pixels::Pixels {
-                width,
-                height,
-                rgba,
-            } = crop_pixels
-                .take()
-                .ok_or_else(|| failure("The checked image pixels are unavailable."))?;
-            let x = (crop.x * f64::from(width)).round() as u32;
-            let y = (crop.y * f64::from(height)).round() as u32;
-            if x >= width || y >= height {
-                return Err(failure("The crop has no image pixels."));
-            }
-            let w = (crop.width * f64::from(width)).round().max(1.0) as u32;
-            let h = (crop.height * f64::from(height)).round().max(1.0) as u32;
-            let w = w.min(width - x);
-            let h = h.min(height - y);
-            if w == 0 || h == 0 {
-                return Err(failure("The crop has no image pixels."));
-            }
-            let mut pixels = Vec::new();
-            pixels
-                .try_reserve_exact(image_pixels::rgba_length(w, h)?)
-                .map_err(|_| failure("There is not enough memory to crop this image."))?;
+            let (x, y, w, h) = crop_pixels(crop, width, height)?;
+            let mut pixels = Vec::with_capacity(w as usize * h as usize * 4);
             for row in y..y + h {
                 let start = ((row * width + x) * 4) as usize;
                 pixels.extend_from_slice(&rgba[start..start + w as usize * 4]);
@@ -1036,21 +1044,21 @@ fn decode_png(path: &Path) -> Result<(u32, u32, Vec<u8>)> {
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(pdf_error)?;
     let info = reader.info();
-    let rgba_length = image_pixels::rgba_length(info.width, info.height)?;
-    let output_length = reader
-        .output_buffer_size()
-        .filter(|&length| length <= rgba_length)
-        .ok_or_else(|| failure("The image is too large."))?;
-    let mut buffer = Vec::new();
-    buffer
-        .try_reserve_exact(output_length)
-        .map_err(|_| failure("There is not enough memory to decode this image."))?;
-    buffer.resize(output_length, 0);
+    if info.width == 0
+        || info.height == 0
+        || u64::from(info.width) * u64::from(info.height) > 40_000_000
+    {
+        return Err(failure("The image exceeds the 40 megapixel editing limit."));
+    }
+    let mut buffer = vec![
+        0;
+        reader
+            .output_buffer_size()
+            .ok_or_else(|| failure("The image is too large."))?
+    ];
     let info = reader.next_frame(&mut buffer).map_err(pdf_error)?;
     let samples = &buffer[..info.buffer_size()];
-    let mut rgba = Vec::new();
-    rgba.try_reserve_exact(rgba_length)
-        .map_err(|_| failure("There is not enough memory to decode this image."))?;
+    let mut rgba = Vec::with_capacity(info.width as usize * info.height as usize * 4);
     match info.color_type {
         png::ColorType::Rgba => rgba.extend_from_slice(samples),
         png::ColorType::Rgb => {
@@ -1083,9 +1091,6 @@ fn new_image<'a>(
     mut rgba: Vec<u8>,
     matrix: PdfMatrix,
 ) -> Result<PdfPageImageObject<'a>> {
-    if rgba.len() != image_pixels::rgba_length(width, height)? {
-        return Err(failure("The image pixel buffer has an invalid length."));
-    }
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2)
     }
@@ -1103,52 +1108,56 @@ fn new_image<'a>(
 }
 
 pub fn content_image(source: &Path, index: u32, target: &str, revision: &str) -> Result<Vec<u8>> {
-    content_image_from_bytes(
-        &fs::read(source).map_err(pdf_error)?,
-        index,
-        target,
-        revision,
-    )
-}
-
-/// Reads the selected original bitmap from exactly these revision bytes. Image identity comes
-/// from the same object walk as the editor; link/text layout postprocessing cannot change it.
-pub fn content_image_from_bytes(
-    bytes: &[u8],
-    index: u32,
-    target: &str,
-    revision: &str,
-) -> Result<Vec<u8>> {
-    let actual_revision = fingerprint(bytes);
-    if actual_revision != revision {
+    let snapshot = inspect_content(source, index)?;
+    if snapshot.revision != revision {
         return Err(failure("The image belongs to an older document revision."));
     }
-    let frames = layout::frames(bytes, index)?;
-    let snapshot = {
-        let pdfium = pdfium_instance()?;
-        let _guard = crate::backend::lock_pdfium()?;
-        let document = pdfium
-            .load_pdf_from_byte_slice(bytes, None)
-            .map_err(pdf_error)?;
-        inspect_open(&document, index, actual_revision, &frames)?
-    };
     let item = snapshot
         .items
         .iter()
         .find(|i| i.id == target && i.kind == "image")
         .ok_or_else(|| failure("Select a bitmap image to export."))?;
-    let path = item
-        .paths
-        .first()
-        .ok_or_else(|| failure("The image path is empty."))?;
-    let pixels = image_pixels::read(bytes, index, path)?;
+    let bytes = fs::read(source).map_err(pdf_error)?;
+    if fingerprint(&bytes) != snapshot.revision {
+        return Err(failure("The source changed while exporting this image."));
+    }
+    let pdfium = pdfium_instance()?;
+    let _guard = crate::backend::lock_pdfium()?;
+    let doc = pdfium
+        .load_pdf_from_byte_slice(&bytes, None)
+        .map_err(pdf_error)?;
+    let page = doc
+        .pages()
+        .get(index.try_into().map_err(pdf_error)?)
+        .map_err(pdf_error)?;
+    let object = page.objects().get(item.paths[0][0]).map_err(pdf_error)?;
+    export_nested(object, &item.paths[0][1..])
+}
+fn export_nested(object: PdfPageObject<'_>, path: &[usize]) -> Result<Vec<u8>> {
+    if let Some((&index, rest)) = path.split_first() {
+        return export_nested(
+            object
+                .as_x_object_form_object()
+                .ok_or_else(|| failure("The image hierarchy changed."))?
+                .get(index)
+                .map_err(pdf_error)?,
+            rest,
+        );
+    }
+    let image = object
+        .as_image_object()
+        .ok_or_else(|| failure("The object is not a bitmap image."))?;
+    let bitmap = image.get_raw_bitmap().map_err(pdf_error)?;
     let mut output = Vec::new();
     {
-        let mut encoder = png::Encoder::new(&mut output, pixels.width, pixels.height);
+        let mut encoder =
+            png::Encoder::new(&mut output, bitmap.width() as u32, bitmap.height() as u32);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().map_err(pdf_error)?;
-        writer.write_image_data(&pixels.rgba).map_err(pdf_error)?;
+        writer
+            .write_image_data(&bitmap.as_rgba_bytes())
+            .map_err(pdf_error)?;
     }
     Ok(output)
 }
@@ -1414,4 +1423,47 @@ fn verify_pixels(source: &Path, saved: &Path, index: u32, allowed: ContentBox) -
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `right` is inside the validator's `1.000001` allowance, but on a bitmap this wide the
+    /// rounded start pixel lands one past the last column. The old code computed `width - x`
+    /// and underflowed; the crop must be refused instead.
+    #[test]
+    fn a_crop_rounding_past_the_last_pixel_is_refused() {
+        let crop = ContentBox {
+            x: 1.000_000_5,
+            y: 0.0,
+            width: 0.000_000_1,
+            height: 1.0,
+        };
+        assert!(
+            crop.right() <= 1.000001,
+            "the crafted crop must pass the command's validator: right={}",
+            crop.right()
+        );
+        let error = crop_pixels(&crop, 1_000_000, 100)
+            .expect_err("a start pixel past the bitmap must not underflow");
+        assert_eq!(error.code, ErrorCode::InvalidArgument);
+        assert!(
+            error.message.contains("outside the image"),
+            "the error must name the cause: {error}"
+        );
+    }
+
+    /// The far edge may round past the last pixel by the validator's allowance; it is clamped
+    /// to the pixels that remain rather than wrapping the slice range.
+    #[test]
+    fn a_crop_that_overhangs_the_last_pixel_is_clamped() {
+        let crop = ContentBox {
+            x: 0.999999,
+            y: 0.0,
+            width: 0.000002,
+            height: 1.0,
+        };
+        assert_eq!(crop_pixels(&crop, 1_000_000, 100), Ok((999_999, 0, 1, 100)));
+    }
 }

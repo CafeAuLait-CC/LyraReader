@@ -111,6 +111,9 @@ public struct LoadedDocument: Identifiable, Equatable, Sendable {
     /// The engine's one document identity: canonical path + content hash. Empty only for the
     /// mock engine, which has no file to hash.
     public var documentId: String
+    /// The SHA-256 half of ``documentId``, for the reading position's content fallback. Empty
+    /// only for the mock engine, which has no file to hash.
+    public var contentSha256: String
     public var title: String
     public var pageCount: Int
     public var url: URL?
@@ -126,6 +129,7 @@ public struct LoadedDocument: Identifiable, Equatable, Sendable {
     public init(
         id: UUID = UUID(),
         documentId: String = "",
+        contentSha256: String = "",
         title: String,
         pageCount: Int,
         url: URL? = nil,
@@ -136,6 +140,7 @@ public struct LoadedDocument: Identifiable, Equatable, Sendable {
     ) {
         self.id = id
         self.documentId = documentId
+        self.contentSha256 = contentSha256
         self.title = title
         self.pageCount = pageCount
         self.url = url
@@ -2110,6 +2115,46 @@ public protocol PDFEngine: AnyObject {
     func pageIndex(atScrollYPt scrollYPt: CGFloat, gapPt: CGFloat, layout: ReaderLayoutMode) -> Int
     /// Top edge of a page in content space for `layout`.
     func pageTopPt(_ index: Int, gapPt: CGFloat, layout: ReaderLayoutMode) -> CGFloat
+
+    // Display-only geometry. The engine's page rows are the paper; the document inset, Fit Page
+    // spacing and open conversation cards shift them on screen. These methods compose the two
+    // so the shell never restates the anchor/normalization arithmetic. `lyra-reader-session`
+    // owns the rules; `RustEngine` forwards to the typed FFI methods below.
+    /// Display top of `page`, including insets, fitted row gaps and card gaps.
+    func displayPageTopPt(page: Int, state: DisplayLayoutState) -> CGFloat?
+    /// Total scrolling height in display space.
+    func displayContentHeightPt(state: DisplayLayoutState) -> CGFloat
+    /// Pages overlapping a display viewport, in reading order, with display tops.
+    func displayVisiblePages(
+        scrollYPt: CGFloat,
+        viewportHeightPt: CGFloat,
+        marginPt: CGFloat,
+        state: DisplayLayoutState
+    ) -> [PagePlacement]
+    /// The reader's place: page under the viewport top plus the offset from its display top.
+    func displayAnchor(
+        displayYPt: CGFloat,
+        fallbackPage: Int,
+        state: DisplayLayoutState
+    ) -> DisplayAnchor?
+    /// The scroll offset that restores `anchor`, clamped to the display content range.
+    func restoreDisplayAnchor(
+        _ anchor: DisplayAnchor,
+        viewportHeightPt: CGFloat,
+        state: DisplayLayoutState
+    ) -> CGFloat?
+    /// Page under a display point, or nil when the point falls between two rows.
+    func displayPage(atDisplayYPt displayYPt: CGFloat, state: DisplayLayoutState) -> Int?
+    /// The position persisted for a reading location: display space minus temporary space.
+    func unshiftedPaperScrollY(
+        displayYPt: CGFloat,
+        fallbackPage: Int,
+        state: DisplayLayoutState
+    ) -> CGFloat?
+    /// Display top of `index`-th conversation gap.
+    func paperGapTopPt(index: Int, state: DisplayLayoutState) -> CGFloat?
+    /// Fit Page row shift of a page (`row × extra row gap`).
+    func fittedPageShiftPt(page: Int, state: DisplayLayoutState) -> CGFloat?
     /// Engine version plus backend description (About panel, diagnostics).
     var version: String { get }
 }
@@ -2533,6 +2578,7 @@ public final class RustEngine: PDFEngine {
         let firstPage = opened.pageCount() > 0 ? try opened.pageSizePt(page: 0) : nil
         let loaded = LoadedDocument(
             documentId: opened.documentId(),
+            contentSha256: opened.contentSha256(),
             title: url.deletingPathExtension().lastPathComponent,
             pageCount: Int(opened.pageCount()),
             url: url,
@@ -4524,6 +4570,142 @@ public final class RustEngine: PDFEngine {
         ))
     }
 
+    // MARK: - Display geometry (lyra-reader-session through UniFFI)
+
+    public func displayPageTopPt(page: Int, state: DisplayLayoutState) -> CGFloat? {
+        guard let document, page >= 0 else { return nil }
+        return document.displayPageTopPt(
+            page: UInt32(page),
+            layout: state.layoutMode.rust,
+            gapPt: Double(state.gapPt),
+            presentation: layoutPresentationRecord(state),
+            paperGaps: paperGapRecords(state)
+        ).map { CGFloat($0) }
+    }
+
+    public func displayContentHeightPt(state: DisplayLayoutState) -> CGFloat {
+        guard let document else { return 0 }
+        return CGFloat(document.displayContentHeightPt(
+            layout: state.layoutMode.rust,
+            gapPt: Double(state.gapPt),
+            presentation: layoutPresentationRecord(state),
+            paperGaps: paperGapRecords(state)
+        ))
+    }
+
+    public func displayVisiblePages(
+        scrollYPt: CGFloat,
+        viewportHeightPt: CGFloat,
+        marginPt: CGFloat,
+        state: DisplayLayoutState
+    ) -> [PagePlacement] {
+        guard let document else { return [] }
+        return document.displayVisiblePages(
+            scrollYPt: Double(scrollYPt),
+            viewportHeightPt: Double(viewportHeightPt),
+            marginPt: Double(marginPt),
+            layout: state.layoutMode.rust,
+            gapPt: Double(state.gapPt),
+            presentation: layoutPresentationRecord(state),
+            paperGaps: paperGapRecords(state)
+        ).map { record in
+            // Unknown page sizes keep the shell's historical US Letter fallback, exactly like
+            // the ordinary `visiblePages` mapping above.
+            PagePlacement(
+                index: Int(record.index),
+                topPt: CGFloat(record.topPt),
+                leftPt: CGFloat(record.leftPt),
+                widthPt: CGFloat(record.widthPt ?? 612),
+                heightPt: CGFloat(record.heightPt ?? 792)
+            )
+        }
+    }
+
+    public func displayAnchor(
+        displayYPt: CGFloat,
+        fallbackPage: Int,
+        state: DisplayLayoutState
+    ) -> DisplayAnchor? {
+        guard let document else { return nil }
+        return document.readingLayoutAnchor(
+            displayYPt: Double(displayYPt),
+            fallbackPage: UInt32(clamping: fallbackPage),
+            layout: state.layoutMode.rust,
+            gapPt: Double(state.gapPt),
+            presentation: layoutPresentationRecord(state),
+            paperGaps: paperGapRecords(state)
+        ).map { record in
+            DisplayAnchor(page: Int(record.page), offsetYPt: CGFloat(record.offsetYPt))
+        }
+    }
+
+    public func restoreDisplayAnchor(
+        _ anchor: DisplayAnchor,
+        viewportHeightPt: CGFloat,
+        state: DisplayLayoutState
+    ) -> CGFloat? {
+        guard let document, anchor.page >= 0 else { return nil }
+        return document.restoreReadingLayoutAnchor(
+            anchor: LayoutAnchorRecord(
+                page: UInt32(anchor.page),
+                offsetYPt: Double(anchor.offsetYPt)
+            ),
+            viewportHeightPt: Double(viewportHeightPt),
+            layout: state.layoutMode.rust,
+            gapPt: Double(state.gapPt),
+            presentation: layoutPresentationRecord(state),
+            paperGaps: paperGapRecords(state)
+        ).map { CGFloat($0) }
+    }
+
+    public func displayPage(atDisplayYPt displayYPt: CGFloat, state: DisplayLayoutState) -> Int? {
+        guard let document else { return nil }
+        return document.displayPageAt(
+            displayYPt: Double(displayYPt),
+            layout: state.layoutMode.rust,
+            gapPt: Double(state.gapPt),
+            presentation: layoutPresentationRecord(state),
+            paperGaps: paperGapRecords(state)
+        ).map(Int.init)
+    }
+
+    public func unshiftedPaperScrollY(
+        displayYPt: CGFloat,
+        fallbackPage: Int,
+        state: DisplayLayoutState
+    ) -> CGFloat? {
+        guard let document else { return nil }
+        return document.unshiftedPaperScrollY(
+            displayYPt: Double(displayYPt),
+            fallbackPage: UInt32(clamping: fallbackPage),
+            layout: state.layoutMode.rust,
+            gapPt: Double(state.gapPt),
+            presentation: layoutPresentationRecord(state),
+            paperGaps: paperGapRecords(state)
+        ).map { CGFloat($0) }
+    }
+
+    public func paperGapTopPt(index: Int, state: DisplayLayoutState) -> CGFloat? {
+        guard let document, index >= 0 else { return nil }
+        return document.paperGapTopPt(
+            index: UInt32(index),
+            layout: state.layoutMode.rust,
+            gapPt: Double(state.gapPt),
+            presentation: layoutPresentationRecord(state),
+            paperGaps: paperGapRecords(state)
+        ).map { CGFloat($0) }
+    }
+
+    public func fittedPageShiftPt(page: Int, state: DisplayLayoutState) -> CGFloat? {
+        guard let document, page >= 0 else { return nil }
+        return document.fittedPageShiftPt(
+            page: UInt32(page),
+            layout: state.layoutMode.rust,
+            gapPt: Double(state.gapPt),
+            presentation: layoutPresentationRecord(state)
+        ).map { CGFloat($0) }
+    }
+
     // MARK: - AI context
 
     /// Build the AI request preview from the document's text layer.
@@ -4826,6 +5008,37 @@ public final class MockEngine: PDFEngine {
     ) -> [PagePlacement] { [] }
     public func pageIndex(atScrollYPt scrollYPt: CGFloat, gapPt: CGFloat) -> Int { 0 }
     public func pageTopPt(_ index: Int, gapPt: CGFloat) -> CGFloat { 0 }
+
+    // The mock has no document, so it has no display geometry to answer.
+    public func displayPageTopPt(page: Int, state: DisplayLayoutState) -> CGFloat? { nil }
+    public func displayContentHeightPt(state: DisplayLayoutState) -> CGFloat { 0 }
+    public func displayVisiblePages(
+        scrollYPt: CGFloat,
+        viewportHeightPt: CGFloat,
+        marginPt: CGFloat,
+        state: DisplayLayoutState
+    ) -> [PagePlacement] { [] }
+    public func displayAnchor(
+        displayYPt: CGFloat,
+        fallbackPage: Int,
+        state: DisplayLayoutState
+    ) -> DisplayAnchor? { nil }
+    public func restoreDisplayAnchor(
+        _ anchor: DisplayAnchor,
+        viewportHeightPt: CGFloat,
+        state: DisplayLayoutState
+    ) -> CGFloat? { nil }
+    public func displayPage(
+        atDisplayYPt displayYPt: CGFloat,
+        state: DisplayLayoutState
+    ) -> Int? { nil }
+    public func unshiftedPaperScrollY(
+        displayYPt: CGFloat,
+        fallbackPage: Int,
+        state: DisplayLayoutState
+    ) -> CGFloat? { nil }
+    public func paperGapTopPt(index: Int, state: DisplayLayoutState) -> CGFloat? { nil }
+    public func fittedPageShiftPt(page: Int, state: DisplayLayoutState) -> CGFloat? { nil }
 }
 
 // PDF glyph boxes describe ink, not a text selection. Join adjacent glyphs on each

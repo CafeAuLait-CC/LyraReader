@@ -47,9 +47,13 @@ pub use note_markers::{
 };
 pub use paren::{ParenthesisedCandidate, inspect_parenthesised_citations};
 pub use passages::{
-    AnnotationTextMap, MAX_PASSAGE_GLYPHS, PassageCluster, PassageRange, cluster_passages,
+    AnnotationMapChar, AnnotationSpan, AnnotationSpanRequest, AnnotationTextMap, PassageCluster,
+    Utf16Range, clusters as annotation_clusters,
+    sentence_containing as annotation_sentence_containing, span_indices as annotation_span_indices,
+    span_overlapping as annotation_span_overlapping, spans as annotation_spans,
+    text_map as annotation_text_map, utf16_slice as annotation_text_slice,
 };
-pub use preview::{reference_preview_heading, reference_preview_title};
+pub use preview::{citation_title, display_title};
 pub use selection::{
     MAX_REGION_TEXT_CHARS, SelectionLayout, SelectionLine, SelectionStop, SelectionTextPage,
     is_swift_whitespace, is_swift_whitespace_or_newline, normalize_copied_text, region_text,
@@ -57,8 +61,8 @@ pub use selection::{
 pub use superscript::CitationStyle;
 pub use tables::table_region;
 pub use translation::{
-    MAX_TRANSLATION_TARGETS, TranslationTarget, translation_blocks, translation_targets,
-    translation_trimmed_range,
+    GAP_FACTOR, TranslationBlock, TranslationTarget, blocks as translation_blocks,
+    targets as translation_targets, trimmed_range,
 };
 
 use lyra_reader_core::{Point, RawCharBox, RawTextPage, Rect};

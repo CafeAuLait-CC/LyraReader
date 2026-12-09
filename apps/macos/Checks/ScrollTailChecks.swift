@@ -34,6 +34,10 @@ extension ReaderChecks {
                 "a discrete event after precise input uses its own units")
     }
 
+    /// Native contract: `WheelMotion` is a thin adapter over the policy in
+    /// `lyra-reader-session`; `crates/lyra-reader-session/tests/wheel_gestures.rs` replays this
+    /// same fixture through the production policy on every platform. This check still owns the
+    /// end-to-end AppState/canvas behaviour (no tail, clamping, zoom conversion).
     @MainActor static func wheelGestureReplayChecks(root: URL) throws {
         struct Event: Decodable { let t: Double; let dy: CGFloat; let precise: Bool }
         struct Gesture: Decodable { let mode: String; let events: [Event] }

@@ -1,6 +1,6 @@
 import AppKit
-import SwiftUI
 import LyraReaderBindings
+import SwiftUI
 
 // MARK: - Placement and limits
 
@@ -185,8 +185,16 @@ public enum ReferencePreviewLayout {
     /// Initials and common author suffixes do not split a sentence. Unstructured entries keep
     /// a neutral heading instead of inventing bibliographic metadata.
     public static func citationTitle(from raw: String) -> String? {
-        referencePreviewTitle(raw: raw)
+        // The extraction rule lives in `lyra-reader-text` so the Linux preview card cannot
+        // drift from this one. The typed function returns nil for the same malformed entries
+        // (unclosed/empty quotes, `in …` prefixes, titles without a clear sentence boundary).
+        referenceCitationTitle(raw: raw)
+    }
 
+    /// Title case for the heading only; the full citation retains the bibliography's text.
+    /// Common English minor words stay lowercase. Acronyms and mixed-case names stay intact.
+    public static func displayTitle(_ title: String) -> String {
+        referenceDisplayTitle(title: title)
     }
 
     /// Height of `text` wrapped to `widthPt`, in points.
@@ -300,7 +308,7 @@ public final class ReferencePreviewModel: ObservableObject {
         public let label: String
         public let text: String
         public var heading: String {
-            referencePreviewHeading(raw: text) ?? "Reference"
+            ReferencePreviewLayout.citationTitle(from: text).map(ReferencePreviewLayout.displayTitle) ?? "Reference"
         }
         /// Page the entry is on, when clicking its label should preview that page.
         public let page: Int?

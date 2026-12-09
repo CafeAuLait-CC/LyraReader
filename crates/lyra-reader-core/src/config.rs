@@ -1,5 +1,13 @@
 //! Engine configuration. Every tunable parameter lives here so it does not end up scattered around.
 
+/// Largest edge length, in device pixels, of a single rasterized page or region.
+///
+/// 8192 is safe across the Metal/Vulkan/DX12 backends we target; the pixel-count budget
+/// ([`EngineConfig::full_page_max_pixels`]) is usually the tighter of the two. Both the FFI
+/// layer (which clamps a caller's scale) and the PDFium backend (which allocates the bitmap)
+/// enforce it, so a direct backend caller cannot bypass it.
+pub const MAX_PAGE_EDGE_PX: u32 = 8192;
+
 /// Cache budgets at each level (bytes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CacheBudget {

@@ -6,6 +6,7 @@
 //!
 //! See `docs/06-ai.md` for details.
 
+pub mod audit;
 pub mod chat;
 pub mod chatgpt_sign_in;
 pub mod citation;

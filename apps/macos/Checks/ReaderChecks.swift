@@ -54,6 +54,14 @@ struct ReaderChecks {
     /// run happened to get.
     typealias CheckSuite = (name: String, run: @MainActor () async throws -> Void)
 
+    /// Set by a suite that legitimately could not run because its private sample is absent.
+    ///
+    /// The harness has no XCTest-style skip. A suite that returns after printing
+    /// `SKIP: <reason>` sets this; the runner then reports `SUITE SKIP` and names the suite in
+    /// the final summary instead of claiming `SUITE PASS`. The log line is what `check.sh` and
+    /// CI grep for, so a skip is announced rather than silently counted as coverage.
+    @MainActor static var suiteSkipped = false
+
     /// The repository root every check resolves its fixtures against.
     ///
     /// `URL(fileURLWithPath: ".")` keeps the `.` component, so a fixture opened from a relative
@@ -119,6 +127,23 @@ struct ReaderChecks {
         // check run must not move the person's app into the state the check exercises.
         AppState.usesStoredSidebarTab = false
         AppState.usesStoredSidePanelPreferences = false
+        // Reading positions have their own defaults domain. Keep the whole run in a throwaway
+        // suite: a check must neither read nor move the person's saved positions, and an alias
+        // written by one suite's copy of a fixture must not be adopted by another suite's copy.
+        // Each registered suite below gets a fresh domain of its own on top of this one, so a
+        // position saved by an earlier suite cannot move a later suite's identical fixture bytes.
+        var readingPositionSuites: [String] = []
+        let positionSuiteName = "lyrareader.native-reading-positions-\(UUID().uuidString)"
+        let positionDefaults = UserDefaults(suiteName: positionSuiteName) ?? .standard
+        positionDefaults.removePersistentDomain(forName: positionSuiteName)
+        AppState.readingPositionDefaults = positionDefaults
+        defer {
+            AppState.readingPositionDefaults = .standard
+            positionDefaults.removePersistentDomain(forName: positionSuiteName)
+            for name in readingPositionSuites {
+                UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
+            }
+        }
 
         if let flag = CommandLine.arguments.firstIndex(of: "--check-text-selection-cache") {
             guard flag + 1 < CommandLine.arguments.count else {
@@ -149,6 +174,36 @@ struct ReaderChecks {
             }
             try writeTextSelectionParity(
                 fixture: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            return
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--write-text-domain-oracle") {
+            guard flag + 1 < CommandLine.arguments.count else {
+                FileHandle.standardError.write(
+                    Data("--write-text-domain-oracle needs the repository root\n".utf8))
+                exit(2)
+            }
+            try await writeTextDomainOracle(
+                root: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            return
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-text-domain-oracle") {
+            guard flag + 1 < CommandLine.arguments.count else {
+                FileHandle.standardError.write(
+                    Data("--check-text-domain-oracle needs the repository root\n".utf8))
+                exit(2)
+            }
+            try await checkTextDomainOracle(
+                root: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
+            return
+        }
+        if let flag = CommandLine.arguments.firstIndex(of: "--check-annotation-adoption-matrix") {
+            guard flag + 1 < CommandLine.arguments.count else {
+                FileHandle.standardError.write(
+                    Data("--check-annotation-adoption-matrix needs the repository root\n".utf8))
+                exit(2)
+            }
+            try checkAnnotationAdoptionMatrix(
+                root: URL(fileURLWithPath: CommandLine.arguments[flag + 1]))
             return
         }
         if let flag = CommandLine.arguments.firstIndex(of: "--bench-hit-test") {
@@ -296,6 +351,10 @@ struct ReaderChecks {
             renameCompatibilityChecks()
             return
         }
+        if CommandLine.arguments.contains("--check-reading-position") {
+            try await readingPositionIdentityChecks(root: fastRoot)
+            return
+        }
         if CommandLine.arguments.contains("--check-sidebar-polish") {
             try await sidebarPolishChecks(root: fastRoot)
             return
@@ -331,6 +390,10 @@ struct ReaderChecks {
         }
         if CommandLine.arguments.contains("--check-annotation-passages") {
             try await annotationPassageGeometryChecks(root: fastRoot)
+            return
+        }
+        if CommandLine.arguments.contains("--check-failure-visibility") {
+            try await failureVisibilityChecks(root: fastRoot)
             return
         }
         if CommandLine.arguments.contains("--check-annotation-editing") {
@@ -767,6 +830,12 @@ struct ReaderChecks {
             print("Page-operation checks passed")
             return
         }
+        if CommandLine.arguments.contains("--check-page-selection") {
+            let root = checkRoot(CommandLine.arguments.dropFirst(2).first)
+            try await pageSelectionChecks(root: root)
+            print("Page-selection checks passed")
+            return
+        }
         // Lets the thumbnail drag/reorder checks run on their own
         // (`LyraReaderChecks --check-thumbnail-drag .`).
         if CommandLine.arguments.contains("--check-thumbnail-drag") {
@@ -991,6 +1060,12 @@ struct ReaderChecks {
                         && state.references.isEmpty && state.outline.isEmpty && state.annotations.isEmpty,
                         "closing last tab rejects pending work and clears document data")
             }),
+            ("reading-position-identity", {
+                // The stored position follows the engine's document/content identity, migrates
+                // the historical raw-path key once, and carries across an in-app save. Pure
+                // state plus scratch PDFs; no window or GPU surface.
+                try await readingPositionIdentityChecks(root: root)
+            }),
             ("interaction", {
                 try await interactionChecks(url: a)
             }),
@@ -1074,6 +1149,12 @@ struct ReaderChecks {
             }),
             ("annotation-codec", {
                 try await annotationCodecChecks(root: root)
+            }),
+            ("annotation-adoption-matrix", {
+                // The frozen pre-refactor Swift oracle for adopting a file annotation; the
+                // rules live in `lyra-reader-edit::adoption` and this check exercises the real
+                // shell wiring as well as the cache bytes.
+                try checkAnnotationAdoptionMatrix(root: root)
             }),
             ("annotation-geometry", {
                 try annotationGeometryChecks(root: root)
@@ -1376,6 +1457,12 @@ struct ReaderChecks {
                 // stop the run where the display is unavailable (an occluded window never presents).
                 try await pageOperationChecks(root: root)
             }),
+            ("page-selection", {
+                // The thumbnail selection/anchor policy now lives in `lyra-reader-session`; this
+                // suite freezes the pre-change click semantics, the filtered/fallback page list,
+                // tab restore, and the page-edit remap rule. Pure state: no window or surface.
+                try await pageSelectionChecks(root: root)
+            }),
             ("document-transaction", {
                 // The pre-change freeze for the page-edit transaction/recovery state, compared
                 // byte for byte against the Rust-owned implementation.
@@ -1473,6 +1560,13 @@ struct ReaderChecks {
                 // error path. Pure state; no window or document is needed.
                 try await errorPresentationChecks()
             }),
+            ("failure-visibility", {
+                // A failed read must not be presented as empty state: outline, search, page text
+                // layers, the annotation cache's source stamp, a failed transaction cancel, the
+                // mock-engine fallback and unreadable extensionless files. Pure state plus one
+                // real save; no window, canvas or GPU surface.
+                try await failureVisibilityChecks(root: root)
+            }),
             ("text-selection-cache", {
                 // The cache that makes a per-event hit test one synchronous call: the three
                 // synchronous entry points never read PDFium, an evicted or oversized page
@@ -1486,6 +1580,13 @@ struct ReaderChecks {
                 // thresholds, drag neighbours).
                 try checkTextSelectionParity(
                     fixture: root.appendingPathComponent("tests/fixtures/text-selection-parity.json"))
+            }),
+            ("text-domain-oracle", {
+                // Check-only: the committed golden pins translation blocks/targets, citation
+                // title/heading and annotation map/spans/clusters against the frozen Swift
+                // oracle. Registered with the other text-domain checks so the full suite and
+                // every shard that owns this index enforce it; it never writes the fixture.
+                try await checkTextDomainOracle(root: root)
             }),
             ("quit-unsaved", {
                 // Quit (⌘Q) with unsaved documents: Cancel, Discard All, Save All, a cancelled
@@ -1518,16 +1619,34 @@ struct ReaderChecks {
             }
         }
 
+        var skipped: [String] = []
         for entry in selected {
+            let suiteName = "lyrareader.native-reading-positions-\(entry.index)-\(UUID().uuidString)"
+            if let suiteDefaults = UserDefaults(suiteName: suiteName) {
+                suiteDefaults.removePersistentDomain(forName: suiteName)
+                AppState.readingPositionDefaults = suiteDefaults
+                readingPositionSuites.append(suiteName)
+            }
             let started = Date()
+            suiteSkipped = false
             print("SUITE START: \(entry.suite.name)")
             try await entry.suite.run()
             let milliseconds = Int(Date().timeIntervalSince(started) * 1000)
-            print("SUITE PASS: \(entry.suite.name) (\(milliseconds) ms)")
+            if suiteSkipped {
+                skipped.append(entry.suite.name)
+                print("SUITE SKIP: \(entry.suite.name) (\(milliseconds) ms)")
+            } else {
+                print("SUITE PASS: \(entry.suite.name) (\(milliseconds) ms)")
+            }
         }
-        if shardCount == 0 {
-            print("All reader regression checks passed")
+        let summary = shardCount == 0
+            ? "All reader regression checks passed"
+            : "Shard \(shardIndex)/\(shardCount) passed \(selected.count) suites"
+        if skipped.isEmpty {
+            print(summary)
         } else {
-            print("Shard \(shardIndex)/\(shardCount) passed \(selected.count) suites")
-        }    }
+            // A skip is not a pass: name it so the summary cannot imply coverage.
+            print("\(summary); SKIPPED: \(skipped.joined(separator: ", "))")
+        }
+    }
 }
