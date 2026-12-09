@@ -15,11 +15,11 @@ ReadingWheelHandler {
         const top = viewport.originY - viewport.topMargin;
         const right = Math.max(left, viewport.originX + viewport.contentWidth - viewport.width + viewport.rightMargin);
         const bottom = Math.max(top, viewport.originY + viewport.contentHeight - viewport.height + viewport.bottomMargin);
-        viewport.contentX = Math.max(left, Math.min(right, viewport.contentX - dx));
-        const y = Math.max(top, Math.min(bottom, viewport.contentY - dy));
+        viewport.contentX = Math.max(left, Math.min(right, viewport.contentX + dx));
+        const y = Math.max(top, Math.min(bottom, viewport.contentY + dy));
         // Virtual lists estimate unseen delegate heights. Let their own edge
         // positioning resolve the final row rather than retaining that estimate.
-        if (dy < 0 && y >= bottom && typeof viewport.positionViewAtEnd === "function") {
+        if (dy > 0 && y >= bottom && typeof viewport.positionViewAtEnd === "function") {
             viewport.positionViewAtEnd();
             viewport.forceLayout();
             viewport.contentY = Math.max(viewport.originY - viewport.topMargin,

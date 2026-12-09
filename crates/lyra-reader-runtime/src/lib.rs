@@ -124,11 +124,6 @@ pub fn bounded_raster_scale(size: Size, requested: f64) -> Result<f64> {
     Ok(scale)
 }
 
-/// Preserve a content point under the input anchor. Scroll clamping remains the host's job.
-pub fn zoomed_offset(offset: f64, anchor: f64, old_zoom: f64, new_zoom: f64) -> f64 {
-    (offset + anchor) / old_zoom * new_zoom - anchor
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,11 +143,5 @@ mod tests {
         }
         assert!(bounded_raster_scale(Size::new(595.0, 842.0), f64::NAN).is_err());
         assert!(bounded_raster_scale(Size::new(0.0, 842.0), 1.0).is_err());
-    }
-
-    #[test]
-    fn zoom_retains_the_document_point_under_the_anchor() {
-        let offset = zoomed_offset(300.0, 180.0, 1.2, 2.4);
-        assert!(((offset + 180.0) / 2.4 - (300.0 + 180.0) / 1.2).abs() < 1e-9);
     }
 }

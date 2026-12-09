@@ -2,7 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 
-inline constexpr std::uint32_t LYRA_READER_DESKTOP_ABI_VERSION = 29;
+inline constexpr std::uint32_t LYRA_READER_DESKTOP_ABI_VERSION = 30;
 
 // Owned Rust allocations: free each Buffer exactly once using buffer_free.
 // Output buffers must be zero initialized; calls do not free previous contents.
@@ -11,9 +11,14 @@ extern "C" {
 std::uint32_t lyra_reader_desktop_abi_version();
 double lyra_reader_desktop_zoom_preset_inset_pt();
 std::size_t lyra_reader_desktop_paper_geometry_limit();
-// Invalid input returns NaN; a scroll inside conversation space stores the source cut.
+// The shared display-anchor gap map: remove/re-insert an inserted card's space in a global
+// scroll offset. Invalid input returns NaN; a scroll inside conversation space stores the cut.
 double lyra_reader_desktop_paper_unshifted_scroll(double display_y,double gap_top,double gap);
 double lyra_reader_desktop_paper_shifted_scroll(double source_y,double gap_top,double gap);
+// Shared wheel policy. One Qt axis -> the top-origin scroll offset delta; the Qt view adds it.
+double lyra_reader_desktop_wheel_points_per_line();
+double lyra_reader_desktop_wheel_scroll_delta(double pixel_delta,double angle_delta,
+    bool precise,double wheel_scroll_lines);
 struct LyraReaderDesktopDocument;
 struct LyraReaderRenderSource;
 struct LyraReaderDesktopHistory;
@@ -175,15 +180,19 @@ bool lyra_reader_desktop_selection_copy_text(const std::uint8_t *text,std::size_
 // Pure control input, no document/PDFium work. Intent: 0 replace, 1 toggle, 2 extend.
 // Output is the shared typed state's JSON (pages, nullable anchor), freed with buffer_free.
 // Request/array remain live; output/error are distinct aligned writable empty buffers.
+// An out-of-document target, a stale selected page or a stale anchor is sanitized by the
+// shared policy rather than refused; the policy has no page-count cap.
 struct LyraReaderPageSelectionRequest {
     std::uint32_t page_count, page, intent;
     std::int64_t anchor;
     const std::uint32_t *selected;
     std::size_t selected_len;
 };
-std::size_t lyra_reader_desktop_page_selection_limit();
 bool lyra_reader_desktop_page_selection_update(const LyraReaderPageSelectionRequest *,
     LyraReaderBuffer *output,LyraReaderBuffer *error);
+// The anchor after a page-edit remap: the lowest selected page, or -1 for none.
+std::int64_t lyra_reader_desktop_page_selection_edit_anchor(const std::uint32_t *selected,
+    std::size_t selected_len);
 // One detached, immutable crop pair; all dimensions are checked before allocating.
 // Each output owns pixels freed once with buffer_free. Null/aliased/misaligned outputs fail.
 std::size_t lyra_reader_desktop_drag_pair_limit();

@@ -151,8 +151,8 @@ ApplicationWindow {
             }
             onScrollRequested:function(dx,dy) {
                 view.cancelFlick();
-                view.contentX=Math.max(0,Math.min(view.contentWidth-view.width,view.contentX-dx));
-                view.contentY=Math.max(0,Math.min(view.contentHeight-view.height,view.contentY-dy));
+                view.contentX=Math.max(0,Math.min(view.contentWidth-view.width,view.contentX+dx));
+                view.contentY=Math.max(0,Math.min(view.contentHeight-view.height,view.contentY+dy));
             }
         }
     }

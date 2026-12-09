@@ -1148,7 +1148,9 @@ ApplicationWindow {
         if (recovered && recovered.page !== undefined) {
             pendingPosition.page = recovered.page;
             selectedPages = recovered.selection || [];
-            pageSelectionAnchor = selectedPages.length ? selectedPages[0] : null;
+            // The shared policy names the post-edit anchor (the lowest selected page).
+            const editAnchor = currentReader.pageSelectionEditAnchor(selectedPages);
+            pageSelectionAnchor = editAnchor >= 0 ? editAnchor : null;
             delete pendingPosition.offset;
             delete pendingPosition.viewportAnchor;
             delete pendingPosition.documentX;
@@ -3290,7 +3292,8 @@ ApplicationWindow {
                     }).filter(function (p) {
                         return p !== null && p !== undefined;
                     }) : [page]);
-                    root.pageSelectionAnchor=root.selectedPages.length ? root.selectedPages[0] : null;
+                    const editAnchor = currentReader.pageSelectionEditAnchor(root.selectedPages);
+                    root.pageSelectionAnchor=editAnchor >= 0 ? editAnchor : null;
                     root.pendingPosition = op === "document_discard" && root.externalReloadPosition && root.externalReloadPosition.reader === currentReader ? root.externalReloadPosition.position : op === "document_save" && root.pendingSavePosition && root.pendingSavePosition.reader === currentReader ? root.pendingSavePosition.position : {
                         page: result.report && result.report.inserted_page !== null && result.report.inserted_page !== undefined ? result.report.inserted_page : page,
                         zoom: root.zoom,

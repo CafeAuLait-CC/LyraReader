@@ -608,8 +608,8 @@ Item {
                 ++canvas.interactionEpoch;
                 canvas.pendingPaperZoom = null;
                 canvas.stopPaperZoomSettlement();
-                pageList.contentX = Math.max(0, Math.min(pageList.contentWidth - pageList.width, pageList.contentX - dx));
-                pageList.contentY = canvas.clampY(pageList.contentY - dy);
+                pageList.contentX = Math.max(0, Math.min(pageList.contentWidth - pageList.width, pageList.contentX + dx));
+                pageList.contentY = canvas.clampY(pageList.contentY + dy);
             }
         }
         PinchHandler {

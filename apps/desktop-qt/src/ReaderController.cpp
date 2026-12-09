@@ -688,21 +688,28 @@ QVariantMap ReaderController::normalizedCopiedText(const QString &text) const {
         return {{QStringLiteral("error"),takeError(error)}};
     return {{QStringLiteral("text"),takeError(out)}};
 }
+namespace {
+// One page index as QML can deliver it: a finite, non-negative integer that fits the C ABI's
+// u32. Range against the document is deliberately NOT checked here: the shared policy
+// sanitizes an out-of-document click, a stale selection entry and a stale anchor instead of
+// refusing them, and this adapter must not resurrect the old Qt refusal.
+bool pageSelectionIndex(const QVariant &value,double *result) {
+    if(value.metaType().id()==QMetaType::QString || value.metaType().id()==QMetaType::Bool)return false;
+    bool ok=false;const double page=value.toDouble(&ok);
+    if(!ok || !std::isfinite(page) || page!=std::floor(page) || page<0
+            || page>double(std::numeric_limits<std::uint32_t>::max()))return false;
+    *result=page;return true;
+}
+}
 QVariantMap ReaderController::updatePageSelection(const QVariantList &selected,const QVariant &anchor,double page,int intent) const {
     const auto failure=[](const QString &message){return QVariantMap{{QStringLiteral("error"),message}};};
-    const auto index=[&](const QVariant &v,double *result){
-        if(v.metaType().id()==QMetaType::QString || v.metaType().id()==QMetaType::Bool)return false;
-        bool ok=false;const double p=v.toDouble(&ok);if(!ok || !std::isfinite(p) || p!=std::floor(p) || p<0 || p>=pageCount())return false;
-        *result=p;return true;
-    };
     if(intent<0 || intent>2)return failure(tr("The page selection action is invalid."));
-    double target=0;if(!index(page,&target))return failure(tr("The page selection target is outside the document."));
-    if(std::size_t(selected.size())>lyra_reader_desktop_page_selection_limit())return failure(tr("Select a smaller range of pages."));
+    double target=0;if(!pageSelectionIndex(page,&target))return failure(tr("The page selection target is outside the document."));
     QVector<std::uint32_t> pages;pages.reserve(selected.size());
-    for(const auto &value:selected){double p=0;if(!index(value,&p))return failure(tr("The page selection belongs to a different document revision."));pages.append(std::uint32_t(p));}
+    for(const auto &value:selected){double p=0;if(!pageSelectionIndex(value,&p))return failure(tr("The page selection belongs to a different document revision."));pages.append(std::uint32_t(p));}
     const auto rawAnchor=anchor.metaType()==QMetaType::fromType<QJSValue>()?anchor.value<QJSValue>().toVariant():anchor;
     std::int64_t selectedAnchor=-1;
-    if(rawAnchor.isValid() && !rawAnchor.isNull()){double p=0;if(!index(rawAnchor,&p))return failure(tr("The page selection anchor is invalid."));selectedAnchor=std::int64_t(p);}
+    if(rawAnchor.isValid() && !rawAnchor.isNull()){double p=0;if(!pageSelectionIndex(rawAnchor,&p))return failure(tr("The page selection anchor is invalid."));selectedAnchor=std::int64_t(p);}
     const LyraReaderPageSelectionRequest request{std::uint32_t(pageCount()),std::uint32_t(target),std::uint32_t(intent),selectedAnchor,pages.constData(),std::size_t(pages.size())};
     LyraReaderBuffer out{},error{};
     if(!lyra_reader_desktop_page_selection_update(&request,&out,&error))return failure(takeError(error));
@@ -711,6 +718,11 @@ QVariantMap ReaderController::updatePageSelection(const QVariantList &selected,c
     QJsonParseError parse{};const auto result=QJsonDocument::fromJson(QByteArray::fromRawData(reinterpret_cast<const char *>(out.data),qsizetype(out.len)),&parse);
     if(parse.error!=QJsonParseError::NoError || !result.isObject())return failure(tr("The native page selection response is invalid."));
     return result.object().toVariantMap();
+}
+qint64 ReaderController::pageSelectionEditAnchor(const QVariantList &selected) const {
+    QVector<std::uint32_t> pages;pages.reserve(selected.size());
+    for(const auto &value:selected){double p=0;if(!pageSelectionIndex(value,&p))return -1;pages.append(std::uint32_t(p));}
+    return lyra_reader_desktop_page_selection_edit_anchor(pages.constData(),std::size_t(pages.size()));
 }
 void ReaderController::requestText(int page) {
     if (page < 0 || page >= pageCount() || m_textPages.contains(QString::number(page)) || m_textPending.contains(page)) return;

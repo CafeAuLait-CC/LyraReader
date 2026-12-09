@@ -22,7 +22,9 @@ ScrollView {
         const delta = y < 0 ? -y : y + rect.height > f.height ? f.height - y - rect.height : 0;
         // Focus is an explicit navigation intent even when the item already fits.
         // Keep a queued memory restore from moving the focused control away.
-        applyReadingWheel(0, delta);
+        // `delta` is positive toward the earlier content; the wheel signal is a top-origin
+        // offset delta, so it is applied with the opposite sign.
+        applyReadingWheel(0, -delta);
     }
     ReadingScrollMemory {
         id: scrollMemory
@@ -45,7 +47,7 @@ ScrollView {
             if (!f || !view.wheelParent || view.wheelParent === view || !dy) return;
             const top = f.originY - f.topMargin;
             const bottom = Math.max(top, f.originY + f.contentHeight - f.height + f.bottomMargin);
-            if ((dy > 0 && f.contentY <= top + .5) || (dy < 0 && f.contentY >= bottom - .5))
+            if ((dy < 0 && f.contentY <= top + .5) || (dy > 0 && f.contentY >= bottom - .5))
                 view.wheelParent.applyReadingWheel(dx, dy);
         }
         onScrollApplied: scrollMemory.completeUserScroll()

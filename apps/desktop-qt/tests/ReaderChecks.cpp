@@ -9,6 +9,7 @@
 #include "ReadingMarkdown.h"
 #include "ReadingScrollMemory.h"
 #include "ReadingSourceHighlight.h"
+#include "WheelPolicy.h"
 #include "ReadingTermController.h"
 #include <QFutureWatcher>
 #include "AuditController.h"
@@ -211,6 +212,7 @@ static void registerReaderTypes() {
     qmlRegisterType<ReadingTargets>("LyraReader",1,0,"ReadingTargets");
     qmlRegisterType<AnnotationPassageText>("LyraReader",1,0,"AnnotationPassageText");
     qmlRegisterType<ReadingSourceHighlight>("LyraReader",1,0,"ReadingSourceHighlight");
+    qmlRegisterSingletonType<WheelPolicy>("LyraReader",1,0,"WheelPolicy",[](QQmlEngine *,QJSEngine *)->QObject *{return new WheelPolicy;});
     qmlRegisterType<AuditController>("LyraReader",1,0,"AuditController");
     qmlRegisterUncreatableType<ConnectionTestController>("LyraReader",1,0,"ConnectionTestController","Created by workspace");
     qmlRegisterType<NavigationController>("LyraReader",1,0,"NavigationController");
@@ -6414,12 +6416,44 @@ LyraMenu {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("control-pages.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
         WorkspaceController workspace;workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->loading() && !reader->pendingCommands());
         const auto good=reader->updatePageSelection({0},0,2,1);QVERIFY(!good.contains("error"));QCOMPARE(good.value("pages").toList(),QVariantList({0,2}));QCOMPARE(good.value("anchor").toInt(),2);
-        for(const auto &bad:QList<QVariant>{-1,3,1.5,QString("1"),true})QVERIFY(reader->updatePageSelection({bad},0,1,2).contains("error"));
+        // Only values the C ABI cannot represent are refused. A page past the current revision,
+        // a stale anchor and an out-of-document click are sanitized by the shared policy.
+        for(const auto &bad:QList<QVariant>{-1,1.5,QString("1"),true})QVERIFY(reader->updatePageSelection({bad},0,1,2).contains("error"));
+        const auto stale=reader->updatePageSelection({0,9},QVariant(),1,0);QVERIFY(!stale.contains("error"));QCOMPARE(stale.value("pages").toList(),QVariantList{1});QCOMPARE(stale.value("anchor").toInt(),1);
+        const auto outside=reader->updatePageSelection({0},QVariant(),9,0);QVERIFY(!outside.contains("error"));QCOMPARE(outside.value("pages").toList(),QVariantList{0});QVERIFY(outside.value("anchor").isNull());
+        const auto staleAnchor=reader->updatePageSelection({2},9,1,2);QVERIFY(!staleAnchor.contains("error"));QCOMPARE(staleAnchor.value("pages").toList(),QVariantList{1});QCOMPARE(staleAnchor.value("anchor").toInt(),1);
         QVERIFY(reader->updatePageSelection({0},QVariantMap{},1,2).contains("error"));QVERIFY(reader->updatePageSelection({0},0,1,99).contains("error"));
         workspace.saveViewState(reader,{{"page",1},{"pageSelection",QVariantList{0,2}},{"pageSelectionAnchor",2},{"pageSelectionDocument",reader->fileUrl().toString()},{"opaquePositionField","retained"}});
         QCOMPARE(workspace.viewState(reader).value("pageSelectionAnchor").toInt(),2);
         WorkspaceController fresh;fresh.openFile(QUrl::fromLocalFile(path));auto *newReader=fresh.activeReader();QTRY_VERIFY(newReader->pageCount()==3 && !newReader->loading() && !newReader->pendingCommands());const auto state=fresh.viewState(newReader);
         QVERIFY(!state.contains("pageSelection") && !state.contains("pageSelectionAnchor") && !state.contains("pageSelectionDocument"));QCOMPARE(state.value("page").toInt(),1);QCOMPARE(state.value("opaquePositionField").toString(),QString("retained"));
+    }
+    void pageSelectionAdapterMatchesTheSharedTransitionMatrix() {
+        WorkspaceController workspace;
+        workspace.openFile(QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf"));
+        auto *reader=workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());
+        const auto check=[&](const QVariantList &selected,const QVariant &anchor,double page,int intent,
+                             const QVariantList &pages,int nextAnchor){
+            const auto result=reader->updatePageSelection(selected,anchor,page,intent);
+            QVERIFY2(!result.contains("error"),qPrintable(result.value("error").toString()));
+            QCOMPARE(result.value("pages").toList(),pages);
+            if(nextAnchor<0)QVERIFY(result.value("anchor").isNull());
+            else QCOMPARE(result.value("anchor").toInt(),nextAnchor);
+        };
+        check({1,2,3},1,4,0,{4},4);            // plain click replaces
+        check({2},2,6,1,{2,6},6);              // command adds and moves the anchor
+        check({2,6},6,2,1,{6},2);              // command removes but keeps the removed anchor
+        check({1,2},2,6,2,{1,2,3,4,5,6},2);    // shift unions and keeps the anchor
+        check({5},5,0,2,{0,1,2,3,4,5},5);      // shift extends backwards
+        check({1,2},QVariant(),3,2,{3},3);     // shift without an anchor replaces
+        check({4,2,4},4,5,2,{2,4,5},4);        // duplicates and unsorted input canonicalize
+        check({0,2,99},QVariant(),1,0,{1},1);  // stale pages are dropped, not refused
+        check({0,2},99,1,2,{1},1);             // a stale anchor no longer extends
+        check({0,2},QVariant(),9,0,{0,2},-1);  // a click past the document changes nothing
+        QCOMPARE(reader->pageSelectionEditAnchor({4,0,2}),qint64(0));
+        QCOMPARE(reader->pageSelectionEditAnchor({3,1,1}),qint64(1));
+        QCOMPARE(reader->pageSelectionEditAnchor({}),qint64(-1));
     }
     void thumbnailActivationMovesThePageSelectionBorder_data() {
         QTest::addColumn<QString>("appearance");

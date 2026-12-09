@@ -6,7 +6,8 @@ use lyra_reader_ai::workspace::{ReadingRecord, reading_scope_key};
 use lyra_reader_core::Size;
 use lyra_reader_ffi::api::*;
 use lyra_reader_runtime::{MAX_PAGE_BYTES, PAGE_GAP_PT, bounded_raster_scale};
-use lyra_reader_session::paper_document::{PaperCard, PaperDocumentLayout};
+use lyra_reader_session::anchor::{DisplayLayout, PaperGap, Presentation};
+use lyra_reader_session::paper::PaperLayout;
 use lyra_reader_session::{DocumentLayout, LayoutMode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -483,25 +484,42 @@ pub(super) fn layout_value(source_layout: &DocumentLayout, r: &Value) -> Result<
     value["mode"] = json!(layout_mode_name(mode));
     if let Some(card) = card {
         // Display geometry never replaces source placements used by PDF writes or bookmarks.
+        // The composed display rule is the shared session one; this packet only shapes it for
+        // the Qt row/page snapshot. Validation keeps the historical refusal sentence.
         let card: Card = card;
-        let display = PaperDocumentLayout::new(
-            &layout,
-            Some(PaperCard {
-                page: card.page,
-                split_pt: card.split_pt,
-                gap_pt: card.gap_pt,
-            }),
-        )
-        .map_err(|e| e.to_string())?;
+        let invalid = || lyra_reader_session::paper::InvalidPaperGeometry.to_string();
+        let page = layout.placement(card.page).ok_or_else(invalid)?;
+        if !card.gap_pt.is_finite()
+            || card.gap_pt < 0.0
+            || !(layout.content_height_pt() + card.gap_pt).is_finite()
+        {
+            return Err(invalid());
+        }
+        if let Some(split) = card.split_pt {
+            // The shared paper map owns split bounds and the local paper transform.
+            PaperLayout::new(page.height_pt, Some(split), card.gap_pt)
+                .map_err(|e| e.to_string())?;
+        }
+        let gap = PaperGap {
+            page: card.page,
+            split_pt: card.split_pt,
+            gap_pt: card.gap_pt,
+        };
+        let display =
+            DisplayLayout::new(&layout, Presentation::default(), std::slice::from_ref(&gap));
+        let card_row = display.row_for_page(card.page).ok_or_else(invalid)?;
         let mut display_rows = Vec::new();
         display_rows
-            .try_reserve_exact(display.rows().len())
+            .try_reserve_exact(layout.rows().len())
             .map_err(|_| "The inserted row snapshot could not be allocated")?;
-        for row in display.rows() {
-            display_rows.push(
-                json!({"top":row.display_top_pt,"height":row.display_height_pt,
-                "first":row.source.first_page,"count":row.source.page_count}),
-            );
+        for (index, row) in layout.rows().enumerate() {
+            let first = u32::try_from(row.first_page).map_err(|_| invalid())?;
+            display_rows.push(json!({
+                "top": display.display_page_top_pt(first).ok_or_else(invalid)?,
+                "height": row.height_pt + if card_row == index { card.gap_pt } else { 0.0 },
+                "first": row.first_page,
+                "count": row.page_count,
+            }));
         }
         let mut display_pages = Vec::new();
         display_pages
@@ -509,11 +527,11 @@ pub(super) fn layout_value(source_layout: &DocumentLayout, r: &Value) -> Result<
             .map_err(|_| "The inserted page snapshot could not be allocated")?;
         for page in layout.placements() {
             display_pages.push(json!({"index":page.index,
-                "top":display.page_top_pt(page.index).ok_or("The inserted page is unavailable")?,
-                "height":display.page_height_pt(page.index).ok_or("The inserted page is unavailable")?}));
+                "top":display.display_page_top_pt(page.index).ok_or_else(invalid)?,
+                "height":display.display_page_height_pt(page.index).ok_or_else(invalid)?}));
         }
         value["paper"] = json!({"rows":display_rows,"pages":display_pages,
-            "height":display.content_height_pt(),"gap_top":display.gap_top_pt(),"card_row":display.card_row()});
+            "height":display.content_height_pt(),"gap_top":display.paper_gap_top_pt(0),"card_row":card_row});
     }
     Ok(value)
 }

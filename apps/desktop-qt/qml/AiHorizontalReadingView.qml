@@ -21,7 +21,8 @@ Flickable {
     contentHeight: height
     clip: true; interactive: false; boundsBehavior: Flickable.StopAtBounds
     onContentWidthChanged: contentX = Math.max(0, Math.min(Math.max(0, contentWidth - width), contentX))
-    function pan(dx) { contentX = Math.max(0, Math.min(Math.max(0, contentWidth - width), contentX - dx)); }
+    // The wheel signal now carries the shared offset delta, so pan adds it.
+    function pan(dx) { contentX = Math.max(0, Math.min(Math.max(0, contentWidth - width), contentX + dx)); }
     function revealCursor(area) {
         const cursor = area.cursorRectangle;
         const rect = area.mapToItem(contentItem, cursor.x, cursor.y, cursor.width, cursor.height);

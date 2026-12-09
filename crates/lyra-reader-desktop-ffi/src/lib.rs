@@ -26,6 +26,8 @@ mod paper;
 mod passages;
 mod prereading;
 mod quit;
+#[cfg(test)]
+mod reading_adapter_goldens;
 mod reading_history;
 mod reading_notes;
 mod reading_position;
@@ -44,6 +46,7 @@ mod summary_store;
 mod term;
 mod tile_plan;
 mod translation;
+mod wheel;
 use document::DesktopDocument as Document;
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
@@ -51,10 +54,10 @@ use std::{
     ptr, slice,
 };
 
-/// Version of the Qt boundary, including opt-in exact surface tile density.
+/// Version of the Qt boundary, including the shared wheel/display adapters.
 #[unsafe(no_mangle)]
 pub extern "C" fn lyra_reader_desktop_abi_version() -> u32 {
-    29
+    30
 }
 
 /// Worker-only immutable capture for an independent term popover.
@@ -207,8 +210,7 @@ pub extern "C" fn lyra_reader_desktop_paper_unshifted_scroll(
     gap_top: f64,
     gap: f64,
 ) -> f64 {
-    lyra_reader_session::paper_document::unshifted_paper_scroll_y(display_y, gap_top, gap)
-        .unwrap_or(f64::NAN)
+    lyra_reader_session::anchor::unshifted_scroll_y_pt(display_y, gap_top, gap).unwrap_or(f64::NAN)
 }
 
 /// Pure source-scroll restoration; an invalid or overflowing result is NaN.
@@ -218,8 +220,7 @@ pub extern "C" fn lyra_reader_desktop_paper_shifted_scroll(
     gap_top: f64,
     gap: f64,
 ) -> f64 {
-    lyra_reader_session::paper_document::shifted_paper_scroll_y(source_y, gap_top, gap)
-        .unwrap_or(f64::NAN)
+    lyra_reader_session::anchor::shifted_scroll_y_pt(source_y, gap_top, gap).unwrap_or(f64::NAN)
 }
 
 /// # Safety
@@ -805,15 +806,9 @@ pub extern "C" fn lyra_reader_desktop_zoom_offset(
     old_zoom: f64,
     new_zoom: f64,
 ) -> f64 {
-    if [offset, anchor, old_zoom, new_zoom]
-        .iter()
-        .any(|n| !n.is_finite())
-        || old_zoom <= 0.0
-        || new_zoom <= 0.0
-    {
-        return 0.0;
-    }
-    lyra_reader_runtime::zoomed_offset(offset, anchor, old_zoom, new_zoom)
+    // The session owns the portable rule; 0.0 is this boundary's historical invalid sentinel.
+    lyra_reader_session::viewport::zoom_anchored_offset(offset, anchor, old_zoom, new_zoom)
+        .unwrap_or(0.0)
 }
 
 /// The shared screen-space edge inset; the shell divides by its current zoom for layout.
@@ -1633,7 +1628,7 @@ mod tests {
 
     #[test]
     fn image_byte_boundary_rejects_null_handles_and_reports_its_version() {
-        assert_eq!(lyra_reader_desktop_abi_version(), 29);
+        assert_eq!(lyra_reader_desktop_abi_version(), 30);
         assert_eq!(
             lyra_reader_desktop_zoom_preset_inset_pt(),
             lyra_reader_session::ZOOM_PRESET_INSET_PT

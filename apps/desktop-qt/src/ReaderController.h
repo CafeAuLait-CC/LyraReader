@@ -244,6 +244,7 @@ public:
     Q_INVOKABLE QVariantList selectionRects(int page,int start,int end);
     Q_INVOKABLE QVariantMap normalizedCopiedText(const QString &text) const;
     Q_INVOKABLE QVariantMap updatePageSelection(const QVariantList &selected,const QVariant &anchor,double page,int intent) const;
+    Q_INVOKABLE qint64 pageSelectionEditAnchor(const QVariantList &selected) const;
     Q_INVOKABLE QVariantList aiMathMarkup(const QString &text) const;
     Q_INVOKABLE void setLayout(const QString &mode, double gap);
     Q_INVOKABLE double zoomOffset(double offset, double anchor, double oldZoom, double newZoom) const;

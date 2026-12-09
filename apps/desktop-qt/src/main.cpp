@@ -5,6 +5,7 @@
 #include "ReadingMarkdown.h"
 #include "ReadingScrollMemory.h"
 #include "ReadingSourceHighlight.h"
+#include "WheelPolicy.h"
 #include "AuditController.h"
 #include "NavigationController.h"
 #include "FileDialogNavigation.h"
@@ -25,6 +26,7 @@
 #include <QApplication>
 #include <QFontDatabase>
 #include <QQmlApplicationEngine>
+#include <QQmlEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -86,6 +88,7 @@ int main(int argc, char **argv) {
     qmlRegisterType<ReadingTargets>("LyraReader",1,0,"ReadingTargets");
     qmlRegisterType<AnnotationPassageText>("LyraReader",1,0,"AnnotationPassageText");
     qmlRegisterType<ReadingSourceHighlight>("LyraReader",1,0,"ReadingSourceHighlight");
+    qmlRegisterSingletonType<WheelPolicy>("LyraReader",1,0,"WheelPolicy",[](QQmlEngine *,QJSEngine *)->QObject *{return new WheelPolicy;});
     qmlRegisterType<AuditController>("LyraReader",1,0,"AuditController");
     qmlRegisterUncreatableType<ConnectionTestController>("LyraReader",1,0,"ConnectionTestController","Created by workspace");
     qmlRegisterType<NavigationController>("LyraReader",1,0,"NavigationController");
