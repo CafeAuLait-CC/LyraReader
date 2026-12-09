@@ -13,6 +13,7 @@
 //! resolve to one sorted selection plus an extend anchor, and page commands ask the same module
 //! which pages to act on. The mouse-wheel/trackpad normalization policy is in [`wheel`].
 
+pub mod anchor;
 pub mod command;
 pub mod layout;
 pub mod navigation;
@@ -20,6 +21,7 @@ pub mod page_selection;
 pub mod viewport;
 pub mod wheel;
 
+pub use anchor::{DisplayLayout, LayoutAnchor, PaperGap, Presentation};
 pub use command::{Anchor, Command, Event, Layout, Zoom};
 pub use layout::{DocumentLayout, LayoutMode, PagePlacement};
 pub use navigation::{

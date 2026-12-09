@@ -665,13 +665,18 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// enlarge it to balance the spare height and adds temporary spacing between rows.
     private var fittedPageSpacing: FitPageSpacingRecord?
     var fittedPageExtraGapPt: CGFloat { fittedPageSpacing.map { max(0, CGFloat($0.gapPt) - pageGapPt) } ?? 0 }
-    var presentationSpaceTotalPt: CGFloat {
-        guard let document, document.pageCount > 0 else { return 0 }
-        let rows = regionRow(forPage: document.pageCount - 1) + 1
-        return 2 * documentInsetPt + CGFloat(max(0, rows - 1)) * fittedPageExtraGapPt
-    }
+    /// The Fit Page row shift of a page, in content points.
+    ///
+    /// Navigation history stores a location relative to this shift so a fitted tab and an
+    /// ordinary tab agree; the row policy itself lives in `lyra-reader-session`.
     func fittedPageShift(_ page: Int) -> CGFloat {
-        CGFloat(regionRow(forPage: page)) * fittedPageExtraGapPt
+        // History only records pages the engine has laid out; an unknown page has no row to
+        // shift (the pre-move expression likewise produced zero for row 0).
+        engine.fittedPageShiftPt(page: page, state: displayLayoutState) ?? 0
+    }
+    /// Total scrolling height in display space (paper plus insets, fitted row gaps, cards).
+    func displayContentHeight() -> CGFloat {
+        engine.displayContentHeightPt(state: displayLayoutState)
     }
     var documentInsetPt: CGFloat {
         guard let document, document.pageCount > 0 else { return 0 }
@@ -4081,8 +4086,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             let annotationsClean = loadAnnotations(for: url, cleanExit: cleanExit)
             noticeInterruptedSave(at: url)
             if let restoringTabScroll {
-                contentHeightPt = engine.contentHeightPt(gapPt: pageGapPt, layout: layoutMode)
-                    + regionGapTotalPt + presentationSpaceTotalPt
+                contentHeightPt = displayContentHeight()
                 contentWidthPt = engine.contentWidthPt(gapPt: pageGapPt, layout: layoutMode)
                 scrollYPt = restoredReadingOffset(restoringTabScroll)
                 reloadVisiblePages()
@@ -4686,7 +4690,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             contentWidthPt = 0
             return
         }
-        contentHeightPt = engine.contentHeightPt(gapPt: pageGapPt, layout: layoutMode) + regionGapTotalPt + presentationSpaceTotalPt
+        contentHeightPt = displayContentHeight()
         contentWidthPt = engine.contentWidthPt(gapPt: pageGapPt, layout: layoutMode)
     }
 
@@ -4791,8 +4795,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     /// The scroll offset clamped to the document (shared by every path that sets it).
     private func clampedScrollOffset(_ value: CGFloat) -> CGFloat {
-        // `contentHeightPt` already contains the paper insets and any fitted row gaps (see
-        // `presentationSpaceTotalPt`), so the clamp is the ordinary 0…(content − viewport) range.
+        // `contentHeightPt` already contains the paper insets, fitted row gaps and card gaps
+        // (see `displayContentHeight()`), so the clamp is the ordinary 0…(content − viewport)
+        // range. `clampScroll` itself stays the one Rust implementation.
         // There is no fitted special case here and therefore no way to return a negative offset.
         CGFloat(clampScroll(
             offsetPt: Double(value),
@@ -9170,6 +9175,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // DocumentId. Capture the identity before the write and carry the live position only
         // after the write succeeds.
         let oldPosition = currentReadingPositionIdentity
+        let readingCarry = readingPositionCarry()
         formSaveInProgress = true
         defer { formSaveInProgress = false }
         do {
@@ -9182,7 +9188,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             formOpenChoiceFieldID = nil
             formLoadCompleted = false
             _ = carryReadingPositionAfterReplacement(
-                at: url, from: oldPosition, reopened: nil)
+                at: url, from: oldPosition, reopened: nil, carry: readingCarry)
             _ = open(url: url)
             statusMessage =
                 "Saved \(report.writtenFieldIDs.count) filled field(s) into "
@@ -9501,6 +9507,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return false
         }
         let oldPosition = currentReadingPositionIdentity
+        let readingCarry = readingPositionCarry()
         propertiesSaveInProgress = true
         defer { propertiesSaveInProgress = false }
         do {
@@ -9509,7 +9516,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             let backup = report.backupPath?.lastPathComponent ?? "none"
             documentInfo = nil
             _ = carryReadingPositionAfterReplacement(
-                at: url, from: oldPosition, reopened: nil)
+                at: url, from: oldPosition, reopened: nil, carry: readingCarry)
             _ = open(url: url)
             loadDocumentInfo(force: true)
             statusMessage =
@@ -10169,6 +10176,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // The bytes on screen are about to get a new DocumentId. The carry below reads the live
         // position only after the verified replacement and the successful reopen.
         let oldPosition = currentReadingPositionIdentity
+        let readingCarry = readingPositionCarry()
 
         do {
             try DocumentEditCache.validateSource(for: url, cacheDirectory: annotationsURL?.deletingLastPathComponent())
@@ -10208,7 +10216,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             let loaded = try engine.openDocument(at: url)
             document = loaded
             _ = carryReadingPositionAfterReplacement(
-                at: url, from: oldPosition, reopened: loaded)
+                at: url, from: oldPosition, reopened: loaded, carry: readingCarry)
             documentEpoch &+= 1
             documentAnnotations = []
             documentAnnotationsLoading = false
@@ -12518,6 +12526,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // A saved page edit changes the bytes on disk, and with them the DocumentId. Capture the
         // identity before the write; carry the live place only once the replacement is verified.
         let oldPosition = currentReadingPositionIdentity
+        let readingCarry = readingPositionCarry()
         do {
             try DocumentEditCache.validateSource(for: original, cacheDirectory: pageEditSession?.originalRecordsURL.deletingLastPathComponent())
             _ = try await materializeAnnotationsInWorkingCopy()
@@ -12534,7 +12543,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             } catch { cleanupError = error.localizedDescription }
             endPageEditSession(deleteFiles: cleanupError == nil)
             _ = carryReadingPositionAfterReplacement(
-                at: original, from: oldPosition, reopened: nil)
+                at: original, from: oldPosition, reopened: nil, carry: readingCarry)
             _ = open(url: original)
             pageEditIsApplied = true
             statusMessage = "Saved \(original.lastPathComponent) · backup: \(report.backupPath?.lastPathComponent ?? "none")"
@@ -15704,6 +15713,20 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         )
     }
 
+    /// A reading offset captured before a verified write closes the engine's document handle.
+    private struct ReadingPositionCarry {
+        let unshifted: CGFloat
+        let scroll: CGFloat
+    }
+
+    /// The live offset a replacement should carry, captured while the display layout still exists.
+    private func readingPositionCarry() -> ReadingPositionCarry {
+        ReadingPositionCarry(
+            unshifted: regionUnshiftedScrollYPt(scrollYPt),
+            scroll: scrollYPt
+        )
+    }
+
     /// Carries the reader's live position from the pre-save bytes to the bytes a command just
     /// wrote in place.
     ///
@@ -15716,7 +15739,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     private func carryReadingPositionAfterReplacement(
         at url: URL,
         from oldIdentity: ReadingPositionIdentity?,
-        reopened: LoadedDocument?
+        reopened: LoadedDocument?,
+        carry: ReadingPositionCarry
     ) -> Bool {
         // A debounce scheduled before the command must not write the old identity afterwards.
         positionSaveTask?.cancel()
@@ -15724,7 +15748,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         pendingPosition = nil
         // Read the live position here, after the command's verified write: if the reader scrolled
         // while the save was in flight, the place they are at now is the one to carry.
-        let offset = regionUnshiftedScrollYPt(scrollYPt)
+        //
+        // `replaceWithDocumentProperties` / `replaceWithFilledForm` / `replaceOriginalWithPageEdits`
+        // close the engine's document handle until the reopen below. Display normalization needs
+        // the page rows, so in that window the offset captured before the write is advanced by
+        // the scroll the reader made while it was in flight. Page edits can change the layout;
+        // the reopen then restores this best-effort offset against the new rows.
+        let offset = currentUnshiftedReadingOffset(displayYPt: scrollYPt)
+            ?? max(0, carry.unshifted + (scrollYPt - carry.scroll))
 
         let newIdentity: ReadingPositionIdentity
         if let reopened, !reopened.documentId.isEmpty {
@@ -15970,23 +16001,24 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         schedulePositionSave()
     }
 
-    private struct ReadingLayoutAnchor {
-        let page: Int
-        /// Distance from the page's top to the viewport top, in content points.
-        let offsetY: CGFloat
-    }
-
-    private func readingLayoutAnchor() -> ReadingLayoutAnchor {
-        guard document != nil else { return ReadingLayoutAnchor(page: 0, offsetY: 0) }
-        let page = regionCurrentPage(at: scrollYPt + documentInsetPt)
-        let top = displayPageTop(page)
-        return ReadingLayoutAnchor(page: page, offsetY: max(-documentInsetPt, scrollYPt - top))
+    /// The page under the viewport top and the offset inside it.
+    ///
+    /// `lyra-reader-session` owns the page/offset policy; the shell supplies the display-only
+    /// state (mode, gap, inset, fitted row gap, open cards) and the previous page as the
+    /// inter-page-gap fallback.
+    private func readingLayoutAnchor() -> DisplayAnchor {
+        guard document != nil else { return DisplayAnchor(page: 0, offsetYPt: 0) }
+        return engine.displayAnchor(
+            displayYPt: scrollYPt,
+            fallbackPage: max(0, currentPage - 1),
+            state: displayLayoutState
+        ) ?? DisplayAnchor(page: 0, offsetYPt: 0)
     }
 
     /// Rebuilds the scroll geometry after `layoutMode` or `pageGapPt` changed and restores the
     /// anchored reading position. The tile cache is untouched: a page's pixels do not depend on
     /// where the page is placed, only its quads do.
-    private func applyLayoutChange(_ anchor: ReadingLayoutAnchor) {
+    private func applyLayoutChange(_ anchor: DisplayAnchor) {
         guard document != nil else {
             contentHeightPt = 0
             contentWidthPt = 0
@@ -15994,11 +16026,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             canvasTiles = []
             return
         }
-        contentHeightPt = engine.contentHeightPt(gapPt: pageGapPt, layout: layoutMode)
-            + regionGapTotalPt + presentationSpaceTotalPt
+        contentHeightPt = displayContentHeight()
         contentWidthPt = engine.contentWidthPt(gapPt: pageGapPt, layout: layoutMode)
-        let top = displayPageTop(anchor.page)
-        scrollYPt = clampedScrollOffset(top + anchor.offsetY)
+        scrollYPt = engine.restoreDisplayAnchor(
+            anchor,
+            viewportHeightPt: viewportHeightContentPt,
+            state: displayLayoutState
+        ) ?? 0
         reloadVisiblePages()
         schedulePositionSave()
     }
@@ -16064,7 +16098,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 blend: quad.blend, source: quad.source)
         }
         visiblePagePlacements = visible
-        contentHeightPt = engine.contentHeightPt(gapPt: pageGapPt, layout: layoutMode) + regionGapTotalPt + presentationSpaceTotalPt
+        contentHeightPt = displayContentHeight()
         var pages = canvasTiles
         appendSelectionHighlights(to: &pages)
         canvasPages = applyPageTears(to: pages)
@@ -16112,8 +16146,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return
         }
 
-        contentHeightPt = engine.contentHeightPt(gapPt: pageGapPt, layout: layoutMode)
-            + regionGapTotalPt + presentationSpaceTotalPt
+        contentHeightPt = displayContentHeight()
         contentWidthPt = engine.contentWidthPt(gapPt: pageGapPt, layout: layoutMode)
 
         let viewportHeight = viewportHeightContentPt
