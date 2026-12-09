@@ -20,9 +20,11 @@
 //! does not define a save policy.
 
 pub mod adoption;
+pub mod draft;
 pub mod kind;
 pub mod records;
 pub mod rules;
+pub mod text_edit;
 pub mod transaction;
 
 pub use adoption::{

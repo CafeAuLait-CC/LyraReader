@@ -50,6 +50,52 @@ pub struct PaperGap {
     pub gap_pt: f64,
 }
 
+/// Remove one display-only conversation interval from a global scroll offset.
+///
+/// This is the single-gap form of [`DisplayLayout::unshifted_scroll_y_pt`] and the policy the Qt
+/// shell used to keep in `paper_document.rs`. `gap_top` is the display offset where the gap
+/// starts and `gap` its height. The result is `display_y` above the gap, `gap_top` inside it and
+/// `display_y - gap` below it: a viewport in conversation space persists the cut, never a point
+/// inside the inserted card.
+///
+/// Unlike the [`DisplayLayout`] method this is a **strict** validator for a raw host value: a
+/// missing, negative or non-finite input is `None`, and no clamping is applied. The Qt boundary
+/// and its frozen matrix test rely on that strictness.
+pub fn unshifted_scroll_y_pt(display_y: f64, gap_top: f64, gap: f64) -> Option<f64> {
+    if ![display_y, gap_top, gap, gap_top + gap]
+        .iter()
+        .all(|value| value.is_finite())
+        || display_y < 0.0
+        || gap_top < 0.0
+        || gap < 0.0
+    {
+        return None;
+    }
+    // Keep the historical branch association: an offset inside the gap returns `gap_top`
+    // exactly, not `display_y - (display_y - gap_top)`, which can differ by one ulp.
+    if display_y <= gap_top {
+        Some(display_y)
+    } else if display_y < gap_top + gap {
+        Some(gap_top)
+    } else {
+        Some(display_y - gap)
+    }
+}
+
+/// Restore the global scroll offset [`unshifted_scroll_y_pt`] removed.
+///
+/// An offset exactly at the cut names the conversation's top, so the gap is not re-inserted; the
+/// lost position inside a display-only conversation is deliberately not reconstructed. Invalid
+/// input is `None`, matching the unshift rule.
+pub fn shifted_scroll_y_pt(source_y: f64, gap_top: f64, gap: f64) -> Option<f64> {
+    unshifted_scroll_y_pt(0.0, gap_top, gap)?;
+    if !source_y.is_finite() || source_y < 0.0 {
+        return None;
+    }
+    let y = source_y + if source_y > gap_top { gap } else { 0.0 };
+    y.is_finite().then_some(y)
+}
+
 /// The engine layout composed with the shell's display-only space.
 #[derive(Clone, Copy, Debug)]
 pub struct DisplayLayout<'a> {
@@ -629,5 +675,98 @@ mod tests {
         let display = DisplayLayout::new(&layout, Presentation::default(), &[]);
         assert_eq!(display.unshifted_scroll_y_pt(123.5, 0), Some(123.5));
         assert_eq!(display.unshifted_scroll_y_pt(-4.0, 0), Some(-4.0));
+    }
+
+    #[test]
+    fn single_gap_scroll_maps_match_the_frozen_qt_reading_state() {
+        // The Qt shell persisted the offset before an inserted card, so a viewport in the gap
+        // stores the cut rather than a conversation point.
+        for (display, expected) in [
+            (0.0, 0.0),
+            (100.0, 100.0),
+            (469.999, 469.999),
+            (470.0, 470.0),
+            (470.25, 470.0),
+            (520.0, 470.0),
+            (569.999, 470.0),
+            (570.0, 470.0),
+            (600.0, 500.0),
+            (10_000.0, 9_900.0),
+        ] {
+            assert_eq!(
+                unshifted_scroll_y_pt(display, 470.0, 100.0),
+                Some(expected),
+                "display {display}"
+            );
+        }
+        for source in [0.0, 100.0, 469.75, 470.0, 470.25, 900.0] {
+            let display = shifted_scroll_y_pt(source, 470.0, 100.0).expect("display");
+            assert_eq!(
+                unshifted_scroll_y_pt(display, 470.0, 100.0),
+                Some(source),
+                "source {source}"
+            );
+        }
+        // An offset exactly at the cut does not gain the gap back.
+        assert_eq!(shifted_scroll_y_pt(470.0, 470.0, 100.0), Some(470.0));
+        assert_eq!(
+            shifted_scroll_y_pt(470.000_000_01, 470.0, 100.0).map(|y| y > 570.0),
+            Some(true)
+        );
+        // A zero gap is the identity in both directions.
+        assert_eq!(unshifted_scroll_y_pt(123.5, 470.0, 0.0), Some(123.5));
+        assert_eq!(shifted_scroll_y_pt(123.5, 470.0, 0.0), Some(123.5));
+    }
+
+    #[test]
+    fn single_gap_scroll_maps_reject_invalid_inputs_and_overflow() {
+        // A bad gap interval invalidates both directions, including `gap_top + gap` overflow.
+        for (top, gap) in [
+            (f64::NAN, 0.0),
+            (0.0, f64::NAN),
+            (-1.0, 0.0),
+            (0.0, -1.0),
+            (f64::INFINITY, 0.0),
+            (0.0, f64::INFINITY),
+            (f64::MAX, f64::MAX),
+        ] {
+            assert_eq!(unshifted_scroll_y_pt(100.0, top, gap), None);
+            assert_eq!(shifted_scroll_y_pt(100.0, top, gap), None);
+        }
+        // A host offset must be non-negative and finite; a source offset likewise.
+        for display in [f64::NAN, -1.0, f64::INFINITY] {
+            assert_eq!(unshifted_scroll_y_pt(display, 470.0, 100.0), None);
+        }
+        for source in [-1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(shifted_scroll_y_pt(source, 470.0, 100.0), None);
+        }
+        assert_eq!(shifted_scroll_y_pt(f64::MAX, 0.0, f64::MAX), None);
+    }
+
+    #[test]
+    fn single_gap_scroll_maps_agree_with_the_display_layout_method() {
+        // The Qt boundary gets the gap interval from the layout snapshot, while the shell asks
+        // the composed layout for the same answer. They share one rule; cross-check every probe
+        // outside the strict-validation differences (negative offsets, which the layout method
+        // clamps and the raw host contract rejects).
+        let layout = layout(&[(600.0, 1200.0); 3], LayoutMode::Continuous, 12.0);
+        let gap = PaperGap {
+            page: 0,
+            split_pt: Some(190.0),
+            gap_pt: 300.0,
+        };
+        let gaps = [gap];
+        let display = DisplayLayout::new(&layout, Presentation::default(), &gaps);
+        let gap_top = display.paper_gap_top_pt(0).expect("gap top");
+        for y in [
+            0.0, 100.0, 190.0, 197.9, 198.0, 300.0, 497.9, 498.0, 500.0, 1520.0,
+        ] {
+            let expected = display.unshifted_scroll_y_pt(y, 0).expect("unshifted");
+            let single = unshifted_scroll_y_pt(y, gap_top, 300.0).expect("single gap");
+            assert!(
+                (single - expected).abs() < 1e-9,
+                "y {y}: {single} vs {expected}"
+            );
+        }
     }
 }

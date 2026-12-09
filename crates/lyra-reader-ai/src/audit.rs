@@ -32,7 +32,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -573,18 +573,20 @@ impl AuditTrail {
                 error,
             )
         })?;
-        OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&self.path)
-            .map_err(|error| {
-                AuditError::io(
-                    AuditErrorKind::Clear,
-                    "could not truncate the audit file",
-                    error,
-                )
-            })?;
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        options.open(&self.path).map_err(|error| {
+            AuditError::io(
+                AuditErrorKind::Clear,
+                "could not truncate the audit file",
+                error,
+            )
+        })?;
         Ok(())
     }
 
@@ -902,7 +904,20 @@ fn looks_reversed(lines: &[AuditLine]) -> bool {
 
 fn create_parent(path: &Path) -> std::io::Result<()> {
     match path.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => fs::create_dir_all(parent),
+        Some(parent) if !parent.as_os_str().is_empty() => {
+            // The trail is per-user metadata. On Unix the shell may place it below a cache
+            // directory another local user can traverse, so create the directory private.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                let mut builder = fs::DirBuilder::new();
+                builder.recursive(true).mode(0o700).create(parent)
+            }
+            #[cfg(not(unix))]
+            {
+                fs::create_dir_all(parent)
+            }
+        }
         _ => Ok(()),
     }
 }
@@ -920,11 +935,15 @@ fn lock_state<T>(mutex: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, ()> {
 /// so the new record is never glued to the partial line.
 fn append_line(path: &Path, line: &[u8]) -> std::io::Result<u64> {
     create_parent(path)?;
-    let mut file = OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create(true)
-        .open(path)?;
+    let mut options = OpenOptions::new();
+    options.read(true).append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A file created here is readable only by its owner, like the macOS application cache.
+        options.mode(0o600);
+    }
+    let mut file = options.open(path)?;
     let length = file.metadata()?.len();
     let mut written = length;
     if length > 0 {
@@ -953,7 +972,14 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         .as_nanos();
     let temporary = parent.join(format!(".{file_name}.{}.{nanos}.tmp", std::process::id()));
     let result = (|| {
-        let mut file = File::create(&temporary)?;
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temporary)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&temporary, path)

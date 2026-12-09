@@ -11,15 +11,21 @@ workspace = true
 
 [dependencies]
 lyra-reader-core = { workspace = true }
+lyra-reader-edit = { workspace = true }
+serde = { version = "1", features = ["derive"] }
 # The document-knowledge block and its character counters keep the pre-refactor Swift unit:
 # extended grapheme clusters, not Unicode scalars.
 unicode-segmentation = { workspace = true }
-serde_json = "1"
-serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
 # The local audit trail stores `at` with the exact ISO-8601 shape Swift's JSONEncoder wrote
 # (whole seconds, UTC, `Z`). chrono owns the civil-date arithmetic; no `clock` feature is needed
 # because the trail reads `SystemTime` and formats it.
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+base64 = "0.23"
+httparse = "1.10"
+percent-encoding = "2.3"
+ring = "0.17"
+subtle = "2.6"
 # The layered summary cache is keyed by a hash of exactly the page text a request sends, so
 # editing one section invalidates that section and nothing else. SHA-256 is already in the
 # workspace through the document layer; using the same digest keeps the key stable.

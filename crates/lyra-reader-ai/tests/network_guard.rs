@@ -10,6 +10,8 @@
 //! 1. **API-key transport**: `crates/lyra-reader-ai/src/openai.rs`, one `ureq` agent and one
 //!    `agent.post(&spec.url)`. The URL is the endpoint of the previewed `ChatPlan`, so the host
 //!    is the reader's configured provider — never a second hard-coded destination.
+//!    Settings' explicit Test Connection uses this same call with the shared fixed-ping plan;
+//!    it has no document, selection, history or image and is audited per HTTP attempt.
 //! 2. **ChatGPT plan transport**: `ChatGPTResponses.swift`, one `URLRequest` to the fixed
 //!    `https://api.openai.com/v1/responses` endpoint.
 //! 3. **ChatGPT sign-in**: `ChatGPTSignIn.swift`, OAuth token/authorize/revocation and
@@ -48,6 +50,21 @@ const ALLOWED_SITES: &[AllowedSite] = &[
         path: "crates/lyra-reader-ai/src/openai.rs",
         marker: "agent.post(",
         count: 1,
+    },
+    AllowedSite {
+        path: "crates/lyra-reader-ai/src/openai.rs",
+        marker: "agent.get(",
+        count: 1,
+    },
+    AllowedSite {
+        path: "crates/lyra-reader-ai/src/chatgpt_sign_in/loopback.rs",
+        marker: "TcpListener",
+        count: 3,
+    },
+    AllowedSite {
+        path: "crates/lyra-reader-ai/src/chatgpt_sign_in/loopback.rs",
+        marker: "TcpStream",
+        count: 3,
     },
     AllowedSite {
         path: "apps/macos/Sources/LyraReaderKit/ChatGPTResponses.swift",
@@ -97,6 +114,7 @@ const NETWORK_MARKERS: &[&str] = &[
     "session.data(",
     "session.bytes(for:",
     "agent.post(",
+    "agent.get(",
     "ureq::Agent::with_parts(",
     "DefaultConnector::new()",
     "TcpStream",
@@ -155,6 +173,30 @@ const REQUIRED_LITERALS: &[(&str, &str)] = &[
     (
         "apps/macos/Sources/LyraReaderKit/ChatGPTSignIn.swift",
         "https://auth.openai.com/api/accounts/authorize",
+    ),
+    (
+        "crates/lyra-reader-ai/src/chatgpt_sign_in/mod.rs",
+        "https://auth.openai.com/api/accounts/authorize",
+    ),
+    (
+        "crates/lyra-reader-ai/src/chatgpt_sign_in/service.rs",
+        "https://auth.openai.com/api/accounts/oauth/token",
+    ),
+    (
+        "crates/lyra-reader-ai/src/chatgpt_sign_in/service.rs",
+        "https://auth.openai.com/.well-known/openid-configuration",
+    ),
+    (
+        "crates/lyra-reader-ai/src/chatgpt_sign_in/service.rs",
+        "https://api.openai.com/v1/models",
+    ),
+    (
+        "crates/lyra-reader-ai/src/chatgpt_sign_in/loopback.rs",
+        "Ipv4Addr::LOCALHOST",
+    ),
+    (
+        "crates/lyra-reader-ai/src/openai/responses.rs",
+        "https://api.openai.com/v1/responses",
     ),
 ];
 

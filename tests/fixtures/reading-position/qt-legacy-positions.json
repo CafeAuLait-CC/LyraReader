@@ -1,0 +1,74 @@
+{
+  "note": "Frozen snapshot of the Qt 29 reading-position settings (QSettings keys reader/positions/<sha256(QUrl::toEncoded)>), captured before the identity migration. Each key is the SHA-256 of the recorded spelling; Qt builds the same keys from QUrl::fromLocalFile(path).toEncoded(). The non-position preference proves the migration only names position keys.",
+  "settings": {
+    "reader/positions/59cc1b27d3dba73a0f34a607f486c8af52768afc5821ea87136c6d0f09b974ec": {
+      "documentX": 0,
+      "fitPreset": "width",
+      "fitting": false,
+      "gap": 12,
+      "layout": "Continuous",
+      "offset": 812.5,
+      "page": 3,
+      "pageSelection": [
+        0,
+        3
+      ],
+      "pageSelectionAnchor": 0,
+      "pageSelectionDocument": "file:///tmp/lyra-position-fixture/library/paper.pdf",
+      "viewportAnchor": {
+        "page": 3,
+        "y": 812.5
+      },
+      "zoom": 1.25,
+      "zoomPercent": 125
+    },
+    "reader/positions/c158fba892e9192b99c71738ca82b0c52022565424187f62d73ae8dc366f1b1c": {
+      "documentX": 0,
+      "fitPreset": "width",
+      "fitting": false,
+      "gap": 12,
+      "layout": "Continuous",
+      "offset": 640.0,
+      "page": 5,
+      "pageSelection": [
+        0,
+        5
+      ],
+      "pageSelectionAnchor": 0,
+      "pageSelectionDocument": "file:///tmp/lyra-position-fixture/library/paper.pdf",
+      "viewportAnchor": {
+        "page": 5,
+        "y": 640.0
+      },
+      "zoom": 1.25,
+      "zoomPercent": 125
+    },
+    "reader/positions/c8e513bef2a708e4c66cc31fbc96bcd2a5477a16dfad98299c27a6adf3a0864e": {
+      "documentX": 0,
+      "fitPreset": "width",
+      "fitting": false,
+      "gap": 12,
+      "layout": "Continuous",
+      "offset": 210.0,
+      "page": 7,
+      "pageSelection": [
+        0,
+        7
+      ],
+      "pageSelectionAnchor": 0,
+      "pageSelectionDocument": "file:///tmp/lyra-position-fixture/library/paper.pdf",
+      "viewportAnchor": {
+        "page": 7,
+        "y": 210.0
+      },
+      "zoom": 1.25,
+      "zoomPercent": 125
+    },
+    "reader/preferences/aiOutputLanguage": "en"
+  },
+  "spellings": {
+    "opened": "file:///tmp/lyra-position-fixture/library/paper.pdf",
+    "standardized": "file:///tmp/lyra-position-fixture/library/archive/../paper.pdf",
+    "unopened": "file:///tmp/lyra-position-fixture/other.pdf"
+  }
+}

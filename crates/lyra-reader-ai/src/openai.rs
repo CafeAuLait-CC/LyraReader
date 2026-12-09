@@ -36,6 +36,9 @@ use ureq::unversioned::transport::{
 use crate::chat::{ChatPart, ChatPlan};
 use crate::provider::{AiError, AiFailure};
 
+mod responses;
+pub use responses::{CHATGPT_RESPONSES_ENDPOINT, run_chatgpt_plan_audited};
+
 /// Default time allowed to establish a connection.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default time with no bytes received before the request is considered stalled.
@@ -121,17 +124,14 @@ impl fmt::Debug for RequestSpec {
     }
 }
 
-/// Endpoint/model pairs that rejected `stream_options` with a 400 and then accepted the same
-/// request without it. In memory only: a fresh process tries the field first, which is what keeps
-/// token usage available on providers that support it.
+/// Endpoint/model pairs that rejected the optional `stream_options` field. In memory only:
+/// a fresh process tries the field first, preserving usage on providers that support it.
 fn stream_options_rejections() -> &'static Mutex<HashSet<(String, String)>> {
     static REJECTED: OnceLock<Mutex<HashSet<(String, String)>>> = OnceLock::new();
     REJECTED.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-/// Whether this endpoint/model has already rejected `stream_options` and then accepted the same
-/// request without it. Plan builders consult this so the previewed body and the sent body stay
-/// byte-identical after a fallback.
+/// Plan builders use this rejection cache before rendering a request for review.
 pub fn stream_options_unsupported(endpoint: &str, model: &str) -> bool {
     let cache = stream_options_rejections()
         // Pure cache of "this endpoint rejected stream_options": a poisoned guard can only
@@ -223,7 +223,8 @@ fn assemble_request_spec(plan: &ChatPlan, api_key: &str, body: Vec<u8>) -> Reque
 /// The key is checked for line breaks (header injection) and placed only in the `Authorization`
 /// header. The body is the one rendered for the selected transport (or rendered here for a
 /// plan that has not been previewed). If this endpoint/model previously rejected
-/// `stream_options`, the optional field is removed so every later request goes straight through.
+/// `stream_options`, a programmatic request can omit it. A previously rendered preview must
+/// be rebuilt and reviewed if it still contains the rejected field.
 pub fn build_request_spec(
     plan: &ChatPlan,
     part: &ChatPart,
@@ -235,6 +236,11 @@ pub fn build_request_spec(
     let body = if stream_options_unsupported(&plan.endpoint, &plan.model)
         && parsed.get("stream_options").is_some()
     {
+        if part.wire_body.is_some() {
+            return Err(AiError::InvalidSettings(
+                "The server rejected streaming usage options. Preview the request again before sending.".into(),
+            ));
+        }
         encode_without_stream_options(parsed)
     } else {
         body.into_bytes()
@@ -453,11 +459,64 @@ pub trait Transport: Send + Sync {
     ) -> Result<Box<dyn ResponseStream>, AiError>;
 }
 
+/// Fixed metadata only: an observer never receives the URL, model, key, body or error text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestOutcome {
+    Sent,
+    HttpError(u16),
+    Cancelled,
+    Failed(RequestFailure),
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestFailure {
+    Unauthorized,
+    RateLimited,
+    Offline,
+    LocalServer,
+    Unreachable,
+    Timeout,
+    Protocol,
+    Settings,
+    Other,
+}
+fn request_outcome(error: &AiError) -> RequestOutcome {
+    use RequestFailure as F;
+    match error {
+        AiError::Cancelled => RequestOutcome::Cancelled,
+        AiError::Unauthorized => RequestOutcome::Failed(F::Unauthorized),
+        AiError::RateLimited => RequestOutcome::Failed(F::RateLimited),
+        AiError::Offline(_) => RequestOutcome::Failed(F::Offline),
+        AiError::LocalServer(_) => RequestOutcome::Failed(F::LocalServer),
+        AiError::Unreachable(_) => RequestOutcome::Failed(F::Unreachable),
+        AiError::Timeout(_) => RequestOutcome::Failed(F::Timeout),
+        AiError::Protocol(_) => RequestOutcome::Failed(F::Protocol),
+        AiError::InvalidSettings(_) | AiError::NotConfigured => RequestOutcome::Failed(F::Settings),
+        _ => RequestOutcome::Failed(F::Other),
+    }
+}
+pub trait RequestAudit: Send + Sync {
+    /// Called immediately before each HTTP attempt, including capability retries. Failure
+    /// prevents the request. A sink that wants an in-progress record can persist one here; a
+    /// part-accounting sink instead writes when [`Self::part_started`] or [`Self::finished`]
+    /// closes a part.
+    fn started(&self) -> Result<(), AiError>;
+    /// Finalize the current attempt. Called again after the run, so implementations must be
+    /// idempotent.
+    fn finished(&self, outcome: RequestOutcome) -> Result<(), AiError>;
+    /// Called when the transport is about to send `index`. The default is a no-op so a sink that
+    /// only counts HTTP attempts keeps its previous behavior. A part-accounting sink uses this to
+    /// close the previous part as sent and to keep the plan's character/page counts attached.
+    fn part_started(&self, _index: u32) -> Result<(), AiError> {
+        Ok(())
+    }
+}
+
 /// The one production transport. Both `http://` and `https://` go through the same ureq agent;
 /// only the `TlsConfig` is different (system roots in the app, injected roots in the TLS test).
 pub struct UreqTransport {
     config: ClientConfig,
     roots: RootCerts,
+    audit: Option<Arc<dyn RequestAudit>>,
 }
 
 impl UreqTransport {
@@ -466,6 +525,7 @@ impl UreqTransport {
         Self {
             config,
             roots: system_roots(),
+            audit: None,
         }
     }
 
@@ -477,13 +537,18 @@ impl UreqTransport {
         Self {
             config,
             roots: RootCerts::from(certificates),
+            audit: None,
         }
     }
 
     /// A transport with a pre-built root set. Exposed for tests and for a future platform shell
     /// that wants to supply its own trust policy.
     pub fn with_roots(config: ClientConfig, roots: RootCerts) -> Self {
-        Self { config, roots }
+        Self {
+            config,
+            roots,
+            audit: None,
+        }
     }
 
     fn make_agent(&self, cancel: &CancellationToken) -> ureq::Agent {
@@ -521,16 +586,45 @@ impl Transport for UreqTransport {
     ) -> Result<Box<dyn ResponseStream>, AiError> {
         cancel.check()?;
         let agent = self.make_agent(cancel);
-        let mut request = agent.post(&spec.url);
-        for (name, value) in &spec.headers {
-            request = request.header(name.as_str(), value.as_str());
+        if !matches!(spec.method, "GET" | "POST") || spec.method == "GET" && !spec.body.is_empty() {
+            return Err(AiError::InvalidSettings(
+                "Invalid HTTP request method or body.".into(),
+            ));
         }
         // `http_status_as_error(false)` above is what makes a 401 body readable instead of an
         // opaque status error.
-        let response = request
-            .send(&spec.body)
-            .map_err(|error| map_ureq_error(error, cancel, spec.is_local))?;
+        if let Some(audit) = &self.audit {
+            audit.started()?;
+        }
+        let result = if spec.method == "GET" {
+            let mut request = agent.get(&spec.url);
+            for (name, value) in &spec.headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            request.call()
+        } else {
+            let mut request = agent.post(&spec.url);
+            for (name, value) in &spec.headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            request.send(&spec.body)
+        };
+        let response = match result {
+            Ok(response) => response,
+            Err(error) => {
+                let error = map_ureq_error(error, cancel, spec.is_local);
+                if let Some(audit) = &self.audit {
+                    audit.finished(request_outcome(&error))?;
+                }
+                return Err(error);
+            }
+        };
         let status = response.status().as_u16();
+        if !(200..300).contains(&status)
+            && let Some(audit) = &self.audit
+        {
+            audit.finished(RequestOutcome::HttpError(status))?;
+        }
         let reason = response
             .status()
             .canonical_reason()
@@ -1343,6 +1437,59 @@ pub fn run_plan(
     result.map_err(|error| redact_error(error, api_key))
 }
 
+/// Production runner with a platform-owned durable audit sink. Counting happens at send,
+/// not at PartStarted: a single part can make two real HTTP attempts.
+pub fn run_plan_audited(
+    plan: &ChatPlan,
+    api_key: &str,
+    cancel: &CancellationToken,
+    emit: &mut dyn FnMut(RunEvent),
+    audit: Arc<dyn RequestAudit>,
+) -> Result<(), AiError> {
+    let lower = plan.endpoint.to_ascii_lowercase();
+    if !lower.starts_with("http://") && !lower.starts_with("https://") {
+        return Err(AiError::InvalidSettings(
+            "The endpoint must use http:// or https://.".into(),
+        ));
+    }
+    run_audited_transport(cancel, emit, audit, |transport, output| {
+        run_plan_with_transport(plan, api_key, transport, cancel, output)
+    })
+}
+
+fn run_audited_transport(
+    cancel: &CancellationToken,
+    emit: &mut dyn FnMut(RunEvent),
+    audit: Arc<dyn RequestAudit>,
+    run: impl FnOnce(&UreqTransport, &mut dyn FnMut(RunEvent)) -> Result<(), AiError>,
+) -> Result<(), AiError> {
+    let transport = UreqTransport {
+        config: ClientConfig::default(),
+        roots: system_roots(),
+        audit: Some(Arc::clone(&audit)),
+    };
+    let mut audit_error = None;
+    let outcome = run(&transport, &mut |event| {
+        if let RunEvent::PartStarted { index, .. } = event
+            && let Err(error) = audit.part_started(index)
+        {
+            audit_error = Some(error);
+            cancel.cancel();
+        }
+        emit(event);
+    });
+    let ending = outcome
+        .as_ref()
+        .err()
+        .map(request_outcome)
+        .unwrap_or(RequestOutcome::Sent);
+    audit.finished(ending)?;
+    if let Some(error) = audit_error {
+        return Err(error);
+    }
+    outcome
+}
+
 /// The transport-injected form, used by the local mock-server tests.
 pub fn run_plan_with_transport(
     plan: &ChatPlan,
@@ -1381,6 +1528,12 @@ fn run_plan_inner(
             let reason = response.reason().to_string();
             let body = read_error_body(&mut *response, cancel)?;
             if rejected_stream_options(status, &body) && body_has_stream_options(&spec.body) {
+                if part.wire_body.is_some() {
+                    remember_stream_options_unsupported(&plan.endpoint, &plan.model);
+                    return Err(AiError::HttpStatus(
+                        "HTTP 400: the server rejected streaming usage options. Preview the request again before sending.".into(),
+                    ));
+                }
                 cancel.check()?;
                 trace("retrying without stream_options after an HTTP 400");
                 let retry_spec = build_request_spec_without_stream_options(plan, part, api_key)?;
@@ -2297,6 +2450,42 @@ mod tests {
         let spec = build_request_spec(&plan, &plan.parts[0], "sk-test").unwrap();
         let body: Value = serde_json::from_slice(&spec.body).unwrap();
         assert_eq!(body["stream_options"]["include_usage"], true);
+    }
+
+    #[test]
+    fn a_reviewed_body_is_neither_retried_nor_rewritten_after_rejection() {
+        let endpoint = "http://127.0.0.1:9/v1";
+        let model = unique_model("reviewed-rejection");
+        let preview =
+            retry_plan(endpoint, &model).rendered(crate::chat::ChatTransport::ChatCompletions);
+        let transport = ScriptedTransport::new(vec![ScriptedReply::error(
+            400,
+            "{\"error\":{\"message\":\"Unsupported parameter: stream_options\"}}",
+        )]);
+        let cancel = CancellationToken::new();
+        let error = run_plan_with_transport(&preview, "sk-test", &transport, &cancel, &mut |_| {})
+            .expect_err("reviewed plans must stop after the rejected body");
+        assert!(error.to_string().contains("Preview the request again"));
+        assert_eq!(transport.request_count(), 1);
+        assert_eq!(
+            transport.recorded.lock().unwrap()[0],
+            preview.parts[0].wire_body.as_ref().unwrap().as_bytes()
+        );
+        assert!(
+            run_plan_with_transport(&preview, "sk-test", &transport, &cancel, &mut |_| {}).is_err()
+        );
+        assert_eq!(
+            transport.request_count(),
+            1,
+            "a stale preview sends no new body"
+        );
+        let next =
+            retry_plan(endpoint, &model).rendered(crate::chat::ChatTransport::ChatCompletions);
+        let body = next.parts[0].wire_body.as_ref().unwrap();
+        assert!(!body.contains("stream_options"));
+        let transport = ScriptedTransport::new(vec![ScriptedReply::success("again")]);
+        run_plan_with_transport(&next, "sk-test", &transport, &cancel, &mut |_| {}).unwrap();
+        assert_eq!(transport.recorded.lock().unwrap()[0], body.as_bytes());
     }
 
     #[test]

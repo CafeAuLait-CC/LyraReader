@@ -1,0 +1,20 @@
+{
+  "source": "apps/macos/Sources/LyraReaderKit/ReadingPositionStore.swift",
+  "note": "Frozen v2 key shapes and bounds from the macOS ReadingPositionStore. A change here means the shared rule and macOS diverged.",
+  "identity": {
+    "document_id": "24f0c0ffee0123456789abcdef0123456789abcdef0123456789abcdef012345",
+    "content_sha256": "aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899",
+    "canonical_path": "/papers/paper.pdf"
+  },
+  "keys": {
+    "legacy": "readingPosition:{raw_path}",
+    "document": "readingPosition:v2:document:{document_id}",
+    "content": "readingPosition:v2:content:{content_sha256}",
+    "path": "readingPosition:v2:path:{canonical_path}",
+    "meta": "readingPosition:v2:meta:document:{document_id}",
+    "alias_time": "readingPosition:v2:aliasTime:{content_sha256}",
+    "migration_marker": "readingPosition:v2:legacy:{canonical_path}"
+  },
+  "alias_limit": 64,
+  "alias_lifetime_seconds": 2592000
+}

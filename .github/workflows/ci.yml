@@ -183,6 +183,120 @@ jobs:
             echo "::notice title=XFA coverage NOT run::The private XFA sample is absent ($sample), so xfa_readonly did NOT run: detection, five-page rendering, dataset-derived text and the read-only refusals are unverified here. This is expected in CI (the sample is private). Set LYRA_READER_PDF_SAMPLES (or LYRA_READER_XFA_SAMPLE) on a machine holding it, or LYRA_READER_REQUIRE_XFA=1 to make its absence fail."
           fi
 
+  linux-qt:
+    name: linux-qt (Qt 6.8 · offscreen ctest)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "2"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      RUST_TEST_THREADS: "1"
+      LYRA_READER_PDFIUM_PATH: ${{ github.workspace }}/vendor/pdfium-linux/lib/libpdfium.so
+      LYRA_READER_REQUIRE_PDFIUM: "1"
+      LYRA_READER_INDEX_CACHE: disabled
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+      QSG_INFO: "1"
+    steps:
+      - name: Check out the merge result
+        uses: actions/checkout@v5
+
+      - name: Prepare gate diagnostics
+        run: |
+          mkdir -p build/ci-qt
+          {
+            uname -a
+            printf 'Merge result: %s\n' "$GITHUB_SHA"
+            printf 'Runner: %s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
+          } > build/ci-qt/bootstrap.log
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache the Linux Qt Rust service
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux-qt
+
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake ninja-build g++ pkg-config python3 libicu-dev \
+            qtkeychain-qt6-dev libgl1-mesa-dev libxcb-cursor0 \
+            fonts-dejavu-core fonts-noto-core fonts-noto-cjk
+
+      - name: Install and cache Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: linux_gcc_64
+          modules: qtshadertools
+          cache: 'true'
+
+      - name: Cache CMake products
+        uses: actions/cache@v4
+        with:
+          path: build/desktop-qt-debug
+          key: linux-qt-cmake-${{ runner.os }}-6.8.3-${{ hashFiles('apps/desktop-qt/**', 'scripts/build-qt.sh', 'scripts/check-qt.sh', 'Cargo.lock') }}
+          restore-keys: linux-qt-cmake-${{ runner.os }}-6.8.3-
+
+      - name: Fetch pinned Linux PDFium
+        run: ./scripts/fetch-pdfium-linux.sh
+
+      - name: Record toolchain and engine identity
+        run: |
+          set -euo pipefail
+          mkdir -p build/ci-qt
+          {
+            qmake -query QT_VERSION
+            cmake --version
+            c++ --version
+            rustc -V
+            cargo -V
+            python3 --version
+            dpkg-query -W qtkeychain-qt6-dev libicu-dev
+            cat vendor/pdfium-linux/VERSION
+            sha256sum vendor/pdfium-linux/lib/libpdfium.so
+          } | tee build/ci-qt/environment.log
+
+      - name: Build the Qt frontend
+        run: |
+          set -euo pipefail
+          ./scripts/build-qt.sh 2>&1 | tee build/ci-qt/build.log
+
+      - name: Run focused Qt compatibility regressions
+        run: |
+          set -euo pipefail
+          mkdir -p build/desktop-qt-debug/Testing
+          build/desktop-qt-debug/LyraReaderChecks "$PWD" -nocrashhandler \
+            readingTasksUseAnIndependentOptionalReviewBeforeSending \
+            sectionPreviewKeepsPrintedReferencesSelectableAndSeparate \
+            inplaceTranslationKeepsPreviewCacheAndPaperGeometry \
+            pageTextViewExposesReadOnlyAccessibleTextAndKeyboardSelection \
+            referencesFiguresAndSectionsUseRealAsynchronousPreviews \
+            readingMathSourceMenuAndInlineHintsUseNativeControls \
+            translationTermsUseAnIndependentReviewedPopover \
+            readingSourceCardsSelectAndCopyCanonicalNativeRanges \
+            deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop \
+            -o -,txt -o build/desktop-qt-debug/Testing/qt-compatibility.xml,xml \
+            2>&1 | tee build/ci-qt/compatibility.log
+
+      - name: Run the Rust adapters and all offscreen CTest checks
+        run: |
+          set -euo pipefail
+          ./scripts/check-qt.sh 2>&1 | tee build/ci-qt/check.log
+
+      - name: Preserve Qt gate diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-qt-checks
+          path: |
+            build/ci-qt/*.log
+            build/desktop-qt-debug/Testing/
+          if-no-files-found: error
+
   macos-rust:
     name: macos-rust (fmt · clippy · tests · measurement)
     runs-on: macos-15

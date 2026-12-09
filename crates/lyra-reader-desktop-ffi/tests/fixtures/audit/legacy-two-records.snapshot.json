@@ -1,0 +1,30 @@
+{
+  "fingerprint": "87af32fc92b8e0cf23ad937b07f7914fec9161c80e81dcb7458d4d2272aab457",
+  "max_bytes": 262144,
+  "max_records": 500,
+  "records": [
+    {
+      "action": "document_chat",
+      "at_unix_ms": 1793800001000,
+      "code": "http_error",
+      "duration_ms": 1844674407370955559,
+      "http_status": 400,
+      "id": "00000002-1111-4222-8333-000000000002",
+      "local": false,
+      "outcome": "failed",
+      "version": 1
+    },
+    {
+      "action": "region_question",
+      "at_unix_ms": 1793800000000,
+      "code": null,
+      "duration_ms": 31,
+      "http_status": null,
+      "id": "00000001-1111-4222-8333-000000000001",
+      "local": true,
+      "outcome": "sent",
+      "version": 1
+    }
+  ],
+  "version": 1
+}

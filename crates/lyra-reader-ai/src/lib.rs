@@ -8,12 +8,18 @@
 
 pub mod audit;
 pub mod chat;
+pub mod chatgpt_sign_in;
 pub mod citation;
+pub mod knowledge;
 pub mod math;
 pub mod mock;
 pub mod openai;
 pub mod provider;
+pub mod region_export;
+pub mod region_history;
 pub mod sections;
+pub mod summary_cache;
+pub mod translation;
 pub mod understanding;
 pub mod workspace;
 

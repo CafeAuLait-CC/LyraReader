@@ -18,9 +18,13 @@
 //!
 //! The page placements, the viewport rect, the current LOD, the resolved prefetch settings and
 //! an inventory of what the cache already holds are **inputs**. So is the page-tear geometry:
-//! a torn page's display block is presentation, and only the shell knows how its two segments
-//! map back to page-local Y.
+//! the shell supplies the torn page's display placement, and shared session geometry maps its
+//! two paper segments back to page-local Y before rows are named.
 
+use crate::grid::{
+    AxisSpan, MAX_GRID_COORDINATE, MAX_LEGACY_TILES, UpperEdge, axis_span, coordinates, count,
+};
+use lyra_reader_session::paper::PaperLayout;
 use std::collections::HashMap;
 
 /// Longest prefetch ring, in viewport heights (ADR 0007 shipped 2.5 viewports of *ring* plus
@@ -334,33 +338,40 @@ pub fn plan_tiles(request: &PlanRequest) -> Option<TilePlan> {
     let mut pinned: Vec<PlannedKey> = Vec::new();
     for span in &spans {
         let page = &request.pages[span.slot];
-        for row in span.page.first_row..=span.page.last_row {
-            for column in span.page.first_column..=span.page.last_column {
-                let key = PlannedKey {
-                    page: page.page,
-                    lod: request.lod,
-                    x: column,
-                    y: row,
-                };
-                let rect = tile_rect(page, column, row, tile_pt);
-                let visible = rect.intersects(request.viewport);
-                pinned.push(key);
-                sortable.push((
-                    distance(request, rect),
-                    PlannedTile {
-                        page: key.page,
-                        lod: key.lod,
-                        x: key.x,
-                        y: key.y,
-                        priority: if visible {
-                            TilePriority::Visible
-                        } else {
-                            TilePriority::TargetLodPrefetch
-                        },
-                        prefetch: !visible,
+        for (column, row) in coordinates(
+            AxisSpan {
+                first: span.page.first_column,
+                last: span.page.last_column,
+            },
+            AxisSpan {
+                first: span.page.first_row,
+                last: span.page.last_row,
+            },
+        ) {
+            let key = PlannedKey {
+                page: page.page,
+                lod: request.lod,
+                x: column,
+                y: row,
+            };
+            let rect = tile_rect(page, column, row, tile_pt);
+            let visible = rect.intersects(request.viewport);
+            pinned.push(key);
+            sortable.push((
+                distance(request, rect),
+                PlannedTile {
+                    page: key.page,
+                    lod: key.lod,
+                    x: key.x,
+                    y: key.y,
+                    priority: if visible {
+                        TilePriority::Visible
+                    } else {
+                        TilePriority::TargetLodPrefetch
                     },
-                ));
-            }
+                    prefetch: !visible,
+                },
+            ));
         }
     }
 
@@ -414,29 +425,12 @@ pub fn page_local_band(page: &PlanPage, top: f64, bottom: f64) -> Option<(f64, f
         return (high > low).then_some((low, high));
     };
 
-    let page_top = page.display_top_pt;
     let split = split_pt.max(0.01).min(height - 0.01);
-    let top_segment = (page_top, page_top + split);
-    let bottom_start = page_top + split + page.tear_gap_pt;
-    let bottom_segment = (bottom_start, page_top + height + page.tear_gap_pt);
-
-    let mut locals: Vec<f64> = Vec::with_capacity(4);
-    let top_low = top.max(top_segment.0);
-    let top_high = bottom.min(top_segment.1);
-    if top_low < top_high {
-        locals.push(top_low - page_top);
-        locals.push(top_high - page_top);
-    }
-    let bottom_low = top.max(bottom_segment.0);
-    let bottom_high = bottom.min(bottom_segment.1);
-    if bottom_low < bottom_high {
-        locals.push(bottom_low - bottom_start + split);
-        locals.push(bottom_high - bottom_start + split);
-    }
-
-    let low = locals.iter().copied().reduce(f64::min)?;
-    let high = locals.iter().copied().reduce(f64::max)?;
-    (high > low).then_some((low.max(0.0), high.min(height)))
+    // Retain the legacy edge clamp at this boundary. New paper-layout callers validate an
+    // interior split instead. The shared map allocates no per-page interval vector.
+    PaperLayout::new(height, Some(split), page.tear_gap_pt)
+        .ok()?
+        .paper_band(top - page.display_top_pt, bottom - page.display_top_pt)
 }
 
 /// The ring above and below the viewport, as distances from the viewport's top edge.
@@ -470,33 +464,46 @@ fn band_span(
     let top = request.viewport.min_y() - request.viewport.height * above;
     let bottom = request.viewport.min_y() + request.viewport.height * below;
 
-    let rows = (page.height_pt / tile_pt).ceil() as i64;
     let (low, high) = page_local_band(page, top, bottom)?;
-    let first_row = (low / tile_pt).floor().max(0.0) as i64;
-    let last_row = (((high - 0.001) / tile_pt).floor() as i64).min(rows - 1);
-    if first_row > last_row {
-        return None;
-    }
-
-    let columns = (page.width_pt / tile_pt).ceil() as i64;
-    let mut first_column = 0;
-    let mut last_column = columns - 1;
-    if !request.want_all_columns {
-        let visible_first = ((request.viewport.min_x() - page.left_pt) / tile_pt).floor() as i64;
-        first_column = visible_first.max(0).min(columns - 1);
-        let visible_last = ((request.viewport.max_x() - page.left_pt) / tile_pt).floor() as i64
-            + request.prefetch_columns as i64;
-        last_column = visible_last.max(first_column).min(columns - 1);
-    }
+    let y = axis_span(
+        low,
+        high,
+        page.height_pt,
+        tile_pt,
+        UpperEdge::Inset(0.001),
+        false,
+        0,
+    )?;
+    let x = if request.want_all_columns {
+        axis_span(
+            0.0,
+            page.width_pt,
+            page.width_pt,
+            tile_pt,
+            UpperEdge::HalfOpen,
+            false,
+            0,
+        )?
+    } else {
+        axis_span(
+            request.viewport.min_x() - page.left_pt,
+            request.viewport.max_x() - page.left_pt,
+            page.width_pt,
+            tile_pt,
+            UpperEdge::Inclusive,
+            true,
+            request.prefetch_columns,
+        )?
+    };
 
     Some(Span {
         slot,
         page: PlannedPage {
             page: page.page,
-            first_column: first_column as u32,
-            last_column: last_column as u32,
-            first_row: first_row as u32,
-            last_row: last_row as u32,
+            first_column: x.first,
+            last_column: x.last,
+            first_row: y.first,
+            last_row: y.last,
         },
     })
 }
@@ -525,17 +532,23 @@ fn choose_ring(
     for rung in PREFETCH_RING_LADDER {
         let mut bytes = 0u64;
         for span in band_spans(request, rung, tile_pt) {
-            for row in span.page.first_row..=span.page.last_row {
-                for column in span.page.first_column..=span.page.last_column {
-                    let key = PlannedKey {
-                        page: span.page.page,
-                        lod: request.lod,
-                        x: column,
-                        y: row,
-                    };
-                    bytes =
-                        bytes.saturating_add(cached.get(&key).copied().unwrap_or(full_tile_bytes));
-                }
+            for (column, row) in coordinates(
+                AxisSpan {
+                    first: span.page.first_column,
+                    last: span.page.last_column,
+                },
+                AxisSpan {
+                    first: span.page.first_row,
+                    last: span.page.last_row,
+                },
+            ) {
+                let key = PlannedKey {
+                    page: span.page.page,
+                    lod: request.lod,
+                    x: column,
+                    y: row,
+                };
+                bytes = bytes.saturating_add(cached.get(&key).copied().unwrap_or(full_tile_bytes));
             }
         }
         if bytes <= budget {
@@ -615,6 +628,43 @@ fn validate(request: &PlanRequest) -> Option<()> {
     {
         return None;
     }
+    let edge = f64::from(request.tile_size_px) / (1u64 << request.lod) as f64;
+    if ![viewport.max_x(), viewport.max_y()]
+        .iter()
+        .all(|v| v.is_finite())
+    {
+        return None;
+    }
+    for page in &request.pages {
+        if (page.width_pt / edge).ceil() > MAX_GRID_COORDINATE
+            || (page.height_pt / edge).ceil() > MAX_GRID_COORDINATE
+        {
+            return None;
+        }
+    }
+    let mut total = 0usize;
+    for span in band_spans(
+        request,
+        request
+            .ring_override_vh
+            .unwrap_or(MAX_PREFETCH_RING_VH)
+            .min(MAX_PREFETCH_RING_VH),
+        edge,
+    ) {
+        total = total.checked_add(count(
+            AxisSpan {
+                first: span.page.first_column,
+                last: span.page.last_column,
+            },
+            AxisSpan {
+                first: span.page.first_row,
+                last: span.page.last_row,
+            },
+        )?)?;
+        if total > MAX_LEGACY_TILES {
+            return None;
+        }
+    }
     Some(())
 }
 
@@ -655,11 +705,95 @@ mod tests {
         }
     }
 
+    #[test]
+    fn shared_paper_mapping_preserves_the_previous_band_contract() {
+        // Frozen pre-migration algorithm. Keep this independent of PaperLayout so a changed
+        // mapping cannot validate itself; tiny floating-point reassociations allow 1e-8 pt.
+        fn previous(page: &PlanPage, top: f64, bottom: f64) -> Option<(f64, f64)> {
+            let height = page.height_pt;
+            let Some(split) = page.tear_split_pt.filter(|_| page.tear_gap_pt > 0.01) else {
+                let low = (top - page.top_pt).max(0.0);
+                let high = (bottom - page.top_pt).min(height);
+                return (high > low).then_some((low, high));
+            };
+            let split = split.max(0.01).min(height - 0.01);
+            let bottom_start = page.display_top_pt + split + page.tear_gap_pt;
+            let mut locals = vec![];
+            let a = top.max(page.display_top_pt);
+            let b = bottom.min(page.display_top_pt + split);
+            if a < b {
+                locals.extend([a - page.display_top_pt, b - page.display_top_pt]);
+            }
+            let a = top.max(bottom_start);
+            let b = bottom.min(page.display_top_pt + height + page.tear_gap_pt);
+            if a < b {
+                locals.extend([a - bottom_start + split, b - bottom_start + split]);
+            }
+            let low = locals.iter().copied().reduce(f64::min)?;
+            let high = locals.iter().copied().reduce(f64::max)?;
+            (high > low).then_some((low.max(0.0), high.min(height)))
+        }
+        for height in [12.0, 842.0, 1200.0, 2165.5] {
+            for origin in [-40.5, 0.0, 2100.25] {
+                for split in [
+                    None,
+                    Some(-3.0),
+                    Some(0.0),
+                    Some(height / 3.0),
+                    Some(height),
+                ] {
+                    for gap in [0.0, 0.005, 0.01, 0.25, 83.5, 300.0] {
+                        let mut p = page(0);
+                        p.height_pt = height;
+                        p.top_pt = origin;
+                        p.display_top_pt = origin + 125.5;
+                        p.tear_split_pt = split;
+                        p.tear_gap_pt = gap;
+                        for start in [
+                            -50.0,
+                            0.0,
+                            0.01,
+                            100.0,
+                            height / 3.0,
+                            height - 2.0,
+                            height + gap,
+                        ] {
+                            for length in [0.001, 1.0, 83.5, 300.0, 2500.0] {
+                                let (top, bottom) = (start + origin, start + origin + length);
+                                match (previous(&p, top, bottom), page_local_band(&p, top, bottom))
+                                {
+                                    (None, None) => {}
+                                    (Some(a), Some(b)) => assert!(
+                                        (a.0 - b.0).abs() < 1e-8 && (a.1 - b.1).abs() < 1e-8,
+                                        "{p:?} {top} {bottom}: {a:?} != {b:?}"
+                                    ),
+                                    (a, b) => panic!("{p:?} {top} {bottom}: {a:?} != {b:?}"),
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn keys(plan: &TilePlan) -> Vec<(u32, u8, u32, u32)> {
         plan.tiles
             .iter()
             .map(|tile| (tile.page, tile.lod, tile.x, tile.y))
             .collect()
+    }
+
+    #[test]
+    fn impossible_legacy_bands_are_rejected_before_enumeration() {
+        let mut r = request(vec![page(0)]);
+        r.pages[0].width_pt = 1e300;
+        assert!(plan_tiles(&r).is_none());
+        r = request(vec![page(0)]);
+        r.lod = 16;
+        r.viewport = PlanRect::new(0.0, 0.0, 600.0, 1200.0);
+        r.want_all_columns = true;
+        assert!(plan_tiles(&r).is_none());
     }
 
     #[test]

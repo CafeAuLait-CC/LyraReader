@@ -1,0 +1,35 @@
+[package]
+name = "lyra-reader-desktop-ffi"
+description = "Small C ABI between the shared Rust runtime and the Qt desktop shell"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+lyra-reader-runtime = { path = "../lyra-reader-runtime" }
+serde_json = { version = "1", features = ["raw_value"] }
+# The Qt shell owns the sentence tokenizer; the shared text domain only consumes its ranges.
+unicode-segmentation = { workspace = true }
+
+lyra-reader-ffi = { workspace = true, features = ["desktop-json"] }
+lyra-reader-session = { workspace = true }
+lyra-reader-core = { workspace = true }
+lyra-reader-text = { workspace = true }
+lyra-reader-render = { workspace = true }
+lyra-reader-pdfium = { workspace = true }
+lyra-reader-edit = { workspace = true }
+lyra-reader-ai = { workspace = true }
+sha2 = "0.11"
+serde = { version = "1", features = ["derive"] }
+getrandom = "0.4"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+base64 = "0.23"
+fs2 = "0.4.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

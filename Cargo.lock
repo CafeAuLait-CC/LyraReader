@@ -605,6 +605,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fs2"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9564fc758e15025b46aa6643b1b77d047d1a56a1aea6e01002ac0c7026876213"
+dependencies = [
+ "libc",
+ "winapi",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -755,6 +765,8 @@ dependencies = [
  "moxcms",
  "num-traits",
  "png",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -895,14 +907,20 @@ dependencies = [
 name = "lyra-reader-ai"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "chrono",
+ "httparse",
  "lyra-reader-core",
+ "lyra-reader-edit",
+ "percent-encoding",
  "rcgen",
+ "ring",
  "rustls",
  "rustls-native-certs",
  "serde",
  "serde_json",
  "sha2",
+ "subtle",
  "tempfile",
  "unicode-segmentation",
  "ureq",
@@ -930,10 +948,35 @@ name = "lyra-reader-core"
 version = "0.0.0"
 
 [[package]]
+name = "lyra-reader-desktop-ffi"
+version = "0.0.0"
+dependencies = [
+ "base64",
+ "chrono",
+ "fs2",
+ "getrandom 0.4.3",
+ "image",
+ "lyra-reader-ai",
+ "lyra-reader-core",
+ "lyra-reader-edit",
+ "lyra-reader-ffi",
+ "lyra-reader-pdfium",
+ "lyra-reader-render",
+ "lyra-reader-runtime",
+ "lyra-reader-session",
+ "lyra-reader-text",
+ "serde",
+ "serde_json",
+ "sha2",
+ "unicode-segmentation",
+]
+
+[[package]]
 name = "lyra-reader-edit"
 version = "0.0.0"
 dependencies = [
  "lyra-reader-core",
+ "percent-encoding",
  "serde_json",
 ]
 
@@ -998,7 +1041,17 @@ name = "lyra-reader-render"
 version = "0.0.0"
 dependencies = [
  "lyra-reader-core",
+ "lyra-reader-session",
  "serde_json",
+]
+
+[[package]]
+name = "lyra-reader-runtime"
+version = "0.0.0"
+dependencies = [
+ "lyra-reader-core",
+ "lyra-reader-pdfium",
+ "lyra-reader-session",
 ]
 
 [[package]]
@@ -2406,6 +2459,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "winapi"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5c839a674fcd7a98952e593242ea400abe93992746761e38641405d28b00f419"
+dependencies = [
+ "winapi-i686-pc-windows-gnu",
+ "winapi-x86_64-pc-windows-gnu",
+]
+
+[[package]]
+name = "winapi-i686-pc-windows-gnu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac3b87c63620426dd9b991e5ce0329eff545bccbbb34f3be09ff6fb6ab51b7b6"
+
+[[package]]
+name = "winapi-x86_64-pc-windows-gnu"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "712e227841d057c1ee1cd2fb22fa7e5a5461ae8e48fa2ca79ec42cfc1931183f"
+
+[[package]]
 name = "windows-core"
 version = "0.62.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2601,3 +2676,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1a65ee146f41cb456b005bc898af3ab1495ded4ee61ac3637103f40ccacac18"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "27bc9d5b815bc103f142aa054f561d9187d191692ec7c2d1e2b4737f8dbd7296"
+dependencies = [
+ "zune-core",
+]

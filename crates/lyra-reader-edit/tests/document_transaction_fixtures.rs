@@ -258,9 +258,12 @@ fn prepare_recovery(golden: &Value, scratch: &Path) -> PreparedRecovery {
             .expect("original records URL")
             .to_string(),
         title: session["title"].as_str().expect("title").to_string(),
-        page_count: session["currentToOriginal"]
+        // The transaction's page count is the original document's page count. A fixture
+        // whose current map is shorter (a deleted page) still has every original rotation,
+        // and the restored old snapshots refer to original indices.
+        page_count: session["originalRotations"]
             .as_array()
-            .expect("currentToOriginal")
+            .expect("originalRotations")
             .len() as u32,
         original_rotations: u32_array(&session["originalRotations"]),
         original_signature_json: serde_json::to_string(&session["originalSignature"])

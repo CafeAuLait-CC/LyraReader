@@ -1,0 +1,1094 @@
+[
+  {
+    "annotations": {
+      "map_text": "LyraReader fixture\n\ntext, vector strokes, fills and hairlines on one A4 page\n\nLine 1: The quick brown fox jumps over the lazy dog. Line 2: 0123456789 !@#$%^&*() []{} <> /\\|;:'\",.? Line 3: Mixed CASE and lowercase — typographic dash. Line 4: Kerning pairs: AV WA To Ta Yo LT 1234567890. Line 5: This paragraph exists to make the page look real. Line 6: Compare the render against poppler at the same DPI.",
+      "query": {
+        "clusters": [
+          {
+            "indices": [
+              0,
+              1,
+              2
+            ],
+            "span": {
+              "end": 131,
+              "start": 78
+            }
+          }
+        ],
+        "entries": [
+          {
+            "context": "Line 1: The quick brown fox jumps over the lazy dog. ",
+            "end": 17,
+            "id": "own-quick",
+            "page": 0,
+            "quote": "quick",
+            "span": {
+              "end": 131,
+              "start": 78
+            },
+            "start": 12
+          },
+          {
+            "context": "Line 1: The quick brown fox jumps over the lazy dog. ",
+            "end": 23,
+            "id": "own-brown",
+            "page": 0,
+            "quote": "brown",
+            "span": {
+              "end": 131,
+              "start": 78
+            },
+            "start": 18
+          },
+          {
+            "context": "Line 1: The quick brown fox jumps over the lazy dog. ",
+            "end": 17,
+            "id": "file-quick",
+            "page": 0,
+            "quote": "quick",
+            "span": {
+              "end": 131,
+              "start": 78
+            },
+            "start": 12
+          }
+        ],
+        "groups": [
+          {
+            "id": "0:78:131",
+            "members": [
+              {
+                "end": 17,
+                "id": "own-quick",
+                "start": 12
+              },
+              {
+                "end": 23,
+                "id": "own-brown",
+                "start": 18
+              },
+              {
+                "end": 17,
+                "id": "file-quick",
+                "start": 12
+              }
+            ],
+            "page": 0,
+            "span": {
+              "end": 131,
+              "start": 78
+            },
+            "text": "Line 1: The quick brown fox jumps over the lazy dog. "
+          }
+        ],
+        "sentence_boundary_provider": "unicode-uax29",
+        "warnings": [
+          {
+            "id": "invalid",
+            "message": "The annotation source end is invalid."
+          }
+        ]
+      },
+      "quick_quote": "quick",
+      "quick_region_span": {
+        "end": 95,
+        "start": 90
+      },
+      "quick_span": {
+        "end": 95,
+        "start": 90
+      },
+      "source_character_count": 408
+    },
+    "fixture": "text-page.pdf",
+    "page": 0,
+    "translation": {
+      "blocks": [
+        {
+          "end": 17,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 31.248046875,
+              "width_pt": 230.29998779296875,
+              "x_pt": 72.0,
+              "y_pt": 56.65997314453125
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 31.248046875,
+            "width_pt": 230.29998779296875,
+            "x_pt": 72.0,
+            "y_pt": 56.65997314453125
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "LyraReader fixture",
+          "start": 0
+        },
+        {
+          "end": 75,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 14.50799560546875,
+              "width_pt": 307.8139343261719,
+              "x_pt": 72.0,
+              "y_pt": 100.2349853515625
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 14.50799560546875,
+            "width_pt": 307.8139343261719,
+            "x_pt": 72.0,
+            "y_pt": 100.2349853515625
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "text, vector strokes, fills and hairlines on one A4 page",
+          "start": 20
+        },
+        {
+          "end": 407,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 256.7839660644531,
+              "x_pt": 72.0,
+              "y_pt": 142.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 229.44894409179688,
+              "x_pt": 72.0,
+              "y_pt": 157.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 276.3419494628906,
+              "x_pt": 72.0,
+              "y_pt": 172.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 273.9219665527344,
+              "x_pt": 72.0,
+              "y_pt": 187.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 276.96893310546875,
+              "x_pt": 72.0,
+              "y_pt": 202.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 297.75897216796875,
+              "x_pt": 72.0,
+              "y_pt": 217.04498291015625
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 87.2760009765625,
+            "width_pt": 297.75897216796875,
+            "x_pt": 72.0,
+            "y_pt": 142.04498291015625
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "Line 1: The quick brown fox jumps over the lazy dog.\r\nLine 2: 0123456789 !@#$%^&*() []{} <> /\\|;:'\",.?\r\nLine 3: Mixed CASE and lowercase — typographic dash.\r\nLine 4: Kerning pairs: AV WA To Ta Yo LT 1234567890.\r\nLine 5: This paragraph exists to make the page look real.\r\nLine 6: Compare the render against poppler at the same DPI.",
+          "start": 78
+        }
+      ],
+      "target_cases": [
+        {
+          "label": "all",
+          "selection": [
+            0,
+            407
+          ],
+          "targets": [
+            {
+              "end": 17,
+              "is_block": true,
+              "line_rects": [
+                {
+                  "height_pt": 31.248046875,
+                  "width_pt": 230.29998779296875,
+                  "x_pt": 72.0,
+                  "y_pt": 56.65997314453125
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 31.248046875,
+                "width_pt": 230.29998779296875,
+                "x_pt": 72.0,
+                "y_pt": 56.65997314453125
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "LyraReader fixture",
+              "start": 0
+            },
+            {
+              "end": 75,
+              "is_block": true,
+              "line_rects": [
+                {
+                  "height_pt": 14.50799560546875,
+                  "width_pt": 307.8139343261719,
+                  "x_pt": 72.0,
+                  "y_pt": 100.2349853515625
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 14.50799560546875,
+                "width_pt": 307.8139343261719,
+                "x_pt": 72.0,
+                "y_pt": 100.2349853515625
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "text, vector strokes, fills and hairlines on one A4 page",
+              "start": 20
+            },
+            {
+              "end": 407,
+              "is_block": true,
+              "line_rects": [
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 256.7839660644531,
+                  "x_pt": 72.0,
+                  "y_pt": 142.04498291015625
+                },
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 229.44894409179688,
+                  "x_pt": 72.0,
+                  "y_pt": 157.04498291015625
+                },
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 276.3419494628906,
+                  "x_pt": 72.0,
+                  "y_pt": 172.04498291015625
+                },
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 273.9219665527344,
+                  "x_pt": 72.0,
+                  "y_pt": 187.04498291015625
+                },
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 276.96893310546875,
+                  "x_pt": 72.0,
+                  "y_pt": 202.04498291015625
+                },
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 297.75897216796875,
+                  "x_pt": 72.0,
+                  "y_pt": 217.04498291015625
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 87.2760009765625,
+                "width_pt": 297.75897216796875,
+                "x_pt": 72.0,
+                "y_pt": 142.04498291015625
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "Line 1: The quick brown fox jumps over the lazy dog.\r\nLine 2: 0123456789 !@#$%^&*() []{} <> /\\|;:'\",.?\r\nLine 3: Mixed CASE and lowercase — typographic dash.\r\nLine 4: Kerning pairs: AV WA To Ta Yo LT 1234567890.\r\nLine 5: This paragraph exists to make the page look real.\r\nLine 6: Compare the render against poppler at the same DPI.",
+              "start": 78
+            }
+          ]
+        },
+        {
+          "label": "partial-first",
+          "selection": [
+            0,
+            4
+          ],
+          "targets": [
+            {
+              "end": 4,
+              "is_block": false,
+              "line_rects": [
+                {
+                  "height_pt": 31.248046875,
+                  "width_pt": 74.67601013183594,
+                  "x_pt": 72.0,
+                  "y_pt": 56.65997314453125
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 31.248046875,
+                "width_pt": 74.67601013183594,
+                "x_pt": 72.0,
+                "y_pt": 56.65997314453125
+              },
+              "source_font_pt": 18.0,
+              "source_text": "LyraR",
+              "start": 0
+            }
+          ]
+        },
+        {
+          "label": "cross-first-two",
+          "selection": [
+            0,
+            75
+          ],
+          "targets": [
+            {
+              "end": 17,
+              "is_block": true,
+              "line_rects": [
+                {
+                  "height_pt": 31.248046875,
+                  "width_pt": 230.29998779296875,
+                  "x_pt": 72.0,
+                  "y_pt": 56.65997314453125
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 31.248046875,
+                "width_pt": 230.29998779296875,
+                "x_pt": 72.0,
+                "y_pt": 56.65997314453125
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "LyraReader fixture",
+              "start": 0
+            },
+            {
+              "end": 75,
+              "is_block": true,
+              "line_rects": [
+                {
+                  "height_pt": 14.50799560546875,
+                  "width_pt": 307.8139343261719,
+                  "x_pt": 72.0,
+                  "y_pt": 100.2349853515625
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 14.50799560546875,
+                "width_pt": 307.8139343261719,
+                "x_pt": 72.0,
+                "y_pt": 100.2349853515625
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "text, vector strokes, fills and hairlines on one A4 page",
+              "start": 20
+            }
+          ]
+        },
+        {
+          "label": "third-middle",
+          "selection": [
+            83,
+            103
+          ],
+          "targets": [
+            {
+              "end": 103,
+              "is_block": false,
+              "line_rects": [
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 105.15999603271484,
+                  "x_pt": 95.8479995727539,
+                  "y_pt": 142.04498291015625
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 12.2760009765625,
+                "width_pt": 105.15999603271484,
+                "x_pt": 95.8479995727539,
+                "y_pt": 142.04498291015625
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "1: The quick brown fo",
+              "start": 83
+            }
+          ]
+        }
+      ],
+      "targets_all": [
+        {
+          "end": 17,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 31.248046875,
+              "width_pt": 230.29998779296875,
+              "x_pt": 72.0,
+              "y_pt": 56.65997314453125
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 31.248046875,
+            "width_pt": 230.29998779296875,
+            "x_pt": 72.0,
+            "y_pt": 56.65997314453125
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "LyraReader fixture",
+          "start": 0
+        },
+        {
+          "end": 75,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 14.50799560546875,
+              "width_pt": 307.8139343261719,
+              "x_pt": 72.0,
+              "y_pt": 100.2349853515625
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 14.50799560546875,
+            "width_pt": 307.8139343261719,
+            "x_pt": 72.0,
+            "y_pt": 100.2349853515625
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "text, vector strokes, fills and hairlines on one A4 page",
+          "start": 20
+        },
+        {
+          "end": 407,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 256.7839660644531,
+              "x_pt": 72.0,
+              "y_pt": 142.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 229.44894409179688,
+              "x_pt": 72.0,
+              "y_pt": 157.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 276.3419494628906,
+              "x_pt": 72.0,
+              "y_pt": 172.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 273.9219665527344,
+              "x_pt": 72.0,
+              "y_pt": 187.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 276.96893310546875,
+              "x_pt": 72.0,
+              "y_pt": 202.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 297.75897216796875,
+              "x_pt": 72.0,
+              "y_pt": 217.04498291015625
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 87.2760009765625,
+            "width_pt": 297.75897216796875,
+            "x_pt": 72.0,
+            "y_pt": 142.04498291015625
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "Line 1: The quick brown fox jumps over the lazy dog.\r\nLine 2: 0123456789 !@#$%^&*() []{} <> /\\|;:'\",.?\r\nLine 3: Mixed CASE and lowercase — typographic dash.\r\nLine 4: Kerning pairs: AV WA To Ta Yo LT 1234567890.\r\nLine 5: This paragraph exists to make the page look real.\r\nLine 6: Compare the render against poppler at the same DPI.",
+          "start": 78
+        }
+      ],
+      "targets_per_block": [
+        [
+          {
+            "end": 17,
+            "is_block": true,
+            "line_rects": [
+              {
+                "height_pt": 31.248046875,
+                "width_pt": 230.29998779296875,
+                "x_pt": 72.0,
+                "y_pt": 56.65997314453125
+              }
+            ],
+            "page": 0,
+            "rect": {
+              "height_pt": 31.248046875,
+              "width_pt": 230.29998779296875,
+              "x_pt": 72.0,
+              "y_pt": 56.65997314453125
+            },
+            "source_font_pt": 12.2760009765625,
+            "source_text": "LyraReader fixture",
+            "start": 0
+          }
+        ],
+        [
+          {
+            "end": 75,
+            "is_block": true,
+            "line_rects": [
+              {
+                "height_pt": 14.50799560546875,
+                "width_pt": 307.8139343261719,
+                "x_pt": 72.0,
+                "y_pt": 100.2349853515625
+              }
+            ],
+            "page": 0,
+            "rect": {
+              "height_pt": 14.50799560546875,
+              "width_pt": 307.8139343261719,
+              "x_pt": 72.0,
+              "y_pt": 100.2349853515625
+            },
+            "source_font_pt": 12.2760009765625,
+            "source_text": "text, vector strokes, fills and hairlines on one A4 page",
+            "start": 20
+          }
+        ],
+        [
+          {
+            "end": 407,
+            "is_block": true,
+            "line_rects": [
+              {
+                "height_pt": 12.2760009765625,
+                "width_pt": 256.7839660644531,
+                "x_pt": 72.0,
+                "y_pt": 142.04498291015625
+              },
+              {
+                "height_pt": 12.2760009765625,
+                "width_pt": 229.44894409179688,
+                "x_pt": 72.0,
+                "y_pt": 157.04498291015625
+              },
+              {
+                "height_pt": 12.2760009765625,
+                "width_pt": 276.3419494628906,
+                "x_pt": 72.0,
+                "y_pt": 172.04498291015625
+              },
+              {
+                "height_pt": 12.2760009765625,
+                "width_pt": 273.9219665527344,
+                "x_pt": 72.0,
+                "y_pt": 187.04498291015625
+              },
+              {
+                "height_pt": 12.2760009765625,
+                "width_pt": 276.96893310546875,
+                "x_pt": 72.0,
+                "y_pt": 202.04498291015625
+              },
+              {
+                "height_pt": 12.2760009765625,
+                "width_pt": 297.75897216796875,
+                "x_pt": 72.0,
+                "y_pt": 217.04498291015625
+              }
+            ],
+            "page": 0,
+            "rect": {
+              "height_pt": 87.2760009765625,
+              "width_pt": 297.75897216796875,
+              "x_pt": 72.0,
+              "y_pt": 142.04498291015625
+            },
+            "source_font_pt": 12.2760009765625,
+            "source_text": "Line 1: The quick brown fox jumps over the lazy dog.\r\nLine 2: 0123456789 !@#$%^&*() []{} <> /\\|;:'\",.?\r\nLine 3: Mixed CASE and lowercase — typographic dash.\r\nLine 4: Kerning pairs: AV WA To Ta Yo LT 1234567890.\r\nLine 5: This paragraph exists to make the page look real.\r\nLine 6: Compare the render against poppler at the same DPI.",
+            "start": 78
+          }
+        ]
+      ]
+    }
+  },
+  {
+    "annotations": null,
+    "fixture": "multipage.pdf",
+    "page": 0,
+    "translation": {
+      "blocks": [
+        {
+          "end": 10,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 31.248046875,
+              "width_pt": 143.219970703125,
+              "x_pt": 72.0,
+              "y_pt": 56.65997314453125
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 31.248046875,
+            "width_pt": 143.219970703125,
+            "x_pt": 72.0,
+            "y_pt": 56.65997314453125
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "Page 1 of 3",
+          "start": 0
+        },
+        {
+          "end": 57,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 14.50799560546875,
+              "width_pt": 255.05996704101562,
+              "x_pt": 72.0,
+              "y_pt": 100.2349853515625
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 14.50799560546875,
+            "width_pt": 255.05996704101562,
+            "x_pt": 72.0,
+            "y_pt": 100.2349853515625
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "multi-page fixture for navigation and caching",
+          "start": 13
+        },
+        {
+          "end": 172,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 100.90298461914062,
+              "x_pt": 72.0,
+              "y_pt": 142.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 206.656982421875,
+              "x_pt": 72.0,
+              "y_pt": 157.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 212.156982421875,
+              "x_pt": 72.0,
+              "y_pt": 172.04498291015625
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 42.2760009765625,
+            "width_pt": 212.156982421875,
+            "x_pt": 72.0,
+            "y_pt": 142.04498291015625
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "Body text on page 1.\r\nEach page has a different fill colour below,\r\nso a stale tile from another page is obvious.",
+          "start": 60
+        }
+      ],
+      "target_cases": [
+        {
+          "label": "all",
+          "selection": [
+            0,
+            172
+          ],
+          "targets": [
+            {
+              "end": 10,
+              "is_block": true,
+              "line_rects": [
+                {
+                  "height_pt": 31.248046875,
+                  "width_pt": 143.219970703125,
+                  "x_pt": 72.0,
+                  "y_pt": 56.65997314453125
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 31.248046875,
+                "width_pt": 143.219970703125,
+                "x_pt": 72.0,
+                "y_pt": 56.65997314453125
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "Page 1 of 3",
+              "start": 0
+            },
+            {
+              "end": 57,
+              "is_block": true,
+              "line_rects": [
+                {
+                  "height_pt": 14.50799560546875,
+                  "width_pt": 255.05996704101562,
+                  "x_pt": 72.0,
+                  "y_pt": 100.2349853515625
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 14.50799560546875,
+                "width_pt": 255.05996704101562,
+                "x_pt": 72.0,
+                "y_pt": 100.2349853515625
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "multi-page fixture for navigation and caching",
+              "start": 13
+            },
+            {
+              "end": 172,
+              "is_block": true,
+              "line_rects": [
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 100.90298461914062,
+                  "x_pt": 72.0,
+                  "y_pt": 142.04498291015625
+                },
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 206.656982421875,
+                  "x_pt": 72.0,
+                  "y_pt": 157.04498291015625
+                },
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 212.156982421875,
+                  "x_pt": 72.0,
+                  "y_pt": 172.04498291015625
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 42.2760009765625,
+                "width_pt": 212.156982421875,
+                "x_pt": 72.0,
+                "y_pt": 142.04498291015625
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "Body text on page 1.\r\nEach page has a different fill colour below,\r\nso a stale tile from another page is obvious.",
+              "start": 60
+            }
+          ]
+        },
+        {
+          "label": "partial-first",
+          "selection": [
+            0,
+            4
+          ],
+          "targets": [
+            {
+              "end": 3,
+              "is_block": false,
+              "line_rects": [
+                {
+                  "height_pt": 31.248046875,
+                  "width_pt": 65.3800048828125,
+                  "x_pt": 72.0,
+                  "y_pt": 56.65997314453125
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 31.248046875,
+                "width_pt": 65.3800048828125,
+                "x_pt": 72.0,
+                "y_pt": 56.65997314453125
+              },
+              "source_font_pt": 18.0,
+              "source_text": "Page",
+              "start": 0
+            }
+          ]
+        },
+        {
+          "label": "cross-first-two",
+          "selection": [
+            0,
+            57
+          ],
+          "targets": [
+            {
+              "end": 10,
+              "is_block": true,
+              "line_rects": [
+                {
+                  "height_pt": 31.248046875,
+                  "width_pt": 143.219970703125,
+                  "x_pt": 72.0,
+                  "y_pt": 56.65997314453125
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 31.248046875,
+                "width_pt": 143.219970703125,
+                "x_pt": 72.0,
+                "y_pt": 56.65997314453125
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "Page 1 of 3",
+              "start": 0
+            },
+            {
+              "end": 57,
+              "is_block": true,
+              "line_rects": [
+                {
+                  "height_pt": 14.50799560546875,
+                  "width_pt": 255.05996704101562,
+                  "x_pt": 72.0,
+                  "y_pt": 100.2349853515625
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 14.50799560546875,
+                "width_pt": 255.05996704101562,
+                "x_pt": 72.0,
+                "y_pt": 100.2349853515625
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "multi-page fixture for navigation and caching",
+              "start": 13
+            }
+          ]
+        },
+        {
+          "label": "third-middle",
+          "selection": [
+            65,
+            85
+          ],
+          "targets": [
+            {
+              "end": 85,
+              "is_block": false,
+              "line_rects": [
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 72.77598571777344,
+                  "x_pt": 100.12699890136719,
+                  "y_pt": 142.04498291015625
+                },
+                {
+                  "height_pt": 12.2760009765625,
+                  "width_pt": 25.069000244140625,
+                  "x_pt": 72.0,
+                  "y_pt": 157.04498291015625
+                }
+              ],
+              "page": 0,
+              "rect": {
+                "height_pt": 27.2760009765625,
+                "width_pt": 100.90298461914062,
+                "x_pt": 72.0,
+                "y_pt": 142.04498291015625
+              },
+              "source_font_pt": 12.2760009765625,
+              "source_text": "text on page 1.\r\nEach",
+              "start": 65
+            }
+          ]
+        }
+      ],
+      "targets_all": [
+        {
+          "end": 10,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 31.248046875,
+              "width_pt": 143.219970703125,
+              "x_pt": 72.0,
+              "y_pt": 56.65997314453125
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 31.248046875,
+            "width_pt": 143.219970703125,
+            "x_pt": 72.0,
+            "y_pt": 56.65997314453125
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "Page 1 of 3",
+          "start": 0
+        },
+        {
+          "end": 57,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 14.50799560546875,
+              "width_pt": 255.05996704101562,
+              "x_pt": 72.0,
+              "y_pt": 100.2349853515625
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 14.50799560546875,
+            "width_pt": 255.05996704101562,
+            "x_pt": 72.0,
+            "y_pt": 100.2349853515625
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "multi-page fixture for navigation and caching",
+          "start": 13
+        },
+        {
+          "end": 172,
+          "is_block": true,
+          "line_rects": [
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 100.90298461914062,
+              "x_pt": 72.0,
+              "y_pt": 142.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 206.656982421875,
+              "x_pt": 72.0,
+              "y_pt": 157.04498291015625
+            },
+            {
+              "height_pt": 12.2760009765625,
+              "width_pt": 212.156982421875,
+              "x_pt": 72.0,
+              "y_pt": 172.04498291015625
+            }
+          ],
+          "page": 0,
+          "rect": {
+            "height_pt": 42.2760009765625,
+            "width_pt": 212.156982421875,
+            "x_pt": 72.0,
+            "y_pt": 142.04498291015625
+          },
+          "source_font_pt": 12.2760009765625,
+          "source_text": "Body text on page 1.\r\nEach page has a different fill colour below,\r\nso a stale tile from another page is obvious.",
+          "start": 60
+        }
+      ],
+      "targets_per_block": [
+        [
+          {
+            "end": 10,
+            "is_block": true,
+            "line_rects": [
+              {
+                "height_pt": 31.248046875,
+                "width_pt": 143.219970703125,
+                "x_pt": 72.0,
+                "y_pt": 56.65997314453125
+              }
+            ],
+            "page": 0,
+            "rect": {
+              "height_pt": 31.248046875,
+              "width_pt": 143.219970703125,
+              "x_pt": 72.0,
+              "y_pt": 56.65997314453125
+            },
+            "source_font_pt": 12.2760009765625,
+            "source_text": "Page 1 of 3",
+            "start": 0
+          }
+        ],
+        [
+          {
+            "end": 57,
+            "is_block": true,
+            "line_rects": [
+              {
+                "height_pt": 14.50799560546875,
+                "width_pt": 255.05996704101562,
+                "x_pt": 72.0,
+                "y_pt": 100.2349853515625
+              }
+            ],
+            "page": 0,
+            "rect": {
+              "height_pt": 14.50799560546875,
+              "width_pt": 255.05996704101562,
+              "x_pt": 72.0,
+              "y_pt": 100.2349853515625
+            },
+            "source_font_pt": 12.2760009765625,
+            "source_text": "multi-page fixture for navigation and caching",
+            "start": 13
+          }
+        ],
+        [
+          {
+            "end": 172,
+            "is_block": true,
+            "line_rects": [
+              {
+                "height_pt": 12.2760009765625,
+                "width_pt": 100.90298461914062,
+                "x_pt": 72.0,
+                "y_pt": 142.04498291015625
+              },
+              {
+                "height_pt": 12.2760009765625,
+                "width_pt": 206.656982421875,
+                "x_pt": 72.0,
+                "y_pt": 157.04498291015625
+              },
+              {
+                "height_pt": 12.2760009765625,
+                "width_pt": 212.156982421875,
+                "x_pt": 72.0,
+                "y_pt": 172.04498291015625
+              }
+            ],
+            "page": 0,
+            "rect": {
+              "height_pt": 42.2760009765625,
+              "width_pt": 212.156982421875,
+              "x_pt": 72.0,
+              "y_pt": 142.04498291015625
+            },
+            "source_font_pt": 12.2760009765625,
+            "source_text": "Body text on page 1.\r\nEach page has a different fill colour below,\r\nso a stale tile from another page is obvious.",
+            "start": 60
+          }
+        ]
+      ]
+    }
+  }
+]

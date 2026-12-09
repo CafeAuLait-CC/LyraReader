@@ -239,6 +239,7 @@ pub struct TextPageCacheStats {
 /// the shell has always shown them as distinct refusal categories; they are still decided by the
 /// Rust builder that produced the error, not by the shell matching substrings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub enum AiErrorCode {
     /// No provider configured.
     NotConfigured,
@@ -459,8 +460,37 @@ impl From<lyra_reader_core::LyraReaderError> for LyraReaderFfiError {
     }
 }
 
+/// Frozen document and content identity for platform cache adapters.
+#[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
+pub struct DocumentIdentityRecord {
+    pub document_id: String,
+    pub canonical_path: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+/// The same identity used by an open document, for cache migration and source checks.
+#[uniffi::export]
+pub fn document_identity_for_path(
+    path: String,
+) -> Result<DocumentIdentityRecord, LyraReaderFfiError> {
+    let identity = crate::document_id::DocumentId::of(Path::new(&path))?;
+    Ok(document_identity_record(&identity))
+}
+
+fn document_identity_record(identity: &crate::document_id::DocumentId) -> DocumentIdentityRecord {
+    DocumentIdentityRecord {
+        document_id: identity.key().to_string(),
+        canonical_path: identity.canonical_path.to_string_lossy().into_owned(),
+        size: identity.content.bytes,
+        sha256: identity.content.sha256.clone(),
+    }
+}
+
 /// Value-typed document summary, safe to copy across the boundary.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct DocumentSummary {
     /// Absolute or user-supplied path the document was opened from.
     pub path: String,
@@ -486,6 +516,7 @@ pub struct DocumentSummary {
 
 /// One kind of evidence that a document carries a digital signature.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct SignatureEvidenceRecord {
     /// Stable machine name: `sigFlags`, `docMdp`, `signatureField`, `dss` or `pdfium`.
     pub kind: String,
@@ -501,6 +532,7 @@ pub struct SignatureEvidenceRecord {
 /// save edited/filled/properties copy, annotation copy export) remain available; a modified copy
 /// has its signature material stripped so it cannot look signed but be invalid.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct SignatureStatusRecord {
     pub signed: bool,
     pub evidence: Vec<SignatureEvidenceRecord>,
@@ -510,6 +542,7 @@ pub struct SignatureStatusRecord {
 
 /// One widget of an AcroForm field, in view space (points, top-left origin).
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct FormWidgetRecord {
     /// 0-based page the widget annotation is on.
     pub page: u32,
@@ -523,6 +556,7 @@ pub struct FormWidgetRecord {
 
 /// One option of a choice or radio field.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct FormOptionRecord {
     /// The value written to `/V`.
     pub value: String,
@@ -536,6 +570,7 @@ pub struct FormOptionRecord {
 /// rectangle is in view space — the same convention as [`AnnotationRecord`] — and comes from the
 /// widget's `/Rect` through the page's `/CropBox`, `/Rotate` and `/UserUnit`.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct FormFieldRecord {
     /// Stable identity for a save: `f<object number>` of the field dictionary.
     pub id: String,
@@ -567,6 +602,7 @@ pub struct FormFieldRecord {
 
 /// The form facts and fields of a document.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct FormInfoRecord {
     pub fields: Vec<FormFieldRecord>,
     /// Encrypted files are read (when the caller has the password) but refused for filling.
@@ -580,6 +616,7 @@ pub struct FormInfoRecord {
 
 /// One field value the shell asks the writer to put into the document.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct FormFieldValueRecord {
     pub field_id: String,
     /// A text field's new value, or a choice's chosen value.
@@ -592,6 +629,7 @@ pub struct FormFieldValueRecord {
 
 /// What a successful form save did.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct FormSaveReport {
     pub destination_path: String,
     pub written_field_ids: Vec<String>,
@@ -603,6 +641,7 @@ pub struct FormSaveReport {
 
 /// One kind of annotation or field a flattened copy baked, and how many of it.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct FlattenKindCountRecord {
     pub kind: String,
     pub count: u32,
@@ -610,6 +649,7 @@ pub struct FlattenKindCountRecord {
 
 /// One annotation a flattened copy deliberately keeps, with the reason a person can read.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct KeptAnnotationRecord {
     pub page: u32,
     pub kind: String,
@@ -619,6 +659,7 @@ pub struct KeptAnnotationRecord {
 
 /// One form field a flattened copy deliberately keeps.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct KeptFieldRecord {
     pub name: String,
     pub kind: String,
@@ -627,6 +668,7 @@ pub struct KeptFieldRecord {
 
 /// What a successful flattened copy did.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct FlattenReportRecord {
     pub destination_path: String,
     pub pages: u32,
@@ -646,6 +688,7 @@ pub struct FlattenReportRecord {
 
 /// The facts and editable `/Info` entries of a document.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct DocumentInfoRecord {
     pub title: String,
     pub author: String,
@@ -659,6 +702,7 @@ pub struct DocumentInfoRecord {
 
 /// What a successful properties save did.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct PropertiesSaveReport {
     pub destination_path: String,
     pub written_keys: Vec<String>,
@@ -674,6 +718,7 @@ pub struct PropertiesSaveReport {
 /// modes the shell can actually draw cross the FFI boundary today. `Facing` means the book
 /// convention: page 1 alone, then 2–3, 4–5, … with odd pages on the right.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub enum ReaderLayout {
     Continuous,
     Facing,
@@ -1269,6 +1314,7 @@ pub fn pdf_date_millis(value: String) -> Option<i64> {
 
 /// Size of a page in points, already accounting for `/Rotate`.
 #[derive(Debug, Clone, Copy, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct PageSize {
     pub width_pt: f64,
     pub height_pt: f64,
@@ -1281,6 +1327,7 @@ pub struct PageSize {
 /// `docs/03-rendering.md` §5. The shell uploads it and draws a quad; until the tile
 /// pipeline lands (T1.5–T1.7) a whole page is one texture.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct PageBitmap {
     pub width_px: u32,
     pub height_px: u32,
@@ -1349,6 +1396,7 @@ pub struct DocumentMetadataRecord {
 ///
 /// Provenance is not part of the request: an edited value is the reader's, not the file's.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct MetadataDraftRecord {
     pub title: String,
     pub authors: Vec<String>,
@@ -1417,6 +1465,7 @@ pub fn generate_bibtex_entry(draft: MetadataDraftRecord) -> String {
 /// become `?`: the writer encodes it through `.notdef` with its exact Unicode in `/ToUnicode`, so
 /// `/Contents` and text extraction stay exact while the page shows a missing-glyph box.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AppearanceCoverageRecord {
     /// Family name of the bundled font (currently `LyraReader Sans SC`).
     pub family: String,
@@ -1453,6 +1502,7 @@ pub fn appearance_font_coverage(
 /// disables those controls with the same sentence. Reading aids (zoom, scroll, search,
 /// selection, summaries) are unaffected because they run on the synthetic PDF.
 #[derive(Clone, Debug, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct XfaStatusRecord {
     /// True when the file carries `/AcroForm /XFA`; false for every ordinary PDF.
     pub is_xfa: bool,
@@ -1704,6 +1754,7 @@ pub struct ResolvedReference {
 /// Reported for checks and measurements (and visible in the app's stderr log), not shown in the
 /// UI. `Hit` means no index component was derived from the PDF for this document instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub enum IndexCacheOutcome {
     /// No index access has happened yet, so nothing was looked up.
     NotAttempted,
@@ -1732,6 +1783,7 @@ pub enum IndexCacheOutcome {
 /// metadata, outline); a cache hit leaves it at zero, which is the check that a second open did
 /// not reparse anything.
 #[derive(Clone, Debug)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct IndexCacheReport {
     pub outcome: IndexCacheOutcome,
     pub cache_path: String,
@@ -1779,6 +1831,118 @@ impl Default for IndexRuntime {
             write_disabled: false,
             write_error: None,
         }
+    }
+}
+
+impl LyraReaderDocument {
+    /// Validate a 100% page-local, top-left view rectangle without allocating or rasterizing.
+    /// Shared by frozen-region restoration and the bitmap reader.
+    pub fn validate_view_region(
+        &self,
+        page: u32,
+        region: (f64, f64, f64, f64),
+    ) -> Result<(), LyraReaderFfiError> {
+        let (x_pt, y_pt, width_pt, height_pt) = region;
+        if page >= self.backend.page_count() {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Document,
+                message: lyra_reader_core::page_out_of_range_message(
+                    page,
+                    self.backend.page_count(),
+                ),
+            });
+        }
+        if !(x_pt.is_finite()
+            && y_pt.is_finite()
+            && width_pt.is_finite()
+            && height_pt.is_finite()
+            && width_pt > 0.0
+            && height_pt > 0.0
+            && (x_pt + width_pt).is_finite()
+            && (y_pt + height_pt).is_finite())
+        {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Document,
+                message: format!(
+                    "region ({x_pt}, {y_pt}, {width_pt}×{height_pt}) must be finite with positive dimensions"
+                ),
+            });
+        }
+        let geometry = self.backend.page_info(PageIndex(page))?.geometry;
+        let page_size = geometry.view_size(1.0);
+        let tolerance = 1e-6;
+        if x_pt < -tolerance
+            || y_pt < -tolerance
+            || x_pt + width_pt > page_size.width + tolerance
+            || y_pt + height_pt > page_size.height + tolerance
+        {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Document,
+                message: format!(
+                    "region ({x_pt}, {y_pt}, {width_pt}×{height_pt}) is outside the page bounds ({}, {})",
+                    page_size.width, page_size.height
+                ),
+            });
+        }
+
+        Ok(())
+    }
+
+    /// An opaque, physical-pixel screen crop. Not exported through UniFFI: existing
+    /// platform/print/crop consumers retain their grayscale and alpha contracts.
+    pub fn rasterize_screen_region(
+        &self,
+        page: u32,
+        scale: f64,
+        region: ContentBoxRecord,
+        annotations: bool,
+    ) -> Result<PageBitmap, LyraReaderFfiError> {
+        self.rasterize_region_bitmap(
+            page,
+            scale,
+            (region.x, region.y, region.width, region.height),
+            false,
+            annotations,
+            true,
+        )
+    }
+
+    fn rasterize_region_bitmap(
+        &self,
+        page: u32,
+        scale: f64,
+        region: (f64, f64, f64, f64),
+        transparent_background: bool,
+        annotations: bool,
+        lcd_text: bool,
+    ) -> Result<PageBitmap, LyraReaderFfiError> {
+        let (x_pt, y_pt, width_pt, height_pt) = region;
+        let mut request = region_raster_request(
+            self,
+            page,
+            scale,
+            ContentBoxRecord {
+                x: x_pt,
+                y: y_pt,
+                width: width_pt,
+                height: height_pt,
+            },
+            transparent_background,
+        )?;
+        request.flags.annotations = annotations;
+        request.flags.lcd_text = lcd_text;
+        let scale = request.scale;
+        let tile = self.backend.rasterize(&request)?;
+
+        Ok(PageBitmap {
+            width_px: tile.size.width.round() as u32,
+            height_px: tile.size.height.round() as u32,
+            stride: tile.stride as u32,
+            width_pt,
+            height_pt,
+            scale_used: scale,
+            pixels: tile.pixels,
+        })
     }
 }
 
@@ -1895,6 +2059,11 @@ impl LyraReaderDocument {
     /// open handle still describes the bytes it parsed, which is what its other records mean).
     pub fn document_id(&self) -> String {
         self.document_id.key().to_string()
+    }
+
+    /// Frozen identity of the bytes this handle opened; this never hashes again.
+    pub fn document_identity(&self) -> DocumentIdentityRecord {
+        document_identity_record(&self.document_id)
     }
 
     /// The SHA-256 of the bytes this handle was opened from.
@@ -2182,30 +2351,35 @@ impl LyraReaderDocument {
         height_pt: f64,
         transparent_background: bool,
     ) -> Result<PageBitmap, LyraReaderFfiError> {
-        let request = region_raster_request(
-            self,
+        self.rasterize_region_bitmap(
             page,
             scale,
-            ContentBoxRecord {
-                x: x_pt,
-                y: y_pt,
-                width: width_pt,
-                height: height_pt,
-            },
+            (x_pt, y_pt, width_pt, height_pt),
             transparent_background,
-        )?;
-        let scale = request.scale;
-        let tile = self.backend.rasterize(&request)?;
+            false,
+            false,
+        )
+    }
 
-        Ok(PageBitmap {
-            width_px: tile.size.width.round() as u32,
-            height_px: tile.size.height.round() as u32,
-            stride: tile.stride as u32,
-            width_pt,
-            height_pt,
-            scale_used: scale,
-            pixels: tile.pixels,
-        })
+    /// An opaque crop with the PDF's annotation appearances burned in, for printing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn rasterize_region_with_annotations(
+        &self,
+        page: u32,
+        scale: f64,
+        x_pt: f64,
+        y_pt: f64,
+        width_pt: f64,
+        height_pt: f64,
+    ) -> Result<PageBitmap, LyraReaderFfiError> {
+        self.rasterize_region_bitmap(
+            page,
+            scale,
+            (x_pt, y_pt, width_pt, height_pt),
+            false,
+            true,
+            false,
+        )
     }
 
     /// Extracts the text layer of `page`.
@@ -2218,8 +2392,7 @@ impl LyraReaderDocument {
     /// fresh read, and the build also prepares the selection cache as a side effect, so the
     /// page the shell just loaded answers its first pointer event without another PDFium read.
     ///
-    /// This is the **only** method that extracts a page for the selection cache. The
-    /// synchronous hit-test/range/string entry points below never call PDFium; on a cache miss
+    /// The synchronous hit-test/range/string entry points below never call PDFium; on a cache miss
     /// they return `Ok(None)` ("not prepared") and the shell answers from its own page model.
     pub fn text_page(&self, page: u32) -> Result<TextPage, LyraReaderFfiError> {
         let model = self.extract_text_page(page)?;
@@ -3189,6 +3362,7 @@ impl LyraReaderDocument {
                         .to_string(),
             });
         }
+        Self::ensure_merge_inputs_not_xfa(&others)?;
         let others: Vec<PathBuf> = others.into_iter().map(PathBuf::from).collect();
         if others.iter().any(|other| {
             other.canonicalize().unwrap_or_else(|_| other.clone())
@@ -3903,7 +4077,28 @@ impl LyraReaderDocument {
         &self,
         request: AiPlanRequestRecord,
     ) -> Result<AiPlanRecord, LyraReaderFfiError> {
-        self.prepare_ai_plan_inner(request, None)
+        self.prepare_ai_plan_inner(request, None, None)
+    }
+
+    /// Build a local preview from the same filtered scalar selection the reader copies.
+    pub fn prepare_inplace_translation_plan(
+        &self,
+        request: AiPlanRequestRecord,
+    ) -> Result<AiPlanRecord, LyraReaderFfiError> {
+        if request.action != AiActionRecord::TranslateSelection {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Recoverable,
+                message: "An in-place translation requires a translation action.".into(),
+            });
+        }
+        let selection = request
+            .selection
+            .ok_or_else(|| LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Recoverable,
+                message: "Select text to translate.".into(),
+            })?;
+        let source = self.ai_selected_text(selection)?;
+        self.prepare_ai_plan_inner(request, None, Some(source))
     }
 
     /// Resolve a saved paragraph on the current page without a provider request.
@@ -3943,15 +4138,35 @@ impl LyraReaderDocument {
         request: AiPlanRequestRecord,
         options: AiReadingOptionsRecord,
     ) -> Result<AiPlanRecord, LyraReaderFfiError> {
-        self.prepare_ai_plan_inner(request, Some(options))
+        self.prepare_ai_plan_inner(request, Some(options), None)
     }
 }
 
 impl LyraReaderDocument {
+    fn ai_selected_text(&self, range: AiSelectionRecord) -> Result<String, LyraReaderFfiError> {
+        if self.prepared_selection_text_page(range.page)?.is_none() {
+            self.text_page(range.page)?;
+        }
+        let text = self
+            .prepared_selection_text_page(range.page)?
+            .ok_or_else(|| LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Recoverable,
+                message: "The selected page text is not prepared.".into(),
+            })?;
+        if range.start > range.end || range.end as usize >= text.chars().len() {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Recoverable,
+                message: "The selection range is outside the current page.".into(),
+            });
+        }
+        Ok(text.string_in_range(range.start, range.end))
+    }
+
     fn prepare_ai_plan_inner(
         &self,
         request: AiPlanRequestRecord,
         reading: Option<AiReadingOptionsRecord>,
+        translation_source: Option<String>,
     ) -> Result<AiPlanRecord, LyraReaderFfiError> {
         let action = match request.action {
             AiActionRecord::SummarizePage => AiAction::SummarizePage,
@@ -3990,7 +4205,7 @@ impl LyraReaderDocument {
                 ),
             });
         }
-        let selection = request.selection.map(|selection| AiSelectionRange {
+        let mut selection = request.selection.map(|selection| AiSelectionRange {
             page: selection.page,
             start: selection.start,
             end: selection.end,
@@ -4135,26 +4350,59 @@ impl LyraReaderDocument {
             return Ok(ai_plan_record(plan));
         }
 
-        // Selection-only summary and translation send only the exact selected target.
-        // Questions can retrieve context; a document summary needs every page.
-        let page_list: Vec<u32> = if reading
-            .as_ref()
-            .is_some_and(|options| options.kind == "note")
-        {
-            vec![request.current_page]
-        } else if matches!(
-            action,
-            AiAction::TranslateSelection | AiAction::SummarizeSelection
-        ) {
-            vec![selection_only_page(selection)?]
+        let reading_range = request.selection.filter(|_| {
+            !request.document_knowledge
+                && reading.as_ref().is_some_and(|options| {
+                    matches!(options.kind.as_str(), "summary" | "translation" | "term")
+                })
+        });
+        let pages = if let Some(range) = reading_range {
+            // The canvas range is over the untouched page indices. The selection reader
+            // applies the same excluded-glyph mask as Copy. Rebase only this local plan,
+            // keeping the caller's original range valid for source/history navigation.
+            let text = self.ai_selected_text(range)?;
+            let end = text
+                .chars()
+                .count()
+                .checked_sub(1)
+                .and_then(|end| u32::try_from(end).ok())
+                .ok_or_else(|| LyraReaderFfiError::InvalidArgument {
+                    severity: ErrorSeverity::Recoverable,
+                    message: "Select a readable passage within the supported size.".into(),
+                })?;
+            selection = Some(AiSelectionRange {
+                page: range.page,
+                start: 0,
+                end,
+            });
+            vec![PageText {
+                page: range.page,
+                text,
+                chars: Vec::new(),
+            }]
         } else {
-            (0..page_count).collect()
+            // Selection-only summary and translation need one page. Questions can
+            // retrieve context, and document summaries need every page.
+            let page_list: Vec<u32> = if reading
+                .as_ref()
+                .is_some_and(|options| options.kind == "note")
+            {
+                vec![request.current_page]
+            } else if matches!(
+                action,
+                AiAction::TranslateSelection | AiAction::SummarizeSelection
+            ) {
+                vec![selection_only_page(selection)?]
+            } else {
+                (0..page_count).collect()
+            };
+            let mut pages = Vec::with_capacity(page_list.len());
+            for page in page_list {
+                let (text, chars) = self.ai_page(page)?;
+                pages.push(PageText { page, text, chars });
+            }
+            pages
         };
-        let mut pages = Vec::with_capacity(page_list.len());
-        for page in page_list {
-            let (text, chars) = self.ai_page(page)?;
-            pages.push(PageText { page, text, chars });
-        }
 
         let temperature = request.temperature.and_then(|value| {
             if value.is_finite() {
@@ -4231,7 +4479,9 @@ impl LyraReaderDocument {
                 settings,
                 document_knowledge: knowledge,
             };
-            if request.document_knowledge {
+            if let Some(source) = translation_source {
+                lyra_reader_ai::chat::build_inplace_translation_plan(input, source)?
+            } else if request.document_knowledge {
                 build_document_knowledge_plan(input)?
             } else if let Some(options) = reading {
                 lyra_reader_ai::chat::build_reading_task(input, &options.kind, &options.detail)?
@@ -4777,7 +5027,7 @@ impl LyraReaderDocument {
     ///
     /// This is the one place that performs the page-space→view-space Y flip for selection; the
     /// cache, the hit test and the box→range methods all read the same geometry.
-    fn extract_text_page(
+    pub(crate) fn extract_text_page(
         &self,
         page: u32,
     ) -> Result<lyra_reader_text::TextPage, LyraReaderFfiError> {
@@ -4824,8 +5074,8 @@ impl LyraReaderDocument {
 
     /// Prepares `page` and counts the PDFium extraction that produced it.
     ///
-    /// Only [`LyraReaderDocument::text_page`] calls this; the synchronous selection entry points
-    /// deliberately cannot, so `loads` also proves that a pointer event never extracts.
+    /// The synchronous selection entry points cannot call this, so `loads` also
+    /// proves that a pointer event never extracts.
     fn retain_selection_text_page(
         &self,
         page: u32,
@@ -4847,7 +5097,7 @@ impl LyraReaderDocument {
     /// This method never extracts. The only failure it can report is an out-of-range page,
     /// which is an InvalidArgument rather than "not prepared"; keeping real failures as `Err`
     /// is what lets the shell tell a missing page from a page it merely has not loaded yet.
-    fn prepared_selection_text_page(
+    pub fn prepared_selection_text_page(
         &self,
         page: u32,
     ) -> Result<Option<Arc<lyra_reader_text::SelectionTextPage>>, LyraReaderFfiError> {
@@ -4869,6 +5119,22 @@ impl LyraReaderDocument {
         }
         cache.misses += 1;
         Ok(None)
+    }
+
+    /// Worker-only selection preparation for writing a text markup. Keep the
+    /// returned page alive even if another worker evicts its cache entry.
+    pub fn load_selection_text_page(
+        &self,
+        page: u32,
+    ) -> Result<Arc<lyra_reader_text::SelectionTextPage>, LyraReaderFfiError> {
+        if let Some(prepared) = self.prepared_selection_text_page(page)? {
+            return Ok(prepared);
+        }
+        let prepared = Arc::new(lyra_reader_text::SelectionTextPage::new(
+            self.extract_text_page(page)?,
+        ));
+        self.retain_selection_text_page(page, Arc::clone(&prepared));
+        Ok(prepared)
     }
 }
 
@@ -5187,6 +5453,41 @@ impl LyraReaderDocument {
             return Err(
                 lyra_reader_core::LyraReaderError::new(ErrorCode::ReadOnly, message).into(),
             );
+        }
+        Ok(())
+    }
+
+    /// An appended form is also read-only: importing its fallback page would silently lose
+    /// the XML form. Use the existing structural detector without generating synthetic pages.
+    fn ensure_merge_inputs_not_xfa(paths: &[String]) -> Result<(), LyraReaderFfiError> {
+        use lyra_reader_xfa::{Detection, XfaError};
+        for path in paths {
+            match lyra_reader_xfa::packets::detect(Path::new(path), None) {
+                Ok(Detection::Xfa(_)) | Err(XfaError::Malformed(_)) => {
+                    return Err(lyra_reader_core::LyraReaderError::new(
+                        ErrorCode::ReadOnly,
+                        lyra_reader_xfa::READ_ONLY_REASON,
+                    )
+                    .into());
+                }
+                Ok(Detection::NotXfa { .. } | Detection::PasswordRequired)
+                | Err(XfaError::PasswordRequired) => {
+                    // The native merge writer retains its existing role-specific encrypted
+                    // input refusal, including forms whose password prevents structural detection.
+                }
+                Err(error) => {
+                    let code = match &error {
+                        XfaError::Io(_) => ErrorCode::Io,
+                        _ => ErrorCode::CorruptDocument,
+                    };
+                    return Err(lyra_reader_core::LyraReaderError::new(
+                        code,
+                        "An appended PDF could not be checked for XFA; no output was written.",
+                    )
+                    .with_detail(error.to_string())
+                    .into());
+                }
+            }
         }
         Ok(())
     }
@@ -6559,45 +6860,7 @@ fn region_raster_request(
             message: format!("scale must be positive and finite, got {scale}"),
         });
     }
-    let page_count = document.backend.page_count();
-    lyra_reader_core::checked_page_index(page, page_count, |page| {
-        LyraReaderFfiError::InvalidArgument {
-            severity: ErrorSeverity::Document,
-            message: lyra_reader_core::page_out_of_range_message(page, page_count),
-        }
-    })?;
-    if !(x_pt.is_finite()
-        && y_pt.is_finite()
-        && width_pt.is_finite()
-        && height_pt.is_finite()
-        && width_pt > 0.0
-        && height_pt > 0.0
-        && (x_pt + width_pt).is_finite()
-        && (y_pt + height_pt).is_finite())
-    {
-        return Err(LyraReaderFfiError::InvalidArgument {
-            severity: ErrorSeverity::Document,
-            message: format!(
-                "region ({x_pt}, {y_pt}, {width_pt}×{height_pt}) must be finite with positive dimensions"
-            ),
-        });
-    }
-    let geometry = document.backend.page_info(PageIndex(page))?.geometry;
-    let page_size = geometry.view_size(1.0);
-    let tolerance = 1e-6;
-    if x_pt < -tolerance
-        || y_pt < -tolerance
-        || x_pt + width_pt > page_size.width + tolerance
-        || y_pt + height_pt > page_size.height + tolerance
-    {
-        return Err(LyraReaderFfiError::InvalidArgument {
-            severity: ErrorSeverity::Document,
-            message: format!(
-                "region ({x_pt}, {y_pt}, {width_pt}×{height_pt}) is outside the page bounds ({}, {})",
-                page_size.width, page_size.height
-            ),
-        });
-    }
+    document.validate_view_region(page, (x_pt, y_pt, width_pt, height_pt))?;
 
     // A caller can request an arbitrary region, so apply the same pixel and edge limits as a
     // whole-page bitmap before asking PDFium to allocate it.
@@ -6621,6 +6884,7 @@ fn region_raster_request(
 
 /// One link: a clickable box plus where it leads.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct LinkRecord {
     pub x_pt: f64,
     pub y_pt: f64,
@@ -6638,6 +6902,7 @@ pub struct LinkRecord {
 
 /// A rectangle on a page, in view space (points, top-left origin).
 #[derive(Debug, Clone, Copy, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct LinkRegion {
     pub x_pt: f64,
     pub y_pt: f64,
@@ -6663,6 +6928,7 @@ pub struct LinkRegion {
 /// the file carries an image this reader cannot decode; the stamp is then listed with the reason
 /// instead of drawn as an empty box.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct StampRecord {
     pub text: Option<String>,
     /// `approved`, `reviewed`, `draft`, `confidential`, `date`, `signature` or `custom`.
@@ -6676,6 +6942,7 @@ pub struct StampRecord {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AnnotationRecord {
     /// Page the annotation is on (0-based).
     pub page: u32,
@@ -6810,6 +7077,7 @@ struct AnnotationScanCache {
 
 /// One point of an ink stroke or a line, in view space (points, top-left origin).
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AnnotationPoint {
     pub x_pt: f64,
     pub y_pt: f64,
@@ -6817,6 +7085,7 @@ pub struct AnnotationPoint {
 
 /// One quadrilateral of an annotation's `/QuadPoints`, in view space.
 #[derive(Debug, Clone, Copy, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AnnotationQuad {
     pub x_pt: f64,
     pub y_pt: f64,
@@ -6826,6 +7095,7 @@ pub struct AnnotationQuad {
 
 /// An annotation colour, 8-bit sRGB.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AnnotationColorRecord {
     pub red: u8,
     pub green: u8,
@@ -6839,6 +7109,7 @@ pub struct AnnotationColorRecord {
 /// `quads` are the text boxes and `contents` is the comment attached to the mark (what the
 /// shell's `note` field is).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub enum AnnotationWriteKind {
     Highlight,
     Underline,
@@ -7062,6 +7333,7 @@ pub struct AnnotationKindFlagsRecord {
 /// The shell reads these instead of restating them, so a change to a limit or a default is one
 /// Rust edit and both sides move together.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize))]
 pub struct AnnotationRulesRecord {
     pub max_annotations: u32,
     pub max_bookmarks: u32,
@@ -7723,6 +7995,7 @@ pub fn reorder_bookmark_slots(
 /// `y_pt` is page-local view space (0 at the page top), the same value the annotation cache stores, so a
 /// bookmark survives a zoom change, a resize and a layout switch.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct WriteBookmarkRecord {
     /// The cached bookmark's UUID string, written as the private `/LyraReaderID` key so a
     /// reopened document can adopt the file's bookmarks with their identities intact.
@@ -7739,6 +8012,7 @@ pub struct WriteBookmarkRecord {
 /// conversion into PDF page space, including `/CropBox`, `/Rotate` and `/UserUnit`; the shell
 /// does not multiply by its canvas zoom to cross the boundary.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct WriteAnnotationRecord {
     /// Stable identity written as `/NM`; the shell uses the cached annotation's UUID string so a saved
     /// annotation can be recognised after reopening.
@@ -7793,6 +8067,7 @@ pub struct WriteAnnotationRecord {
 /// the file's `/NM` (unless `assign_name` fills in a missing one), author, flags, popup, parent,
 /// reply links and every key this reader does not model.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AnnotationUpdateRecord {
     pub target: String,
     pub annotation: WriteAnnotationRecord,
@@ -7803,6 +8078,7 @@ pub struct AnnotationUpdateRecord {
 
 /// One annotation the shell asks the writer to remove, with its reply thread and popup.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AnnotationDeleteRecord {
     pub target: String,
     /// Page the annotation is on, for a clearer refusal when it has moved. The writer resolves
@@ -7813,6 +8089,7 @@ pub struct AnnotationDeleteRecord {
 /// What a successful write did. Every value is about the *file that was written*, not about the
 /// request: `written_ids` comes back so the shell removes exactly those cached entries.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AnnotationSaveReport {
     pub destination_path: String,
     pub written_ids: Vec<String>,
@@ -7857,6 +8134,7 @@ pub struct AnnotationSaveReport {
 /// with the open page's own geometry before the engine sees it. `crop` is the exception: it is a
 /// normalized fraction of the image and is already independent of page space.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct ContentBoxRecord {
     pub x: f64,
     pub y: f64,
@@ -7883,6 +8161,7 @@ impl From<ContentBoxRecord> for lyra_reader_pdfium::content_edit::ContentBox {
 /// validated by [`content_command`] because UniFFI has no fixed-length array type. `alignment`
 /// stays the engine's integer form (0 left, 1 centre, 2 right), validated by the layout writer.
 #[derive(Debug, Clone, uniffi::Enum)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub enum ContentCommandRecord {
     Transform {
         revision: String,
@@ -7941,6 +8220,39 @@ pub enum ContentCommandRecord {
         page: Option<u32>,
         uri: Option<String>,
     },
+}
+
+impl ContentCommandRecord {
+    /// The immutable PDF revision the shell inspected before constructing this command.
+    pub fn revision(&self) -> &str {
+        match self {
+            Self::Transform { revision, .. }
+            | Self::ReplaceText { revision, .. }
+            | Self::InsertText { revision, .. }
+            | Self::Delete { revision, .. }
+            | Self::Redact { revision, .. }
+            | Self::InsertImage { revision, .. }
+            | Self::ReplaceImage { revision, .. }
+            | Self::CropImage { revision, .. }
+            | Self::SetLink { revision, .. } => revision,
+        }
+    }
+    /// Rebase only after the original command revision was checked and cached annotations
+    /// were materialized in the working PDF. Object identity and all edit values stay intact.
+    pub fn replacing_revision(mut self, value: String) -> Self {
+        match &mut self {
+            Self::Transform { revision, .. }
+            | Self::ReplaceText { revision, .. }
+            | Self::InsertText { revision, .. }
+            | Self::Delete { revision, .. }
+            | Self::Redact { revision, .. }
+            | Self::InsertImage { revision, .. }
+            | Self::ReplaceImage { revision, .. }
+            | Self::CropImage { revision, .. }
+            | Self::SetLink { revision, .. } => *revision = value,
+        }
+        self
+    }
 }
 
 /// Converts the typed shell request into the engine command.
@@ -8073,6 +8385,7 @@ fn content_command(
 /// `destination = page - 1` and moving it down is `destination = page` on a document with at
 /// least one page after it.
 #[derive(Debug, Clone, uniffi::Enum)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub enum PageOperationRecord {
     Rotate {
         pages: Vec<u32>,
@@ -8096,6 +8409,7 @@ pub enum PageOperationRecord {
 
 /// The result of a page operation or of publishing a page-edit revision.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct PageEditReport {
     /// The file that was written.
     pub destination_path: String,
@@ -8115,6 +8429,7 @@ pub struct PageEditReport {
 
 /// One output of a split, as the shell requested it.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct SplitPartRecord {
     /// Where this part should be written.
     pub destination_path: String,
@@ -8124,6 +8439,7 @@ pub struct SplitPartRecord {
 
 /// What a split wrote for one part.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct SplitOutputRecord {
     pub destination_path: String,
     pub page_count: u32,
@@ -8135,6 +8451,7 @@ pub struct SplitOutputRecord {
 
 /// What a split wrote.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct SplitReportRecord {
     pub parts: Vec<SplitOutputRecord>,
     pub source_page_count: u32,
@@ -8143,6 +8460,7 @@ pub struct SplitReportRecord {
 
 /// What a merge wrote.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct MergeReportRecord {
     pub destination_path: String,
     /// Sum of every input's page count.
@@ -8361,6 +8679,7 @@ struct FigureScanState {
 /// `kind` + `label` resolve against [`FigureRecord`]s; `start`/`end` address the page's text
 /// layer, the same range [`CitationRecord`] uses for a citation.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct CaptionMentionRecord {
     pub page: u32,
     pub kind: String,
@@ -8377,6 +8696,7 @@ pub struct CaptionMentionRecord {
 
 /// One search hit: a character range in a page's text layer.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct SearchHit {
     pub page: u32,
     /// First matching character index.
@@ -8693,6 +9013,7 @@ fn text_of(raw: &lyra_reader_core::RawTextPage) -> String {
 
 /// One character of a page's text layer, boxed in **view space** (points, top-left origin).
 #[derive(Debug, Clone, Copy, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextChar {
     pub unicode: u32,
     pub x_pt: f64,
@@ -8703,6 +9024,7 @@ pub struct TextChar {
 
 /// A page's text layer plus the whole-page string.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct TextPage {
     pub page: u32,
     pub chars: Vec<TextChar>,
@@ -8715,6 +9037,7 @@ pub struct TextPage {
 }
 
 /// One closed character range into a page's text layer.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
 pub struct TextRange {
     pub start: u32,
@@ -8747,6 +9070,7 @@ fn text_page_record(
 }
 
 /// One rectangle in view/page-local points (top-left origin) for text-domain records.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct TextRectRecord {
     pub x_pt: f64,
@@ -8759,6 +9083,7 @@ pub struct TextRectRecord {
 ///
 /// `start`/`end` are **inclusive** character indices into the page's `TextPage.chars`; the shell
 /// keeps using its existing closed ranges. Rectangles are in view space at 100% zoom.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TranslationBlockRecord {
     pub page: u32,
@@ -8773,6 +9098,7 @@ pub struct TranslationBlockRecord {
 
 /// One translation target: a whole block (`is_block`) or a free selection over the selection
 /// lines. `start`/`end` are inclusive.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct TranslationTargetRecord {
     pub page: u32,
@@ -9132,6 +9458,7 @@ pub fn annotation_clusters(
 
 /// One rasterized tile of a page.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct TileBitmap {
     pub page: u32,
     /// Pyramid level; the raster scale is `2^lod`.
@@ -9149,6 +9476,7 @@ pub struct TileBitmap {
 /// its own fallback for those pages, so the visible geometry matches the historical US Letter
 /// box while the engine no longer reports a size it does not have.
 #[derive(Debug, Clone, Copy, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct PagePlacementRecord {
     pub index: u32,
     pub top_pt: f64,
@@ -9286,6 +9614,7 @@ impl LyraReaderEngine {
 
 /// Presentation-independent reading-task settings.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Deserialize))]
 pub struct AiReadingOptionsRecord {
     pub kind: String,
     pub detail: String,
@@ -9293,6 +9622,7 @@ pub struct AiReadingOptionsRecord {
 
 /// What the reader asked the assistant to do, as the Swift panel names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub enum AiActionRecord {
     SummarizePage,
     SummarizeSelection,
@@ -9311,6 +9641,7 @@ pub enum AiActionRecord {
 
 /// A selected character range on one page (0-based, inclusive).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiSelectionRecord {
     pub page: u32,
     pub start: u32,
@@ -9320,6 +9651,7 @@ pub struct AiSelectionRecord {
 /// A marquee-selected page region. `page` is 0-based; the rectangle is page-local view space in
 /// points, top-left origin, exactly what `rasterize_region` and the text layer use.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiRegionRecord {
     pub page: u32,
     pub x_pt: f64,
@@ -9347,21 +9679,30 @@ pub struct AiRegionTextRecord {
 /// One previous document-chat exchange. `answer` is what the reader saw; the shell trims the
 /// list to the bound before asking for a plan.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiConversationTurnRecord {
     pub question: String,
     pub answer: String,
 }
 
+/// Shared presentation bound for Rust desktop adapters. This is not a new C/UniFFI entry point.
+pub fn ai_chat_history_limit() -> usize {
+    lyra_reader_ai::chat::MAX_CHAT_HISTORY_TURNS
+}
+
 /// Everything needed to build a preview. The API key is deliberately absent.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiPlanRequestRecord {
     pub action: AiActionRecord,
+    #[cfg_attr(feature = "desktop-json", serde(default))]
     pub document_knowledge: bool,
     pub current_page: u32,
     pub selection: Option<AiSelectionRecord>,
     pub question: Option<String>,
     pub language: Option<String>,
     /// Oldest first. Only used by document chat.
+    #[cfg_attr(feature = "desktop-json", serde(default))]
     pub history: Vec<AiConversationTurnRecord>,
     /// Present only for `region_question`.
     pub region: Option<AiRegionRecord>,
@@ -9382,6 +9723,7 @@ pub struct AiPlanRequestRecord {
 
 /// One part summary used by the consolidation request.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiMergePartRecord {
     pub index: u32,
     pub total: u32,
@@ -9391,6 +9733,7 @@ pub struct AiMergePartRecord {
 
 /// The local input to the consolidation request. It carries part summaries, not page text.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiMergePlanRequestRecord {
     pub document_title: String,
     pub parts: Vec<AiMergePartRecord>,
@@ -9406,6 +9749,7 @@ pub struct AiMergePlanRequestRecord {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiHeaderRecord {
     pub name: String,
     pub value: String,
@@ -9414,6 +9758,7 @@ pub struct AiHeaderRecord {
 /// The exact PNG one request carries. The plan carries these captured bytes, not an encoded
 /// copy; the selected transport encodes them once into its own data URL.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiPlanImageRecord {
     pub png: Vec<u8>,
     pub width_px: u32,
@@ -9425,6 +9770,7 @@ pub struct AiPlanImageRecord {
 /// transport with [`render_ai_plan`]. The API key is added only when the reader presses Send, so
 /// it can never appear here.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiPlanPartRecord {
     pub index: u32,
     pub total: u32,
@@ -9455,6 +9801,7 @@ pub enum AiWireTransport {
 /// A page-local rectangle of a retrieved passage, in 100% view space. The shell highlights these
 /// briefly when a citation chip is clicked; they are never written to the PDF or the annotation cache.
 #[derive(Debug, Clone, Copy, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiSourceRectRecord {
     pub x_pt: f64,
     pub y_pt: f64,
@@ -9464,6 +9811,7 @@ pub struct AiSourceRectRecord {
 
 /// One retrieved passage attached to a plan. `page` is 1-based and matches `[p.N]`.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiSourceRecord {
     pub page: u32,
     pub snippet: String,
@@ -9472,6 +9820,7 @@ pub struct AiSourceRecord {
 
 /// The complete, previewable plan for one action.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiPlanRecord {
     pub action: AiActionRecord,
     pub action_label: String,
@@ -9506,6 +9855,7 @@ pub struct AiPlanRecord {
 
 /// A validated base URL: the settings panel and the preview show the same normalised values.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiEndpointRecord {
     pub base_url: String,
     pub endpoint: String,
@@ -9559,6 +9909,7 @@ pub fn validate_ai_model(model: String) -> Result<String, LyraReaderFfiError> {
 
 /// One level of the layered summary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub enum AiSummaryLayerRecord {
     /// One paragraph for the whole document, from a bounded prefix of its pages.
     Abstract,
@@ -9587,6 +9938,7 @@ pub struct AiSummarySectionRecord {
 /// What the shell asks one layer to build. The outline lives in the shell's sidebar model, so
 /// the section ranges arrive here rather than being derived a second time.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiSummaryUnitRequestRecord {
     pub kind: AiSummaryLayerRecord,
     /// 0-based position within the layer; the row identity for matching results.
@@ -9624,6 +9976,7 @@ pub struct AiSummaryRequestRecord {
 
 /// The text one unit sends and the hash the cache keys on, without prompts.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiSummaryFingerprintRecord {
     pub index: u32,
     pub kind: AiSummaryLayerRecord,
@@ -9685,6 +10038,7 @@ pub struct AiSummaryPlanRecord {
 
 /// The bounds the panel states before anything is sent.
 #[derive(Debug, Clone, Copy, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiSummaryLimitsRecord {
     /// Per end of the document: the abstract reads up to this many pages from the beginning
     /// and the same number from the end.
@@ -9746,6 +10100,7 @@ pub fn ai_summary_limits() -> AiSummaryLimitsRecord {
 
 /// Per-request instrumentation. Counts and byte totals only; no content.
 #[derive(Debug, Clone, uniffi::Record)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub struct AiStreamDiagnostics {
     pub http_status: u16,
     pub bytes: u64,
@@ -9767,6 +10122,7 @@ pub struct AiStreamDiagnostics {
 /// The stable category of a transport failure. The panel and the audit trail read this instead
 /// of matching error text; `Other` keeps the existing error display unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub enum AiFailureRecord {
     Other,
     /// The request never left this Mac: no route / network down / name resolution failed.
@@ -9787,6 +10143,7 @@ impl From<lyra_reader_ai::AiFailure> for AiFailureRecord {
 
 /// One event from a running request. The shell polls a handle and renders these in order.
 #[derive(Debug, Clone, uniffi::Enum)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
 pub enum AiEventRecord {
     PartStarted {
         index: u32,
@@ -9824,8 +10181,77 @@ pub enum AiEventRecord {
     },
 }
 
+const MAX_PENDING_AI_EVENT_BYTES: usize = 8 * 1024 * 1024;
+const MAX_PENDING_AI_EVENTS: usize = 4096;
+// Reserve room for one fixed terminal error even when regular admission is full.
+const AI_EVENT_ERROR_RESERVE: usize = std::mem::size_of::<AiEventRecord>() + 256;
+
+#[derive(Default)]
+struct AiEventQueue {
+    records: std::collections::VecDeque<AiEventRecord>,
+    bytes: usize,
+    failed: bool,
+}
+
+impl AiEventQueue {
+    fn cost(event: &AiEventRecord) -> Option<usize> {
+        let strings = match event {
+            AiEventRecord::PartStarted { label, .. } => [Some(label), None],
+            AiEventRecord::Delta { text } | AiEventRecord::ReasoningDelta { text } => {
+                [Some(text), None]
+            }
+            AiEventRecord::Error { message, .. } => [Some(message), None],
+            AiEventRecord::Diagnostics { diagnostics } => [
+                Some(&diagnostics.content_shape),
+                diagnostics.finish_reason.as_ref(),
+            ],
+            AiEventRecord::Usage { .. } | AiEventRecord::Done => [None, None],
+        };
+        strings
+            .into_iter()
+            .flatten()
+            .try_fold(std::mem::size_of::<AiEventRecord>(), |used, text| {
+                used.checked_add(text.len())
+            })
+    }
+
+    fn reject(&mut self, message: &'static str) {
+        self.failed = true;
+        // Both callers use a fixed message shorter than the reserved 256 bytes.
+        // No additional regular event is admitted after this terminator.
+        self.records.push_back(AiEventRecord::Error {
+            message: message.into(),
+            cancelled: false,
+            failure: AiFailureRecord::Other,
+            code: AiErrorCode::Other,
+        });
+    }
+
+    fn push(&mut self, event: AiEventRecord) -> bool {
+        if self.failed {
+            return false;
+        }
+        let next = Self::cost(&event).and_then(|cost| self.bytes.checked_add(cost));
+        if self.records.len() >= MAX_PENDING_AI_EVENTS - 1
+            || !next
+                .is_some_and(|bytes| bytes <= MAX_PENDING_AI_EVENT_BYTES - AI_EVENT_ERROR_RESERVE)
+        {
+            self.reject(
+                "The unread AI response exceeded its event queue budget. Request cancelled.",
+            );
+            return false;
+        }
+        // Admission checked this sum before moving the event into the queue.
+        if let Some(bytes) = next {
+            self.bytes = bytes;
+        }
+        self.records.push_back(event);
+        true
+    }
+}
+
 struct AiJob {
-    events: Mutex<std::collections::VecDeque<AiEventRecord>>,
+    events: Mutex<AiEventQueue>,
     finished: std::sync::atomic::AtomicBool,
     cancel: CancellationToken,
 }
@@ -9833,7 +10259,7 @@ struct AiJob {
 impl Default for AiJob {
     fn default() -> Self {
         Self {
-            events: Mutex::new(std::collections::VecDeque::new()),
+            events: Mutex::new(AiEventQueue::default()),
             finished: std::sync::atomic::AtomicBool::new(false),
             cancel: CancellationToken::new(),
         }
@@ -9841,6 +10267,21 @@ impl Default for AiJob {
 }
 
 impl AiJob {
+    fn events(&self) -> std::sync::MutexGuard<'_, AiEventQueue> {
+        self.events.lock().unwrap_or_else(|poisoned| {
+            // This is a reconstructible delivery queue, not document state. A
+            // poisoned byte ledger cannot be reused; fail explicitly and cancel.
+            // poison-exempt: reconstructible AI delivery queue; cleared and the request cancelled.
+            let mut queue = poisoned.into_inner();
+            queue.records.clear();
+            queue.bytes = 0;
+            queue.reject("The AI response queue became unavailable. Request cancelled.");
+            self.cancel.cancel();
+            self.events.clear_poison();
+            queue
+        })
+    }
+
     fn push_event(&self, event: RunEvent) {
         let event = match event {
             RunEvent::PartStarted {
@@ -9905,12 +10346,9 @@ impl AiJob {
     }
 
     fn push(&self, event: AiEventRecord) {
-        self.events
-            // Append-only queue of independent records; no cross-event invariant is guarded.
-            .lock()
-            // poison-exempt: append-only AI event queue; no cross-event invariant is guarded.
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push_back(event);
+        if !self.events().push(event) {
+            self.cancel.cancel();
+        }
     }
 }
 
@@ -9933,14 +10371,9 @@ impl Drop for LyraReaderAiRequest {
 impl LyraReaderAiRequest {
     /// Events queued since the previous poll, oldest first.
     pub fn poll(&self) -> Vec<AiEventRecord> {
-        let mut events = self
-            .job
-            .events
-            // Append-only queue of independent records; no cross-event invariant is guarded.
-            .lock()
-            // poison-exempt: append-only AI event queue; no cross-event invariant is guarded.
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        std::mem::take(&mut *events).into_iter().collect()
+        let mut queue = self.job.events();
+        queue.bytes = 0;
+        std::mem::take(&mut queue.records).into_iter().collect()
     }
 
     /// Ask the worker to stop. The transports observe this flag and the HTTP request is closed.
@@ -9989,6 +10422,16 @@ pub fn start_ai_request(
     api_key: String,
     use_mock_provider: bool,
 ) -> Result<Arc<LyraReaderAiRequest>, LyraReaderFfiError> {
+    start_ai_request_audited(plan, api_key, use_mock_provider, None)
+}
+
+/// Native shells can supply durable metadata recording without changing generated bindings.
+pub fn start_ai_request_audited(
+    plan: AiPlanRecord,
+    api_key: String,
+    use_mock_provider: bool,
+    audit: Option<Arc<dyn lyra_reader_ai::openai::RequestAudit>>,
+) -> Result<Arc<LyraReaderAiRequest>, LyraReaderFfiError> {
     if api_key.is_empty() {
         return Err(LyraReaderFfiError::Ai {
             severity: AiErrorCode::Unauthorized.severity(),
@@ -10006,6 +10449,52 @@ pub fn start_ai_request(
         });
     }
     let plan = chat_plan_from_record(plan)?;
+    start_ai_worker(move |cancel, emit| {
+        if use_mock_provider {
+            MockProvider::preset().run(&plan, cancel, emit)
+        } else if let Some(audit) = audit {
+            lyra_reader_ai::openai::run_plan_audited(&plan, &api_key, cancel, emit, audit)
+        } else {
+            run_plan(&plan, &api_key, cancel, emit)
+        }
+    })
+}
+
+/// Prepare the fixed ChatGPT endpoint without exposing a new UniFFI command.
+pub fn render_chatgpt_plan(mut plan: AiPlanRecord) -> Result<AiPlanRecord, LyraReaderFfiError> {
+    plan.base_url = "https://api.openai.com/v1".into();
+    plan.endpoint = lyra_reader_ai::openai::CHATGPT_RESPONSES_ENDPOINT.into();
+    plan.host = "api.openai.com".into();
+    plan.is_local = false;
+    plan.temperature = None;
+    plan.max_tokens = None;
+    plan.stream = true;
+    plan.include_stream_options = false;
+    plan.reasoning_field = None;
+    plan.reasoning_value = None;
+    render_ai_plan(plan, AiWireTransport::Responses)
+}
+
+/// Accept a token only on the separately validated Responses path.
+pub fn start_chatgpt_request_audited(
+    plan: AiPlanRecord,
+    access_token: String,
+    audit: Arc<dyn lyra_reader_ai::openai::RequestAudit>,
+) -> Result<Arc<LyraReaderAiRequest>, LyraReaderFfiError> {
+    let plan = chat_plan_from_record(plan)?;
+    start_ai_worker(move |cancel, emit| {
+        lyra_reader_ai::openai::run_chatgpt_plan_audited(&plan, &access_token, cancel, emit, audit)
+    })
+}
+
+fn start_ai_worker(
+    run: impl FnOnce(
+        &lyra_reader_ai::openai::CancellationToken,
+        &mut dyn FnMut(RunEvent),
+    ) -> Result<(), lyra_reader_ai::AiError>
+    + Send
+    + 'static,
+) -> Result<Arc<LyraReaderAiRequest>, LyraReaderFfiError> {
     let job = Arc::new(AiJob::default());
     let worker_job = Arc::clone(&job);
     std::thread::Builder::new()
@@ -10013,11 +10502,7 @@ pub fn start_ai_request(
         .spawn(move || {
             let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut emit = |event: RunEvent| worker_job.push_event(event);
-                if use_mock_provider {
-                    MockProvider::preset().run(&plan, &worker_job.cancel, &mut emit)
-                } else {
-                    run_plan(&plan, &api_key, &worker_job.cancel, &mut emit)
-                }
+                run(&worker_job.cancel, &mut emit)
             }));
             match outcome {
                 Ok(Ok(())) => {}
@@ -10236,7 +10721,9 @@ fn ai_action_record(action: AiAction) -> AiActionRecord {
     }
 }
 
-fn chat_plan_from_record(plan: AiPlanRecord) -> Result<ChatPlan, LyraReaderFfiError> {
+/// Convert a control-plane plan for a native shell's independent reading worker.
+/// Preserves previewed wire bodies without performing transport or adding wrappers.
+pub fn chat_plan_from_record(plan: AiPlanRecord) -> Result<ChatPlan, LyraReaderFfiError> {
     let action = match plan.action {
         AiActionRecord::SummarizePage => AiAction::SummarizePage,
         AiActionRecord::SummarizeSelection => AiAction::SummarizeSelection,
@@ -10351,6 +10838,147 @@ mod tests {
     use super::*;
     use std::io::ErrorKind;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn ai_event_backlog_preserves_partial_text_and_reports_overflow_once() {
+        let job = Arc::new(AiJob::default());
+        let request = LyraReaderAiRequest {
+            job: Arc::clone(&job),
+        };
+        job.push(AiEventRecord::Delta {
+            text: "kept prefix".into(),
+        });
+        for _ in 0..3 {
+            job.push(AiEventRecord::ReasoningDelta {
+                text: "x".repeat(3 * 1024 * 1024),
+            });
+        }
+        job.push(AiEventRecord::Done);
+        assert!(
+            job.cancel.is_cancelled(),
+            "An unread oversized backlog must cancel its producer"
+        );
+        let events = request.poll();
+        assert!(matches!(&events[0], AiEventRecord::Delta { text } if text == "kept prefix"));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(event, AiEventRecord::Error { .. }))
+                .count(),
+            1
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, AiEventRecord::Done))
+        );
+        let bytes: usize = events
+            .iter()
+            .map(|event| match event {
+                AiEventRecord::Delta { text } | AiEventRecord::ReasoningDelta { text } => {
+                    text.len()
+                }
+                _ => 0,
+            })
+            .sum();
+        assert!(bytes < 8 * 1024 * 1024);
+        job.push(AiEventRecord::Done);
+        assert!(
+            request.poll().is_empty(),
+            "Polling cannot revive an overflowed request"
+        );
+    }
+
+    #[test]
+    fn ai_event_backlog_bounds_metadata_floods() {
+        let job = Arc::new(AiJob::default());
+        let request = LyraReaderAiRequest {
+            job: Arc::clone(&job),
+        };
+        for _ in 0..6000 {
+            job.push(AiEventRecord::Usage {
+                prompt_tokens: None,
+                completion_tokens: None,
+                total_tokens: None,
+                reasoning_tokens: None,
+                cached_tokens: None,
+            });
+        }
+        assert!(
+            job.cancel.is_cancelled(),
+            "Metadata events need a record budget too"
+        );
+        let events = request.poll();
+        assert!(events.len() <= 4096);
+        assert!(matches!(
+            events.last(),
+            Some(AiEventRecord::Error {
+                cancelled: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn ai_event_backlog_poll_releases_budget_without_changing_text() {
+        let job = Arc::new(AiJob::default());
+        let request = LyraReaderAiRequest {
+            job: Arc::clone(&job),
+        };
+        for _ in 0..3 {
+            let text = "α".repeat(2 * 1024 * 1024);
+            job.push(AiEventRecord::Delta { text: text.clone() });
+            let events = request.poll();
+            assert_eq!(events.len(), 1);
+            assert!(
+                matches!(&events[0], AiEventRecord::Delta { text: received } if received == &text)
+            );
+            assert!(!job.cancel.is_cancelled());
+        }
+        job.push(AiEventRecord::Done);
+        assert!(matches!(request.poll().as_slice(), [AiEventRecord::Done]));
+    }
+
+    #[test]
+    fn ai_event_backlog_poison_is_an_explicit_terminal_failure() {
+        let job = Arc::new(AiJob::default());
+        let request = LyraReaderAiRequest {
+            job: Arc::clone(&job),
+        };
+        let failed = std::panic::catch_unwind(|| {
+            let _queue = job.events.lock().unwrap();
+            panic!("synthetic queue interruption");
+        });
+        assert!(failed.is_err());
+        let events = request.poll();
+        assert!(job.cancel.is_cancelled());
+        assert!(matches!(
+            events.as_slice(),
+            [AiEventRecord::Error {
+                cancelled: false,
+                ..
+            }]
+        ));
+        job.push(AiEventRecord::Done);
+        assert!(request.poll().is_empty());
+    }
+
+    #[test]
+    fn ai_event_backlog_accounts_for_metadata_text_and_terminal_reserve() {
+        let label = AiEventRecord::PartStarted {
+            index: 0,
+            total: 1,
+            label: "source".into(),
+        };
+        assert_eq!(
+            AiEventQueue::cost(&label),
+            Some(std::mem::size_of::<AiEventRecord>() + 6)
+        );
+        let mut queue = AiEventQueue::default();
+        queue.reject("The unread AI response exceeded its event queue budget. Request cancelled.");
+        assert!(AiEventQueue::cost(&queue.records[0]).unwrap() <= AI_EVENT_ERROR_RESERVE);
+        assert!(queue.failed);
+    }
 
     /// One representative error per severity class crosses the FFI boundary with its severity.
     #[test]
@@ -12576,6 +13204,33 @@ mod content_command_tests {
                 }
                 other => panic!("expected an invalid-argument error, got {other:?}"),
             }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "desktop-json"))]
+mod desktop_content_wire_tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn typed_content_commands_round_trip_and_rebase_only_the_revision() {
+        let cases = [
+            json!({"Transform":{"revision":"old","target":"image:0","bounds":{"x":1,"y":2,"width":3,"height":4},"rotation":90}}),
+            json!({"ReplaceText":{"revision":"old","target":"text:0","text":"  A\r\nB  ","bounds":{"x":1,"y":2,"width":30,"height":40},"font":"Helvetica","size":12,"colour":[0,1,2,255],"alignment":0}}),
+            json!({"Delete":{"revision":"old","target":"text:0"}}),
+            json!({"Redact":{"revision":"old","bounds":{"x":1,"y":2,"width":3,"height":4},"blackout":false}}),
+            json!({"SetLink":{"revision":"old","target":null,"bounds":{"x":1,"y":2,"width":3,"height":4},"page":0,"uri":null}}),
+        ];
+        for value in cases {
+            let command: ContentCommandRecord = serde_json::from_value(value).unwrap();
+            assert_eq!(command.revision(), "old");
+            let before = serde_json::to_value(&command).unwrap();
+            let changed = command.replacing_revision("new".into());
+            let mut expected = before;
+            for payload in expected.as_object_mut().unwrap().values_mut() {
+                payload["revision"] = json!("new");
+            }
+            assert_eq!(serde_json::to_value(changed).unwrap(), expected);
         }
     }
 }

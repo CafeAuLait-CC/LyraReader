@@ -1,0 +1,2543 @@
+{
+  "about": "Frozen Qt reading-adapter outputs before the shared wheel/display/page-selection wiring. `pre` is the historical Qt answer; `post` is the shared rule the adapters now return.",
+  "pageSelection": [
+    {
+      "label": "plain-replace",
+      "post": {
+        "anchor": 4,
+        "pages": [
+          4
+        ]
+      },
+      "pre": {
+        "anchor": 4,
+        "pages": [
+          4
+        ]
+      },
+      "request": {
+        "anchor": -1,
+        "intent": 0,
+        "page": 4,
+        "page_count": 10,
+        "selected": [
+          1,
+          2,
+          3
+        ]
+      }
+    },
+    {
+      "label": "command-add",
+      "post": {
+        "anchor": 6,
+        "pages": [
+          2,
+          6
+        ]
+      },
+      "pre": {
+        "anchor": 6,
+        "pages": [
+          2,
+          6
+        ]
+      },
+      "request": {
+        "anchor": -1,
+        "intent": 1,
+        "page": 6,
+        "page_count": 10,
+        "selected": [
+          2
+        ]
+      }
+    },
+    {
+      "label": "shift-extend",
+      "post": {
+        "anchor": 2,
+        "pages": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "pre": {
+        "anchor": 2,
+        "pages": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "request": {
+        "anchor": 2,
+        "intent": 2,
+        "page": 6,
+        "page_count": 10,
+        "selected": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "label": "shift-backward",
+      "post": {
+        "anchor": 5,
+        "pages": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      "pre": {
+        "anchor": 5,
+        "pages": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5
+        ]
+      },
+      "request": {
+        "anchor": 5,
+        "intent": 2,
+        "page": 0,
+        "page_count": 10,
+        "selected": [
+          5
+        ]
+      }
+    },
+    {
+      "label": "shift-without-anchor",
+      "post": {
+        "anchor": 5,
+        "pages": [
+          5
+        ]
+      },
+      "pre": {
+        "anchor": 5,
+        "pages": [
+          5
+        ]
+      },
+      "request": {
+        "anchor": -1,
+        "intent": 2,
+        "page": 5,
+        "page_count": 10,
+        "selected": [
+          1,
+          2
+        ]
+      }
+    },
+    {
+      "label": "command-anchor-remove",
+      "post": {
+        "anchor": 9,
+        "pages": [
+          0
+        ]
+      },
+      "pre": {
+        "anchor": 9,
+        "pages": [
+          0
+        ]
+      },
+      "request": {
+        "anchor": 9,
+        "intent": 1,
+        "page": 9,
+        "page_count": 10,
+        "selected": [
+          0,
+          9
+        ]
+      }
+    },
+    {
+      "label": "stale-selection-sanitized",
+      "post": {
+        "anchor": 4,
+        "pages": [
+          4
+        ]
+      },
+      "pre": {
+        "anchor": 4,
+        "pages": [
+          4
+        ]
+      },
+      "request": {
+        "anchor": 2,
+        "intent": 0,
+        "page": 4,
+        "page_count": 10,
+        "selected": [
+          1,
+          2,
+          99
+        ]
+      }
+    },
+    {
+      "label": "duplicates-and-unsorted",
+      "post": {
+        "anchor": 4,
+        "pages": [
+          2,
+          4,
+          5
+        ]
+      },
+      "pre": {
+        "anchor": 4,
+        "pages": [
+          2,
+          4,
+          5
+        ]
+      },
+      "request": {
+        "anchor": 4,
+        "intent": 2,
+        "page": 5,
+        "page_count": 6,
+        "selected": [
+          4,
+          2,
+          4
+        ]
+      }
+    },
+    {
+      "label": "last-page",
+      "post": {
+        "anchor": 9,
+        "pages": [
+          9
+        ]
+      },
+      "pre": {
+        "anchor": 9,
+        "pages": [
+          9
+        ]
+      },
+      "request": {
+        "anchor": -1,
+        "intent": 0,
+        "page": 9,
+        "page_count": 10,
+        "selected": []
+      }
+    },
+    {
+      "label": "stale-anchor",
+      "post": {
+        "anchor": 3,
+        "pages": [
+          3
+        ]
+      },
+      "pre": {
+        "error": "The page selection belongs to a different document revision."
+      },
+      "request": {
+        "anchor": 10,
+        "intent": 2,
+        "page": 3,
+        "page_count": 10,
+        "selected": [
+          2
+        ]
+      }
+    },
+    {
+      "label": "out-of-document-click",
+      "post": {
+        "anchor": null,
+        "pages": [
+          1
+        ]
+      },
+      "pre": {
+        "error": "The page selection target is outside the document."
+      },
+      "request": {
+        "anchor": -1,
+        "intent": 0,
+        "page": 10,
+        "page_count": 10,
+        "selected": [
+          1
+        ]
+      }
+    },
+    {
+      "label": "zero-pages",
+      "post": {
+        "anchor": null,
+        "pages": []
+      },
+      "pre": {
+        "error": "The page selection target is outside the document."
+      },
+      "request": {
+        "anchor": 0,
+        "intent": 0,
+        "page": 0,
+        "page_count": 0,
+        "selected": [
+          0
+        ]
+      }
+    },
+    {
+      "label": "stale-selection-and-anchor",
+      "post": {
+        "anchor": 1,
+        "pages": [
+          1
+        ]
+      },
+      "pre": {
+        "error": "The page selection belongs to a different document revision."
+      },
+      "request": {
+        "anchor": 9,
+        "intent": 2,
+        "page": 1,
+        "page_count": 3,
+        "selected": [
+          0,
+          9
+        ]
+      }
+    }
+  ],
+  "paper": [
+    {
+      "label": "three-pages/Continuous/20/None",
+      "request": {
+        "gap": 20.0,
+        "mode": "Continuous",
+        "paper_card": null
+      },
+      "response": {
+        "gap": 20.0,
+        "height": 1240.0,
+        "mode": "Continuous",
+        "pages": [
+          {
+            "height": 300.0,
+            "index": 0,
+            "left": 0.0,
+            "top": 0.0,
+            "width": 100.0
+          },
+          {
+            "height": 400.0,
+            "index": 1,
+            "left": 0.0,
+            "top": 320.0,
+            "width": 100.0
+          },
+          {
+            "height": 500.0,
+            "index": 2,
+            "left": 0.0,
+            "top": 740.0,
+            "width": 100.0
+          }
+        ],
+        "rows": [
+          {
+            "bottom": 300.0,
+            "count": 1,
+            "first": 0,
+            "height": 320.0,
+            "top": 0.0
+          },
+          {
+            "bottom": 720.0,
+            "count": 1,
+            "first": 1,
+            "height": 420.0,
+            "top": 320.0
+          },
+          {
+            "bottom": 1240.0,
+            "count": 1,
+            "first": 2,
+            "height": 500.0,
+            "top": 740.0
+          }
+        ],
+        "width": 100.0
+      },
+      "sizes": [
+        {
+          "height": 300.0,
+          "width": 100.0
+        },
+        {
+          "height": 400.0,
+          "width": 100.0
+        },
+        {
+          "height": 500.0,
+          "width": 100.0
+        }
+      ]
+    },
+    {
+      "label": "three-pages/Continuous/20/Some(Object {\"gap_pt\": Number(100.0), \"page\": Number(1), \"split_pt\": Number(150.0)})",
+      "request": {
+        "gap": 20.0,
+        "mode": "Continuous",
+        "paper_card": {
+          "gap_pt": 100.0,
+          "page": 1,
+          "split_pt": 150.0
+        }
+      },
+      "response": {
+        "gap": 20.0,
+        "height": 1240.0,
+        "mode": "Continuous",
+        "pages": [
+          {
+            "height": 300.0,
+            "index": 0,
+            "left": 0.0,
+            "top": 0.0,
+            "width": 100.0
+          },
+          {
+            "height": 400.0,
+            "index": 1,
+            "left": 0.0,
+            "top": 320.0,
+            "width": 100.0
+          },
+          {
+            "height": 500.0,
+            "index": 2,
+            "left": 0.0,
+            "top": 740.0,
+            "width": 100.0
+          }
+        ],
+        "paper": {
+          "card_row": 1,
+          "gap_top": 470.0,
+          "height": 1340.0,
+          "pages": [
+            {
+              "height": 300.0,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 500.0,
+              "index": 1,
+              "top": 320.0
+            },
+            {
+              "height": 500.0,
+              "index": 2,
+              "top": 840.0
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 320.0,
+              "top": 0.0
+            },
+            {
+              "count": 1,
+              "first": 1,
+              "height": 520.0,
+              "top": 320.0
+            },
+            {
+              "count": 1,
+              "first": 2,
+              "height": 500.0,
+              "top": 840.0
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 300.0,
+            "count": 1,
+            "first": 0,
+            "height": 320.0,
+            "top": 0.0
+          },
+          {
+            "bottom": 720.0,
+            "count": 1,
+            "first": 1,
+            "height": 420.0,
+            "top": 320.0
+          },
+          {
+            "bottom": 1240.0,
+            "count": 1,
+            "first": 2,
+            "height": 500.0,
+            "top": 740.0
+          }
+        ],
+        "width": 100.0
+      },
+      "sizes": [
+        {
+          "height": 300.0,
+          "width": 100.0
+        },
+        {
+          "height": 400.0,
+          "width": 100.0
+        },
+        {
+          "height": 500.0,
+          "width": 100.0
+        }
+      ]
+    },
+    {
+      "label": "three-pages/Continuous/20/Some(Object {\"gap_pt\": Number(90.0), \"page\": Number(1), \"split_pt\": Null})",
+      "request": {
+        "gap": 20.0,
+        "mode": "Continuous",
+        "paper_card": {
+          "gap_pt": 90.0,
+          "page": 1,
+          "split_pt": null
+        }
+      },
+      "response": {
+        "gap": 20.0,
+        "height": 1240.0,
+        "mode": "Continuous",
+        "pages": [
+          {
+            "height": 300.0,
+            "index": 0,
+            "left": 0.0,
+            "top": 0.0,
+            "width": 100.0
+          },
+          {
+            "height": 400.0,
+            "index": 1,
+            "left": 0.0,
+            "top": 320.0,
+            "width": 100.0
+          },
+          {
+            "height": 500.0,
+            "index": 2,
+            "left": 0.0,
+            "top": 740.0,
+            "width": 100.0
+          }
+        ],
+        "paper": {
+          "card_row": 1,
+          "gap_top": 720.0,
+          "height": 1330.0,
+          "pages": [
+            {
+              "height": 300.0,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 400.0,
+              "index": 1,
+              "top": 320.0
+            },
+            {
+              "height": 500.0,
+              "index": 2,
+              "top": 830.0
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 320.0,
+              "top": 0.0
+            },
+            {
+              "count": 1,
+              "first": 1,
+              "height": 510.0,
+              "top": 320.0
+            },
+            {
+              "count": 1,
+              "first": 2,
+              "height": 500.0,
+              "top": 830.0
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 300.0,
+            "count": 1,
+            "first": 0,
+            "height": 320.0,
+            "top": 0.0
+          },
+          {
+            "bottom": 720.0,
+            "count": 1,
+            "first": 1,
+            "height": 420.0,
+            "top": 320.0
+          },
+          {
+            "bottom": 1240.0,
+            "count": 1,
+            "first": 2,
+            "height": 500.0,
+            "top": 740.0
+          }
+        ],
+        "width": 100.0
+      },
+      "sizes": [
+        {
+          "height": 300.0,
+          "width": 100.0
+        },
+        {
+          "height": 400.0,
+          "width": 100.0
+        },
+        {
+          "height": 500.0,
+          "width": 100.0
+        }
+      ]
+    },
+    {
+      "label": "three-pages/Continuous/20/Some(Object {\"gap_pt\": Number(1200.5), \"page\": Number(2), \"split_pt\": Number(499.98)})",
+      "request": {
+        "gap": 20.0,
+        "mode": "Continuous",
+        "paper_card": {
+          "gap_pt": 1200.5,
+          "page": 2,
+          "split_pt": 499.98
+        }
+      },
+      "response": {
+        "gap": 20.0,
+        "height": 1240.0,
+        "mode": "Continuous",
+        "pages": [
+          {
+            "height": 300.0,
+            "index": 0,
+            "left": 0.0,
+            "top": 0.0,
+            "width": 100.0
+          },
+          {
+            "height": 400.0,
+            "index": 1,
+            "left": 0.0,
+            "top": 320.0,
+            "width": 100.0
+          },
+          {
+            "height": 500.0,
+            "index": 2,
+            "left": 0.0,
+            "top": 740.0,
+            "width": 100.0
+          }
+        ],
+        "paper": {
+          "card_row": 2,
+          "gap_top": 1239.98,
+          "height": 2440.5,
+          "pages": [
+            {
+              "height": 300.0,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 400.0,
+              "index": 1,
+              "top": 320.0
+            },
+            {
+              "height": 1700.5,
+              "index": 2,
+              "top": 740.0
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 320.0,
+              "top": 0.0
+            },
+            {
+              "count": 1,
+              "first": 1,
+              "height": 420.0,
+              "top": 320.0
+            },
+            {
+              "count": 1,
+              "first": 2,
+              "height": 1700.5,
+              "top": 740.0
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 300.0,
+            "count": 1,
+            "first": 0,
+            "height": 320.0,
+            "top": 0.0
+          },
+          {
+            "bottom": 720.0,
+            "count": 1,
+            "first": 1,
+            "height": 420.0,
+            "top": 320.0
+          },
+          {
+            "bottom": 1240.0,
+            "count": 1,
+            "first": 2,
+            "height": 500.0,
+            "top": 740.0
+          }
+        ],
+        "width": 100.0
+      },
+      "sizes": [
+        {
+          "height": 300.0,
+          "width": 100.0
+        },
+        {
+          "height": 400.0,
+          "width": 100.0
+        },
+        {
+          "height": 500.0,
+          "width": 100.0
+        }
+      ]
+    },
+    {
+      "label": "mixed-fractional/Facing/12.75/None",
+      "request": {
+        "gap": 12.75,
+        "mode": "Facing",
+        "paper_card": null
+      },
+      "response": {
+        "gap": 12.75,
+        "height": 2499.5,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 842.0,
+            "index": 0,
+            "left": 550.875,
+            "top": 0.0,
+            "width": 595.0
+          },
+          {
+            "height": 790.0,
+            "index": 1,
+            "left": 116.0,
+            "top": 854.75,
+            "width": 610.0
+          },
+          {
+            "height": 595.0,
+            "index": 2,
+            "left": 854.75,
+            "top": 854.75,
+            "width": 842.0
+          },
+          {
+            "height": 800.0,
+            "index": 3,
+            "left": 171.0,
+            "top": 1657.5,
+            "width": 500.0
+          },
+          {
+            "height": 842.0,
+            "index": 4,
+            "left": 978.25,
+            "top": 1657.5,
+            "width": 595.0
+          }
+        ],
+        "rows": [
+          {
+            "bottom": 842.0,
+            "count": 1,
+            "first": 0,
+            "height": 854.75,
+            "top": 0.0
+          },
+          {
+            "bottom": 1644.75,
+            "count": 2,
+            "first": 1,
+            "height": 802.75,
+            "top": 854.75
+          },
+          {
+            "bottom": 2499.5,
+            "count": 2,
+            "first": 3,
+            "height": 842.0,
+            "top": 1657.5
+          }
+        ],
+        "width": 1696.75
+      },
+      "sizes": [
+        {
+          "height": 842.0,
+          "width": 595.0
+        },
+        {
+          "height": 790.0,
+          "width": 610.0
+        },
+        {
+          "height": 595.0,
+          "width": 842.0
+        },
+        {
+          "height": 800.0,
+          "width": 500.0
+        },
+        {
+          "height": 842.0,
+          "width": 595.0
+        }
+      ]
+    },
+    {
+      "label": "mixed-fractional/Facing/12.75/Some(Object {\"gap_pt\": Number(80.25), \"page\": Number(0), \"split_pt\": Number(0.02)})",
+      "request": {
+        "gap": 12.75,
+        "mode": "Facing",
+        "paper_card": {
+          "gap_pt": 80.25,
+          "page": 0,
+          "split_pt": 0.02
+        }
+      },
+      "response": {
+        "gap": 12.75,
+        "height": 2499.5,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 842.0,
+            "index": 0,
+            "left": 550.875,
+            "top": 0.0,
+            "width": 595.0
+          },
+          {
+            "height": 790.0,
+            "index": 1,
+            "left": 116.0,
+            "top": 854.75,
+            "width": 610.0
+          },
+          {
+            "height": 595.0,
+            "index": 2,
+            "left": 854.75,
+            "top": 854.75,
+            "width": 842.0
+          },
+          {
+            "height": 800.0,
+            "index": 3,
+            "left": 171.0,
+            "top": 1657.5,
+            "width": 500.0
+          },
+          {
+            "height": 842.0,
+            "index": 4,
+            "left": 978.25,
+            "top": 1657.5,
+            "width": 595.0
+          }
+        ],
+        "paper": {
+          "card_row": 0,
+          "gap_top": 0.02,
+          "height": 2579.75,
+          "pages": [
+            {
+              "height": 922.25,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 790.0,
+              "index": 1,
+              "top": 935.0
+            },
+            {
+              "height": 595.0,
+              "index": 2,
+              "top": 935.0
+            },
+            {
+              "height": 800.0,
+              "index": 3,
+              "top": 1737.75
+            },
+            {
+              "height": 842.0,
+              "index": 4,
+              "top": 1737.75
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 935.0,
+              "top": 0.0
+            },
+            {
+              "count": 2,
+              "first": 1,
+              "height": 802.75,
+              "top": 935.0
+            },
+            {
+              "count": 2,
+              "first": 3,
+              "height": 842.0,
+              "top": 1737.75
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 842.0,
+            "count": 1,
+            "first": 0,
+            "height": 854.75,
+            "top": 0.0
+          },
+          {
+            "bottom": 1644.75,
+            "count": 2,
+            "first": 1,
+            "height": 802.75,
+            "top": 854.75
+          },
+          {
+            "bottom": 2499.5,
+            "count": 2,
+            "first": 3,
+            "height": 842.0,
+            "top": 1657.5
+          }
+        ],
+        "width": 1696.75
+      },
+      "sizes": [
+        {
+          "height": 842.0,
+          "width": 595.0
+        },
+        {
+          "height": 790.0,
+          "width": 610.0
+        },
+        {
+          "height": 595.0,
+          "width": 842.0
+        },
+        {
+          "height": 800.0,
+          "width": 500.0
+        },
+        {
+          "height": 842.0,
+          "width": 595.0
+        }
+      ]
+    },
+    {
+      "label": "mixed-fractional/Facing/12.75/Some(Object {\"gap_pt\": Number(100.0), \"page\": Number(2), \"split_pt\": Number(297.5)})",
+      "request": {
+        "gap": 12.75,
+        "mode": "Facing",
+        "paper_card": {
+          "gap_pt": 100.0,
+          "page": 2,
+          "split_pt": 297.5
+        }
+      },
+      "response": {
+        "gap": 12.75,
+        "height": 2499.5,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 842.0,
+            "index": 0,
+            "left": 550.875,
+            "top": 0.0,
+            "width": 595.0
+          },
+          {
+            "height": 790.0,
+            "index": 1,
+            "left": 116.0,
+            "top": 854.75,
+            "width": 610.0
+          },
+          {
+            "height": 595.0,
+            "index": 2,
+            "left": 854.75,
+            "top": 854.75,
+            "width": 842.0
+          },
+          {
+            "height": 800.0,
+            "index": 3,
+            "left": 171.0,
+            "top": 1657.5,
+            "width": 500.0
+          },
+          {
+            "height": 842.0,
+            "index": 4,
+            "left": 978.25,
+            "top": 1657.5,
+            "width": 595.0
+          }
+        ],
+        "paper": {
+          "card_row": 1,
+          "gap_top": 1152.25,
+          "height": 2599.5,
+          "pages": [
+            {
+              "height": 842.0,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 790.0,
+              "index": 1,
+              "top": 854.75
+            },
+            {
+              "height": 695.0,
+              "index": 2,
+              "top": 854.75
+            },
+            {
+              "height": 800.0,
+              "index": 3,
+              "top": 1757.5
+            },
+            {
+              "height": 842.0,
+              "index": 4,
+              "top": 1757.5
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 854.75,
+              "top": 0.0
+            },
+            {
+              "count": 2,
+              "first": 1,
+              "height": 902.75,
+              "top": 854.75
+            },
+            {
+              "count": 2,
+              "first": 3,
+              "height": 842.0,
+              "top": 1757.5
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 842.0,
+            "count": 1,
+            "first": 0,
+            "height": 854.75,
+            "top": 0.0
+          },
+          {
+            "bottom": 1644.75,
+            "count": 2,
+            "first": 1,
+            "height": 802.75,
+            "top": 854.75
+          },
+          {
+            "bottom": 2499.5,
+            "count": 2,
+            "first": 3,
+            "height": 842.0,
+            "top": 1657.5
+          }
+        ],
+        "width": 1696.75
+      },
+      "sizes": [
+        {
+          "height": 842.0,
+          "width": 595.0
+        },
+        {
+          "height": 790.0,
+          "width": 610.0
+        },
+        {
+          "height": 595.0,
+          "width": 842.0
+        },
+        {
+          "height": 800.0,
+          "width": 500.0
+        },
+        {
+          "height": 842.0,
+          "width": 595.0
+        }
+      ]
+    },
+    {
+      "label": "mixed-fractional/Facing/12.75/Some(Object {\"gap_pt\": Number(0.0), \"page\": Number(4), \"split_pt\": Null})",
+      "request": {
+        "gap": 12.75,
+        "mode": "Facing",
+        "paper_card": {
+          "gap_pt": 0.0,
+          "page": 4,
+          "split_pt": null
+        }
+      },
+      "response": {
+        "gap": 12.75,
+        "height": 2499.5,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 842.0,
+            "index": 0,
+            "left": 550.875,
+            "top": 0.0,
+            "width": 595.0
+          },
+          {
+            "height": 790.0,
+            "index": 1,
+            "left": 116.0,
+            "top": 854.75,
+            "width": 610.0
+          },
+          {
+            "height": 595.0,
+            "index": 2,
+            "left": 854.75,
+            "top": 854.75,
+            "width": 842.0
+          },
+          {
+            "height": 800.0,
+            "index": 3,
+            "left": 171.0,
+            "top": 1657.5,
+            "width": 500.0
+          },
+          {
+            "height": 842.0,
+            "index": 4,
+            "left": 978.25,
+            "top": 1657.5,
+            "width": 595.0
+          }
+        ],
+        "paper": {
+          "card_row": 2,
+          "gap_top": 2499.5,
+          "height": 2499.5,
+          "pages": [
+            {
+              "height": 842.0,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 790.0,
+              "index": 1,
+              "top": 854.75
+            },
+            {
+              "height": 595.0,
+              "index": 2,
+              "top": 854.75
+            },
+            {
+              "height": 800.0,
+              "index": 3,
+              "top": 1657.5
+            },
+            {
+              "height": 842.0,
+              "index": 4,
+              "top": 1657.5
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 854.75,
+              "top": 0.0
+            },
+            {
+              "count": 2,
+              "first": 1,
+              "height": 802.75,
+              "top": 854.75
+            },
+            {
+              "count": 2,
+              "first": 3,
+              "height": 842.0,
+              "top": 1657.5
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 842.0,
+            "count": 1,
+            "first": 0,
+            "height": 854.75,
+            "top": 0.0
+          },
+          {
+            "bottom": 1644.75,
+            "count": 2,
+            "first": 1,
+            "height": 802.75,
+            "top": 854.75
+          },
+          {
+            "bottom": 2499.5,
+            "count": 2,
+            "first": 3,
+            "height": 842.0,
+            "top": 1657.5
+          }
+        ],
+        "width": 1696.75
+      },
+      "sizes": [
+        {
+          "height": 842.0,
+          "width": 595.0
+        },
+        {
+          "height": 790.0,
+          "width": 610.0
+        },
+        {
+          "height": 595.0,
+          "width": 842.0
+        },
+        {
+          "height": 800.0,
+          "width": 500.0
+        },
+        {
+          "height": 842.0,
+          "width": 595.0
+        }
+      ]
+    },
+    {
+      "label": "unequal-facing/Facing/20/None",
+      "request": {
+        "gap": 20.0,
+        "mode": "Facing",
+        "paper_card": null
+      },
+      "response": {
+        "gap": 20.0,
+        "height": 1440.0,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 300.0,
+            "index": 0,
+            "left": 60.0,
+            "top": 0.0,
+            "width": 100.0
+          },
+          {
+            "height": 500.0,
+            "index": 1,
+            "left": 0.0,
+            "top": 320.0,
+            "width": 100.0
+          },
+          {
+            "height": 700.0,
+            "index": 2,
+            "left": 120.0,
+            "top": 320.0,
+            "width": 100.0
+          },
+          {
+            "height": 400.0,
+            "index": 3,
+            "left": 0.0,
+            "top": 1040.0,
+            "width": 100.0
+          }
+        ],
+        "rows": [
+          {
+            "bottom": 300.0,
+            "count": 1,
+            "first": 0,
+            "height": 320.0,
+            "top": 0.0
+          },
+          {
+            "bottom": 1020.0,
+            "count": 2,
+            "first": 1,
+            "height": 720.0,
+            "top": 320.0
+          },
+          {
+            "bottom": 1440.0,
+            "count": 1,
+            "first": 3,
+            "height": 400.0,
+            "top": 1040.0
+          }
+        ],
+        "width": 220.0
+      },
+      "sizes": [
+        {
+          "height": 300.0,
+          "width": 100.0
+        },
+        {
+          "height": 500.0,
+          "width": 100.0
+        },
+        {
+          "height": 700.0,
+          "width": 100.0
+        },
+        {
+          "height": 400.0,
+          "width": 100.0
+        }
+      ]
+    },
+    {
+      "label": "unequal-facing/Facing/20/Some(Object {\"gap_pt\": Number(100.0), \"page\": Number(1), \"split_pt\": Number(250.0)})",
+      "request": {
+        "gap": 20.0,
+        "mode": "Facing",
+        "paper_card": {
+          "gap_pt": 100.0,
+          "page": 1,
+          "split_pt": 250.0
+        }
+      },
+      "response": {
+        "gap": 20.0,
+        "height": 1440.0,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 300.0,
+            "index": 0,
+            "left": 60.0,
+            "top": 0.0,
+            "width": 100.0
+          },
+          {
+            "height": 500.0,
+            "index": 1,
+            "left": 0.0,
+            "top": 320.0,
+            "width": 100.0
+          },
+          {
+            "height": 700.0,
+            "index": 2,
+            "left": 120.0,
+            "top": 320.0,
+            "width": 100.0
+          },
+          {
+            "height": 400.0,
+            "index": 3,
+            "left": 0.0,
+            "top": 1040.0,
+            "width": 100.0
+          }
+        ],
+        "paper": {
+          "card_row": 1,
+          "gap_top": 570.0,
+          "height": 1540.0,
+          "pages": [
+            {
+              "height": 300.0,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 600.0,
+              "index": 1,
+              "top": 320.0
+            },
+            {
+              "height": 700.0,
+              "index": 2,
+              "top": 320.0
+            },
+            {
+              "height": 400.0,
+              "index": 3,
+              "top": 1140.0
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 320.0,
+              "top": 0.0
+            },
+            {
+              "count": 2,
+              "first": 1,
+              "height": 820.0,
+              "top": 320.0
+            },
+            {
+              "count": 1,
+              "first": 3,
+              "height": 400.0,
+              "top": 1140.0
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 300.0,
+            "count": 1,
+            "first": 0,
+            "height": 320.0,
+            "top": 0.0
+          },
+          {
+            "bottom": 1020.0,
+            "count": 2,
+            "first": 1,
+            "height": 720.0,
+            "top": 320.0
+          },
+          {
+            "bottom": 1440.0,
+            "count": 1,
+            "first": 3,
+            "height": 400.0,
+            "top": 1040.0
+          }
+        ],
+        "width": 220.0
+      },
+      "sizes": [
+        {
+          "height": 300.0,
+          "width": 100.0
+        },
+        {
+          "height": 500.0,
+          "width": 100.0
+        },
+        {
+          "height": 700.0,
+          "width": 100.0
+        },
+        {
+          "height": 400.0,
+          "width": 100.0
+        }
+      ]
+    },
+    {
+      "label": "unequal-facing/Facing/20/Some(Object {\"gap_pt\": Number(90.0), \"page\": Number(1), \"split_pt\": Null})",
+      "request": {
+        "gap": 20.0,
+        "mode": "Facing",
+        "paper_card": {
+          "gap_pt": 90.0,
+          "page": 1,
+          "split_pt": null
+        }
+      },
+      "response": {
+        "gap": 20.0,
+        "height": 1440.0,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 300.0,
+            "index": 0,
+            "left": 60.0,
+            "top": 0.0,
+            "width": 100.0
+          },
+          {
+            "height": 500.0,
+            "index": 1,
+            "left": 0.0,
+            "top": 320.0,
+            "width": 100.0
+          },
+          {
+            "height": 700.0,
+            "index": 2,
+            "left": 120.0,
+            "top": 320.0,
+            "width": 100.0
+          },
+          {
+            "height": 400.0,
+            "index": 3,
+            "left": 0.0,
+            "top": 1040.0,
+            "width": 100.0
+          }
+        ],
+        "paper": {
+          "card_row": 1,
+          "gap_top": 1020.0,
+          "height": 1530.0,
+          "pages": [
+            {
+              "height": 300.0,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 500.0,
+              "index": 1,
+              "top": 320.0
+            },
+            {
+              "height": 700.0,
+              "index": 2,
+              "top": 320.0
+            },
+            {
+              "height": 400.0,
+              "index": 3,
+              "top": 1130.0
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 320.0,
+              "top": 0.0
+            },
+            {
+              "count": 2,
+              "first": 1,
+              "height": 810.0,
+              "top": 320.0
+            },
+            {
+              "count": 1,
+              "first": 3,
+              "height": 400.0,
+              "top": 1130.0
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 300.0,
+            "count": 1,
+            "first": 0,
+            "height": 320.0,
+            "top": 0.0
+          },
+          {
+            "bottom": 1020.0,
+            "count": 2,
+            "first": 1,
+            "height": 720.0,
+            "top": 320.0
+          },
+          {
+            "bottom": 1440.0,
+            "count": 1,
+            "first": 3,
+            "height": 400.0,
+            "top": 1040.0
+          }
+        ],
+        "width": 220.0
+      },
+      "sizes": [
+        {
+          "height": 300.0,
+          "width": 100.0
+        },
+        {
+          "height": 500.0,
+          "width": 100.0
+        },
+        {
+          "height": 700.0,
+          "width": 100.0
+        },
+        {
+          "height": 400.0,
+          "width": 100.0
+        }
+      ]
+    },
+    {
+      "label": "equal-facing/Facing/12/Some(Object {\"gap_pt\": Number(300.25), \"page\": Number(2), \"split_pt\": Number(400.0)})",
+      "request": {
+        "gap": 12.0,
+        "mode": "Facing",
+        "paper_card": {
+          "gap_pt": 300.25,
+          "page": 2,
+          "split_pt": 400.0
+        }
+      },
+      "response": {
+        "gap": 12.0,
+        "height": 2424.0,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 800.0,
+            "index": 0,
+            "left": 256.0,
+            "top": 0.0,
+            "width": 500.0
+          },
+          {
+            "height": 800.0,
+            "index": 1,
+            "left": 0.0,
+            "top": 812.0,
+            "width": 500.0
+          },
+          {
+            "height": 800.0,
+            "index": 2,
+            "left": 512.0,
+            "top": 812.0,
+            "width": 500.0
+          },
+          {
+            "height": 800.0,
+            "index": 3,
+            "left": 0.0,
+            "top": 1624.0,
+            "width": 500.0
+          },
+          {
+            "height": 800.0,
+            "index": 4,
+            "left": 512.0,
+            "top": 1624.0,
+            "width": 500.0
+          }
+        ],
+        "paper": {
+          "card_row": 1,
+          "gap_top": 1212.0,
+          "height": 2724.25,
+          "pages": [
+            {
+              "height": 800.0,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 800.0,
+              "index": 1,
+              "top": 812.0
+            },
+            {
+              "height": 1100.25,
+              "index": 2,
+              "top": 812.0
+            },
+            {
+              "height": 800.0,
+              "index": 3,
+              "top": 1924.25
+            },
+            {
+              "height": 800.0,
+              "index": 4,
+              "top": 1924.25
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 812.0,
+              "top": 0.0
+            },
+            {
+              "count": 2,
+              "first": 1,
+              "height": 1112.25,
+              "top": 812.0
+            },
+            {
+              "count": 2,
+              "first": 3,
+              "height": 800.0,
+              "top": 1924.25
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 800.0,
+            "count": 1,
+            "first": 0,
+            "height": 812.0,
+            "top": 0.0
+          },
+          {
+            "bottom": 1612.0,
+            "count": 2,
+            "first": 1,
+            "height": 812.0,
+            "top": 812.0
+          },
+          {
+            "bottom": 2424.0,
+            "count": 2,
+            "first": 3,
+            "height": 800.0,
+            "top": 1624.0
+          }
+        ],
+        "width": 1012.0
+      },
+      "sizes": [
+        {
+          "height": 800.0,
+          "width": 500.0
+        },
+        {
+          "height": 800.0,
+          "width": 500.0
+        },
+        {
+          "height": 800.0,
+          "width": 500.0
+        },
+        {
+          "height": 800.0,
+          "width": 500.0
+        },
+        {
+          "height": 800.0,
+          "width": 500.0
+        }
+      ]
+    },
+    {
+      "label": "single-page/Continuous/0/Some(Object {\"gap_pt\": Number(80.25), \"page\": Number(0), \"split_pt\": Number(0.02)})",
+      "request": {
+        "gap": 0.0,
+        "mode": "Continuous",
+        "paper_card": {
+          "gap_pt": 80.25,
+          "page": 0,
+          "split_pt": 0.02
+        }
+      },
+      "response": {
+        "gap": 0.0,
+        "height": 400.0,
+        "mode": "Continuous",
+        "pages": [
+          {
+            "height": 400.0,
+            "index": 0,
+            "left": 0.0,
+            "top": 0.0,
+            "width": 300.0
+          }
+        ],
+        "paper": {
+          "card_row": 0,
+          "gap_top": 0.02,
+          "height": 480.25,
+          "pages": [
+            {
+              "height": 480.25,
+              "index": 0,
+              "top": 0.0
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 480.25,
+              "top": 0.0
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 400.0,
+            "count": 1,
+            "first": 0,
+            "height": 400.0,
+            "top": 0.0
+          }
+        ],
+        "width": 300.0
+      },
+      "sizes": [
+        {
+          "height": 400.0,
+          "width": 300.0
+        }
+      ]
+    },
+    {
+      "label": "single-page/Facing/12.75/None",
+      "request": {
+        "gap": 12.75,
+        "mode": "Facing",
+        "paper_card": null
+      },
+      "response": {
+        "gap": 12.75,
+        "height": 400.0,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 400.0,
+            "index": 0,
+            "left": 0.0,
+            "top": 0.0,
+            "width": 300.0
+          }
+        ],
+        "rows": [
+          {
+            "bottom": 400.0,
+            "count": 1,
+            "first": 0,
+            "height": 400.0,
+            "top": 0.0
+          }
+        ],
+        "width": 300.0
+      },
+      "sizes": [
+        {
+          "height": 400.0,
+          "width": 300.0
+        }
+      ]
+    },
+    {
+      "label": "single-page/Facing/12.75/Some(Object {\"gap_pt\": Number(0.0), \"page\": Number(0), \"split_pt\": Null})",
+      "request": {
+        "gap": 12.75,
+        "mode": "Facing",
+        "paper_card": {
+          "gap_pt": 0.0,
+          "page": 0,
+          "split_pt": null
+        }
+      },
+      "response": {
+        "gap": 12.75,
+        "height": 400.0,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 400.0,
+            "index": 0,
+            "left": 0.0,
+            "top": 0.0,
+            "width": 300.0
+          }
+        ],
+        "paper": {
+          "card_row": 0,
+          "gap_top": 400.0,
+          "height": 400.0,
+          "pages": [
+            {
+              "height": 400.0,
+              "index": 0,
+              "top": 0.0
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 400.0,
+              "top": 0.0
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 400.0,
+            "count": 1,
+            "first": 0,
+            "height": 400.0,
+            "top": 0.0
+          }
+        ],
+        "width": 300.0
+      },
+      "sizes": [
+        {
+          "height": 400.0,
+          "width": 300.0
+        }
+      ]
+    },
+    {
+      "label": "two-facing/Facing/12/Some(Object {\"gap_pt\": Number(75.5), \"page\": Number(0), \"split_pt\": Number(300.0)})",
+      "request": {
+        "gap": 12.0,
+        "mode": "Facing",
+        "paper_card": {
+          "gap_pt": 75.5,
+          "page": 0,
+          "split_pt": 300.0
+        }
+      },
+      "response": {
+        "gap": 12.0,
+        "height": 1512.0,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 600.0,
+            "index": 0,
+            "left": 206.0,
+            "top": 0.0,
+            "width": 400.0
+          },
+          {
+            "height": 900.0,
+            "index": 1,
+            "left": 0.0,
+            "top": 612.0,
+            "width": 400.0
+          }
+        ],
+        "paper": {
+          "card_row": 0,
+          "gap_top": 300.0,
+          "height": 1587.5,
+          "pages": [
+            {
+              "height": 675.5,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 900.0,
+              "index": 1,
+              "top": 687.5
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 687.5,
+              "top": 0.0
+            },
+            {
+              "count": 1,
+              "first": 1,
+              "height": 900.0,
+              "top": 687.5
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 600.0,
+            "count": 1,
+            "first": 0,
+            "height": 612.0,
+            "top": 0.0
+          },
+          {
+            "bottom": 1512.0,
+            "count": 1,
+            "first": 1,
+            "height": 900.0,
+            "top": 612.0
+          }
+        ],
+        "width": 812.0
+      },
+      "sizes": [
+        {
+          "height": 600.0,
+          "width": 400.0
+        },
+        {
+          "height": 900.0,
+          "width": 400.0
+        }
+      ]
+    },
+    {
+      "label": "two-facing/Facing/12/Some(Object {\"gap_pt\": Number(90.0), \"page\": Number(1), \"split_pt\": Null})",
+      "request": {
+        "gap": 12.0,
+        "mode": "Facing",
+        "paper_card": {
+          "gap_pt": 90.0,
+          "page": 1,
+          "split_pt": null
+        }
+      },
+      "response": {
+        "gap": 12.0,
+        "height": 1512.0,
+        "mode": "Facing",
+        "pages": [
+          {
+            "height": 600.0,
+            "index": 0,
+            "left": 206.0,
+            "top": 0.0,
+            "width": 400.0
+          },
+          {
+            "height": 900.0,
+            "index": 1,
+            "left": 0.0,
+            "top": 612.0,
+            "width": 400.0
+          }
+        ],
+        "paper": {
+          "card_row": 1,
+          "gap_top": 1512.0,
+          "height": 1602.0,
+          "pages": [
+            {
+              "height": 600.0,
+              "index": 0,
+              "top": 0.0
+            },
+            {
+              "height": 900.0,
+              "index": 1,
+              "top": 612.0
+            }
+          ],
+          "rows": [
+            {
+              "count": 1,
+              "first": 0,
+              "height": 612.0,
+              "top": 0.0
+            },
+            {
+              "count": 1,
+              "first": 1,
+              "height": 990.0,
+              "top": 612.0
+            }
+          ]
+        },
+        "rows": [
+          {
+            "bottom": 600.0,
+            "count": 1,
+            "first": 0,
+            "height": 612.0,
+            "top": 0.0
+          },
+          {
+            "bottom": 1512.0,
+            "count": 1,
+            "first": 1,
+            "height": 900.0,
+            "top": 612.0
+          }
+        ],
+        "width": 812.0
+      },
+      "sizes": [
+        {
+          "height": 600.0,
+          "width": 400.0
+        },
+        {
+          "height": 900.0,
+          "width": 400.0
+        }
+      ]
+    }
+  ],
+  "postEditAnchor": [
+    {
+      "expected": -1,
+      "selected": []
+    },
+    {
+      "expected": 4,
+      "selected": [
+        4
+      ]
+    },
+    {
+      "expected": 0,
+      "selected": [
+        4,
+        0,
+        2
+      ]
+    },
+    {
+      "expected": 1,
+      "selected": [
+        3,
+        1,
+        1
+      ]
+    }
+  ],
+  "wheel": [
+    {
+      "angle": 0.0,
+      "legacy": 0.0,
+      "lines": 3.0,
+      "offset": -0.0,
+      "pixel": 0.0,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": 1.0,
+      "lines": 3.0,
+      "offset": -1.0,
+      "pixel": 1.0,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": -1.0,
+      "lines": 3.0,
+      "offset": 1.0,
+      "pixel": -1.0,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": 0.1,
+      "lines": 3.0,
+      "offset": -0.1,
+      "pixel": 0.1,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": -0.1,
+      "lines": 3.0,
+      "offset": 0.1,
+      "pixel": -0.1,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": 2.5,
+      "lines": 3.0,
+      "offset": -2.5,
+      "pixel": 2.5,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": -2.5,
+      "lines": 3.0,
+      "offset": 2.5,
+      "pixel": -2.5,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": 37.5,
+      "lines": 3.0,
+      "offset": -37.5,
+      "pixel": 37.5,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": -37.5,
+      "lines": 3.0,
+      "offset": 37.5,
+      "pixel": -37.5,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": 1000.25,
+      "lines": 3.0,
+      "offset": -1000.25,
+      "pixel": 1000.25,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": -1000.25,
+      "lines": 3.0,
+      "offset": 1000.25,
+      "pixel": -1000.25,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": 1e+300,
+      "lines": 3.0,
+      "offset": -1e+300,
+      "pixel": 1e+300,
+      "precise": true
+    },
+    {
+      "angle": 0.0,
+      "legacy": -1e+300,
+      "lines": 3.0,
+      "offset": 1e+300,
+      "pixel": -1e+300,
+      "precise": true
+    },
+    {
+      "angle": 120.0,
+      "legacy": 75.0,
+      "lines": 3.0,
+      "offset": -75.0,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": -120.0,
+      "legacy": -75.0,
+      "lines": 3.0,
+      "offset": 75.0,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 240.0,
+      "legacy": 150.0,
+      "lines": 3.0,
+      "offset": -150.0,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": -360.0,
+      "legacy": -225.0,
+      "lines": 3.0,
+      "offset": 225.0,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 15.0,
+      "legacy": 9.375,
+      "lines": 3.0,
+      "offset": -9.375,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": -15.0,
+      "legacy": -3.125,
+      "lines": 1.0,
+      "offset": 3.125,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 60.0,
+      "legacy": 62.50000000000001,
+      "lines": 5.0,
+      "offset": -62.50000000000001,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": -60.0,
+      "legacy": -62.50000000000001,
+      "lines": 5.0,
+      "offset": 62.50000000000001,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 1.0,
+      "legacy": 0.625,
+      "lines": 3.0,
+      "offset": -0.625,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": -1.0,
+      "legacy": -0.625,
+      "lines": 3.0,
+      "offset": 0.625,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 37.5,
+      "legacy": 23.4375,
+      "lines": 3.0,
+      "offset": -23.4375,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": -37.5,
+      "legacy": -7.8125,
+      "lines": 1.0,
+      "offset": 7.8125,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 120.0,
+      "legacy": 0.0,
+      "lines": 0.0,
+      "offset": -0.0,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 120.0,
+      "legacy": 62.50000000000001,
+      "lines": 2.5,
+      "offset": -62.50000000000001,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": -120.0,
+      "legacy": -62.50000000000001,
+      "lines": 2.5,
+      "offset": 62.50000000000001,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 0.0,
+      "legacy": 0.0,
+      "lines": 3.0,
+      "offset": -0.0,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 120.0,
+      "legacy": -25.0,
+      "lines": -1.0,
+      "offset": 25.0,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 1e+300,
+      "legacy": 6.25e+299,
+      "lines": 3.0,
+      "offset": -6.25e+299,
+      "pixel": 0.0,
+      "precise": false
+    },
+    {
+      "angle": 1e-300,
+      "legacy": 6.25e-301,
+      "lines": 3.0,
+      "offset": -6.25e-301,
+      "pixel": 0.0,
+      "precise": false
+    }
+  ],
+  "zoom": [
+    {
+      "anchor": 0.0,
+      "expected": 0.0,
+      "new_zoom": 1.0,
+      "offset": 0.0,
+      "old_zoom": 1.0
+    },
+    {
+      "anchor": 180.0,
+      "expected": 780.0,
+      "new_zoom": 2.4,
+      "offset": 300.0,
+      "old_zoom": 1.2
+    },
+    {
+      "anchor": -43.125,
+      "expected": 975.5,
+      "new_zoom": 1.375,
+      "offset": 975.5,
+      "old_zoom": 1.375
+    },
+    {
+      "anchor": 640.0,
+      "expected": -528.7567567567568,
+      "new_zoom": 0.8,
+      "offset": -125.5,
+      "old_zoom": 3.7
+    },
+    {
+      "anchor": 40.0,
+      "expected": 123.5,
+      "new_zoom": 2.0,
+      "offset": 123.5,
+      "old_zoom": 2.0
+    },
+    {
+      "anchor": 50.0,
+      "expected": 250.0,
+      "new_zoom": 4.0,
+      "offset": 100.0,
+      "old_zoom": 2.0
+    },
+    {
+      "anchor": 1000000000.0,
+      "expected": 31000000000.0,
+      "new_zoom": 4.0,
+      "offset": 1000000000.0,
+      "old_zoom": 0.25
+    },
+    {
+      "anchor": 0.0,
+      "expected": 0.0,
+      "new_zoom": 0.0,
+      "offset": 0.0,
+      "old_zoom": 1.0
+    },
+    {
+      "anchor": 0.0,
+      "expected": 0.0,
+      "new_zoom": 2.0,
+      "offset": 0.0,
+      "old_zoom": 0.0
+    },
+    {
+      "anchor": 0.0,
+      "expected": 0.0,
+      "new_zoom": 2.0,
+      "offset": 0.0,
+      "old_zoom": -1.0
+    },
+    {
+      "anchor": 5.0,
+      "expected": 0.0,
+      "new_zoom": -2.0,
+      "offset": 10.0,
+      "old_zoom": 1.0
+    }
+  ]
+}

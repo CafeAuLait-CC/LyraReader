@@ -1,0 +1,19 @@
+{
+  "fingerprint": "efa4b618dacc9cf830a28f4df0cc635bd8c066e434c2a3fb44f64e34d025137d",
+  "max_bytes": 262144,
+  "max_records": 500,
+  "records": [
+    {
+      "action": "summary_layer",
+      "at_unix_ms": 1793800003000,
+      "code": null,
+      "duration_ms": 12,
+      "http_status": null,
+      "id": "00000005-1111-4222-8333-000000000005",
+      "local": true,
+      "outcome": "cancelled",
+      "version": 1
+    }
+  ],
+  "version": 1
+}

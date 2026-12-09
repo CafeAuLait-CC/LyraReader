@@ -159,6 +159,36 @@ pub fn clamp_scroll(offset: f64, content_height: f64, viewport_height: f64) -> f
     offset.clamp(0.0, maximum)
 }
 
+/// The scroll offset that keeps one content point under a view anchor across a zoom change.
+///
+/// `offset` is the top-origin scroll offset before the zoom and `anchor` the view-space point
+/// (same axis and units as `offset`) that must not move. The returned offset is the one to
+/// apply after changing the zoom from `old_zoom` to `new_zoom`:
+///
+/// ```text
+/// (offset + anchor) / old_zoom * new_zoom - anchor
+/// ```
+///
+/// This is the "page point under the cursor stays fixed" rule in `docs/04-ui-ux.md` §3; the
+/// resolver above owns the percentage and [`clamp_scroll`] owns the range. Anchoring itself is
+/// still applied by the shell because only it knows the pointer and the new viewport, but the
+/// arithmetic is portable and the Qt preview used to keep a copy in `lyra-reader-runtime`.
+///
+/// Returns `None` for a non-finite input or a non-positive zoom, where the formula has no
+/// meaning. The historical desktop wrapper reported `0.0` for those; that sentinel stays at the
+/// C boundary.
+pub fn zoom_anchored_offset(offset: f64, anchor: f64, old_zoom: f64, new_zoom: f64) -> Option<f64> {
+    if ![offset, anchor, old_zoom, new_zoom]
+        .iter()
+        .all(|value| value.is_finite())
+        || old_zoom <= 0.0
+        || new_zoom <= 0.0
+    {
+        return None;
+    }
+    Some((offset + anchor) / old_zoom * new_zoom - anchor)
+}
+
 /// The Fit Page percentage a real viewport-height change should adopt, when it should adopt one.
 ///
 /// Any nonempty document participates. Fit the current page or spread, retaining a zoom
@@ -513,5 +543,45 @@ mod tests {
             ..Viewport::default()
         };
         assert!((v.device_scale() - 3.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn zoom_anchoring_keeps_the_content_point_under_the_anchor() {
+        let cases = [
+            (300.0, 180.0, 1.2, 2.4),
+            (0.0, 0.0, 1.0, 4.0),
+            (-125.5, 640.0, 3.7, 0.8),
+            (975.5, -43.125, 1.375, 1.375),
+        ];
+        for (offset, anchor, old_zoom, new_zoom) in cases {
+            let next = zoom_anchored_offset(offset, anchor, old_zoom, new_zoom).expect("offset");
+            let before = (offset + anchor) / old_zoom;
+            let after = (next + anchor) / new_zoom;
+            assert!(
+                (before - after).abs() < 1e-9,
+                "{offset} {anchor} {old_zoom} {new_zoom}: {before} vs {after}"
+            );
+        }
+        // A zoom that does not change leaves the offset exactly where it was.
+        assert_eq!(zoom_anchored_offset(123.5, 40.0, 2.0, 2.0), Some(123.5));
+    }
+
+    #[test]
+    fn zoom_anchoring_rejects_meaningless_geometry() {
+        for (offset, anchor, old_zoom, new_zoom) in [
+            (f64::NAN, 0.0, 1.0, 2.0),
+            (0.0, f64::INFINITY, 1.0, 2.0),
+            (0.0, 0.0, f64::NAN, 2.0),
+            (0.0, 0.0, 1.0, f64::INFINITY),
+            (0.0, 0.0, 0.0, 2.0),
+            (0.0, 0.0, -1.0, 2.0),
+            (0.0, 0.0, 1.0, 0.0),
+            (0.0, 0.0, 1.0, -2.0),
+        ] {
+            assert_eq!(
+                zoom_anchored_offset(offset, anchor, old_zoom, new_zoom),
+                None
+            );
+        }
     }
 }

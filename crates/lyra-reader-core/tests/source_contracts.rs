@@ -117,11 +117,13 @@ const POISON_EXEMPT_MARKER: &str = "// poison-exempt:";
 /// The reviewed code sites that deliberately ignore a poisoned lock, with the exact number of
 /// ignoring acquisitions in each file.
 ///
-/// `docs/24` A7 counted 13 production sites; these five files are exactly those sites.
+/// `docs/24` A7 counted 13 production sites; the Linux branch's bounded AI event queue then
+/// consolidated its two append/drain exemptions into one `events()` helper, so the reviewed
+/// total is 12 (the other twelve sites are unchanged).
 const POISON_EXEMPT_SITES: &[(&str, usize)] = &[
     // Page-text/selection and AI-text caches plus the append-only AI event queue: immutable
     // entries or independent records, so a poisoned guard can only cost a miss or a retry.
-    ("crates/lyra-reader-ffi/src/api.rs", 8),
+    ("crates/lyra-reader-ffi/src/api.rs", 7),
     // The "this endpoint rejected stream_options" cache: retrying without the field is safe.
     ("crates/lyra-reader-ai/src/openai.rs", 2),
     // Back/Forward stacks: disposable value records; an empty history is a defined state.
@@ -144,6 +146,28 @@ const CACHE_MISS_SITES: &[(&str, &str, usize)] = &[
     ),
     ("crates/lyra-reader-ffi/src/api.rs", ".lock().ok()", 5),
     ("crates/lyra-reader-ffi/src/api.rs", "match ... Err(_)", 2),
+    // Linux desktop transport (workspace member added after the original audit): cache-miss
+    // fallbacks are listed here so a new one still changes a reviewed count.
+    (
+        "crates/lyra-reader-desktop-ffi/src/chatgpt_auth.rs",
+        "if let Ok(...lock())",
+        1,
+    ),
+    (
+        "crates/lyra-reader-desktop-ffi/src/document.rs",
+        "if let Ok(...lock())",
+        2,
+    ),
+    (
+        "crates/lyra-reader-desktop-ffi/src/knowledge.rs",
+        "if let Ok(...lock())",
+        1,
+    ),
+    (
+        "crates/lyra-reader-desktop-ffi/src/pages.rs",
+        "if let Ok(...lock())",
+        1,
+    ),
 ];
 
 /// Direct `lock().map_err(...)` acquisitions are the fail-fast policy itself. Counted so the
@@ -151,6 +175,23 @@ const CACHE_MISS_SITES: &[(&str, &str, usize)] = &[
 const FAIL_FAST_SITES: &[(&str, usize)] = &[
     ("crates/lyra-reader-core/src/sync.rs", 1),
     ("crates/lyra-reader-ffi/src/api.rs", 3),
+    // Linux desktop transport: every mutex acquisition fails fast with a typed message, so
+    // these are policy-consistent direct locks listed for visibility, not exemptions.
+    ("crates/lyra-reader-desktop-ffi/src/chatgpt_auth.rs", 1),
+    ("crates/lyra-reader-desktop-ffi/src/connection_test.rs", 1),
+    ("crates/lyra-reader-desktop-ffi/src/document.rs", 42),
+    ("crates/lyra-reader-desktop-ffi/src/exports.rs", 2),
+    ("crates/lyra-reader-desktop-ffi/src/knowledge.rs", 13),
+    ("crates/lyra-reader-desktop-ffi/src/marks.rs", 6),
+    ("crates/lyra-reader-desktop-ffi/src/pages.rs", 10),
+    ("crates/lyra-reader-desktop-ffi/src/reading_history.rs", 2),
+    ("crates/lyra-reader-desktop-ffi/src/reading_notes.rs", 1),
+    ("crates/lyra-reader-desktop-ffi/src/region_store.rs", 7),
+    ("crates/lyra-reader-desktop-ffi/src/render_source.rs", 2),
+    ("crates/lyra-reader-desktop-ffi/src/summary_review.rs", 11),
+    ("crates/lyra-reader-desktop-ffi/src/summary_store.rs", 3),
+    ("crates/lyra-reader-desktop-ffi/src/term.rs", 2),
+    ("crates/lyra-reader-desktop-ffi/src/translation.rs", 4),
 ];
 
 /// One acquisition that calls `into_inner` on a poisoned lock.
@@ -324,8 +365,8 @@ fn the_poison_exempt_allowlist_matches_each_file_exactly() {
     );
     assert_eq!(
         counts.values().sum::<usize>(),
-        13,
-        "the 13 reviewed production sites are exactly the exempted acquisitions"
+        12,
+        "the 12 reviewed production sites are exactly the exempted acquisitions"
     );
 }
 

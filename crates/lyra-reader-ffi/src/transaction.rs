@@ -227,11 +227,36 @@ impl LyraReaderDocumentTransaction {
         &self,
         operation: PageOperationRecord,
     ) -> Result<DocumentTransactionApplyRecord, LyraReaderFfiError> {
+        self.apply_avoiding(operation, Vec::new())
+    }
+
+    /// Applies the prepared page operation, stepping over live revision leases.
+    ///
+    /// `protected_urls` are revision URLs an immutable shell snapshot still reads (a render or
+    /// print source). The shared transaction picks the first chain number whose URL is not
+    /// protected; with no protected URLs this is exactly [`Self::apply`] and keeps the native
+    /// `rev-N` chain and manifest numbering. The adopted state records the chosen number, so
+    /// undo/redo snapshots and the recovery manifest remain valid.
+    pub fn apply_avoiding(
+        &self,
+        operation: PageOperationRecord,
+        protected_urls: Vec<String>,
+    ) -> Result<DocumentTransactionApplyRecord, LyraReaderFfiError> {
+        self.apply_inner(operation, &protected_urls)
+    }
+
+    fn apply_inner(
+        &self,
+        operation: PageOperationRecord,
+        protected_urls: &[String],
+    ) -> Result<DocumentTransactionApplyRecord, LyraReaderFfiError> {
         if let Some(reason) = &self.xfa_read_only_reason {
             return Err(LyraReaderError::new(ErrorCode::ReadOnly, reason.clone()).into());
         }
         let mut transaction = lock(&self.inner)?;
-        let target = transaction.next_revision();
+        let target = transaction
+            .next_revision_avoiding(protected_urls)
+            .map_err(document_error)?;
         let source = transaction.current_revision_path().ok_or_else(|| {
             document_error(lyra_reader_edit::transaction::TransactionError(
                 "the editing session's current revision is not a file URL".to_string(),
@@ -353,6 +378,35 @@ impl LyraReaderDocumentTransaction {
             )
             .map(|view| state_record(&view))
             .map_err(document_error)
+    }
+
+    /// Applies the native shell's explicit undo history budget.
+    pub fn limit_history(
+        &self,
+        steps: u32,
+        bytes: u64,
+    ) -> Result<DocumentTransactionStateRecord, LyraReaderFfiError> {
+        let mut transaction = lock(&self.inner)?;
+        transaction
+            .limit_history(steps, bytes)
+            .map(|state| state_record(&state))
+            .map_err(document_error)
+    }
+    /// Batch cleanup after supplying all immutable render revision leases.
+    pub fn collect_revision_garbage(
+        &self,
+        protected_urls: Vec<String>,
+    ) -> Result<u32, LyraReaderFfiError> {
+        let transaction = lock(&self.inner)?;
+        transaction
+            .collect_revision_garbage(&protected_urls)
+            .map_err(document_error)
+    }
+
+    /// Retires its public recovery entry while immutable render snapshots retain the files.
+    pub fn retire_recovery(&self) -> Result<(), LyraReaderFfiError> {
+        let mut transaction = lock(&self.inner)?;
+        transaction.retire_recovery().map_err(document_error)
     }
 
     /// Ends the session. `delete_files` retires the session directory and recovery manifest;

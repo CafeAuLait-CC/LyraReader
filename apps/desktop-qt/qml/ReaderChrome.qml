@@ -1,0 +1,691 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+ColumnLayout {
+    id: chrome
+    objectName: "readerChrome"
+    required property var app
+    readonly property bool menuOpen: viewMenu.visible || zoomMenu.visible || moreMenu.visible
+    readonly property bool tabDragActive: !!tabStrip.tabDrag
+    readonly property string nativeTabMime: "application/x-lyrareader-tab"
+    property string nativeTabToken: ""
+    spacing: 0
+    property int tabDragCancelEpoch:0
+    implicitHeight: 90
+    function startNativeTabDrag(reader) {
+        nativeTabToken = app.session.prepareNativeTabDrag(reader);
+        if (nativeTabToken.length)
+            nativeDragSource.Drag.active = true;
+    }
+    function acceptsTabDrop(event, newWindow) {
+        return !!app.session && app.session.nativeTabDragInProgress() && (event.supportedActions & Qt.MoveAction) !== 0 &&
+            app.session.acceptsNativeTabDrag(event.getDataAsString(nativeTabMime), newWindow);
+    }
+    function tabDropped(event, before, newWindow) {
+        if (acceptsTabDrop(event, newWindow) &&
+            app.session.queueNativeTabDrop(event.getDataAsString(nativeTabMime), before, newWindow))
+            event.accept(Qt.MoveAction);
+        else
+            event.accepted = false;
+    }
+    Item {
+        id: nativeDragSource
+        parent: chrome
+        visible: false
+        Drag.dragType: Drag.Automatic
+        Drag.supportedActions: Qt.MoveAction
+        Drag.mimeData: ({ [chrome.nativeTabMime]: chrome.nativeTabToken })
+        Drag.onDragFinished: function(action) {
+            const token = chrome.nativeTabToken;
+            chrome.nativeTabToken = "";
+            if (app.session)
+                app.session.finishNativeTabDrag(token, action === Qt.MoveAction);
+        }
+    }
+    Rectangle {
+        parent: primaryTools
+        visible: chrome.nativeTabToken.length > 0
+        z: 20
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 2
+        width: Math.min(parent.width, detachLabel.implicitWidth + 32)
+        height: 42
+        radius: 7
+        color: detachDrop.containsDrag ? app.colors.selectedBg : app.colors.raisedBg
+        border.color: app.colors.accent
+        Accessible.ignored: true
+        Label {
+            id: detachLabel
+            anchors.centerIn: parent
+            color: detachDrop.containsDrag ? app.colors.selectedFg : app.colors.textPrimary
+            text: qsTr("Drop to open in a new window")
+        }
+        DropArea {
+            id: detachDrop
+            objectName: "tabDetachDropArea"
+            anchors.fill: parent
+            keys: [chrome.nativeTabMime]
+            onEntered: function(drag) { drag.accepted = chrome.acceptsTabDrop(drag, true); }
+            onDropped: function(drop) { chrome.tabDropped(drop, null, true); }
+        }
+    }
+    Rectangle {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 44
+        color: app.colors.tabbarBg
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 8
+            anchors.rightMargin: 8
+            spacing: 4
+            ListView {
+                id: tabStrip
+                objectName:"tabStrip"
+                footer: Item {
+                    width: 36
+                    height: tabStrip.height
+                    LyraToolButton {
+                        objectName: "openPdfTabButton"
+                        x: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        symbol: "plus"
+                        text: qsTr("New Tab")
+                        onActiveFocusChanged: if (activeFocus) tabStrip.positionViewAtEnd()
+                        onClicked: app.showHome(false)
+                    }
+                }
+                property var tabDrag:null
+                readonly property real tabWidth: Math.max(120, Math.min(230, (width - 30) / Math.max(1, count) - 4))
+                function dropGap(x) {
+                    const offset = x + contentX - originX;
+                    return Math.max(0, Math.min(count, Math.floor((offset + tabWidth / 2) / (tabWidth + spacing))));
+                }
+                function sameOrder() {
+                    return tabDrag && app.session && tabDrag.readers.length===app.session.tabs.length &&
+                        tabDrag.readers.every(function(reader,index){return reader===app.session.tabs[index].reader;});
+                }
+                function updateDrag(x,y) {
+                    if(!tabDrag)return;
+                    const d=tabDrag,dx=x+contentX-d.pressX,pitch=d.width+spacing;
+                    d.x=x;d.y=y;d.dx=dx;d.inside=y>=0 && y<=height && x>=0 && x<=width;
+                    d.gap=d.sourceIndex;
+                    if(d.inside && Math.abs(dx)>=d.width/2) {
+                        const steps=1+Math.floor((Math.abs(dx)-d.width/2)/pitch);
+                        const target=Math.max(0,Math.min(d.readers.length-1,d.sourceIndex+(dx<0 ? -steps : steps)));
+                        d.gap=target>d.sourceIndex ? target+1 : target;
+                    }
+                    tabDrag=Object.assign({},d);
+                }
+                onWidthChanged:tabDrag=null
+                Timer {
+                    interval:16;repeat:true;running:!!tabStrip.tabDrag && tabStrip.tabDrag.inside
+                    onTriggered:{const d=tabStrip.tabDrag,step=d.x<24 ? -8 : d.x>tabStrip.width-24 ? 8 : 0;
+                        if(step){tabStrip.contentX=Math.max(0,Math.min(Math.max(0,tabStrip.contentWidth-tabStrip.width),tabStrip.contentX+step));tabStrip.updateDrag(d.x,d.y);}}
+                }
+                Connections {
+                    target:app.session
+                    function onTabsChanged(){tabStrip.tabDrag=null;chrome.tabDragCancelEpoch++;}
+                }
+                Connections {
+                    target:app
+                    function onCancelTabReorder(){tabStrip.tabDrag=null;chrome.tabDragCancelEpoch++;}
+                    function onTabReorderFinished(owner){const index=app.readerIndex(owner);tabStrip.positionViewAtIndex(index,ListView.Contain);
+                        Qt.callLater(function(){const item=tabStrip.itemAtIndex(index);if(item)item.focusTab();});}
+                }
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                orientation: ListView.Horizontal
+                spacing: 4
+                clip: true
+                model: app.session ? (app.session.tabs.length===1 && !app.session.tabs[0].loading && !String(app.session.tabs[0].url).length ? [] : app.session.tabs) : [
+                    {
+                        title: app.currentReader.title
+                    }
+                ]
+                currentIndex: app.session ? app.session.activeIndex : 0
+                onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+                delegate: Rectangle {
+                    id: tab
+                    objectName:"readerTab"+index
+                    function focusTab(){tabMouse.forceActiveFocus();}
+                    opacity:tabStrip.tabDrag && tabStrip.tabDrag.reader===modelData.reader ? .35 : 1
+                    required property var modelData
+                    required property int index
+                    // A QVariantList reset may temporarily reset ListView's
+                    // currentIndex while documents finish loading. The workspace
+                    // remains the source of truth for the actual active reader.
+                    readonly property bool selected: index === (app.session ? app.session.activeIndex : 0)
+                    width: tabStrip.tabWidth
+                    height: 40
+                    y: 4
+                    topLeftRadius: 7
+                    topRightRadius: 7
+                    color: selected ? app.colors.raisedBg : tabMouse.containsMouse ? app.colors.hoverBg : "transparent"
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 4
+                        spacing: 8
+                        Label {
+                            textFormat: Text.PlainText
+                            text: modelData.title
+                            elide: Text.ElideRight
+                            Layout.fillWidth: true
+                            color: tab.selected ? app.colors.textPrimary : app.colors.textSecondary
+                            font.pixelSize: 12
+                        }
+                        BusyIndicator {
+                            running: !!modelData.loading
+                            visible: running
+                            implicitWidth: 18
+                            implicitHeight: 18
+                        }
+                        LyraToolButton {
+                            symbol: "close"
+                            text: qsTr("Close %1").arg(modelData.title)
+                            implicitWidth: 24
+                            implicitHeight: 24
+                            padding: 5
+                            visible: !!app.session
+                            onClicked: app.requestCloseTab(tab.index)
+                        }
+                    }
+                    MouseArea {
+                        id: tabMouse
+                        objectName:"tabSurface"+tab.index
+                        enabled:!!app.session
+                        preventStealing:true
+                        property point pressPoint
+                        property var pressReaders:[]
+                        property bool hadDrag:false
+                        property bool canceled:false
+                        property int pressCancelEpoch:0
+                        cursorShape:hadDrag ? (tabStrip.tabDrag && tabStrip.tabDrag.inside ? Qt.ClosedHandCursor : Qt.ForbiddenCursor) : Qt.ArrowCursor
+                        anchors.fill: parent
+                        anchors.rightMargin: app.session ? 30 : 0
+                        hoverEnabled: true
+                        activeFocusOnTab: true
+                        onPressed:function(mouse){forceActiveFocus();pressPoint=mapToItem(tabStrip,mouse.x,mouse.y);pressPoint.x+=tabStrip.contentX;
+                            pressCancelEpoch=chrome.tabDragCancelEpoch;pressReaders=app.session.tabs.map(function(t){return t.reader;});hadDrag=false;canceled=false;}
+                        onPositionChanged:function(mouse){if(!pressed || canceled || pressCancelEpoch!==chrome.tabDragCancelEpoch)return;
+                            const p=mapToItem(tabStrip,mouse.x,mouse.y);
+                            if(!hadDrag && Math.hypot(p.x+tabStrip.contentX-pressPoint.x,p.y-pressPoint.y)<3)return;
+                            if(!hadDrag){hadDrag=true;tabStrip.tabDrag={reader:modelData.reader,readers:pressReaders,sourceIndex:tab.index,width:tab.width,dx:0,gap:tab.index,inside:true,pressX:pressPoint.x,pressY:pressPoint.y,title:modelData.title};}
+                            if(!tabStrip.sameOrder()){tabStrip.tabDrag=null;canceled=true;return;}
+                            if(p.x < -12 || p.x > tabStrip.width + 12 || p.y < -12 || p.y > tabStrip.height + 12) {
+                                const reader = tabStrip.tabDrag.reader;
+                                tabStrip.tabDrag = null;
+                                canceled = true;
+                                hadDrag = false;
+                                chrome.startNativeTabDrag(reader);
+                                return;
+                            }
+                            tabStrip.updateDrag(p.x,p.y);}
+                        onReleased:function(mouse){if(canceled || pressCancelEpoch!==chrome.tabDragCancelEpoch){hadDrag=false;tabStrip.tabDrag=null;return;}
+                            if(!hadDrag){app.selectReaderTab(tab.index);return;}
+                            const p=mapToItem(tabStrip,mouse.x,mouse.y);tabStrip.updateDrag(p.x,p.y);
+                            const d=tabStrip.tabDrag,valid=tabStrip.sameOrder();tabStrip.tabDrag=null;hadDrag=false;
+                            if(valid && d.inside)app.reorderReaderTab(d.reader,d.readers[d.gap] || null);}
+                        onCanceled:{canceled=true;hadDrag=false;tabStrip.tabDrag=null;}
+                        Keys.onEscapePressed:{canceled=true;hadDrag=false;tabStrip.tabDrag=null;}
+                        Keys.onPressed:function(event){if((event.modifiers & (Qt.AltModifier|Qt.ShiftModifier))!==(Qt.AltModifier|Qt.ShiftModifier))return;
+                            const gap=event.key===Qt.Key_Left ? tab.index-1 : event.key===Qt.Key_Right ? tab.index+2 : -1;
+                            if(gap>=0 && gap<=app.session.tabs.length){event.accepted=true;app.reorderReaderTab(modelData.reader,app.session.tabs[gap] ? app.session.tabs[gap].reader : null);}}
+                        Keys.onReturnPressed: if (app.session)
+                            app.selectReaderTab(tab.index)
+                        Keys.onSpacePressed: if (app.session)
+                            app.selectReaderTab(tab.index)
+                        Accessible.description:qsTr("Drag to reorder or move to another window. Alt+Shift+Left or Right reorders. Escape cancels.")
+                        Accessible.role: Accessible.PageTab
+                        Accessible.name: modelData.title
+                        Accessible.selectable: true
+                        Accessible.selected: tab.selected
+                        Accessible.onPressAction: if (app.session)
+                            app.selectReaderTab(tab.index)
+                    }
+                    Rectangle {
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        height: 2
+                        visible: tab.selected || tabMouse.activeFocus
+                        color: tabMouse.activeFocus ? app.colors.focusRing : app.colors.accent
+                    }
+                }
+            }
+            DropArea {
+                id: tabDrop
+                objectName: "tabStripDropArea"
+                parent: tabStrip
+                anchors.fill: parent
+                z: 12
+                keys: [chrome.nativeTabMime]
+                onEntered: function(drag) { drag.accepted = chrome.acceptsTabDrop(drag, false); }
+                onDropped: function(drop) {
+                    const gap = tabStrip.dropGap(drop.x);
+                    chrome.tabDropped(drop, app.session && gap < app.session.tabs.length ?
+                                         app.session.tabs[gap].reader : null, false);
+                }
+                Rectangle {
+                    visible: tabDrop.containsDrag
+                    x: Math.max(0, Math.min(tabStrip.width - width,
+                        tabStrip.dropGap(tabDrop.drag.x) * (tabStrip.tabWidth + tabStrip.spacing) -
+                        tabStrip.contentX + tabStrip.originX - tabStrip.spacing / 2));
+                    y: 6
+                    width: 2
+                    height: 36
+                    color: app.colors.accent
+                    Accessible.ignored: true
+                }
+                Timer {
+                    interval: 16
+                    running: tabDrop.containsDrag
+                    repeat: true
+                    onTriggered: {
+                        const x = tabDrop.drag.x;
+                        const step = x < 24 ? -8 : x > tabStrip.width - 24 ? 8 : 0;
+                        if (step) {
+                            const start = tabStrip.originX;
+                            const end = start + Math.max(0, tabStrip.contentWidth - tabStrip.width);
+                            tabStrip.contentX = Math.max(start, Math.min(end, tabStrip.contentX + step));
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                parent:tabStrip
+                visible:!!tabStrip.tabDrag
+                z:10
+                x:visible ? tabStrip.tabDrag.sourceIndex*(tabStrip.tabDrag.width+tabStrip.spacing)+tabStrip.tabDrag.dx-tabStrip.contentX : 0
+                y:4
+                width:visible ? tabStrip.tabDrag.width : 0;height:40;radius:7
+                color:app.colors.selectedBg;border.color:app.colors.accent
+                Accessible.ignored:true
+                Label {anchors.fill:parent;anchors.margins:12;textFormat:Text.PlainText;text:tabStrip.tabDrag ? tabStrip.tabDrag.title : "";elide:Text.ElideRight;color:app.colors.selectedFg}
+            }
+            Rectangle {
+                parent:tabStrip;z:11;visible:!!tabStrip.tabDrag && tabStrip.tabDrag.inside
+                x:{const d=tabStrip.tabDrag;if(!d)return 0;const gap=d.gap;
+                    return (gap===0 ? 0 : gap===d.readers.length ? gap*(d.width+tabStrip.spacing)-tabStrip.spacing : gap*(d.width+tabStrip.spacing)-tabStrip.spacing/2)-tabStrip.contentX-1;}
+                width:2;height:36;y:6;color:app.colors.accent
+                Accessible.ignored:true
+            }
+
+        }
+        Rectangle {
+            anchors.bottom: parent.bottom
+            width: parent.width
+            height: 1
+            color: app.colors.separator
+        }
+    }
+    ToolBar {
+        id: primaryTools
+        padding: 0
+        Layout.fillWidth: true
+        Layout.preferredHeight: 46
+        background: Rectangle {
+            color: app.colors.toolbarBg
+        }
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 10
+            anchors.rightMargin: 10
+            spacing: app.width < 1000 ? 3 : 7
+            RowLayout {
+                id: navigationTools
+                objectName: "primaryNavigationTools"
+                spacing: app.width < 1000 ? 3 : 7
+                LyraToolButton {
+                    symbol: "sidebar"
+                    text: qsTr("Toggle sidebar (Ctrl+B)")
+                    selected: app.sidebarVisible
+                    onClicked: {
+                        app.overviewVisible = false;
+                        app.sidebarVisible = !app.sidebarVisible;
+                    }
+                }
+                LyraToolButton {
+                    objectName:"navigationBack"
+                    symbol: "back"
+                    text: qsTr("Back to reading position (Alt+Left)")
+                    visible: app.canGoBack
+                    onClicked: app.goBack()
+                }
+                LyraToolButton {
+                    objectName:"navigationForward"
+                    symbol:"forward"
+                    text:qsTr("Forward to reading position (Alt+Right)")
+                    visible:app.canGoForward
+                    onClicked:app.goForward()
+                }
+                LyraToolButton {
+                    symbol: "overview"
+                    text: qsTr("Page overview")
+                    selected: app.overviewVisible
+                    enabled: app.currentReader.pageCount > 0
+                    onClicked: app.showOverview()
+                }
+                LyraToolButton {
+                    id: viewMenuButton
+                    objectName: "viewMenuButton"
+                    symbol: "view"
+                    text: qsTr("View settings")
+                    selected: viewMenu.visible
+                    Accessible.description: viewMenu.visible ? qsTr("Expanded") : qsTr("Collapsed")
+                    onClicked: viewMenu.openBelow(viewMenuButton)
+                }
+                LyraMenu {
+                    id: viewMenu
+                    objectName: "viewSettingsMenu"
+                    parent: viewMenuButton
+                    focus: true
+                    LyraMenuItem {
+                        text: qsTr("Read Page Text (Ctrl+Shift+R)")
+                        icon.source: "qrc:/icons/outline.svg"
+                        checkable: true
+                        checked: app.textViewVisible
+                        enabled: app.currentReader.pageCount > 0
+                        onTriggered: app.setTextViewEnabled(!app.textViewVisible)
+                    }
+                    LyraMenuSeparator {}
+                    LyraMenuItem {
+                        text: qsTr("Continuous Pages")
+                        icon.source: "qrc:/icons/pages.svg"
+                        checkable: true
+                        checked: app.layoutMode === "Continuous"
+                        onTriggered: app.setPageLayout("Continuous")
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Facing Pages")
+                        icon.source: "qrc:/icons/view.svg"
+                        checkable: true
+                        checked: app.layoutMode === "Facing"
+                        onTriggered: app.setPageLayout("Facing")
+                    }
+                    LyraMenuSeparator {}
+                    LyraMenuItem {
+                        text: qsTr("Fit Width")
+                        icon.source: "qrc:/icons/fit-width.svg"
+                        enabled: !app.textViewVisible
+                        onTriggered: app.fitWidth()
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Actual Size")
+                        icon.source: "qrc:/icons/actual-size.svg"
+                        enabled: !app.textViewVisible
+                        onTriggered: {
+                            app.actualSize();
+                        }
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Reading Appearance…")
+                        icon.source: "qrc:/icons/settings.svg"
+                        onTriggered: app.showSettings()
+                    }
+                }
+                ToolSeparator {}
+                LyraToolButton {
+                    symbol: "minus"
+                    text: qsTr("Zoom Out (Ctrl+−)")
+                    enabled: app.currentReader.pageCount > 0
+                    onClicked: app.zoomBy(1 / 1.2)
+                }
+                LyraToolButton {
+                    id: zoomMenuButton
+                    objectName: "zoomMenuButton"
+                    text: (app.currentReader.pageCount ? Math.round(app.textViewVisible ? app.textViewZoom * 100 : app.zoomPercent) : 100) + (app.textViewVisible ? "%" : "% ▾")
+                    display: AbstractButton.TextOnly
+                    selected: zoomMenu.visible
+                    Accessible.description: zoomMenu.visible ? qsTr("Expanded") : qsTr("Collapsed")
+                    Layout.preferredWidth: 72
+                    Layout.minimumWidth: 72
+                    onClicked: zoomMenu.openBelow(zoomMenuButton)
+                    enabled: app.currentReader.pageCount > 0 && !app.textViewVisible
+                }
+                LyraMenu {
+                    id: zoomMenu
+                    objectName: "zoomPresetMenu"
+                    parent: zoomMenuButton
+                    focus: true
+                    LyraMenuItem {
+                        text: qsTr("Actual Size (100%)")
+                        icon.source: "qrc:/icons/actual-size.svg"
+                        onTriggered: {
+                            app.actualSize();
+                        }
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Fit Width")
+                        icon.source: "qrc:/icons/fit-width.svg"
+                        onTriggered: app.fitWidth()
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Fit Page")
+                        icon.source: "qrc:/icons/fit-page.svg"
+                        onTriggered: app.fitPage()
+                    }
+                }
+                LyraToolButton {
+                    symbol: "plus"
+                    text: qsTr("Zoom In (Ctrl++)")
+                    enabled: app.currentReader.pageCount > 0
+                    onClicked: app.zoomBy(1.2)
+                }
+            }
+            Item {
+                Layout.preferredWidth: 5
+                Layout.preferredHeight: 22
+                Rectangle {
+                    id: zoomDivider
+                    objectName: "primaryZoomDivider"
+                    anchors.right: parent.right
+                    width: 1
+                    height: parent.height
+                    color: app.colors.separator
+                }
+            }
+            Item {
+                id: categorySpace
+                objectName: "primaryCategorySpace"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 5 * 34 + 4 * categoryTools.spacing
+                implicitHeight: 32
+                Row {
+                    id: categoryTools
+                    objectName: "primaryCategoryTools"
+                    spacing: app.width < 1000 ? 3 : 7
+                    readonly property bool compact: labelledWidth > categorySpace.width
+                    readonly property real labelledWidth: annotateButton.labelledWidth + editButton.labelledWidth + fillButton.labelledWidth + exportButton.labelledWidth + lyraButton.labelledWidth + 4 * spacing
+                    // Equal outer-row spacing cancels at the two boundaries. The
+                    // search control's local x includes the native command menu.
+                    // Read it directly so menu/notice changes update the binding.
+                    x: Math.max(0, Math.min(categorySpace.width - width,
+                        (categorySpace.width + (searchField.visible ? searchField.x : searchButton.x) - width) / 2))
+                    anchors.verticalCenter: parent.verticalCenter
+                    LyraToolButton {
+                        id: annotateButton
+                        objectName: "annotateButton"
+                        mainLabel: true
+                        fitLabel: true
+                        symbol: "annotations"
+                        text: qsTr("Annotate")
+                        selected: app.secondaryRow === "annotate"
+                        display: categoryTools.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                        enabled: app.canModifyPdf
+                        onClicked: app.toggleSecondaryRow("annotate")
+                    }
+                    LyraToolButton {
+                        id: editButton
+                        objectName: "editPdfButton"
+                        mainLabel: true
+                        fitLabel: true
+                        symbol: "pen"
+                        text: qsTr("Edit")
+                        selected: app.secondaryRow === "edit"
+                        display: categoryTools.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                        enabled: app.canModifyPdf
+                        onClicked: app.toggleSecondaryRow("edit")
+                    }
+                    LyraToolButton {
+                        id: fillButton
+                        objectName: "fillSignButton"
+                        mainLabel: true
+                        fitLabel: true
+                        symbol: "form"
+                        text: qsTr("Fill && Sign")
+                        icon.source: "qrc:/icons/form.svg"
+                        Accessible.name:qsTr("Fill & Sign")
+                        ToolTip.text:qsTr("Fill & Sign")
+                        selected: app.secondaryRow === "fill"
+                        display: categoryTools.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                        enabled: app.canModifyPdf
+                        onClicked: app.toggleSecondaryRow("fill")
+                    }
+                    LyraToolButton {
+                        id: exportButton
+                        objectName: "exportButton"
+                        mainLabel: true
+                        fitLabel: true
+                        symbol: "export"
+                        text: qsTr("Export")
+                        selected: app.secondaryRow === "export"
+                        display: categoryTools.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                        enabled: app.currentReader.pageCount > 0
+                        onClicked: app.toggleSecondaryRow("export")
+                    }
+                    LyraToolButton {
+                        id: lyraButton
+                        objectName: "lyraButton"
+                        mainLabel: true
+                        fitLabel: true
+                        symbol: "lyra-quill"
+                        text: qsTr("Lyra")
+                        selected: app.secondaryRow === "lyra"
+                        display: categoryTools.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                        enabled: app.currentReader.pageCount > 0
+                        onClicked: app.toggleSecondaryRow("lyra")
+                    }
+                }
+            }
+            RowLayout {
+                objectName: "primaryTrailingTools"
+                spacing: app.width < 1000 ? 3 : 7
+                LyraToolButton {
+                    id: moreCommandsButton
+                    objectName: "moreCommands"
+                    symbol: "more"
+                    text: qsTr("More commands")
+                    selected: moreMenu.visible
+                    Accessible.description: moreMenu.visible ? qsTr("Expanded") : qsTr("Collapsed")
+                    // The trailing menu grows to the left so it stays anchored to
+                    // its button even in the compact reader.
+                    onClicked: moreMenu.openBelow(moreCommandsButton)
+                }
+                LyraMenu {
+                    id: moreMenu
+                    objectName: "moreCommandsMenu"
+                    parent: moreCommandsButton
+                    focus: true
+                    LyraMenuItem {
+                        text: qsTr("Fill && Sign")
+                        icon.source: "qrc:/icons/form.svg"
+                        Accessible.name: qsTr("Fill & Sign")
+                        enabled: app.canModifyPdf
+                        onTriggered: app.toggleForms()
+                    }
+                    LyraMenuItem {
+                        text: qsTr("AI Assistant")
+                        icon.source: "qrc:/icons/lyra-quill.svg"
+                        enabled: app.currentReader.pageCount > 0
+                        onTriggered: app.showSidebar("ai")
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Page operations")
+                        icon.source: "qrc:/icons/overview.svg"
+                        enabled: app.currentReader.pageCount > 0
+                        onTriggered: app.showOverview()
+                    }
+                    LyraMenuSeparator {}
+                    LyraMenuItem {
+                        text: qsTr("Open PDF…")
+                        icon.source: "qrc:/icons/folder.svg"
+                        onTriggered: app.openDialog()
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Add Bookmark")
+                        icon.source: "qrc:/icons/bookmark.svg"
+                        enabled: app.currentReader.pageCount > 0
+                        onTriggered: app.addBookmark()
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Merge PDFs…")
+                        icon.source: "qrc:/icons/pages.svg"
+                        enabled: app.canModifyPdf && !app.currentReader.hasEditDrafts
+                        onTriggered: app.showMergeDialog()
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Split PDF…")
+                        icon.source: "qrc:/icons/pages.svg"
+                        enabled: app.canModifyPdf && !app.currentReader.hasEditDrafts
+                        onTriggered: app.showSplitDialog()
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Document Information…")
+                        icon.source: "qrc:/icons/info.svg"
+                        enabled: app.currentReader.pageCount > 0
+                        onTriggered: app.showDocumentInformation()
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Print…")
+                        icon.source: "qrc:/icons/print.svg"
+                        enabled: app.currentReader.pageCount > 0
+                        onTriggered: app.printDocument()
+                    }
+                    LyraMenuSeparator {}
+                    LyraMenuItem {
+                        text: qsTr("Settings…")
+                        icon.source: "qrc:/icons/settings.svg"
+                        onTriggered: app.showSettings()
+                    }
+                }
+                Label {
+                    textFormat: Text.PlainText
+                    visible: (app.originalReadOnly || app.xfaReadOnly) && app.width >= 1000
+                    text: app.xfaReadOnly ? qsTr("XFA · read only") : qsTr("Signed · edits to copy")
+                    color: app.colors.textSecondary
+                    font.pixelSize: 11
+                    ToolTip.visible: signedHover.hovered
+                    ToolTip.text: app.readOnlyReason
+                    HoverHandler {
+                        id: signedHover
+                    }
+                }
+                LyraToolButton {
+                    id: searchButton
+                    objectName:"searchButton"
+                    visible:app.width<850
+                    symbol:"search";text:qsTr("Search document (Ctrl+F)")
+                    onClicked:app.focusSearch()
+                }
+                TextField {
+                    visible:app.width>=850
+                    id: searchField
+                    objectName: "searchField"
+                    Layout.preferredWidth: app.width < 850 ? 120 : app.width < 1000 ? 135 : 220
+                    Layout.minimumWidth: 100
+                    implicitHeight: 30
+                    placeholderText: qsTr("Search document")
+                    text: app.searchQuery
+                    onTextEdited: {
+                        app.searchQuery = text;
+                        app.searchDebounce.restart();
+                    }
+                    onAccepted: app.runSearch()
+                    Accessible.name: qsTr("Search document (Ctrl+F)")
+                    Component.onCompleted: app.chromeSearchField = searchField
+                }
+            }
+        }
+    }
+}
