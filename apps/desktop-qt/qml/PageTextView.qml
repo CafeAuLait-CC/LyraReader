@@ -134,6 +134,10 @@ Pane {
                 Accessible.editable: false
                 Accessible.readOnly: true
                 Keys.onPressed: function (event) {
+                    if (event.key === Qt.Key_R && event.modifiers === (Qt.ControlModifier | Qt.ShiftModifier)
+                            && app.readerKeyboardEnabled) {
+                        app.setTextViewEnabled(false); event.accepted = true; return;
+                    }
                     if (!(event.modifiers & Qt.AltModifier))
                         return;
                     if (event.key === Qt.Key_PageDown && view.page + 1 < view.owner.pageCount) {

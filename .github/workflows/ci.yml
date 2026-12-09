@@ -265,6 +265,22 @@ jobs:
           set -euo pipefail
           ./scripts/build-qt.sh 2>&1 | tee build/ci-qt/build.log
 
+      - name: Run focused Qt compatibility regressions
+        run: |
+          set -euo pipefail
+          mkdir -p build/desktop-qt-debug/Testing
+          build/desktop-qt-debug/LyraReaderChecks "$PWD" -nocrashhandler \
+            readingTasksUseAnIndependentOptionalReviewBeforeSending \
+            sectionPreviewKeepsPrintedReferencesSelectableAndSeparate \
+            inplaceTranslationKeepsPreviewCacheAndPaperGeometry \
+            pageTextViewExposesReadOnlyAccessibleTextAndKeyboardSelection \
+            referencesFiguresAndSectionsUseRealAsynchronousPreviews \
+            readingMathSourceMenuAndInlineHintsUseNativeControls \
+            translationTermsUseAnIndependentReviewedPopover \
+            readingSourceCardsSelectAndCopyCanonicalNativeRanges \
+            -o -,txt -o build/desktop-qt-debug/Testing/qt-compatibility.xml,xml \
+            2>&1 | tee build/ci-qt/compatibility.log
+
       - name: Run the Rust adapters and all offscreen CTest checks
         run: |
           set -euo pipefail

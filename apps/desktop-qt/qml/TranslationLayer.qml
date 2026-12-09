@@ -80,9 +80,13 @@ Item {
     }
     function restoreChipFocus(context) {
         // A value-model change can retire the button that owned the disclosure.
+        // A later explicit focus change wins over this deferred restoration.
+        const focusedWindow = translationLayer.Window.window;
+        const previousFocus = focusedWindow ? focusedWindow.activeFocusItem : null;
         Qt.callLater(function() {
             if(!context || owner!==context.reader || generation!==context.generation || !app.active)return;
             const window=translationLayer.Window.window;
+            if(window && window.activeFocusItem && window.activeFocusItem !== previousFocus)return;
             if(window && window.activeFocusItem && window.activeFocusItem.objectName==="inplaceTranslationText")return;
             for(let i=0;i<passages.count;++i) {
                 const item=passages.itemAt(i);

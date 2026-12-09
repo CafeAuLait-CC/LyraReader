@@ -2610,28 +2610,29 @@ ApplicationWindow {
         enabled: root.documentKeysEnabled && (!(root.activeFocusItem && typeof root.activeFocusItem.selectedText !== "undefined"))
         onActivated: root.redo()
     }
+    function cancelReadingInteraction() {
+        if(documentCanvas.dragPreview.active || secondaryRow==="edit"){documentCanvas.dragPreview.cancel();cancelContentGesture();}
+        if(placedTextController.waitingForCreation)placedTextController.cancelPendingCreation();
+        if(placedTextController.current){placedTextController.finish(true);return;}
+        if(contentController.inlineEditing && contentController.textDraft){contentController.discard();return;}
+        if(aiRegionCard.visible){aiRegionCard.close();return;}
+        if(regionNotes.active){regionNotes.close();return;}
+        root.cancelTabReorder();
+        root.cancelRegionSelection();
+        if (root.previewController && root.previewController.visible)
+            root.previewController.close();
+        root.cancelErase();
+        root.clearFillTool();
+        root.annotationDraft = null;
+        root.redactionDraft = null;
+        root.selectedAnnotation = null;
+        root.selection = null;
+        root.overviewVisible = false;
+    }
     Shortcut {
         enabled: root.documentKeysEnabled
         sequence: "Escape"
-        onActivated: {
-            if(documentCanvas.dragPreview.active || secondaryRow==="edit"){documentCanvas.dragPreview.cancel();cancelContentGesture();}
-            if(placedTextController.waitingForCreation)placedTextController.cancelPendingCreation();
-            if(placedTextController.current){placedTextController.finish(true);return;}
-            if(contentController.inlineEditing && contentController.textDraft){contentController.discard();return;}
-            if(aiRegionCard.visible){aiRegionCard.close();return;}
-            if(regionNotes.active){regionNotes.close();return;}
-            root.cancelTabReorder();
-            root.cancelRegionSelection();
-            if (root.previewController && root.previewController.visible)
-                root.previewController.close();
-            root.cancelErase();
-            root.clearFillTool();
-            root.annotationDraft = null;
-            root.redactionDraft = null;
-            root.selectedAnnotation = null;
-            root.selection = null;
-            root.overviewVisible = false;
-        }
+        onActivated: root.cancelReadingInteraction()
     }
     menuBar: MenuBar {
         background: Rectangle {

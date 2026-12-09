@@ -11329,7 +11329,14 @@ QtObject {
         auto *disclosed=translationLayer->findChild<QObject *>("translationDisclosureText");auto *source=translationLayer->findChild<QObject *>("translationDisclosureSource");QVERIFY(disclosed && source);QVERIFY(disclosed->property("text").toString().size()>1000);QCOMPARE(source->property("text").toString(),coverBeforeDisclosure.value("target").toMap().value("source_text").toString());
         const auto chipEvidence=qEnvironmentVariable("LYRA_READER_INLINE_CHIP_EVIDENCE");if(!chipEvidence.isEmpty()){QVERIFY(QDir().mkpath(chipEvidence));QVERIFY(window->grabWindow().save(chipEvidence+"/chip-disclosure-"+theme+".png"));}
         QTest::keyClick(window,Qt::Key_Tab);QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!disclosure->property("visible").toBool());QCOMPARE(server.requests.size(),parts.size());QTRY_VERIFY((chip=visualItem(window->contentItem(),"translationChip")) && (full=visualItem(chip,"translationDisclosure")) && full->hasActiveFocus());
-        primary=visualItem(chip,"translationPrimary");QVERIFY(primary);primary->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);QTRY_VERIFY(reader->translationOverlays().first().toMap().value("original").toBool());
+        primary=visualItem(chip,"translationPrimary");QVERIFY(primary);
+        // A queued disclosure restoration must not override a later explicit control focus.
+        QQmlExpression delayedFocus(QQmlEngine::contextForObject(translationLayer),translationLayer,
+            QStringLiteral("restoreChipFocus({reader:owner,generation:generation,id:entries[0].id,disclosure:true})"));
+        delayedFocus.evaluate();QVERIFY2(!delayedFocus.hasError(),qPrintable(delayedFocus.error().toString()));
+        primary->forceActiveFocus(Qt::TabFocusReason);QCoreApplication::processEvents();
+        QTRY_VERIFY(primary->hasActiveFocus());
+        QTest::keyClick(window,Qt::Key_Space);QTRY_VERIFY(reader->translationOverlays().first().toMap().value("original").toBool());
         const auto toggled=reader->translationOverlays().first().toMap();QVERIFY(toggled.value("original").toBool());reader->toggleTranslation(toggled.value("id").toString());
         const auto cover=reader->translationOverlays().first().toMap();const auto id=cover.value("id").toString();
         reader->toggleTranslation(id);QVERIFY(reader->translationOverlays().first().toMap().value("original").toBool());
