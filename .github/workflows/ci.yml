@@ -184,9 +184,18 @@ jobs:
           fi
 
   linux-qt:
-    name: linux-qt (Qt 6.8 · offscreen ctest)
+    name: linux-qt (Qt ${{ matrix.qt-series }} · offscreen ctest)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      # Retain the established Qt 6.8 check name and let both versions report failures.
+      fail-fast: false
+      matrix:
+        include:
+          - qt-series: '6.8'
+            qt-version: '6.8.3'
+          - qt-series: '6.10'
+            qt-version: '6.10.2'
     env:
       CARGO_BUILD_JOBS: "2"
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -229,7 +238,7 @@ jobs:
       - name: Install and cache Qt
         uses: jurplel/install-qt-action@v4
         with:
-          version: '6.8.3'
+          version: ${{ matrix.qt-version }}
           arch: linux_gcc_64
           modules: qtshadertools
           cache: 'true'
@@ -238,8 +247,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/desktop-qt-debug
-          key: linux-qt-cmake-${{ runner.os }}-6.8.3-${{ hashFiles('apps/desktop-qt/**', 'scripts/build-qt.sh', 'scripts/check-qt.sh', 'Cargo.lock') }}
-          restore-keys: linux-qt-cmake-${{ runner.os }}-6.8.3-
+          key: linux-qt-cmake-${{ runner.os }}-${{ matrix.qt-version }}-${{ hashFiles('apps/desktop-qt/**', 'scripts/build-qt.sh', 'scripts/check-qt.sh', 'Cargo.lock') }}
+          restore-keys: linux-qt-cmake-${{ runner.os }}-${{ matrix.qt-version }}-
 
       - name: Fetch pinned Linux PDFium
         run: ./scripts/fetch-pdfium-linux.sh
@@ -250,6 +259,7 @@ jobs:
           mkdir -p build/ci-qt
           {
             qmake -query QT_VERSION
+            test "$(qmake -query QT_VERSION)" = "${{ matrix.qt-version }}"
             cmake --version
             c++ --version
             rustc -V
@@ -287,11 +297,33 @@ jobs:
           set -euo pipefail
           ./scripts/check-qt.sh 2>&1 | tee build/ci-qt/check.log
 
+      - name: Validate a disposable installation
+        run: |
+          set -euo pipefail
+          prefix="$RUNNER_TEMP/lyrareader-qt-install"
+          cmake --install build/desktop-qt-debug --prefix "$prefix" \
+            2>&1 | tee build/ci-qt/install.log
+          test -x "$prefix/bin/LyraReader"
+          test -f "$prefix/share/applications/com.alex.lyrareader.desktop"
+          test -f "$prefix/bin/lib/libpdfium.so"
+          {
+            ldd "$prefix/bin/LyraReader"
+            ldd "$prefix/bin/lib/libpdfium.so"
+          } | tee build/ci-qt/install-dependencies.log
+          if grep -q 'not found' build/ci-qt/install-dependencies.log; then
+            echo "::error::The installed application has unresolved dependencies."
+            exit 1
+          fi
+          # The job remains offscreen/software. This checks loader/ABI startup, not a
+          # real desktop menu, portal, physical printer or rendered PDF.
+          "$prefix/bin/LyraReader" --help > build/ci-qt/install-help.log 2>&1
+          cp build/desktop-qt-debug/install_manifest.txt build/ci-qt/install-manifest.log
+
       - name: Preserve Qt gate diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: linux-qt-checks
+          name: linux-qt-checks-${{ matrix.qt-version }}
           path: |
             build/ci-qt/*.log
             build/desktop-qt-debug/Testing/

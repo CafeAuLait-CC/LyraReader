@@ -16698,6 +16698,12 @@ int main(int argc, char **argv) {
         else if(checks.graphicsBackend=="software")QQuickWindow::setSceneGraphBackend(QStringLiteral("software"));
         else if(checks.graphicsBackend!="auto"){qCritical("Unknown graphics backend. Use auto, vulkan, opengl or software.");return 2;}
     }
+    // Native launch presets may omit QTest options. Keep failed checks from
+    // automatically attaching a debugger or inspecting process memory.
+    char noCrashHandler[]="-nocrashhandler";
+    const bool hasNoCrashHandler=std::any_of(testArguments.cbegin(),testArguments.cend(),
+        [](const char *argument){return qstrcmp(argument,"-nocrashhandler")==0;});
+    if(!hasNoCrashHandler)testArguments.append(noCrashHandler);
     return QTest::qExec(&checks,int(testArguments.size()),testArguments.data());
 }
 #include "ReaderChecks.moc"

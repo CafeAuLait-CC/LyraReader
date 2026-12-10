@@ -17,7 +17,7 @@ outline, metadata and BibTeX, and an optional AI assistant. The repository, Rust
 | Platform | Status | Notes |
 | --- | --- | --- |
 | macOS | Working | Native shell; Rust engine; full regression gate |
-| Linux (Qt) | **Beta / preview** | Qt 6.8 CI and offscreen checks pass; desktop integration and some device/accessibility acceptance remain |
+| Linux (Qt) | **Beta / preview** | Qt 6.8/6.10 CI covers offscreen checks and disposable installation; desktop integration and some device/accessibility acceptance remain |
 | Windows | Not started | Qt shell planned to be reused; platform glue/packaging TBD |
 
 The Linux Qt shell is part of the same tree and shares the engine, session policy,
@@ -63,7 +63,7 @@ development notes. In-place body-text editing and full content editing have sepa
 | --- | --- |
 | Rendering | wgpu 30 (macOS Metal; Linux Vulkan/OpenGL; future Windows DX12) |
 | PDF engine | Backend trait with PDFium as the first implementation (BSD-3) |
-| UI | SwiftUI/AppKit on macOS; Qt Quick 6 on Linux (Qt 6.7+; CI pins 6.8.3) |
+| UI | SwiftUI/AppKit on macOS; Qt Quick 6 on Linux (Qt 6.7+; CI pins 6.8.3 and 6.10.2) |
 | Shared behaviour | Rust crates for document, text, edit, render plans, session/layout/zoom, AI and metadata |
 | Bridging | UniFFI control plane + narrow C ABI for the Qt shell and GPU surface/device handoff |
 | Build | Cargo workspace; SwiftPM (Command Line Tools only) for macOS; CMake + Qt for Linux |
@@ -127,7 +127,7 @@ Linux PDFium.
 ./scripts/check-qt.sh --native     # existing Wayland/X11 session, when available
 ```
 
-CI runs `linux-qt (Qt 6.8 · offscreen ctest)` on every pull request, with ctest XML and logs attached.
+CI runs `linux-qt` on Qt 6.8.3 and 6.10.2 for every pull request, with versioned ctest XML/log artifacts and disposable-prefix loader checks. The established Qt 6.8 check name is retained.
 
 ### Tests and data
 
