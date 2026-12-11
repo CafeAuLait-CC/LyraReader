@@ -1,3 +1,4 @@
+#include <QQuickItemGrabResult>
 #include <QEventLoop>
 #include <limits>
 #include <QEasingCurve>
@@ -10473,6 +10474,62 @@ ListView {
         for(int index=0;index<2;++index)QCOMPARE(server.requests[index].mid(server.requests[index].indexOf("\r\n\r\n")+4),wires[index]);
         QVERIFY(!first->hasUnsavedChanges() && !second->hasUnsavedChanges());
         if(!evidence.isEmpty())QVERIFY(window->grabWindow().save(evidence+"-scroll-second-"+theme+".png"));
+    }
+
+    void macInteropMathCapturesAndCopy() {
+        const auto input=qEnvironmentVariable("LYRA_READER_MAC_ACCEPTANCE_INPUT");
+        if(input.isEmpty())QSKIP("Manual Mac acceptance fixtures were not supplied");
+        const auto directory=qEnvironmentVariable("LYRA_READER_MAC_ACCEPTANCE_OUTPUT");QVERIFY(!directory.isEmpty());
+        QFile casesFile(input+"/MAC-04/cases.json");QVERIFY(casesFile.open(QIODevice::ReadOnly));QVERIFY(casesFile.size()<1024*1024);
+        QJsonParseError error;const auto cases=QJsonDocument::fromJson(casesFile.readAll(),&error);QCOMPARE(error.error,QJsonParseError::NoError);QVERIFY(cases.isArray());
+        QVERIFY(QDir().mkpath(directory+"/MAC-04"));
+        RecordingClipboardWorkspace workspace;QQmlApplicationEngine engine;
+        engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());
+        engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
+        const auto close=qScopeGuard([&]{window->close();});window->resize(1200,900);
+        window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);
+        QQmlComponent component(&engine);component.setData(R"(import QtQuick
+import QtQuick.Controls
+import "qrc:/qml"
+Rectangle {
+    id: root
+    required property var app
+    property var resultValue
+    property alias result: result
+    color: app.colors.panelBg
+    height: result.implicitHeight + 1
+    AiResult {
+        id: result
+        width: parent.width
+        app: root.app; value: root.resultValue
+        answerName: "macInteropMath"
+        inlineConversation: true; showActions: false; showSources: false
+    }
+})",QUrl());
+        QJsonArray rows;
+        for(const auto &value:cases.array())for(const int width:{320,720})for(const auto &theme:{QString("light"),QString("dark")})for(const auto &role:{QString("answer"),QString("notes")}) {
+            const auto item=value.toObject();const auto id=item["id"].toString(),markdown=item["markdown"].toString();
+            QVERIFY(!id.isEmpty() && !id.contains('/') && markdown.size()<128*1024);
+            window->setProperty("appearance",theme);
+            QScopedPointer<QObject> object(component.createWithInitialProperties({{"app",QVariant::fromValue(window)},{"resultValue",QVariantMap{{"output",markdown}}}}));QVERIFY2(object,qPrintable(component.errorString()));
+            auto *card=qobject_cast<QQuickItem *>(object.data());QVERIFY(card);card->setParentItem(window->contentItem());card->setX(20);card->setY(140);card->setWidth(width);card->setZ(100);
+            QTRY_VERIFY(card->height()>1 && card->height()<1000);auto *result=card->property("result").value<QObject *>();QVERIFY(result);
+            QTest::qWait(40);const auto image=card->grabToImage(QSize(width*2,qCeil(card->height()*2)));QVERIFY(image);QSignalSpy ready(image.data(),&QQuickItemGrabResult::ready);QTRY_VERIFY(!image->image().isNull());
+            const auto name=QString("%1-%2-%3-%4.png").arg(id).arg(width).arg(theme,role);QVERIFY(image->saveToFile(directory+"/MAC-04/"+name));
+            QJsonArray controls;const auto gather=[&](auto &&self,QQuickItem *root)->void {
+                if(auto *quick=root->property("textDocument").value<QQuickTextDocument *>();quick && quick->textDocument()) {
+                    auto *document=quick->textDocument();const auto text=document->toPlainText();
+                    const auto before=text;root->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(root->hasActiveFocus());QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);QTest::keyClick(window,Qt::Key_C,Qt::ControlModifier);QTest::qWait(1);
+                    const auto copied=QGuiApplication::clipboard()->text();QTest::keyClick(window,Qt::Key_Z);const bool readonly=document->toPlainText()==before;
+                    controls.append(QJsonObject{{"name",root->objectName()},{"text",text},{"clipboard",copied},{"copy_matches_plain",copied==text},{"readonly",readonly},{"width",root->width()},{"height",root->height()},{"document_width",document->size().width()},{"document_height",document->size().height()}});
+                    QVERIFY(readonly);
+                }
+                for(auto *child:root->childItems())self(self,child);
+            };gather(gather,card);
+            rows.append(QJsonObject{{"id",id},{"logical_width",width},{"theme",theme},{"host_role",role},{"component","production AiResult; same renderer and inlineConversation settings used by reading notes"},{"capture_scale",2},{"logical_height",card->height()},{"image",name},{"rendered",QJsonObject::fromVariantMap(result->property("rendered").toMap())},{"controls",controls}});
+        }
+        QFile report(directory+"/MAC-04/linux-math-results.json");QVERIFY(report.open(QIODevice::WriteOnly));report.write(QJsonDocument(QJsonObject{{"scope","offscreen/software production QML capture and Qt key-event copy; not real display or whole ReaderWindow focus/Orca"},{"captures",rows}}).toJson());
+        QCOMPARE(rows.size(),cases.array().size()*8);
     }
 
     void readingMarkdownKeepsNativeBlocksAndSafeInlineSemantics() {

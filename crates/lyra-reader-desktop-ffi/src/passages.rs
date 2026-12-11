@@ -456,6 +456,11 @@ pub(super) fn query(
 }
 
 #[cfg(test)]
+pub(super) fn mac_acceptance_sentences(text: &str) -> Vec<TextRange> {
+    sentence_spans(text)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use lyra_reader_ffi::api::LyraReaderEngine;
