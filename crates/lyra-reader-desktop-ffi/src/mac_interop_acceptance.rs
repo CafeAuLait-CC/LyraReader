@@ -1,5 +1,5 @@
-//! Manual acceptance over separately delivered synthetic Foundation fixtures.
-//! The ignored checks fail if inputs are missing; default CI does not claim this coverage.
+//! Synthetic Mac sentence parity runs in default CI; optional Foundation cache
+//! probes require their separately delivered packages and never substitute data.
 use crate::{document::DesktopDocument, document_cache::DocumentCache, summary_store::Store};
 use lyra_reader_ai::summary_cache::{Cache, Entry};
 use lyra_reader_core::{Point, Rect};
@@ -71,9 +71,14 @@ impl Drop for Fixture {
 }
 
 #[test]
-#[ignore = "Requires the separately delivered Mac acceptance package and output directory"]
 fn export_mac_acceptance_sentence_comparison() {
-    let reference = read(&input("MAC-01/mac-results.json"));
+    let reference = match std::env::var_os("LYRA_READER_MAC_ACCEPTANCE_INPUT") {
+        Some(path) => read(&PathBuf::from(path).join("MAC-01/mac-results.json")),
+        None => serde_json::from_str(include_str!(
+            "../../../tests/fixtures/annotation-sentence-parity.json"
+        ))
+        .unwrap(),
+    };
     let mut results = Vec::new();
     for case in reference["cases"].as_array().unwrap() {
         let chars = case["chars"]
@@ -151,16 +156,24 @@ fn export_mac_acceptance_sentence_comparison() {
             "spans_equal":case["spans"]==json!(span_values),"sentences_equal":case["sentences"]==json!(sentences),"clusters_equal":case["clusters"]==json!(clusters)});
         results.push(json!({"id":case["id"],"mapText":map.text,"offsets":offsets,"spans":span_values,"sentences":sentences,"clusters":clusters,"mac_sentences":case["sentences"],"mac_clusters":case["clusters"],"comparison":comparisons}));
     }
-    report(
-        "MAC-01/linux-results.json",
-        json!({"sentence_boundary_provider":"production desktop-ffi unicode-uax29; no Mac sentence ranges used as inputs","cases":results}),
-    );
-    assert!(
-        results.iter().all(|c| c["comparison"]["map_equal"] == true
-            && c["comparison"]["offsets_equal"] == true
-            && c["comparison"]["spans_equal"] == true),
-        "Shared mapping/span drift; comparison retained"
-    );
+    if std::env::var_os("LYRA_READER_MAC_ACCEPTANCE_OUTPUT").is_some() {
+        report(
+            "MAC-01/linux-results.json",
+            json!({"sentence_boundary_provider":"production desktop-ffi unicode-uax29 with shared abbreviation/initial continuation; no Mac sentence ranges used as inputs","cases":results}),
+        );
+    }
+    assert_eq!(results.len(), 7);
+    for case in &results {
+        for field in [
+            "map_equal",
+            "offsets_equal",
+            "spans_equal",
+            "sentences_equal",
+            "clusters_equal",
+        ] {
+            assert_eq!(case["comparison"][field], true, "{}.{field}", case["id"]);
+        }
+    }
 }
 
 #[test]

@@ -124,15 +124,22 @@ fn sentence_boundaries(text: &str) -> Vec<usize> {
             .split(|character: char| is_swift_whitespace_or_newline(character))
             .next_back()
             .unwrap_or("");
-        if ["Jr", "Sr", "Dr", "Prof", "vs", "e.g", "i.e"].contains(&token) {
-            continue;
-        }
-        if is_initials(token) {
+        if is_sentence_continuation_token(token) {
             continue;
         }
         boundaries.push(offset);
     }
     boundaries
+}
+
+/// Whether the token immediately before a full stop continues a sentence.
+///
+/// The token excludes that final full stop. This is the existing citation-title
+/// filter, shared with native sentence adapters without changing their Unicode
+/// segmentation, source text, or UTF-16 offsets. It recognizes the established
+/// case-sensitive abbreviations and ASCII initials, not arbitrary short words.
+pub fn is_sentence_continuation_token(token: &str) -> bool {
+    ["Jr", "Sr", "Dr", "Prof", "vs", "e.g", "i.e"].contains(&token) || is_initials(token)
 }
 
 /// `^(?:[A-Z]\.)*[A-Z]$` for the token before a candidate sentence boundary.

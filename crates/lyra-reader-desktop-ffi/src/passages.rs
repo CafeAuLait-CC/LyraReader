@@ -55,20 +55,28 @@ fn invalid(message: &str) -> String {
 
 /// The native sentence ranges the shared context expander needs: sentences per paragraph,
 /// with the collapsed `\n\n` paragraph separators excluded. This is the Qt shell's tokenizer,
-/// not page geometry, so it stays in the Linux desktop adapter.
+/// not page geometry, so it stays in the Linux desktop adapter. UAX #29 supplies
+/// candidates; the shared citation-title continuation rule joins abbreviations
+/// and initials without crossing hard line/paragraph separators.
 fn sentence_spans(text: &str) -> Vec<TextRange> {
-    let mut spans = Vec::new();
+    let mut spans: Vec<TextRange> = Vec::new();
     let mut base = 0u32;
     for paragraph in text.split("\n\n") {
         let mut units = 0u32;
+        let mut continues = false;
         for (_, sentence) in paragraph.split_sentence_bound_indices() {
             let count = sentence.encode_utf16().count() as u32;
             if !sentence.trim().is_empty() {
-                spans.push(TextRange {
-                    start: base + units,
-                    end: base + units + count,
-                });
+                if continues && let Some(previous) = spans.last_mut() {
+                    previous.end = base + units + count;
+                } else {
+                    spans.push(TextRange {
+                        start: base + units,
+                        end: base + units + count,
+                    });
+                }
             }
+            continues = sentence_continues(sentence);
             units += count;
         }
         base += units + 2;
@@ -80,6 +88,27 @@ fn sentence_spans(text: &str) -> Vec<TextRange> {
         });
     }
     spans
+}
+
+fn sentence_continues(sentence: &str) -> bool {
+    use lyra_reader_text::{is_swift_whitespace, is_swift_whitespace_or_newline};
+    let content = sentence.trim_end_matches(|ch: char| is_swift_whitespace_or_newline(ch as u32));
+    // A hard separator is authoritative even after an abbreviation. Trimming
+    // only classifies the last token; the original ranges retain every unit.
+    if sentence[content.len()..]
+        .chars()
+        .any(|ch| !is_swift_whitespace(ch as u32))
+    {
+        return false;
+    }
+    let Some(prefix) = content.strip_suffix('.') else {
+        return false;
+    };
+    let token = prefix
+        .rsplit(|ch: char| is_swift_whitespace_or_newline(ch as u32))
+        .next()
+        .unwrap_or("");
+    lyra_reader_text::is_sentence_continuation_token(token)
 }
 
 /// The shared span helper clamps; the Linux desktop bridge historically refused a range that
@@ -471,6 +500,94 @@ mod tests {
             .open_document(path.to_string_lossy().into_owned(), None)
             .unwrap()
     }
+    #[test]
+    fn sentence_tailoring_preserves_hard_breaks_and_unicode_offsets() {
+        let sentences = |text: &str| {
+            sentence_spans(text)
+                .into_iter()
+                .map(|range| {
+                    lyra_reader_text::annotation_text_slice(
+                        text,
+                        lyra_reader_text::Utf16Range::new(range.start, range.end),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            sentences("Dr. A. B. Example agrees. Next sentence!"),
+            ["Dr. A. B. Example agrees. ", "Next sentence!"]
+        );
+        assert_eq!(
+            sentences("Value 3.14 mg. Next result? Done!"),
+            ["Value 3.14 mg. ", "Next result? ", "Done!"]
+        );
+        for separator in ["\n", "\r\n", "\u{85}", "\u{2028}", "\u{2029}"] {
+            assert_eq!(
+                sentences(&format!("Dr.{separator}Example agrees.")),
+                [format!("Dr.{separator}"), "Example agrees.".into()]
+            );
+        }
+        assert_eq!(
+            sentences("Dr.\n\nA. Next paragraph."),
+            ["Dr.", "A. Next paragraph."]
+        );
+        assert_eq!(
+            sentences("🙂 é Dr. Example agrees. End!"),
+            ["🙂 é Dr. Example agrees. ", "End!"]
+        );
+        assert_eq!(
+            sentences("“Ready.” Next. End!"),
+            ["“Ready.” ", "Next. ", "End!"]
+        );
+        for token in ["Dr", "Prof", "Jr", "Sr", "vs", "e.g", "i.e", "A", "A.B"] {
+            assert!(sentence_continues(&format!("{token}. ")));
+        }
+        for sentence in ["Fig. ", "Word. ", "1. ", "a. ", "AB. ", "Dr! ", "Dr.\n"] {
+            assert!(!sentence_continues(sentence), "{sentence:?}");
+        }
+    }
+
+    #[test]
+    fn tailored_context_rows_keep_input_order_when_expanded_starts_are_equal() {
+        let text = "Dr. A. B. Example measured 3.14 mg, e.g. at noon [12]. Next result follows. Fig. 2 is useful.";
+        let sentences = sentence_spans(text);
+        let mut rows = Vec::new();
+        for (id, start, end) in [
+            ("first", 0, 4),
+            ("initials", 5, 10),
+            ("whole", 0, 93),
+            ("quad", 6, 11),
+        ] {
+            let entry = Entry {
+                id: id.into(),
+                start: Some(start),
+                end: Some(end),
+                regions: Vec::new(),
+            };
+            let (row, _) = context_row(
+                &entry,
+                0,
+                AnnotationContextSpanRecord { start, end },
+                text,
+                &sentences,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(row.span.start, 0);
+            assert_eq!(row.context, if id == "whole" { text } else { &text[..55] });
+            rows.push(row);
+        }
+        let clusters = context_clusters(text, &rows).unwrap();
+        assert_eq!(clusters.len(), 1);
+        assert_eq!(
+            clusters[0].span,
+            AnnotationContextSpanRecord { start: 0, end: 93 }
+        );
+        // Sentence expansion gives all four marks the same start. The shared
+        // stable ordering must keep input order rather than sort the raw marks.
+        assert_eq!(clusters[0].indices, [0, 1, 2, 3]);
+    }
+
     #[test]
     fn own_ranges_and_pdf_quads_identify_the_same_words_without_a_placeholder_range() {
         let engine = engine();
