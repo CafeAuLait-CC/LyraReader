@@ -55,7 +55,27 @@ if(WIN32)
 elseif(UNIX AND NOT APPLE)
     target_link_libraries(lyrareader_shell PUBLIC m rt util)
 endif()
-qt_add_executable(LyraReader src/main.cpp)
+find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
+set(LYRA_READER_APP_ICON_SOURCE "${LYRA_READER_ROOT}/apps/macos/Support/AppIcon.icns")
+set(LYRA_READER_APP_ICON_SCRIPT "${LYRA_READER_ROOT}/scripts/extract-app-icon.py")
+set(LYRA_READER_APP_ICON_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/application-icons")
+# Generate from the macOS source of truth, including when only its bytes change.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${LYRA_READER_APP_ICON_SOURCE}" "${LYRA_READER_APP_ICON_SCRIPT}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${LYRA_READER_APP_ICON_SCRIPT}"
+    "${LYRA_READER_APP_ICON_SOURCE}" "${LYRA_READER_APP_ICON_DIRECTORY}"
+    RESULT_VARIABLE LYRA_READER_ICON_RESULT)
+if(NOT LYRA_READER_ICON_RESULT EQUAL 0)
+    message(FATAL_ERROR "Could not extract the production macOS application icon")
+endif()
+set(LYRA_READER_APP_ICON_FILES)
+foreach(ICON_SIZE 16 32 64 128 256 512 1024)
+    set(ICON_PNG "${LYRA_READER_APP_ICON_DIRECTORY}/${ICON_SIZE}.png")
+    set_source_files_properties("${ICON_PNG}" PROPERTIES QT_RESOURCE_ALIAS "application-icons/${ICON_SIZE}.png")
+    list(APPEND LYRA_READER_APP_ICON_FILES "${ICON_PNG}")
+endforeach()
+qt_add_executable(LyraReader src/main.cpp src/ApplicationIcon.cpp)
+qt_add_resources(LyraReader application_icon PREFIX "/" FILES ${LYRA_READER_APP_ICON_FILES})
 target_link_libraries(LyraReader PRIVATE lyrareader_shell)
 set(LYRA_READER_QML_FILES qml/NoteBadge.qml qml/ContentResizeHandles.qml qml/Main.qml qml/LyraReaderTheme.qml qml/LyraToolButton.qml qml/LyraCheckBox.qml qml/SecondaryToolStrip.qml qml/DocumentReading.qml qml/AiPrereadingWorkflow.qml qml/AiSummaryWorkflow.qml
     qml/PlacedTextEditing.qml qml/PlacedTextLayer.qml qml/AnnotationNotePaper.qml qml/ContentTextLayer.qml qml/PaperRegion.qml qml/PaperStaticRegion.qml qml/PaperTearEdges.qml qml/TranslationLayer.qml qml/ExportTools.qml qml/AiRegionCard.qml qml/RegionPaperSurface.qml qml/RegionNotes.qml qml/AuditDialog.qml
@@ -97,7 +117,11 @@ install(FILES "${LYRA_READER_ROOT}/apps/macos/Resources/Fonts/OFL.txt" DESTINATI
 install(DIRECTORY licenses/ DESTINATION share/licenses/LyraReader/qt)
 if(UNIX AND NOT APPLE)
     install(FILES platform/linux/com.alex.lyrareader.desktop DESTINATION share/applications)
-    install(FILES platform/linux/com.alex.lyrareader.svg DESTINATION share/icons/hicolor/scalable/apps)
+    foreach(ICON_SIZE 16 32 64 128 256 512 1024)
+        install(FILES "${LYRA_READER_APP_ICON_DIRECTORY}/${ICON_SIZE}.png"
+            DESTINATION "share/icons/hicolor/${ICON_SIZE}x${ICON_SIZE}/apps"
+            RENAME com.alex.lyrareader.png)
+    endforeach()
     install(FILES "${LYRA_READER_ROOT}/vendor/pdfium-linux/lib/libpdfium.so" DESTINATION bin/lib)
     install(FILES "${LYRA_READER_ROOT}/vendor/pdfium-linux/LICENSE" DESTINATION share/licenses/LyraReader/pdfium)
     install(DIRECTORY "${LYRA_READER_ROOT}/vendor/pdfium-linux/licenses/" DESTINATION share/licenses/LyraReader/pdfium/dependencies)
@@ -106,13 +130,18 @@ endif()
 include(CTest)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test Network)
-    find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
     add_custom_target(LyraReaderCheckFixtures
         COMMAND ${Python3_EXECUTABLE} "${LYRA_READER_ROOT}/scripts/make-fixtures.py"
             "${CMAKE_CURRENT_BINARY_DIR}/fixtures" --long-pages 9 --long-name qt-nine-pages.pdf
         BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/fixtures/qt-nine-pages.pdf"
         COMMENT "Generating synthetic Qt reading fixtures"
         VERBATIM)
+    qt_add_executable(LyraReaderIconChecks tests/ApplicationIconChecks.cpp src/ApplicationIcon.cpp)
+    target_include_directories(LyraReaderIconChecks PRIVATE src)
+    target_link_libraries(LyraReaderIconChecks PRIVATE Qt6::Gui)
+    qt_add_resources(LyraReaderIconChecks application_icon_check PREFIX "/" FILES ${LYRA_READER_APP_ICON_FILES})
+    add_test(NAME LyraReaderIconChecks COMMAND LyraReaderIconChecks)
+    set_tests_properties(LyraReaderIconChecks PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     qt_add_executable(LyraReaderChecks tests/ReaderChecks.cpp)
     add_dependencies(LyraReaderChecks LyraReaderCheckFixtures)
     target_link_libraries(LyraReaderChecks PRIVATE lyrareader_shell Qt6::Test Qt6::Network)
