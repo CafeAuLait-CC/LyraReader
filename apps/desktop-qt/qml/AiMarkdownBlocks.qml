@@ -30,6 +30,7 @@ ColumnLayout {
                 AiMathBlock {
                     app: document.app; renderer: document.renderer
                     markup: row.block.text || ""; sourceText: row.block.source || ""; textName: row.textName
+                    rendered: row.block.rendered === true
                 }
             }
             Component {

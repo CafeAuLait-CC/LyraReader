@@ -1,4 +1,3 @@
-#include <QQuickItemGrabResult>
 #include <QEventLoop>
 #include <limits>
 #include <QEasingCurve>
@@ -81,6 +80,9 @@
 #include <QTextCursor>
 #include <QTextBoundaryFinder>
 #include <QTextDocument>
+#include <QTextBlock>
+#include <QTextLayout>
+#include <QAbstractTextDocumentLayout>
 #include <QTextTable>
 #include <QRegularExpression>
 #include <QQmlProperty>
@@ -142,6 +144,15 @@ public:
 public slots:
     void notify() {callback();}
 };
+
+static QRectF nativeMathGlyphInk(const QTextDocument *document,const QString &glyph,int from=0) {
+    const auto cursor=document->find(glyph,from);if(cursor.isNull())return QRectF{};
+    const auto block=cursor.block();const auto *layout=block.layout();if(!layout)return QRectF{};
+    const int offset=cursor.selectionStart()-block.position();const auto line=layout->lineForTextPosition(offset);if(!line.isValid())return QRectF{};
+    const QFontMetricsF metrics(cursor.charFormat().font().resolve(document->defaultFont()));
+    return metrics.tightBoundingRect(glyph).translated(document->documentLayout()->blockBoundingRect(block).topLeft()+QPointF(line.cursorToX(offset),line.y()+line.ascent()));
+}
+
 
 class FilePickerModelFixture final : public QObject {
     Q_OBJECT
@@ -10478,9 +10489,12 @@ ListView {
 
     void macInteropMathCapturesAndCopy() {
         const auto input=qEnvironmentVariable("LYRA_READER_MAC_ACCEPTANCE_INPUT");
-        if(input.isEmpty())QSKIP("Manual Mac acceptance fixtures were not supplied");
-        const auto directory=qEnvironmentVariable("LYRA_READER_MAC_ACCEPTANCE_OUTPUT");QVERIFY(!directory.isEmpty());
-        QFile casesFile(input+"/MAC-04/cases.json");QVERIFY(casesFile.open(QIODevice::ReadOnly));QVERIFY(casesFile.size()<1024*1024);
+        QTemporaryDir temporaryOutput;QVERIFY(temporaryOutput.isValid());
+        const auto requestedOutput=qEnvironmentVariable("LYRA_READER_MAC_ACCEPTANCE_OUTPUT");
+        const auto directory=requestedOutput.isEmpty()?temporaryOutput.path():requestedOutput;
+        // These project-generated synthetic Mac cases are also mandatory in CI.
+        // An explicit external input is never silently replaced by the fixture.
+        QFile casesFile(input.isEmpty()?root+"/tests/fixtures/native-math-parity.json":input+"/MAC-04/cases.json");QVERIFY(casesFile.open(QIODevice::ReadOnly));QVERIFY(casesFile.size()<1024*1024);
         QJsonParseError error;const auto cases=QJsonDocument::fromJson(casesFile.readAll(),&error);QCOMPARE(error.error,QJsonParseError::NoError);QVERIFY(cases.isArray());
         QVERIFY(QDir().mkpath(directory+"/MAC-04"));
         RecordingClipboardWorkspace workspace;QQmlApplicationEngine engine;
@@ -10516,9 +10530,40 @@ Rectangle {
             QTRY_VERIFY(card->height()>1 && card->height()<1000);auto *result=card->property("result").value<QObject *>();QVERIFY(result);
             QTest::qWait(40);const auto image=card->grabToImage(QSize(width*2,qCeil(card->height()*2)));QVERIFY(image);QSignalSpy ready(image.data(),&QQuickItemGrabResult::ready);QTRY_VERIFY(!image->image().isNull());
             const auto name=QString("%1-%2-%3-%4.png").arg(id).arg(width).arg(theme,role);QVERIFY(image->saveToFile(directory+"/MAC-04/"+name));
-            QJsonArray controls;const auto gather=[&](auto &&self,QQuickItem *root)->void {
+            QJsonArray controls;QQuickItem *longArea=nullptr;int longStart=0;
+            const auto gather=[&](auto &&self,QQuickItem *root)->void {
                 if(auto *quick=root->property("textDocument").value<QQuickTextDocument *>();quick && quick->textDocument()) {
                     auto *document=quick->textDocument();const auto text=document->toPlainText();
+                    if(!text.isEmpty() && id!="malformed-fallback")QVERIFY2(!text.contains("Could not render this expression"),qPrintable(id));
+                    if(id=="long-line" && !text.isEmpty()) {
+                        longArea=root;
+                        const auto found=document->find("x0");QVERIFY(!found.isNull());
+                        longStart=found.selectionStart();const auto block=found.block();QVERIFY(block.text().contains("x23"));
+                        // The display wrapper deliberately has leading/trailing
+                        // soft breaks. All mathematical atoms must occupy the
+                        // same content line, including both digits of a subscript.
+                        const auto baseline=block.layout()->lineForTextPosition(longStart-block.position()).lineNumber();
+                        int next=longStart;
+                        for(int index=0;index<24;++index) {
+                            const auto atom=document->find("x"+QString::number(index),next);QVERIFY(!atom.isNull());
+                            QCOMPARE(atom.block(),block);
+                            QCOMPARE(block.layout()->lineForTextPosition(atom.selectionStart()-block.position()).lineNumber(),baseline);
+                            QCOMPARE(block.layout()->lineForTextPosition(atom.selectionEnd()-1-block.position()).lineNumber(),baseline);
+                            next=atom.selectionEnd()+1;
+                        }
+                    }
+                    if(id=="matrix-delimiters" && !text.isEmpty()) {
+                        const auto body=nativeMathGlyphInk(document,"a").united(nativeMathGlyphInk(document,"b")).united(nativeMathGlyphInk(document,"c")).united(nativeMathGlyphInk(document,"d"));
+                        const auto squareBody=nativeMathGlyphInk(document,"1").united(nativeMathGlyphInk(document,"0")).united(nativeMathGlyphInk(document,"1",document->find("1").selectionEnd()));
+                        for(const auto &glyph:{QString("("),QString(")"),QString("["),QString("]")}) {
+                            const auto mark=nativeMathGlyphInk(document,glyph),content=glyph=="("||glyph==")"?body:squareBody;
+                            QVERIFY(!mark.isEmpty() && !content.isEmpty());
+                            QVERIFY2(mark.top()<=content.top()+1 && mark.bottom()>=content.bottom()-1,qPrintable(QString("%1 bracket [%2,%3] does not cover body [%4,%5]").arg(glyph).arg(mark.top()).arg(mark.bottom()).arg(content.top()).arg(content.bottom())));
+                        }
+                        QVERIFY(nativeMathGlyphInk(document,"(").right()<body.left());QVERIFY(body.right()<nativeMathGlyphInk(document,")").left());
+                        QVERIFY(nativeMathGlyphInk(document,")").right()<nativeMathGlyphInk(document,"+").left());QVERIFY(nativeMathGlyphInk(document,"+").right()<nativeMathGlyphInk(document,"[").left());
+                        QVERIFY(qAbs(body.center().y()-squareBody.center().y())<10);
+                    }
                     const auto before=text;root->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(root->hasActiveFocus());QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);QTest::keyClick(window,Qt::Key_C,Qt::ControlModifier);QTest::qWait(1);
                     const auto copied=QGuiApplication::clipboard()->text();QTest::keyClick(window,Qt::Key_Z);const bool readonly=document->toPlainText()==before;
                     controls.append(QJsonObject{{"name",root->objectName()},{"text",text},{"clipboard",copied},{"copy_matches_plain",copied==text},{"readonly",readonly},{"width",root->width()},{"height",root->height()},{"document_width",document->size().width()},{"document_height",document->size().height()}});
@@ -10526,7 +10571,19 @@ Rectangle {
                 }
                 for(auto *child:root->childItems())self(self,child);
             };gather(gather,card);
-            rows.append(QJsonObject{{"id",id},{"logical_width",width},{"theme",theme},{"host_role",role},{"component","production AiResult; same renderer and inlineConversation settings used by reading notes"},{"capture_scale",2},{"logical_height",card->height()},{"image",name},{"rendered",QJsonObject::fromVariantMap(result->property("rendered").toMap())},{"controls",controls}});
+            QString endImage;
+            if(id=="long-line") {
+                QVERIFY(longArea);auto *view=visualItem(card,longArea->objectName()+"MathHorizontalViewport");QVERIFY(view);
+                QVERIFY(view->property("contentWidth").toDouble()>view->width()+20);
+                longArea->forceActiveFocus();longArea->setProperty("cursorPosition",longStart);QTest::keyClick(window,Qt::Key_Home);QTRY_COMPARE(view->property("contentX").toDouble(),0.0);
+                QTest::keyClick(window,Qt::Key_End);QTRY_VERIFY(view->property("contentX").toDouble()>0);
+                const auto cursor=longArea->property("cursorRectangle").toRectF();const auto visible=longArea->mapToItem(view,cursor.x(),cursor.y());
+                QVERIFY(visible.x()>=-1 && visible.x()<=view->width()+1);
+                endImage=QString("%1-%2-%3-%4-end.png").arg(id).arg(width).arg(theme,role);
+                const auto ending=card->grabToImage(QSize(width*2,qCeil(card->height()*2)));QVERIFY(ending);QTRY_VERIFY(!ending->image().isNull());QVERIFY(ending->saveToFile(directory+"/MAC-04/"+endImage));
+                QTest::keyClick(window,Qt::Key_Home);QTRY_COMPARE(view->property("contentX").toDouble(),0.0);
+            }
+            rows.append(QJsonObject{{"id",id},{"logical_width",width},{"theme",theme},{"host_role",role},{"component","production AiResult; same renderer and inlineConversation settings used by reading notes"},{"capture_scale",2},{"logical_height",card->height()},{"image",name},{"end_image",endImage},{"rendered",QJsonObject::fromVariantMap(result->property("rendered").toMap())},{"controls",controls}});
         }
         QFile report(directory+"/MAC-04/linux-math-results.json");QVERIFY(report.open(QIODevice::WriteOnly));report.write(QJsonDocument(QJsonObject{{"scope","offscreen/software production QML capture and Qt key-event copy; not real display or whole ReaderWindow focus/Orca"},{"captures",rows}}).toJson());
         QCOMPARE(rows.size(),cases.array().size()*8);
@@ -10689,17 +10746,21 @@ Rectangle {
         source.replace("\\(\\unsupported{a<é 中文>}\\)","Resolved inline expression");card->setProperty("resultValue",QVariantMap{{"output",source}});
         QTRY_VERIFY(!tip->property("visible").toBool());
         formula=visualItem(card,"nativeMathFixtureBlock1");QVERIFY(formula);formula->forceActiveFocus();QTRY_VERIFY(formula->hasActiveFocus());QTest::keyClick(window,Qt::Key_Menu);
-        auto *menu=formula->parentItem()->findChild<QObject *>("nativeMathFixtureBlock1MathMenu");QVERIFY(menu);QTRY_VERIFY(menu->property("opened").toBool());
+        const auto owned=[](QQuickItem *area,const QString &name)->QObject * {
+            for(auto *parent=area;parent;parent=parent->parentItem())if(auto *object=parent->findChild<QObject *>(name))return object;
+            return nullptr;
+        };
+        auto *menu=owned(formula,"nativeMathFixtureBlock1MathMenu");QVERIFY(menu);QTRY_VERIFY(menu->property("opened").toBool());
         source.replace("\\frac{\\alpha}{\\beta}","\\sqrt{z}");card->setProperty("resultValue",QVariantMap{{"output",source}});
-        auto *copy=qobject_cast<QQuickItem *>(formula->parentItem()->findChild<QObject *>("nativeMathFixtureBlock1CopyMathSource"));QVERIFY(copy && copy->window());
+        auto *copy=qobject_cast<QQuickItem *>(owned(formula,"nativeMathFixtureBlock1CopyMathSource"));QVERIFY(copy && copy->window());
         auto *menuWindow=copy->window();menuWindow->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),menuWindow);copy->forceActiveFocus();QTest::keyClick(menuWindow,Qt::Key_Return);
         QTRY_COMPARE(workspace.copies,1);QCOMPARE(workspace.copied,QString("\\frac{\\alpha}{\\beta}"));
         QTRY_VERIFY(!menu->property("visible").toBool());window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);
         formula->forceActiveFocus();QTest::keyClick(window,Qt::Key_Menu);QTRY_VERIFY(menu->property("opened").toBool());
         QVERIFY(QMetaObject::invokeMethod(copy,"triggered"));QCOMPARE(workspace.copied,QString("\\sqrt{z}"));QVERIFY(QMetaObject::invokeMethod(menu,"close"));
         failed=visualItem(card,"nativeMathFixtureBlock3");QVERIFY(failed);QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,failed->mapToScene(QPointF(8,8)).toPoint());
-        auto *failureMenu=failed->parentItem()->findChild<QObject *>("nativeMathFixtureBlock3MathMenu");QVERIFY(failureMenu);QTRY_VERIFY(failureMenu->property("opened").toBool());
-        auto *failureCopy=failed->parentItem()->findChild<QObject *>("nativeMathFixtureBlock3CopyMathSource");QVERIFY(failureCopy);QVERIFY(QMetaObject::invokeMethod(failureCopy,"triggered"));
+        auto *failureMenu=owned(failed,"nativeMathFixtureBlock3MathMenu");QVERIFY(failureMenu);QTRY_VERIFY(failureMenu->property("opened").toBool());
+        auto *failureCopy=owned(failed,"nativeMathFixtureBlock3CopyMathSource");QVERIFY(failureCopy);QVERIFY(QMetaObject::invokeMethod(failureCopy,"triggered"));
         QCOMPARE(workspace.copied,QString("\\unsupported{<img src=x>}"));QCOMPARE(workspace.copies,3);QVERIFY(QMetaObject::invokeMethod(failureMenu,"close"));
         if(!evidence.isEmpty())QVERIFY(window->grabWindow().save(evidence+(dark?"-math-source-dark.png":"-math-source-light.png")));
         QVERIFY(!workspace.activeReader()->hasUnsavedChanges());
@@ -11008,10 +11069,18 @@ Rectangle {
         const auto *table=matrixDocument->find(QStringLiteral("θ")).currentTable();
         QVERIFY(table);
         QCOMPARE(table->rows(),2);
-        QCOMPARE(table->columns(),5);
-        QCOMPARE(matrixDocument->find(QStringLiteral("A=")).currentTable(),table);
-        QCOMPARE(table->cellAt(0,1).rowSpan(),2);
-        QCOMPARE(table->cellAt(0,4).rowSpan(),2);
+        QCOMPARE(table->columns(),2);
+        QCOMPARE(table->cellAt(matrixDocument->find(QStringLiteral("θ"))).row(),0);
+        QCOMPARE(table->cellAt(matrixDocument->find(QStringLiteral("u"))).row(),1);
+        QCOMPARE(table->cellAt(matrixDocument->find(QStringLiteral("v"))).column(),1);
+        const auto matrixBody=nativeMathGlyphInk(matrixDocument,"θ").united(nativeMathGlyphInk(matrixDocument,"u")).united(nativeMathGlyphInk(matrixDocument,"v"));
+        for(const auto &delimiter:{QString("["),QString("]")}) {
+            const auto mark=nativeMathGlyphInk(matrixDocument,delimiter);
+            QVERIFY(mark.top()<=matrixBody.top()+1 && mark.bottom()>=matrixBody.bottom()-1);
+        }
+        QVERIFY(nativeMathGlyphInk(matrixDocument,"A").right()<nativeMathGlyphInk(matrixDocument,"[").left());
+        QVERIFY(nativeMathGlyphInk(matrixDocument,"[").right()<matrixBody.left());
+        QVERIFY(matrixBody.right()<nativeMathGlyphInk(matrixDocument,"]").left());
         QVERIFY(matrixDocument->find(QStringLiteral("[")).charFormat().font().pixelSize()>=30);
         QVERIFY(matrixDocument->toPlainText().contains("<img src=matrix>"));
         const auto *fractionDocument=containing(QStringLiteral("numerator"));QVERIFY(fractionDocument);

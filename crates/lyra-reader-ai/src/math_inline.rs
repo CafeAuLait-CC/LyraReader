@@ -188,9 +188,13 @@ enum GridSeparator {
 
 impl Parser<'_> {
     fn row(&mut self, depth: usize, grid_cell: bool) -> Option<Node> {
+        self.row_until(depth, grid_cell, '}')
+    }
+
+    fn row_until(&mut self, depth: usize, grid_cell: bool, closing: char) -> Option<Node> {
         let mut children = Vec::new();
         self.skip_space();
-        while self.input.peek().is_some_and(|&ch| ch != '}') {
+        while self.input.peek().is_some_and(|&ch| ch != closing) {
             if grid_cell && self.grid_separator().is_some() {
                 break;
             }
@@ -222,6 +226,36 @@ impl Parser<'_> {
                     superscript,
                 }
             });
+        }
+        // Delimiters around a bare grid belong to that grid, rather than to
+        // independent text runs. Native shells can then size both sides to the
+        // complete matrix without recognizing LaTeX again.
+        let mut index = 0;
+        while index + 2 < children.len() {
+            let delimiters = match (&children[index], &children[index + 2]) {
+                (Node::Text(left), Node::Text(right)) => match (left.as_str(), right.as_str()) {
+                    ("(", ")") => Some(("(", ")")),
+                    ("[", "]") => Some(("[", "]")),
+                    ("{", "}") => Some(("{", "}")),
+                    ("|", "|") => Some(("|", "|")),
+                    ("‖", "‖") => Some(("‖", "‖")),
+                    ("⟨", "⟩") => Some(("⟨", "⟩")),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some((opening, closing)) = delimiters
+                && let Node::Grid { left, right, .. } = &mut children[index + 1]
+                && left.is_empty()
+                && right.is_empty()
+            {
+                *left = opening;
+                *right = closing;
+                children.remove(index + 2);
+                children.remove(index);
+            } else {
+                index += 1;
+            }
         }
         Some(Node::Row(children))
     }
@@ -266,8 +300,35 @@ impl Parser<'_> {
                 let denominator = Box::new(self.atom(depth + 1)?);
                 Some(Node::Fraction(numerator, denominator))
             }
-            "sqrt" if self.input.peek() != Some(&'[') => {
-                Some(Node::Root(Box::new(self.atom(depth + 1)?)))
+            "sqrt" => {
+                self.skip_space();
+                let degree = if self.input.peek() == Some(&'[') {
+                    self.input.next();
+                    let degree = self.row_until(depth + 1, false, ']')?;
+                    if self.input.next()? != ']'
+                        || matches!(&degree, Node::Row(nodes) if nodes.is_empty())
+                    {
+                        return None;
+                    }
+                    Some(degree)
+                } else {
+                    None
+                };
+                let radicand = Node::Root(Box::new(self.atom(depth + 1)?));
+                // Use the existing row/script/root vocabulary: all native consumers
+                // can lay out the degree without a second parser or an ABI variant.
+                Some(if let Some(degree) = degree {
+                    Node::Row(vec![
+                        Node::Scripts {
+                            base: Box::new(Node::Text(String::new())),
+                            subscript: None,
+                            superscript: Some(Box::new(degree)),
+                        },
+                        radicand,
+                    ])
+                } else {
+                    radicand
+                })
             }
             "begin" if self.display && depth == 0 => self.grid(),
             "text" | "operatorname" => self.text_group().map(Node::Text),
@@ -576,6 +637,50 @@ mod tests {
     }
 
     #[test]
+    fn indexed_roots_reuse_the_native_tree_and_preserve_source_ranges() {
+        let source = r"🙂 \[\sqrt{x^2+\sqrt[3]{y}}\] and \(\sqrt [n+1]{z}\)";
+        let items = formulas(source);
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|formula| formula.expression.is_some()));
+        let expected_degree = Node::Row(vec![Node::Text("3".into())]);
+        let Some(Node::Row(outer)) = &items[0].expression else {
+            panic!("root row")
+        };
+        let Node::Root(radicand) = &outer[0] else {
+            panic!("outer square root")
+        };
+        let Node::Row(inner) = &**radicand else {
+            panic!("radicand row")
+        };
+        let Some(Node::Row(indexed)) = inner.last() else {
+            panic!("indexed root row")
+        };
+        assert_eq!(
+            indexed[0],
+            Node::Scripts {
+                base: Box::new(Node::Text(String::new())),
+                subscript: None,
+                superscript: Some(Box::new(expected_degree))
+            }
+        );
+        assert!(matches!(&indexed[1], Node::Root(_)));
+        assert_eq!(
+            &source[items[0].content_range.clone()],
+            r"\sqrt{x^2+\sqrt[3]{y}}"
+        );
+        for source in [
+            r"\(\sqrt[]{x}\)",
+            r"\(\sqrt[3{x}\)",
+            r"\(\sqrt[3]\)",
+            r"\(\sqrt[\unknown{x}]{y}\)",
+        ] {
+            assert!(formulas(source)[0].expression.is_none(), "{source}");
+        }
+        let deep = format!(r"\({}x{}\)", r"\sqrt[".repeat(40), "]{x}".repeat(40));
+        assert!(formulas(&deep)[0].expression.is_none());
+    }
+
+    #[test]
     fn display_grids_keep_cells_delimiters_and_joined_text() {
         let source = r"\[M=\begin{bmatrix}x_1&\text{a & b}\\z&\frac{p}{q}\\\end{bmatrix}\]";
         let result = formulas(source);
@@ -595,6 +700,37 @@ mod tests {
         assert_eq!(columns, &[Alignment::Center, Alignment::Center]);
         assert_eq!(rows.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
         assert_eq!(rows[0][1], Node::Row(vec![Node::Text("a & b".into())]));
+    }
+
+    #[test]
+    fn paired_grid_delimiters_keep_native_enclosure_ownership() {
+        let source = r"\[\left(\begin{matrix}a&b\\c&d\end{matrix}\right)+\begin{bmatrix}1&0\\0&1\end{bmatrix}\]";
+        let result = formulas(source);
+        let Some(Node::Row(nodes)) = &result[0].expression else {
+            panic!("display row")
+        };
+        assert_eq!(nodes.len(), 3);
+        assert!(
+            matches!(&nodes[0], Node::Grid { left, right, .. } if (*left, *right) == ("(", ")"))
+        );
+        assert!(
+            matches!(&nodes[2], Node::Grid { left, right, .. } if (*left, *right) == ("[", "]"))
+        );
+        let result = formulas(r"\[(x)+\left[\begin{matrix}y\end{matrix}\right]\]");
+        let Some(Node::Row(nodes)) = &result[0].expression else {
+            panic!("display row")
+        };
+        assert_eq!(
+            &nodes[..3],
+            &[
+                Node::Text("(".into()),
+                Node::Text("x".into()),
+                Node::Text(")".into())
+            ]
+        );
+        assert!(
+            matches!(nodes.last(), Some(Node::Grid { left, right, .. }) if (*left, *right) == ("[", "]"))
+        );
     }
 
     #[test]

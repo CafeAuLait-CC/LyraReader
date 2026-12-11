@@ -14,7 +14,7 @@ constexpr qsizetype maximumOutput = 8 * 1024 * 1024;
 constexpr qsizetype maximumLines = 16384;
 constexpr qsizetype maximumCells = 4096;
 constexpr int maximumDepth = 16;
-struct MathRun { QString marker, source, wrapped, rendered; };
+struct MathRun { QString marker, source, wrapped, rendered; bool typeset = false; };
 struct InlineRun { QString text, rendered; };
 struct InlineMath { qsizetype end; QString markup; };
 struct ListItem { int indent; QString number, text; };
@@ -24,6 +24,7 @@ struct NativeBlock {
     QVector<NativeBlock> children;
     std::optional<NativeTable> table = std::nullopt;
     QString mathSource = {};
+    qsizetype mathIndex = -1;
 };
 class Formatter {
 public:
@@ -66,6 +67,8 @@ private:
             else if (value.kind == "math") {
                 block["text"] = expand(value.text);
                 block["source"] = value.mathSource;
+                if (value.mathIndex < 0 || value.mathIndex >= m_math.size()) { m_limited = true; return {}; }
+                block["rendered"] = m_math[value.mathIndex].typeset;
             }
             else if (value.kind == "quote") block["children"] = expandBlocks(value.children, bodySize);
             else if (value.kind == "table" && value.table) {
@@ -172,7 +175,7 @@ private:
                         || span.value("display").metaType().id() != QMetaType::Bool || markup.isEmpty()) {
                         m_limited = true; return;
                     }
-                    if (span.value("rendered").toBool()) run.rendered = markup;
+                    if (span.value("rendered").toBool()) { run.rendered = markup; run.typeset = true; }
                 }
             }
             first = next;
@@ -355,7 +358,7 @@ private:
                 if (end >= 0) body += rest.left(end);
                 else { if (!rest.isEmpty()) body += rest; while (index < lines.size() && work()) { auto next = lines[index++]; end = next.indexOf(closer); body += end < 0 ? next : next.left(end); if (end >= 0) break; } }
                 const auto source = body.join('\n').trimmed();
-                native.kind="math";native.mathSource=source;m_hasNativeBlocks=true;
+                native.kind="math";native.mathSource=source;native.mathIndex=m_math.size();m_hasNativeBlocks=true;
                 append(output, QStringLiteral("<div align=\"center\" style=\"margin-top:4px;margin-bottom:8px\">") + math(source, opener + source + closer) + QStringLiteral("</div>"));
                 native.text=output.mid(beginning);continue;
             }
