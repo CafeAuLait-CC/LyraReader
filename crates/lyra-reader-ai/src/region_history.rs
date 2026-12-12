@@ -463,6 +463,10 @@ impl History {
         }
         Ok(history)
     }
+    /// Preserve the strict reader's diagnostic when a host presents a recovered prefix.
+    pub fn read_error(&self) -> Option<&str> {
+        self.decode_error.as_deref()
+    }
     /// Recover complete records for hosts that can present a visible read-only warning.
     /// Strict consumers retain the existing decode error contract via `decode`.
     pub fn decode_recovering(bytes: &[u8]) -> Result<Self, String> {

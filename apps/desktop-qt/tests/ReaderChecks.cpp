@@ -13274,6 +13274,49 @@ QtObject {
         auto *empty=window->findChild<QObject *>("regionNotesEmpty");QVERIFY(empty);QVERIFY(!empty->property("visible").toBool());QCOMPARE(sentinel.requests.size(),0);QFile preserved(historyPath);QVERIFY(preserved.open(QIODevice::ReadOnly));QCOMPARE(preserved.readAll(),QByteArray("invalid saved history"));
 
     }
+    void damagedRegionHistoryShowsItsReadablePrefixWithoutAllowingWrites() {
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());
+        const auto path=scratch.filePath("synthetic-protected-history.pdf");
+        QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
+        const auto old=qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");
+        const auto restore=qScopeGuard([&]{qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",old);});
+        qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",scratch.filePath("cache").toUtf8());
+        MockChatServer sentinel;QVERIFY(sentinel.listen());
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+        window->setProperty("aiSettings",QVariantMap{{"baseUrl",sentinel.baseUrl()},{"model","synthetic-recovery"}});
+        view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+        QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);
+        QVERIFY(reader->captureAiRegion(0,{{"x",60},{"y",55},{"width",420},{"height",180}},1));
+        QTRY_VERIFY(!reader->aiRegion().value("image_png").toString().isEmpty());
+        const auto id=reader->aiRegion().value("history_id").toString();QVERIFY(!id.isEmpty());
+        reader->setAiRegionQuestion("A readable saved question");QVERIFY(reader->saveAiRegionNote());
+        QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(reader->aiRegion().value("saved").toBool());
+        reader->clearAiRegion();
+        QDirIterator files(scratch.path(),{"region-conversations-v1.json"},QDir::Files,QDirIterator::Subdirectories);
+        QVERIFY(files.hasNext());const auto historyPath=files.next();QVERIFY(!files.hasNext());
+        QFile history(historyPath);QVERIFY(history.open(QIODevice::ReadOnly));auto bytes=history.readAll();history.close();
+        QVERIFY(bytes.endsWith(']'));bytes.chop(1);bytes+=",{\"id\":";
+        QSaveFile damaged(historyPath);QVERIFY(damaged.open(QIODevice::WriteOnly));QCOMPARE(damaged.write(bytes),qint64(bytes.size()));QVERIFY(damaged.commit());
+        reader->openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);
+        QVERIFY(QMetaObject::invokeMethod(window,"openRegionNotes"));QTRY_COMPARE(reader->pendingCommands(),0);
+        QCOMPARE(reader->regionHistory().value("entries").toList().size(),1);
+        QVERIFY(reader->regionHistory().value("writes_blocked").toBool());
+        auto *notes=window->findChild<QObject *>("regionNotes");QVERIFY(notes);
+        auto *warning=visualItem(window->contentItem(),"regionNotesWarning");QVERIFY(warning);
+        QTRY_VERIFY(warning->isVisible());QVERIFY(warning->property("text").toString().contains("read-only"));
+        auto *empty=visualItem(window->contentItem(),"regionNotesEmpty");QVERIFY(empty);QVERIFY(!empty->isVisible());
+        auto *thumbnail=qobject_cast<CropItem *>(visualItem(window->contentItem(),"regionNoteThumbnail1"));QVERIFY(thumbnail);QTRY_COMPARE(thumbnail->status(),1);
+        QVERIFY(QMetaObject::invokeMethod(notes,"load",Q_ARG(QVariant,id)));QTRY_COMPARE(reader->pendingCommands(),0);
+        const auto detail=notes->property("detail");
+        const auto detailMap=detail.metaType()==QMetaType::fromType<QJSValue>() ? detail.value<QJSValue>().toVariant().toMap() : detail.toMap();
+        QCOMPARE(detailMap.value("draftQuestion").toString(),QString("A readable saved question"));
+        auto *editor=window->findChild<QObject *>("regionKnowledgeNote");QVERIFY(editor);QVERIFY(editor->property("readOnly").toBool());
+        for(const auto *name:{"saveRegionKnowledgeNote","deleteRegionKnowledgeNote","continueRegionConversation"}) {
+            auto *action=window->findChild<QObject *>(QString::fromLatin1(name));QVERIFY(action);QVERIFY(!action->property("enabled").toBool());
+        }
+        QVERIFY(history.open(QIODevice::ReadOnly));QCOMPARE(history.readAll(),bytes);
+        QCOMPARE(sentinel.requests.size(),0);QVERIFY(!reader->hasUnsavedReadingNotes());QVERIFY(!reader->hasUnsavedChanges());
+    }
     void interleafGeneratedKnowledgeRequiresSendAndAtomicSave() {
         MockChatServer server;QVERIFY(server.listen());
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("synthetic-interleaf-note.pdf");

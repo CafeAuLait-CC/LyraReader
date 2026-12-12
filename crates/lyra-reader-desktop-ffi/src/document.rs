@@ -2856,6 +2856,66 @@ mod tests {
         assert_eq!(fs::read(&fixture.path).unwrap(), pdf);
     }
     #[test]
+    fn region_history_recovers_readable_prefix_without_publishing_damaged_bytes() {
+        let fixture = Fixture::new("text-page.pdf");
+        let original_pdf = fs::read(&fixture.path).unwrap();
+        let doc = fixture.open();
+        let id = saved_region(&doc);
+        doc.command(json!({"op":"region_note","id":id,"text":"Recovered local knowledge"}))
+            .unwrap();
+        let path = region_path(&fixture.path);
+        let valid = fs::read(&path).unwrap();
+        let previous = path.with_file_name("region-conversations-v1.previous.json");
+        let previous_bytes = fs::read(&previous).unwrap();
+        let prefix = valid.strip_suffix(b"]").unwrap();
+        for suffix in [b",{\"id\":".as_slice(), b",", b"", b"] trailing", b",\xff"] {
+            let damaged = [prefix, suffix].concat();
+            fs::write(&path, &damaged).unwrap();
+            let recovered = fixture.open();
+            let list = recovered.command(json!({"op":"region_list"})).unwrap();
+            assert_eq!(list["entries"].as_array().unwrap().len(), 1);
+            assert_eq!(list["entries"][0]["id"], id);
+            assert_eq!(list["writes_blocked"], true);
+            assert!(
+                list["error"]
+                    .as_str()
+                    .is_some_and(|error| !error.is_empty())
+            );
+            assert!(!list["warnings"].as_array().unwrap().is_empty());
+            let detail = recovered
+                .command(json!({"op":"region_get","id":id}))
+                .unwrap();
+            assert_eq!(detail["knowledgeNote"], "Recovered local knowledge");
+            let thumbnail = recovered.command(json!({"op":"region_thumbnail","id":id,"expected_history_revision":list["revision"]})).unwrap();
+            assert!(thumbnail["png"].as_str().is_some_and(|png| !png.is_empty()));
+            for request in [
+                json!({"op":"region_note","id":id,"text":"Must not overwrite"}),
+                json!({"op":"region_delete","id":id}),
+                json!({"op":"region_reopen","id":id,"expected_history_revision":list["revision"]}),
+                json!({"op":"region_export_markdown","destination":fixture.directory.join("protected.md"),"expected_history_revision":list["revision"]}),
+            ] {
+                assert!(recovered.command(request).is_err());
+                assert_eq!(fs::read(&path).unwrap(), damaged);
+                assert_eq!(fs::read(&previous).unwrap(), previous_bytes);
+            }
+            assert!(!fixture.directory.join("protected.md").exists());
+            // Only an explicit refresh after external repair may admit new writes.
+            fs::write(&path, &valid).unwrap();
+            let repaired = recovered.command(json!({"op":"region_list"})).unwrap();
+            assert!(repaired["error"].is_null());
+            assert_eq!(repaired["writes_blocked"], false);
+            assert_ne!(repaired["revision"], list["revision"]);
+        }
+        let repaired = fixture.open();
+        repaired.command(json!({"op":"region_list"})).unwrap();
+        repaired
+            .command(json!({"op":"region_note","id":id,"text":"Saved after explicit repair"}))
+            .unwrap();
+        assert_eq!(fs::read(&previous).unwrap(), valid);
+        assert_eq!(fs::read(&fixture.path).unwrap(), original_pdf);
+    }
+
+    #[test]
     fn region_autosave_extends_only_the_current_unfinished_request_and_keeps_durable_drafts() {
         let fixture = Fixture::new("text-page.pdf");
         let doc = fixture.open();

@@ -174,7 +174,7 @@ Pane {
             LyraToolButton {objectName:"regionNotesNewArea";symbol:"plus";text:qsTr("Select a new region");enabled:notes.canSelectArea;onClicked:notes.selectNewArea()}
         }
         Label {visible:!notes.emptyHistory;text:qsTr("Local captures and conversations. Opening notes sends no request.");wrapMode:Text.Wrap;Layout.fillWidth:true;color:notes.app.colors.textSecondary}
-        Label {text:notes.readError || notes.history.error || (notes.history.warnings || []).join("\n");visible:text.length>0;textFormat:Text.PlainText;wrapMode:Text.Wrap;Layout.fillWidth:true;color:notes.app.colors.warningFg}
+        Label {objectName:"regionNotesWarning";text:notes.readError || notes.history.error || (notes.history.warnings || []).join("\n");visible:text.length>0;textFormat:Text.PlainText;wrapMode:Text.Wrap;Layout.fillWidth:true;color:notes.app.colors.warningFg}
         ColumnLayout {
             objectName:"regionNotesEmpty"
             visible:notes.emptyHistory
@@ -234,7 +234,7 @@ Pane {
                 property int thumbnailGeneration:-1
                 readonly property bool inViewport:list.visible && notes.active && y+height>list.contentY && y<list.contentY+list.height
                 function refreshThumbnail() {
-                    if(!inViewport || !notes.owner || !notes.history.revision || notes.history.error || thumbnailId)return;
+                    if(!inViewport || !notes.owner || !notes.history.revision || thumbnailId)return;
                     if(thumbnail && thumbnailRevision===notes.history.revision)return;
                     thumbnail=null;thumbnailError="";thumbnailOwner=notes.owner;thumbnailGeneration=thumbnailOwner.documentGeneration;thumbnailRevision=notes.history.revision;
                     thumbnailId=thumbnailOwner.submit("region_thumbnail",{id:modelData.id,expected_history_revision:thumbnailRevision});
