@@ -2577,6 +2577,118 @@
           }
         }
       }
+    },
+    "The local reader-state location or limit is invalid. Existing data was kept.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local reader-state location or limit is invalid. Existing data was kept."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地阅读状态的位置或大小限制无效。已有数据已保留。"
+          }
+        }
+      }
+    },
+    "The saved reader state exceeds its read limit. Existing data was kept.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved reader state exceeds its read limit. Existing data was kept."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存的阅读状态超出读取限制。已有数据已保留。"
+          }
+        }
+      }
+    },
+    "The saved reader state is not a regular file. Existing data was kept.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The saved reader state is not a regular file. Existing data was kept."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存的阅读状态不是普通文件。已有数据已保留。"
+          }
+        }
+      }
+    },
+    "Saved reader state changed outside this window. Reopen the document before saving; both versions were kept.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved reader state changed outside this window. Reopen the document before saving; both versions were kept."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存的阅读状态已在此窗口外更改。请重新打开文档后再保存；两个版本均已保留。"
+          }
+        }
+      }
+    },
+    "Another window is saving this reader state. Try again after it finishes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another window is saving this reader state. Try again after it finishes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另一个窗口正在保存此阅读状态。请在其完成后重试。"
+          }
+        }
+      }
+    },
+    "The local reader-state write could not be verified. Existing data was kept.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The local reader-state write could not be verified. Existing data was kept."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法验证本地阅读状态的写入。已有数据已保留。"
+          }
+        }
+      }
+    },
+    "Reader state was saved, but its directory could not be synchronized: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reader state was saved, but its directory could not be synchronized: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阅读状态已保存，但无法同步其目录：%@"
+          }
+        }
+      }
     }
   }
 }
