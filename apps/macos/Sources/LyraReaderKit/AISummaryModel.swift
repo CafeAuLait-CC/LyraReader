@@ -321,7 +321,16 @@ public final class AISummaryCache {
             summary: summary, savedAt: Date().timeIntervalSinceReferenceDate,
             sourcePages: nil, sourceSha256: nil
         )
-        apply(await worker.store(record))
+        let snapshot = await withCheckedContinuation { continuation in
+            worker.store(record) { continuation.resume(returning: $0) }
+        }
+        apply(snapshot)
+    }
+
+    /// The application termination hook drains queued publications before process exit.
+    /// Ordinary interaction continues to await the utility worker without blocking the UI.
+    public static func finishPendingCacheWrites() {
+        AISummaryCacheWorker.finishPendingCacheWrites()
     }
 
     func apply(_ snapshot: AISummaryCacheSnapshot) {

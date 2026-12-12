@@ -11,6 +11,7 @@ struct AISummaryCacheSnapshot: Sendable {
 /// The queue owns both the codec and its exact disk baseline. Consecutive stores prepare
 /// against the last successfully published revision, never a main-actor snapshot queued earlier.
 final class AISummaryCacheWorker: @unchecked Sendable {
+    private static let pendingWrites = DispatchGroup()
     private let queue = DispatchQueue(label: "com.lyra-reader.summary-cache", qos: .utility)
     private let fileURL: URL
     private var revision: UInt64 = 0
@@ -28,32 +29,38 @@ final class AISummaryCacheWorker: @unchecked Sendable {
         }
     }
 
-    func store(_ record: AiSummaryCacheRecord) async -> AISummaryCacheSnapshot {
-        await withCheckedContinuation { continuation in
-            queue.async {
-                _ = self.loadOnQueue()
-                guard let codec = self.codec else {
-                    continuation.resume(returning: self.snapshot())
-                    return
-                }
-                do {
-                    let candidate = try codec.storing(record: record)
-                    let bytes = Data(candidate.encoded())
-                    let publication = try AIStateFileIO.publish(
-                        bytes: bytes, to: self.fileURL, expectedOriginal: self.baseline,
-                        maximumBytes: self.maximumBytes, lockName: ".summaries.lock",
-                        previousName: "summaries.previous.json"
-                    )
-                    self.codec = candidate
-                    self.baseline = bytes
-                    self.warning = publication.warning
-                } catch {
-                    self.warning = AIReadableError.message(error)
-                }
-                continuation.resume(returning: self.snapshot())
+    /// Called synchronously from the main actor before it suspends, so termination cannot
+    /// miss a write whose continuation has not yet started running on another executor.
+    func store(_ record: AiSummaryCacheRecord,
+               completion: @escaping @Sendable (AISummaryCacheSnapshot) -> Void) {
+        Self.pendingWrites.enter()
+        queue.async {
+            defer { Self.pendingWrites.leave() }
+            _ = self.loadOnQueue()
+            guard let codec = self.codec else {
+                completion(self.snapshot())
+                return
             }
+            do {
+                let candidate = try codec.storing(record: record)
+                let bytes = Data(candidate.encoded())
+                let publication = try AIStateFileIO.publish(
+                    bytes: bytes, to: self.fileURL, expectedOriginal: self.baseline,
+                    maximumBytes: self.maximumBytes, lockName: ".summaries.lock",
+                    previousName: "summaries.previous.json"
+                )
+                self.codec = candidate
+                self.baseline = bytes
+                self.warning = publication.warning
+            } catch {
+                self.warning = AIReadableError.message(error)
+            }
+            completion(self.snapshot())
         }
     }
+
+    /// Termination only. Workers finish publication without waiting for a main-actor callback.
+    static func finishPendingCacheWrites() { pendingWrites.wait() }
 
     private func loadOnQueue() -> AISummaryCacheSnapshot {
         if !loaded {

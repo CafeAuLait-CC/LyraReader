@@ -115,6 +115,18 @@ extension ReaderChecks {
         check(try fm.contentsOfDirectory(atPath: failed.fileURL.deletingLastPathComponent().path).allSatisfy { !$0.hasPrefix(".lyra-state-") },
                 "a failed publication removes only its own temporary files")
 
+        let termination = try cache("termination", original)
+        let worker = AISummaryCacheWorker(fileURL: termination.fileURL)
+        worker.store(AiSummaryCacheRecord(
+            layer: "pages", unit: "page:2", model: "synthetic", language: "document",
+            textHash: hash, title: "Termination", pageStart: 2, pageEnd: 2,
+            summary: "Completed before quit", savedAt: 1, sourcePages: nil, sourceSha256: nil
+        )) { _ in }
+        AISummaryCache.finishPendingCacheWrites()
+        let drained = try LyraSummaryCacheCodec(bytes: Data(contentsOf: termination.fileURL)).records()
+        check(drained.count == 2 && drained.contains { $0.summary == "Completed before quit" },
+              "the termination barrier publishes queued replies without waiting for the main actor")
+
         let fifo = scratch.appendingPathComponent("state-fifo")
         check(mkfifo(fifo.path, 0o600) == 0, "the special-file regression creates a real FIFO")
         let child = Process()
