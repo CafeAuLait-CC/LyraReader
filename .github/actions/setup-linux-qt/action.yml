@@ -1,0 +1,38 @@
+name: Prepare Linux Qt runtime
+description: Install the matching SDK and native runtime without compiling the application
+inputs:
+  version:
+    description: Exact Qt SDK version
+    required: true
+  build-tools:
+    description: Install native compiler and development headers
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Install native runtime dependencies
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          python3 cmake libicu74 libqt6keychain1 libgl1 libxcb-cursor0 \
+          fonts-dejavu-core fonts-noto-core fonts-noto-cjk
+    - name: Install native build dependencies
+      if: inputs.build-tools == 'true'
+      shell: bash
+      run: |
+        sudo apt-get install -y --no-install-recommends \
+          ninja-build g++ pkg-config libicu-dev qtkeychain-qt6-dev libgl1-mesa-dev ccache
+    - name: Install and cache the matching Qt SDK
+      uses: jurplel/install-qt-action@v4
+      with:
+        version: ${{ inputs.version }}
+        arch: linux_gcc_64
+        modules: qtshadertools
+        cache: 'true'
+    - name: Verify SDK version
+      shell: bash
+      env:
+        EXPECTED_QT: ${{ inputs.version }}
+      run: test "$(qmake -query QT_VERSION)" = "$EXPECTED_QT"

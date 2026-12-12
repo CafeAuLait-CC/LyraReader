@@ -1,79 +1,24 @@
-# Continuous integration for LyraReader (LyraReader).
+# CI tests actions/checkout's merge result, never a separately checked-out PR head.
 #
-# Job graph — macOS work runs in parallel instead of one serial ~16-minute job:
+# changes selects PR gates conservatively. Shared Rust/fixtures, workflow/scripts,
+# Qt-consumed Mac assets and unknown paths run both platforms. Master pushes and
+# manual dispatches are always full runs. No top-level paths filter can suppress
+# a required context. Failures in selection or a required dependency stay fatal.
 #
-#   rust-core      (ubuntu-latest)  The fast cross-platform Rust signal: fmt, clippy and the
-#                                   workspace tests with pinned Linux PDFium. The platform is
-#                                   part of the point, not an accident: this is the only job that
-#                                   compiles the workspace for a non-Apple target, which is how it
-#                                   caught `lyra-reader-gpu` using an Apple-only wgpu surface
-#                                   target and failing to build on Linux at all. It does not
-#                                   replace the macOS jobs, and they do not replace it.
+# Linux: two SDK builds -> focused + six full-suite shards + install/parser checks.
+# Builds publish verified executables/fixtures/install trees once per SDK; consumers
+# never rebuild. Compatibility jobs retain both established linux-qt check names
+# and prove exact, nonduplicated function coverage before reporting success.
 #
-#   macos-rust     (macos-15)       The same Rust gates compiled for the Apple target: fmt,
-#                                   clippy, cargo check/test with macOS PDFium, plus the native
-#                                   measurement unit tests. Runs in parallel with the Swift build.
-#                                   Before this split it sat behind that build inside check.sh even
-#                                   though it does not need Swift.
+# macOS: macos-rust || macos-build -> native-checks shards + swift-smoke.
+# macos-shell-compat retains the existing branch-protection context and accepts
+# skipped dependencies only when PR path selection intentionally omitted macOS.
+# Rust still runs on both platforms for shared changes.
 #
-#   macos-build    (macos-15)       Builds the Rust static library + UniFFI bindings, then the
-#                                   Swift package, and publishes both as run artifacts. Every
-#                                   Swift-side job starts from those products instead of paying
-#                                   the build again.
-#
-#   swift-smoke    (macos-15)       needs macos-build. Receives the packaged, signed LyraReader.app
-#                                   and launches it twice through LaunchServices. Keeps the
-#                                   corpus/reference-eval honesty steps where they were and
-#                                   archives the logs. It does not rebuild: a second build here
-#                                   would only duplicate the gate macos-build already ran, and a
-#                                   248 MB build directory took three minutes to download.
-#
-#   native-checks  (macos-15 × 2)   needs macos-build. Runs the LyraReaderChecks harness with
-#                                   `--shard i/2`; together the shards run every registered suite
-#                                   exactly once. The harness output lands in each shard's job log
-#                                   (the step tees it) and is archived as
-#                                   native-checks-shard-<i>; the old second, duplicate invocation
-#                                   of the same suite is gone, and CI no longer produces
-#                                   build/reader-checks.log (a developer's bare check.sh still does).
-#   macos-shell-compat (ubuntu)     A no-work branch-protection shim: it reproduces the serial
-#                                   graph's required-check name and fails when any macOS job did
-#                                   not succeed. Remove it once the required-check list is updated.
-#
-# Nothing is weakened: every gate that ran before still runs and still fails the run. `check.sh`
-# keeps its developer meaning (everything, including LyraReaderChecks); CI divides it with the
-# documented `LYRA_READER_CHECK_SKIP_SWIFT`, `LYRA_READER_CHECK_SKIP_RUST` and
-# `LYRA_READER_CHECK_SKIP_NATIVE_CHECKS` environment switches so each half runs in exactly one
-# job. (The same opt-outs have `--no-swift`, `--no-rust` and `--no-native-checks` flags for a
-# developer.) The one deliberate duplication is Rust target coverage: rust-core and macos-rust
-# compile the same code for different platforms.
-#
-# Cost: separate jobs bill separately. This graph deliberately spends more macOS runner minutes
-# to cut the wall clock: the cold build is paid once and published, and the native suite runs on
-# two runners. The serial graph was ~16.5 macOS minutes; the measured wall clock and runner-minute
-# totals for this graph are recorded in the pull request that introduced it. If wall clock ever
-# stops mattering more than cost, collapse macos-build and swift-smoke again and run native-checks
-# as one unsharded job.
-#
-# Pull requests are checked against the **merge result**, not against the head branch: that is
-# what `actions/checkout` does by default on `pull_request`, and it is the entire point of this
-# file. Two pull requests each passed their own runs here, yet the combination left
-# `LyraReaderChecks` failing with no PASS lines at all. Nothing below may change that default —
-# no explicit `ref:`, no `github.event.pull_request.head.sha`, no "merge commit" toggle.
-#
-# What this workflow cannot cover, said out loud instead of hidden (see the annotated steps):
-#   * PDFium is a downloaded dynamic library and is not committed. Every job that needs it
-#     downloads it itself and fails when the download fails; it is deliberately not cached, so a
-#     download failure can never be hidden behind a cache. Skipped PDF write coverage cannot
-#     satisfy a required check.
-#   * `pdf-samples/` — the twelve-paper corpus, withheld for copyright — is not in the
-#     repository, so the corpus regressions (reference_corpus, table_corpus and the 226/227
-#     sampled citation spans) never run here, on either platform.
-#   * `eval-papers/` — the twenty-paper evaluation corpus for the reference index (T4.10),
-#     fetched from the committed list of links in tests/eval/arxiv-links.txt — is not in the
-#     repository either, so `cargo test --workspace` says nothing about recall. The eval step in
-#     swift-smoke decides by looking at the filesystem: if the corpus is there it measures, and a
-#     manual workflow_dispatch with `fetch_eval_papers` downloads it first; only when no corpus is
-#     present does the step print a ::notice:: saying the evaluation did NOT run.
+# Each independent build freshly fetches pinned PDFium. Linux consumers receive
+# that same run's checksummed library, not a dependency-cache copy. Private paper
+# corpora and physical GPU/device/accessibility coverage remain untested in CI;
+# the existing corpus/XFA notices and opt-in evaluation behavior are retained.
 
 name: CI
 
@@ -102,8 +47,31 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
+  changes:
+    name: changes (PR path selection)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.select.outputs.rust }}
+      macos: ${{ steps.select.outputs.macos }}
+      linux: ${{ steps.select.outputs.linux }}
+    steps:
+      - name: Check out the merge result and PR base history
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Validate CI selection and shard tooling
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_ci_*.py'
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts -p 'test_qt_check_shard.py'
+      - name: Select gates conservatively
+        id: select
+        run: python3 scripts/ci_changes.py paths
+
   rust-core:
     name: rust-core (fmt · clippy · tests on ubuntu-latest)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -183,12 +151,13 @@ jobs:
             echo "::notice title=XFA coverage NOT run::The private XFA sample is absent ($sample), so xfa_readonly did NOT run: detection, five-page rendering, dataset-derived text and the read-only refusals are unverified here. This is expected in CI (the sample is private). Set LYRA_READER_PDF_SAMPLES (or LYRA_READER_XFA_SAMPLE) on a machine holding it, or LYRA_READER_REQUIRE_XFA=1 to make its absence fail."
           fi
 
-  linux-qt:
-    name: linux-qt (Qt ${{ matrix.qt-series }} · offscreen ctest)
+  linux-qt-build:
+    name: linux-qt-build (Qt ${{ matrix.qt-series }})
+    needs: changes
+    if: needs.changes.outputs.linux == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 40
     strategy:
-      # Retain the established Qt 6.8 check name and let both versions report failures.
       fail-fast: false
       matrix:
         include:
@@ -197,88 +166,151 @@ jobs:
           - qt-series: '6.10'
             qt-version: '6.10.2'
     env:
-      CARGO_BUILD_JOBS: "2"
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      RUST_TEST_THREADS: "1"
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      RUST_TEST_THREADS: '1'
+      LYRA_READER_QT_BUILD_JOBS: '4'
       LYRA_READER_PDFIUM_PATH: ${{ github.workspace }}/vendor/pdfium-linux/lib/libpdfium.so
-      LYRA_READER_REQUIRE_PDFIUM: "1"
+      LYRA_READER_REQUIRE_PDFIUM: '1'
       LYRA_READER_INDEX_CACHE: disabled
       QT_QPA_PLATFORM: offscreen
       QT_QUICK_BACKEND: software
-      QSG_INFO: "1"
+      CCACHE_DIR: ${{ github.workspace }}/build/ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: content
+      CCACHE_MAXSIZE: 512M
     steps:
       - name: Check out the merge result
         uses: actions/checkout@v5
-
-      - name: Prepare gate diagnostics
-        run: |
-          mkdir -p build/ci-qt
-          {
-            uname -a
-            printf 'Merge result: %s\n' "$GITHUB_SHA"
-            printf 'Runner: %s/%s\n' "$RUNNER_OS" "$RUNNER_ARCH"
-          } > build/ci-qt/bootstrap.log
-
+      - name: Prepare diagnostics
+        run: mkdir -p build/ci-qt
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache the Linux Qt Rust service
+      - name: Cache the Rust service
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: linux-qt
-
-      - name: Install native dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            cmake ninja-build g++ pkg-config python3 libicu-dev \
-            qtkeychain-qt6-dev libgl1-mesa-dev libxcb-cursor0 \
-            fonts-dejavu-core fonts-noto-core fonts-noto-cjk
-
-      - name: Install and cache Qt
-        uses: jurplel/install-qt-action@v4
+      - name: Install Qt and native build tools
+        uses: ./.github/actions/setup-linux-qt
         with:
           version: ${{ matrix.qt-version }}
-          arch: linux_gcc_64
-          modules: qtshadertools
-          cache: 'true'
-
-      - name: Cache CMake products
+          build-tools: 'true'
+      - name: Restore compiler cache
+        uses: actions/cache@v4
+        with:
+          path: build/ccache
+          key: linux-qt-ccache-${{ runner.os }}-${{ matrix.qt-version }}-${{ hashFiles('apps/desktop-qt/**', 'Cargo.lock') }}
+          restore-keys: linux-qt-ccache-${{ runner.os }}-${{ matrix.qt-version }}-
+      - name: Restore CMake products
         uses: actions/cache@v4
         with:
           path: build/desktop-qt-debug
-          key: linux-qt-cmake-${{ runner.os }}-${{ matrix.qt-version }}-${{ hashFiles('apps/desktop-qt/**', 'scripts/build-qt.sh', 'scripts/check-qt.sh', 'Cargo.lock') }}
+          key: linux-qt-cmake-${{ runner.os }}-${{ matrix.qt-version }}-${{ hashFiles('apps/desktop-qt/**', 'scripts/build-qt.sh', 'Cargo.lock') }}
           restore-keys: linux-qt-cmake-${{ runner.os }}-${{ matrix.qt-version }}-
-
+      # A fresh download is required on each independent build. Downstream jobs use
+      # this run's verified artifact, never a cached PDFium download.
       - name: Fetch pinned Linux PDFium
         run: ./scripts/fetch-pdfium-linux.sh
-
-      - name: Record toolchain and engine identity
+      - name: Record identities and enable ccache
         run: |
           set -euo pipefail
-          mkdir -p build/ci-qt
           {
+            printf 'Merge result: %s\n' "$GITHUB_SHA"
             qmake -query QT_VERSION
-            test "$(qmake -query QT_VERSION)" = "${{ matrix.qt-version }}"
-            cmake --version
             c++ --version
+            cmake --version
             rustc -V
             cargo -V
             python3 --version
-            dpkg-query -W qtkeychain-qt6-dev libicu-dev
+            dpkg-query -W libqt6keychain1 libicu-dev
             cat vendor/pdfium-linux/VERSION
             sha256sum vendor/pdfium-linux/lib/libpdfium.so
           } | tee build/ci-qt/environment.log
-
-      - name: Build the Qt frontend
+          ccache --zero-stats
+          cmake -S apps/desktop-qt -B build/desktop-qt-debug \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLYRA_READER_RUST_PROFILE=debug \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Build once and validate Rust adapters
         run: |
           set -euo pipefail
           ./scripts/build-qt.sh 2>&1 | tee build/ci-qt/build.log
-
-      - name: Run focused Qt compatibility regressions
+          cargo test --locked -p lyra-reader-runtime -p lyra-reader-desktop-ffi \
+            2>&1 | tee build/ci-qt/rust-adapters.log
+          ccache --show-stats | tee build/ci-qt/ccache.log
+      - name: Prepare exact function coverage and disposable installation
         run: |
           set -euo pipefail
-          mkdir -p build/desktop-qt-debug/Testing
+          python3 scripts/qt-check-shard.py plan \
+            --binary build/desktop-qt-debug/LyraReaderChecks --root "$PWD" \
+            --qt-version '${{ matrix.qt-version }}' --shards 6 \
+            --output build/ci-qt/function-plan.json
+          cmake --install build/desktop-qt-debug --prefix "$PWD/build/ci-qt/install" \
+            2>&1 | tee build/ci-qt/install.log
+          cp build/desktop-qt-debug/install_manifest.txt build/ci-qt/install-manifest.log
+          python3 scripts/ci_qt_artifact.py pack --root "$PWD" \
+            --qt-version '${{ matrix.qt-version }}' --archive build/ci-qt/runtime.tar.gz
+      # Only executables, runtime fixtures, CTest entries and the install tree are
+      # transferred. CMake objects, static archives and target/ stay in build caches.
+      - name: Publish immutable runtime bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-qt-runtime-${{ matrix.qt-version }}
+          path: build/ci-qt/runtime.tar.gz
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+      - name: Publish expected coverage
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-qt-plan-${{ matrix.qt-version }}
+          path: |
+            build/ci-qt/function-plan.json
+            build/ci-qt/bundle-manifest.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Preserve build diagnostics
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-qt-build-logs-${{ matrix.qt-version }}
+          path: build/ci-qt/*.log
+          if-no-files-found: ignore
+
+  linux-qt-focused:
+    name: linux-qt-focused (Qt ${{ matrix.qt-series }})
+    needs: linux-qt-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - qt-series: '6.8'
+            qt-version: '6.8.3'
+          - qt-series: '6.10'
+            qt-version: '6.10.2'
+    env:
+      LYRA_READER_PDFIUM_PATH: ${{ github.workspace }}/vendor/pdfium-linux/lib/libpdfium.so
+      LYRA_READER_REQUIRE_PDFIUM: '1'
+      LYRA_READER_INDEX_CACHE: disabled
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-linux-qt
+        with:
+          version: ${{ matrix.qt-version }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-qt-runtime-${{ matrix.qt-version }}
+          path: ${{ runner.temp }}/qt-runtime
+      - name: Verify and restore the exact build
+        run: python3 scripts/ci_qt_artifact.py unpack --root "$PWD" --qt-version '${{ matrix.qt-version }}' --archive "$RUNNER_TEMP/qt-runtime/runtime.tar.gz"
+      - name: Run focused compatibility checks without rebuilding
+        run: |
+          set -euo pipefail
+          mkdir -p build/ci-qt/focused
           build/desktop-qt-debug/LyraReaderChecks "$PWD" -nocrashhandler \
             readingTasksUseAnIndependentOptionalReviewBeforeSending \
             sectionPreviewKeepsPrintedReferencesSelectableAndSeparate \
@@ -289,20 +321,103 @@ jobs:
             translationTermsUseAnIndependentReviewedPopover \
             readingSourceCardsSelectAndCopyCanonicalNativeRanges \
             deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop \
-            -o -,txt -o build/desktop-qt-debug/Testing/qt-compatibility.xml,xml \
-            2>&1 | tee build/ci-qt/compatibility.log
+            -o -,txt -o build/ci-qt/focused/checks.xml,xml \
+            2>&1 | tee build/ci-qt/focused/checks.log
+      - name: Preserve focused diagnostics
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-qt-focused-${{ matrix.qt-version }}
+          path: build/ci-qt/focused/
+          if-no-files-found: ignore
 
-      - name: Run the Rust adapters and all offscreen CTest checks
+  linux-qt-tests:
+    name: linux-qt-tests (Qt ${{ matrix.qt-series }} shard ${{ matrix.shard }}/6)
+    needs: linux-qt-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        qt-series: ['6.8', '6.10']
+        shard: [1, 2, 3, 4, 5, 6]
+        include:
+          - qt-series: '6.8'
+            qt-version: '6.8.3'
+          - qt-series: '6.10'
+            qt-version: '6.10.2'
+    env:
+      LYRA_READER_PDFIUM_PATH: ${{ github.workspace }}/vendor/pdfium-linux/lib/libpdfium.so
+      LYRA_READER_REQUIRE_PDFIUM: '1'
+      LYRA_READER_INDEX_CACHE: disabled
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-linux-qt
+        with:
+          version: ${{ matrix.qt-version }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-qt-runtime-${{ matrix.qt-version }}
+          path: ${{ runner.temp }}/qt-runtime
+      - name: Verify and restore the exact build
+        run: python3 scripts/ci_qt_artifact.py unpack --root "$PWD" --qt-version '${{ matrix.qt-version }}' --archive "$RUNNER_TEMP/qt-runtime/runtime.tar.gz"
+      - name: Run every selected function with all data rows
+        run: |
+          python3 scripts/qt-check-shard.py run \
+            --binary build/desktop-qt-debug/LyraReaderChecks --root "$PWD" \
+            --plan build/ci-qt/function-plan.json --shard '${{ matrix.shard }}' \
+            --output 'build/ci-qt/shard-${{ matrix.shard }}'
+      # These reports are required coverage data, not optional diagnostic uploads.
+      - name: Publish shard coverage and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-qt-shard-${{ matrix.qt-version }}-${{ matrix.shard }}
+          path: build/ci-qt/shard-${{ matrix.shard }}/
+          retention-days: 7
+          if-no-files-found: error
+
+  linux-qt-install:
+    name: linux-qt-install (Qt ${{ matrix.qt-series }})
+    needs: linux-qt-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - qt-series: '6.8'
+            qt-version: '6.8.3'
+          - qt-series: '6.10'
+            qt-version: '6.10.2'
+    env:
+      LYRA_READER_PDFIUM_PATH: ${{ github.workspace }}/vendor/pdfium-linux/lib/libpdfium.so
+      LYRA_READER_REQUIRE_PDFIUM: '1'
+      LYRA_READER_INDEX_CACHE: disabled
+      QT_QPA_PLATFORM: offscreen
+      QT_QUICK_BACKEND: software
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/setup-linux-qt
+        with:
+          version: ${{ matrix.qt-version }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-qt-runtime-${{ matrix.qt-version }}
+          path: ${{ runner.temp }}/qt-runtime
+      - name: Verify and restore the exact build
+        run: python3 scripts/ci_qt_artifact.py unpack --root "$PWD" --qt-version '${{ matrix.qt-version }}' --archive "$RUNNER_TEMP/qt-runtime/runtime.tar.gz"
+      - name: Run icon and parser CTest gates
+        run: |
+          ctest --test-dir build/desktop-qt-debug --output-on-failure \
+            --output-junit "$PWD/build/ci-qt/install-ctest.xml" -E '^LyraReaderChecks$'
+      - name: Validate the disposable installation without rebuilding
         run: |
           set -euo pipefail
-          ./scripts/check-qt.sh 2>&1 | tee build/ci-qt/check.log
-
-      - name: Validate a disposable installation
-        run: |
-          set -euo pipefail
-          prefix="$RUNNER_TEMP/lyrareader-qt-install"
-          cmake --install build/desktop-qt-debug --prefix "$prefix" \
-            2>&1 | tee build/ci-qt/install.log
+          prefix="$PWD/build/ci-qt/install"
           test -x "$prefix/bin/LyraReader"
           test -f "$prefix/share/applications/com.alex.lyrareader.desktop"
           test -f "$prefix/bin/lib/libpdfium.so"
@@ -311,26 +426,67 @@ jobs:
             ldd "$prefix/bin/lib/libpdfium.so"
           } | tee build/ci-qt/install-dependencies.log
           if grep -q 'not found' build/ci-qt/install-dependencies.log; then
-            echo "::error::The installed application has unresolved dependencies."
+            echo '::error::The installed application has unresolved dependencies.'
             exit 1
           fi
-          # The job remains offscreen/software. This checks loader/ABI startup, not a
-          # real desktop menu, portal, physical printer or rendered PDF.
+          # Loader/ABI startup only, not real desktop integration or PDF rendering.
           "$prefix/bin/LyraReader" --help > build/ci-qt/install-help.log 2>&1
-          cp build/desktop-qt-debug/install_manifest.txt build/ci-qt/install-manifest.log
-
-      - name: Preserve Qt gate diagnostics
+      - name: Preserve install diagnostics
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
-          name: linux-qt-checks-${{ matrix.qt-version }}
+          name: linux-qt-install-${{ matrix.qt-version }}
           path: |
-            build/ci-qt/*.log
-            build/desktop-qt-debug/Testing/
-          if-no-files-found: error
+            build/ci-qt/*install*.log
+            build/ci-qt/install-ctest.xml
+          if-no-files-found: ignore
+
+  # Preserve both established Linux contexts, even for intentionally skipped PR paths.
+  linux-qt:
+    name: linux-qt (Qt ${{ matrix.qt-series }} · offscreen ctest)
+    needs: [changes, linux-qt-build, linux-qt-focused, linux-qt-tests, linux-qt-install]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - qt-series: '6.8'
+            qt-version: '6.8.3'
+          - qt-series: '6.10'
+            qt-version: '6.10.2'
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate required job conclusions and intentional skips
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 scripts/ci_changes.py gate linux linux-qt-build linux-qt-focused linux-qt-tests linux-qt-install
+      - name: Download expected function plan
+        if: needs.changes.outputs.linux == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-qt-plan-${{ matrix.qt-version }}
+          path: ${{ runner.temp }}/qt-plan
+      - name: Download all shard reports
+        if: needs.changes.outputs.linux == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: linux-qt-shard-${{ matrix.qt-version }}-*
+          path: ${{ runner.temp }}/qt-results
+      - name: Prove complete nonduplicated function coverage
+        if: needs.changes.outputs.linux == 'true'
+        run: |
+          python3 scripts/qt-check-shard.py verify \
+            --qt-version '${{ matrix.qt-version }}' \
+            --plan "$RUNNER_TEMP/qt-plan/function-plan.json" \
+            --reports "$RUNNER_TEMP"/qt-results/*/result.json
 
   macos-rust:
     name: macos-rust (fmt · clippy · tests · measurement)
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -401,6 +557,8 @@ jobs:
 
   macos-build:
     name: macos-build (Rust FFI · UniFFI · SwiftPM)
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     env:
@@ -752,37 +910,16 @@ jobs:
   # updated it to the new job names (macos-build, macos-rust, native-checks, swift-smoke).
   macos-shell-compat:
     name: macos-shell (check.sh · LyraReaderChecks)
-    needs: [macos-build, macos-rust, native-checks, swift-smoke]
+    needs: [changes, macos-build, macos-rust, native-checks, swift-smoke]
     # Report even when a dependency failed; the step below then fails this job, so a red gate
     # can never be masked by a green compatibility check.
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Fail unless every macOS gate succeeded
-        shell: bash
+      - name: Check out the merge result
+        uses: actions/checkout@v5
+      - name: Require real gates or intentional path skips
         env:
-          MACOS_BUILD: ${{ needs.macos-build.result }}
-          MACOS_RUST: ${{ needs.macos-rust.result }}
-          NATIVE_CHECKS: ${{ needs.native-checks.result }}
-          SWIFT_SMOKE: ${{ needs.swift-smoke.result }}
-        run: |
-          set -euo pipefail
-          failed=0
-          for entry in \
-            "macos-build=$MACOS_BUILD" \
-            "macos-rust=$MACOS_RUST" \
-            "native-checks=$NATIVE_CHECKS" \
-            "swift-smoke=$SWIFT_SMOKE"; do
-            name="${entry%%=*}"
-            result="${entry#*=}"
-            printf '%-15s %s\n' "$name" "$result"
-            if [ "$result" != "success" ]; then
-              failed=1
-            fi
-          done
-          if [ "$failed" -ne 0 ]; then
-            echo "::error title=macOS gate failed::at least one macOS job did not succeed; this compatibility check reports that failure under the old required-check name. Inspect the non-green job above."
-            exit 1
-          fi
-          echo "All macOS gates succeeded."
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 scripts/ci_changes.py gate macos macos-build macos-rust native-checks swift-smoke
