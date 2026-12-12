@@ -33,6 +33,10 @@ on:
         description: "Download the arXiv evaluation corpus (20 PDFs) and run the reference-index evaluation"
         type: boolean
         default: false
+      cold_qt_compile:
+        description: "Benchmark Qt compilation without CMake/ccache reuse (Rust dependency and SDK caches remain enabled)"
+        type: boolean
+        default: false
 
 # A run that has been superseded by a newer push is worthless: stop it and free the runners.
 concurrency:
@@ -170,6 +174,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       RUST_TEST_THREADS: '1'
       LYRA_READER_QT_BUILD_JOBS: '4'
+      CMAKE_GENERATOR: Ninja
+      NINJA_STATUS: '[%f/%t %e seconds] '
       LYRA_READER_PDFIUM_PATH: ${{ github.workspace }}/vendor/pdfium-linux/lib/libpdfium.so
       LYRA_READER_REQUIRE_PDFIUM: '1'
       LYRA_READER_INDEX_CACHE: disabled
@@ -196,17 +202,22 @@ jobs:
           version: ${{ matrix.qt-version }}
           build-tools: 'true'
       - name: Restore compiler cache
+        if: inputs.cold_qt_compile != true
         uses: actions/cache@v4
         with:
           path: build/ccache
           key: linux-qt-ccache-${{ runner.os }}-${{ matrix.qt-version }}-${{ hashFiles('apps/desktop-qt/**', 'Cargo.lock') }}
           restore-keys: linux-qt-ccache-${{ runner.os }}-${{ matrix.qt-version }}-
       - name: Restore CMake products
+        if: inputs.cold_qt_compile != true
         uses: actions/cache@v4
         with:
           path: build/desktop-qt-debug
-          key: linux-qt-cmake-${{ runner.os }}-${{ matrix.qt-version }}-${{ hashFiles('apps/desktop-qt/**', 'scripts/build-qt.sh', 'Cargo.lock') }}
-          restore-keys: linux-qt-cmake-${{ runner.os }}-${{ matrix.qt-version }}-
+          key: linux-qt-cmake-ninja-v2-${{ runner.os }}-${{ matrix.qt-version }}-${{ hashFiles('apps/desktop-qt/**', 'scripts/build-qt.sh', 'Cargo.lock') }}
+          restore-keys: linux-qt-cmake-ninja-v2-${{ runner.os }}-${{ matrix.qt-version }}-
+      - name: Disable Qt compile reuse for the explicit cold benchmark
+        if: inputs.cold_qt_compile == true
+        run: echo 'CCACHE_DISABLE=true' >> "$GITHUB_ENV"
       # A fresh download is required on each independent build. Downstream jobs use
       # this run's verified artifact, never a cached PDFium download.
       - name: Fetch pinned Linux PDFium
@@ -227,9 +238,13 @@ jobs:
             sha256sum vendor/pdfium-linux/lib/libpdfium.so
           } | tee build/ci-qt/environment.log
           ccache --zero-stats
-          cmake -S apps/desktop-qt -B build/desktop-qt-debug \
+          # Rust has two Cargo workers. Limit simultaneous C++ compiles to two
+          # so independent compilation overlaps without multiplying the CPU budget.
+          cmake -G Ninja -S apps/desktop-qt -B build/desktop-qt-debug \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo -DLYRA_READER_RUST_PROFILE=debug \
-            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+            -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            -DCMAKE_JOB_POOLS=lyra_compile=2 -DCMAKE_JOB_POOL_COMPILE=lyra_compile \
+            -DCMAKE_AUTOGEN_PARALLEL=2
       - name: Build once and validate Rust adapters
         run: |
           set -euo pipefail
