@@ -127,7 +127,19 @@ Linux PDFium.
 ./scripts/check-qt.sh --native     # existing Wayland/X11 session, when available
 ```
 
-CI runs `linux-qt` on Qt 6.8.3 and 6.10.2 for every pull request, with versioned ctest XML/log artifacts and disposable-prefix loader checks. The established Qt 6.8 check name is retained.
+CI builds Qt 6.8.3 and 6.10.2 once each, then runs focused checks, six QtTest function
+shards (including every data row), and disposable-install/icon/parser checks in parallel.
+Checksummed runtime artifacts avoid rebuilding in test jobs; compiler and CMake caches
+accelerate subsequent builds. `LYRA_READER_QT_BUILD_JOBS` controls local build parallelism
+(default: 2; CI: 4).
+
+PR path selection skips unrelated platform builds; shared Rust, fixtures, CI/scripts,
+Qt-consumed macOS assets, and unknown paths run both platforms. Documentation-only PRs
+skip builds. Master pushes and manual runs always run the full graph. The established
+`macos-shell` and both `linux-qt` check names remain present, accepting intentional skips
+and rejecting failures or incomplete shard coverage. XML, coverage, and build diagnostics
+are retained as versioned artifacts. These offscreen/loader gates do not prove native
+GPU presentation or desktop integration.
 
 ### Tests and data
 
