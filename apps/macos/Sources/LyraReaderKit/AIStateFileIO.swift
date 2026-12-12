@@ -42,8 +42,10 @@ enum AIStateFileIO {
 
     static func read(url: URL, maximumBytes: Int) throws -> Data? {
         guard maximumBytes > 0, maximumBytes < Int.max else { throw Failure.invalidLimit }
+        // Opening a FIFO must not wait for a writer before fstat can reject it. O_NONBLOCK
+        // has no effect on regular-file reads.
         let descriptor = try withFilePath(url) { path in
-            Darwin.open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW)
+            Darwin.open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
         }
         if descriptor < 0 {
             let code = errno
