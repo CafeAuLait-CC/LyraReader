@@ -11830,8 +11830,16 @@ QtObject {
         auto *paperCard=qobject_cast<QQuickItem *>(card);QVERIFY(paperCard);QCOMPARE(paperCard->parentItem()->objectName(),QString("documentCanvas"));
         QCOMPARE(reader->pages(),sourcePages);QCOMPARE(reader->layoutRows(),sourceRows);QCOMPARE(visualItem(window->contentItem(),"pdfPage0"),page);
         QTRY_VERIFY(!card->property("motionActive").toBool() && paperCard->y()>=-1 && paperCard->y()+paperCard->height()<=paperCard->parentItem()->height()+1);
-        auto *canvas=paperCard->parentItem();const auto gapTop=reader->aiRegionPaper().value("gap_top").toDouble();
-        QVERIFY(QMetaObject::invokeMethod(canvas,"positionAnchor",Q_ARG(QVariant,QVariantMap({{"page",0},{"y",gapTop+80}})),Q_ARG(QVariant,0)));
+        auto *canvas=paperCard->parentItem();auto *anchorList=window->findChild<QQuickItem *>("pageList");QVERIFY(anchorList);
+        // A tall tiled native window can fit this entire one-page fixture and its
+        // Interleaf at 100%. Make the gap scrollable before testing its saved anchor.
+        const double anchorZoom=std::max(2.0,2*anchorList->height()/reader->documentHeight());
+        QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,anchorZoom),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        QVERIFY(settleReaderViewport(window));
+        const auto gapTop=reader->aiRegionPaper().value("gap_top").toDouble();
+        const auto scrollZoom=window->property("zoom").toDouble();
+        QVERIFY(QMetaObject::invokeMethod(canvas,"positionAnchor",Q_ARG(QVariant,QVariantMap({{"page",0},{"y",gapTop+80/scrollZoom}})),Q_ARG(QVariant,0)));
+        QTRY_VERIFY(paperCard->y()<0 && paperCard->y()+paperCard->height()>0);
         QVERIFY(QMetaObject::invokeMethod(window,"saveReadingPosition"));
         const auto saved=workspace.viewState(reader);QCOMPARE(saved.value("viewportAnchor").toMap().value("y").toDouble(),gapTop);
         QCOMPARE(saved.value("offset").toDouble()/window->property("zoom").toDouble(),gapTop);
@@ -16698,6 +16706,12 @@ int main(int argc, char **argv) {
         else if(checks.graphicsBackend=="software")QQuickWindow::setSceneGraphBackend(QStringLiteral("software"));
         else if(checks.graphicsBackend!="auto"){qCritical("Unknown graphics backend. Use auto, vulkan, opengl or software.");return 2;}
     }
+    // Native launch presets may omit QTest options. Keep failed checks from
+    // automatically attaching a debugger or inspecting process memory.
+    char noCrashHandler[]="-nocrashhandler";
+    const bool hasNoCrashHandler=std::any_of(testArguments.cbegin(),testArguments.cend(),
+        [](const char *argument){return qstrcmp(argument,"-nocrashhandler")==0;});
+    if(!hasNoCrashHandler)testArguments.append(noCrashHandler);
     return QTest::qExec(&checks,int(testArguments.size()),testArguments.data());
 }
 #include "ReaderChecks.moc"
