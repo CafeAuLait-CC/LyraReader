@@ -711,19 +711,17 @@ impl History {
             // mapping. Partial migration would move the remaining numbers on the next save.
             // Foreign slots remain opaque; untouched known slots change only this owned token.
             for slot in &mut next.slots {
-                if let Some(entry) = &mut slot.entry {
-                    if entry.region_number.is_none() {
-                        if let Some(number) = previous
-                            .iter()
-                            .find(|old| normalize_uuid(&old.id) == normalize_uuid(&entry.id))
-                            .and_then(|old| old.region_number)
-                        {
-                            if !slot.changed {
-                                slot.raw = migrate_region_number(&slot.raw, number)?;
-                            }
-                            entry.region_number = Some(number);
-                        }
+                if let Some(entry) = &mut slot.entry
+                    && entry.region_number.is_none()
+                    && let Some(number) = previous
+                        .iter()
+                        .find(|old| normalize_uuid(&old.id) == normalize_uuid(&entry.id))
+                        .and_then(|old| old.region_number)
+                {
+                    if !slot.changed {
+                        slot.raw = migrate_region_number(&slot.raw, number)?;
                     }
+                    entry.region_number = Some(number);
                 }
             }
             // Validate the aggregate bound before committing the in-memory transaction.
