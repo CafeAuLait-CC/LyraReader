@@ -1,0 +1,38 @@
+[
+  {
+    "id" : "inline-scripts",
+    "markdown" : "Before $x_i^2 + E=mc^2$ after, with baseline text."
+  },
+  {
+    "id" : "nested-fraction",
+    "markdown" : "$$\n\\frac{1+\\frac{a}{b}}{1+\\frac{c}{d}}\n$$"
+  },
+  {
+    "id" : "roots",
+    "markdown" : "$$\n\\sqrt{x^2+\\sqrt[3]{y}}\n$$"
+  },
+  {
+    "id" : "sum-integral",
+    "markdown" : "$$\n\\sum_{i=1}^{n} i^2 + \\int_0^1 x^2 \\, dx\n$$"
+  },
+  {
+    "id" : "cases-aligned",
+    "markdown" : "$$\nf(x)=\\begin{cases}x^2 & x>0 \\\\ -x & x\\leq 0\\end{cases}\n$$\n\n$$\n\\begin{aligned}a&=b+c\\\\d&=e-f\\end{aligned}\n$$"
+  },
+  {
+    "id" : "matrix-delimiters",
+    "markdown" : "$$\n\\left(\\begin{matrix}a&b\\\\c&d\\end{matrix}\\right) + \\begin{bmatrix}1&0\\\\0&1\\end{bmatrix}\n$$"
+  },
+  {
+    "id" : "greek-unicode-cjk",
+    "markdown" : "中文前文 $\\alpha + \\beta = \\gamma$ 中文后文。Greek α β γ, café 🙂.\n\n$$\n\\Omega + \\pi + \\theta\n$$"
+  },
+  {
+    "id" : "long-line",
+    "markdown" : "$$\nx_{0}^2+x_{1}^2+x_{2}^2+x_{3}^2+x_{4}^2+x_{5}^2+x_{6}^2+x_{7}^2+x_{8}^2+x_{9}^2+x_{10}^2+x_{11}^2+x_{12}^2+x_{13}^2+x_{14}^2+x_{15}^2+x_{16}^2+x_{17}^2+x_{18}^2+x_{19}^2+x_{20}^2+x_{21}^2+x_{22}^2+x_{23}^2\n$$"
+  },
+  {
+    "id" : "malformed-fallback",
+    "markdown" : "Malformed source must stay visible.\n\n$$\n\\frac{a}{\n$$\n\nUnsupported command: $\\unknown{x}$."
+  }
+]

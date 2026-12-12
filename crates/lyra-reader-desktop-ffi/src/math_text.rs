@@ -72,31 +72,38 @@ fn write_display(node: &Node, markup: &mut String) {
             markup.push_str("</td></tr></table>");
             return;
         }
-        let mut grids = children
+        if children
             .iter()
-            .enumerate()
-            .filter(|(_, child)| matches!(child, Node::Grid { .. }));
-        if let Some((
-            index,
-            Node::Grid {
-                rows,
-                columns,
-                left,
-                right,
-            },
-        )) = grids.next()
-            && grids.next().is_none()
+            .any(|child| matches!(child, Node::Grid { .. }))
         {
-            // Keep an adjacent expression such as A= aligned with the grid itself.
-            write_grid(
-                rows,
-                columns,
-                left,
-                right,
-                &children[..index],
-                &children[index + 1..],
-                markup,
-            );
+            // Qt treats every table as a block. A shared outer row keeps multiple
+            // matrices and their intervening operators on the same baseline.
+            markup.push_str(r#"<table align="center" cellspacing="0" cellpadding="0"><tr>"#);
+            let mut first = 0;
+            for (index, child) in children.iter().enumerate() {
+                if !matches!(child, Node::Grid { .. }) {
+                    continue;
+                }
+                if first < index {
+                    markup.push_str(r#"<td valign="middle">"#);
+                    for node in &children[first..index] {
+                        write_node(node, None, markup);
+                    }
+                    markup.push_str("</td>");
+                }
+                markup.push_str(r#"<td valign="middle">"#);
+                write_node(child, None, markup);
+                markup.push_str("</td>");
+                first = index + 1;
+            }
+            if first < children.len() {
+                markup.push_str(r#"<td valign="middle">"#);
+                for node in &children[first..] {
+                    write_node(node, None, markup);
+                }
+                markup.push_str("</td>");
+            }
+            markup.push_str("</tr></table>");
             return;
         }
     }
@@ -110,46 +117,30 @@ fn write_grid(
     columns: &[Alignment],
     left: &str,
     right: &str,
-    prefix: &[Node],
-    suffix: &[Node],
     markup: &mut String,
 ) {
-    fn row_span(rows: usize, markup: &mut String) {
-        markup.push_str(r#"<td align="center" valign="middle" rowspan=""#);
-        markup.push_str(&rows.to_string());
-        markup.push_str(r#"">"#);
-    }
-
     fn enclosure(glyph: &str, rows: usize, markup: &mut String) {
         if glyph.is_empty() {
             return;
         }
-        row_span(rows, markup);
-        markup.push_str(r#"<span style="font-size:"#);
-        markup.push_str(&(12 + 12 * rows).to_string());
+        markup.push_str(r#"<td valign="middle"><span style="font-size:"#);
+        markup.push_str(&(32 * rows).to_string());
         markup.push_str(r#"px">"#);
         markup.push_str(glyph);
         markup.push_str("</span></td>");
     }
-
-    fn side(nodes: &[Node], rows: usize, markup: &mut String) {
-        if nodes.is_empty() {
-            return;
-        }
-        row_span(rows, markup);
-        for node in nodes {
-            write_node(node, None, markup);
-        }
-        markup.push_str("</td>");
+    let enclosed = !left.is_empty() || !right.is_empty();
+    if enclosed {
+        // Put the complete grid in one cell. A large glyph in a rowspan cell
+        // changes Qt's row baselines and can leave the first row above the
+        // bracket despite valign=middle.
+        markup.push_str(r#"<table cellspacing="0" cellpadding="0"><tr>"#);
+        enclosure(left, rows.len(), markup);
+        markup.push_str(r#"<td valign="middle">"#);
     }
-
     markup.push_str(r#"<table align="center" cellspacing="0" cellpadding="3">"#);
-    for (index, row) in rows.iter().enumerate() {
+    for row in rows {
         markup.push_str("<tr>");
-        if index == 0 {
-            side(prefix, rows.len(), markup);
-            enclosure(left, rows.len(), markup);
-        }
         for (column, alignment) in columns.iter().enumerate() {
             markup.push_str(match alignment {
                 Alignment::Left => r#"<td align="left" valign="middle">"#,
@@ -161,13 +152,14 @@ fn write_grid(
             }
             markup.push_str("</td>");
         }
-        if index == 0 {
-            enclosure(right, rows.len(), markup);
-            side(suffix, rows.len(), markup);
-        }
         markup.push_str("</tr>");
     }
     markup.push_str("</table>");
+    if enclosed {
+        markup.push_str("</td>");
+        enclosure(right, rows.len(), markup);
+        markup.push_str("</tr></table>");
+    }
 }
 
 fn escape(ch: char, markup: &mut String) {
@@ -229,7 +221,7 @@ fn write_node(node: &Node, alphabet: Option<&Style>, markup: &mut String) {
             columns,
             left,
             right,
-        } => write_grid(rows, columns, left, right, &[], &[], markup),
+        } => write_grid(rows, columns, left, right, markup),
         Node::Scripts {
             base,
             subscript,
@@ -349,12 +341,30 @@ mod tests {
     }
 
     #[test]
+    fn indexed_roots_and_multiple_matrices_stay_in_the_native_row() {
+        let source = r"\[\sqrt{x^2+\sqrt[3]{y}}\] \[\left(\begin{matrix}a&b\\c&d\end{matrix}\right)+\begin{bmatrix}1&0\\0&1\end{bmatrix}\]";
+        let result = spans(source);
+        assert_eq!(result.len(), 2);
+        assert!(result.iter().all(|span| span.rendered));
+        assert!(result[0].markup.contains("<sup>3</sup>√(y)"));
+        assert_eq!(result[1].markup.matches("<table ").count(), 5);
+        assert!(result[1].markup.starts_with(r#"<table align="center" cellspacing="0" cellpadding="0"><tr><td valign="middle"><table"#));
+        assert!(
+            result[1]
+                .markup
+                .contains("</table></td><td valign=\"middle\">+</td><td valign=\"middle\"><table")
+        );
+        assert!(!result[1].markup.contains("rowspan="));
+    }
+
+    #[test]
     fn display_math_stack_and_grid_only_use_adapter_selected_markup() {
         let text = r"\[\frac{\alpha}{\beta}\] \[\begin{pmatrix}x&\text{<img src=x>}\\y&z\end{pmatrix}\] \(\frac{u}{v}\)";
         let spans = spans(text);
         assert_eq!(spans.len(), 3);
         assert!(spans[0].markup.contains("<tr><td><hr /></td></tr>"));
-        assert!(spans[1].markup.contains("rowspan=\"2\""));
+        assert!(!spans[1].markup.contains("rowspan="));
+        assert_eq!(spans[1].markup.matches("<table ").count(), 3);
         assert!(spans[1].markup.contains("&lt;img src=x&gt;"));
         assert!(!spans[1].markup.contains("<img"));
         assert_eq!(spans[2].markup, "<sup>u</sup>⁄<sub>v</sub>");
