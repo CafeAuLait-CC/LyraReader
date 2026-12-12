@@ -2689,6 +2689,38 @@
           }
         }
       }
+    },
+    "The summary page range is invalid. Existing data was kept.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The summary page range is invalid. Existing data was kept."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "摘要页码范围无效。已有数据已保留。"
+          }
+        }
+      }
+    },
+    "%lld rows are ready. See the local cache warning.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld rows are ready. See the local cache warning."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 行已就绪。请查看本地缓存警告。"
+          }
+        }
+      }
     }
   }
 }

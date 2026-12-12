@@ -310,6 +310,34 @@ extension ReaderChecks {
                     == model.entries(for: .abstract)[0].summary,
                 "the reopened abstract is the same cached text")
 
+        // A foreign field remains readable through the real panel, with a visible cache
+        // warning and no silent replacement. The separate root keeps this case isolated.
+        do {
+            let previousRoot = DocumentEditCache.rootOverride
+            let protectedRoot = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-summary-foreign-\(UUID())")
+            DocumentEditCache.rootOverride = protectedRoot
+            defer {
+                DocumentEditCache.rootOverride = previousRoot
+                try? FileManager.default.removeItem(at: protectedRoot)
+            }
+            let protectedFile = DocumentEditCache.directory(for: outlined).appendingPathComponent(AISummaryCache.fileName)
+            try FileManager.default.createDirectory(at: protectedFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let known = String(decoding: try Data(contentsOf: cacheFile), as: UTF8.self)
+            let foreign = Data((known.dropLast() + ",\"futureHost\":true}").utf8)
+            try foreign.write(to: protectedFile)
+            let protectedModel = LayeredSummaryModel(settings: fixture.store)
+            protectedModel.attach(service: recording, context: context, outline: outline, documentURL: outlined)
+            try await eventually("the real panel restores foreign cache rows with a visible warning", {
+                !protectedModel.isRefreshing && protectedModel.cacheError != nil
+                    && protectedModel.entries.count == 12 && protectedModel.entries.allSatisfy { $0.state == .ready }
+            })
+            await protectedModel.prepare(.pages)
+            require(protectedModel.preview == nil && recording.started.count == 12,
+                    "protected readable rows are not mistaken for misses while the cache loads")
+            let retained = try Data(contentsOf: protectedFile)
+            require(retained == foreign, "the real panel keeps the protected cache bytes untouched")
+        }
+
         // 5. Language: a different language is a cache miss and sends new requests. Switching
         // back restores the document-language cache without sending anything.
         reopened.setLanguage("French")
