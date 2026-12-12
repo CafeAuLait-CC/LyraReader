@@ -599,6 +599,8 @@ extension ReaderChecks {
                     && cancelModel.activeRequests == 1
             }
         )
+        require(cancelRecording.started.count == 3,
+                "the active request is the third provider handle, not a completed row awaiting cache I/O")
         cancelModel.cancel()
         try await eventually("the running page is cancelled", {
             cancelModel.phase == .cancelled

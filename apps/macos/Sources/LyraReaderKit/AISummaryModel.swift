@@ -1154,6 +1154,10 @@ public final class LayeredSummaryModel: ObservableObject {
                 case .usage, .diagnostics:
                     break
                 case .done:
+                    // The provider is terminal before cache I/O suspends. Cancel must never
+                    // relabel its completed row while the publication is still pending.
+                    handles.removeValue(forKey: id)
+                    activeRequests = handles.count
                     await complete(id)
                     guard currentEpoch == epoch, !Task.isCancelled, phase == .generating else { return }
                     terminal = true
@@ -1191,6 +1195,8 @@ public final class LayeredSummaryModel: ObservableObject {
                     }
                     finishedRequests += 1
                 } else {
+                    handles.removeValue(forKey: id)
+                    activeRequests = handles.count
                     await complete(id)
                     guard currentEpoch == epoch, !Task.isCancelled, phase == .generating else { return }
                 }
