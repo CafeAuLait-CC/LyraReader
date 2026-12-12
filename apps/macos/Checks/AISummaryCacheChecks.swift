@@ -1,3 +1,4 @@
+import AppKit
 import Darwin
 import Foundation
 import LyraReaderBindings
@@ -122,10 +123,12 @@ extension ReaderChecks {
             textHash: hash, title: "Termination", pageStart: 2, pageEnd: 2,
             summary: "Completed before quit", savedAt: 1, sourcePages: nil, sourceSha256: nil
         )) { _ in }
-        AISummaryCache.finishPendingCacheWrites()
+        let terminatingState = AppState(engine: MockEngine())
+        terminatingState.installTerminationHandling()
+        NotificationCenter.default.post(name: NSApplication.willTerminateNotification, object: nil)
         let drained = try LyraSummaryCacheCodec(bytes: Data(contentsOf: termination.fileURL)).records()
         check(drained.count == 2 && drained.contains { $0.summary == "Completed before quit" },
-              "the termination barrier publishes queued replies without waiting for the main actor")
+              "the production termination hook publishes queued replies without waiting for the main actor")
 
         let fifo = scratch.appendingPathComponent("state-fifo")
         check(mkfifo(fifo.path, 0o600) == 0, "the special-file regression creates a real FIFO")
@@ -135,7 +138,13 @@ extension ReaderChecks {
         try child.run()
         for _ in 0..<80 where child.isRunning { try await Task.sleep(for: .milliseconds(25)) }
         let finished = !child.isRunning
-        if child.isRunning { child.terminate() }
+        if child.isRunning {
+            // The production termination fixture installs signal handlers. A timed-out
+            // probe must still stop even if it inherited an ignored SIGTERM disposition.
+            guard Darwin.kill(child.processIdentifier, SIGKILL) == 0 || errno == ESRCH else {
+                fail("Could not stop the timed-out FIFO probe")
+            }
+        }
         child.waitUntilExit()
         check(finished && child.terminationStatus == 0, "a FIFO with no writer is rejected within two seconds")
         if let evidence {
