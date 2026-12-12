@@ -144,6 +144,8 @@ extension AppState {
             regionRefusalMessage = "Open a PDF first."
             return
         }
+        await waitForRegionHistoryWrites()
+        guard regionDocumentKey == key, regionHistoryEditable else { return }
         let pageCount = document?.pageCount ?? 0
         guard page >= 0, page < pageCount else {
             regionRefusalMessage = "The selected page is outside this document; nothing was created."
@@ -274,7 +276,7 @@ extension AppState {
         tearPlan: PageTearPlan = PageTearPlan(anchor: .pageFoot),
         restoring entry: AIRegionHistoryEntry? = nil
     ) -> AIRegionCard? {
-        guard let key = regionDocumentKey, let context = aiReaderContext else { return nil }
+        guard regionHistoryEditable, let key = regionDocumentKey, let context = aiReaderContext else { return nil }
         // One card at a time: starting a new region question closes the previous gap and keeps
         // that conversation in history, exactly like the card's own Done button.
         if !regionCards.isEmpty {
@@ -366,6 +368,7 @@ extension AppState {
     /// Close one card. `keepHistory` is what separates Done/Collapse from Delete: Done keeps the
     /// question and answer in Region questions, Delete does not.
     public func closeRegionCard(id: UUID, keepHistory: Bool, reason: String? = nil) {
+        guard keepHistory || regionHistoryEditable else { return }
         guard let card = regionCards.first(where: { $0.id == id }), !closingRegionPapers.contains(id) else { return }
         regionHeightMotionTasks.removeValue(forKey: id)?.cancel()
         regionHeightTargets[id] = nil
@@ -386,6 +389,8 @@ extension AppState {
         card.assistant.cancelRegionWork()
         card.notesAssistant.cancelRegionWork()
         card.keepGeneratedNote()
+        let recoverableEntry = card.historyEntry
+        let recoverySnapshot = currentRegionHistory
         let gapTop = regionGapTop(for: card) ?? 0
         let gapHeight = regionGapHeightPt(card)
         if let entry = card.historyEntry, keepHistory {
@@ -401,14 +406,26 @@ extension AppState {
         if !keepHistory, let key = regionDocumentKey {
             regionHistory[key]?.removeAll { $0.id == id }
         }
-        persistRegionHistory()
+        if keepHistory {
+            persistRegionHistory()
+        } else {
+            persistRegionHistory(recoveryEntries: recoverySnapshot, completion: { [weak self] in
+                self?.regionStatusMessage = reason ?? "Region conversation deleted. The page layout returned to normal."
+                self?.statusMessage = self?.regionStatusMessage ?? ""
+            }, onFailure: { [weak self] in
+                if let recoverableEntry { self?.appendRegionHistory(recoverableEntry) }
+                if self?.regionDocumentKey == card.documentKey {
+                    self?.regionStatusMessage = String(localized: "The conversation could not be deleted. Its local draft was kept in Reading notes.")
+                }
+            })
+        }
         refreshRegionLayout(preservingScroll: false)
         if keepHistory, card.historyEntry != nil {
             regionStatusMessage = reason ?? "Region conversation moved to Region questions. The page layout returned to normal."
         } else if keepHistory {
             regionStatusMessage = "Empty region draft closed. Nothing was kept."
         } else {
-            regionStatusMessage = reason ?? "Region conversation deleted. The page layout returned to normal."
+            regionStatusMessage = nil
         }
         statusMessage = regionStatusMessage ?? "Region conversation closed"
     }
@@ -491,62 +508,137 @@ extension AppState {
         regionHistory[entry.documentKey] = list
     }
 
-    /// Atomic local storage includes open conversations, so quitting does not lose an answer.
-    func persistRegionHistory() {
-        guard let key = regionDocumentKey, !regionHistoryLoadFailures.contains(key),
-              let url = translationDocumentURL ?? document?.url else { return }
-        do {
-            let data = try JSONEncoder().encode(currentRegionHistory)
-            try data.write(to: (externalDocumentCacheDirectory ?? DocumentEditCache.directory(for: url))
-                .appendingPathComponent("region-conversations-v1.json"), options: .atomic)
-        } catch {
-            regionRefusalMessage = "Could not save reading notes locally: \(error.localizedDescription)"
+    private func regionHistoryFile(for url: URL) -> URL {
+        (externalDocumentCacheDirectory ?? DocumentEditCache.directory(for: url))
+            .appendingPathComponent("region-conversations-v1.json")
+    }
+
+    private func restoreRegionHistoryEntries(_ original: [AIRegionHistoryEntry], key: String) {
+        var current = regionHistory[key] ?? []
+        // Recover failed deletions without replacing any newer version of the same record.
+        for entry in original where !current.contains(where: { $0.id == entry.id }) { current.append(entry) }
+        regionHistory[key] = current
+    }
+
+    /// Capture on the main actor; encoding, validation and publication run on the serial worker.
+    func persistRegionHistory(recoveryEntries: [AIRegionHistoryEntry]? = nil, completion: (@MainActor @Sendable () -> Void)? = nil,
+                              onFailure: (@MainActor @Sendable () -> Void)? = nil) {
+        guard let key = regionDocumentKey, !regionHistoryLoading.contains(key), regionHistory[key] != nil,
+              let url = translationDocumentURL ?? document?.url else {
+            // A close animation can finish after another queued save failed. Recover its
+            // captured draft even when that earlier failure has already blocked publication.
+            onFailure?()
+            return
+        }
+        let token = regionHistoryLoadTokens[key]
+        regionHistoryPendingWrites += 1
+        let entries = currentRegionHistory
+        regionHistoryStore.save(entries: entries, recoveryEntries: recoveryEntries ?? entries, url: regionHistoryFile(for: url), key: key) { [weak self] result in
+            guard let self else { return }
+            self.regionHistoryPendingWrites -= 1
+            defer { self.resumeRegionHistoryWaitersIfIdle() }
+            guard self.regionHistoryLoadTokens[key] == token else { return }
+            switch result {
+            case .success(let warning):
+                if self.regionDocumentKey == key {
+                    if let warning { self.regionRefusalMessage = warning }
+                    completion?()
+                }
+            case .failure(let error):
+                self.regionHistoryLoadFailures.insert(key)
+                onFailure?()
+                if self.regionDocumentKey == key {
+                    self.regionRefusalMessage = "Could not save reading notes locally: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
     func loadRegionHistory(for url: URL) {
-        let key = DocumentEditCache.documentIdentity(for: url)
-            ?? url.standardizedFileURL.path
-        guard regionHistory[key] == nil else { return }
-        let file = DocumentEditCache.directory(for: url).appendingPathComponent("region-conversations-v1.json")
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
-        do {
-            var entries = try JSONDecoder().decode([AIRegionHistoryEntry].self, from: Data(contentsOf: file))
-            // The file belongs to this document; entries written under the old path key are
-            // this document's conversations too, so re-target them rather than dropping them.
-            for index in entries.indices { entries[index].documentKey = key }
-            var migrated = entries
-            var next = (migrated.compactMap(\.regionNumber).max() ?? 0) + 1
-            for index in migrated.indices.sorted(by: { migrated[$0].createdAt == migrated[$1].createdAt ? migrated[$0].id.uuidString < migrated[$1].id.uuidString : migrated[$0].createdAt < migrated[$1].createdAt }) {
-                if migrated[index].regionNumber == nil {
-                    migrated[index].regionNumber = next; next += 1
+        let key = DocumentEditCache.documentIdentity(for: url) ?? url.standardizedFileURL.path
+        guard !regionHistoryLoading.contains(key),
+              regionHistory[key] == nil || regionHistoryLoadFailures.contains(key) else { return }
+        let token = UUID()
+        regionHistoryLoadTokens[key] = token
+        regionHistoryLoading.insert(key)
+        regionHistoryStore.load(url: regionHistoryFile(for: url), key: key) { [weak self] result in
+            guard let self, self.regionHistoryLoadTokens[key] == token else { return }
+            self.regionHistoryLoading.remove(key)
+            defer { self.resumeRegionHistoryWaitersIfIdle() }
+            switch result {
+            case .success(let loaded):
+                self.regionHistory[key] = loaded.entries
+                if loaded.writesBlocked { self.regionHistoryLoadFailures.insert(key) }
+                else { self.regionHistoryLoadFailures.remove(key) }
+                if self.regionDocumentKey == key, !loaded.warnings.isEmpty {
+                    self.regionRefusalMessage = loaded.warnings.joined(separator: "\n")
+                }
+            case .failure(let error):
+                self.regionHistoryLoadFailures.insert(key)
+                if self.regionDocumentKey == key {
+                    self.regionRefusalMessage = "Saved reading notes could not be opened. The original records were kept: \(error.localizedDescription)"
                 }
             }
-            regionHistory[key] = migrated
-        } catch {
-            regionHistoryLoadFailures.insert(key)
-            regionRefusalMessage = "Saved reading notes could not be opened. The original records were kept: \(error.localizedDescription)"
         }
     }
 
+    /// Await the real I/O barrier, including initial loading. Used before capture and by hosts
+    /// that need a durable handoff; it never treats an unfinished/failed load as empty history.
+    public func waitForRegionHistoryWrites() async {
+        await withCheckedContinuation { continuation in
+            if regionHistoryLoading.isEmpty && regionHistoryPendingWrites == 0 { continuation.resume() }
+            else { regionHistoryWaiters.append(continuation) }
+        }
+    }
+
+    private func resumeRegionHistoryWaitersIfIdle() {
+        guard regionHistoryLoading.isEmpty, regionHistoryPendingWrites == 0 else { return }
+        let waiters = regionHistoryWaiters
+        regionHistoryWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+    }
+
+    private var regionHistoryEditable: Bool {
+        guard let key = regionDocumentKey else { return false }
+        guard !regionHistoryLoading.contains(key), !regionHistoryLoadFailures.contains(key),
+              regionHistory[key] != nil else {
+            regionRefusalMessage = AIRegionHistoryStore.StoreFailure.protected.localizedDescription
+            return false
+        }
+        return true
+    }
+
     public func deleteRegionHistoryEntry(id: UUID) {
+        guard regionHistoryEditable else { return }
         if regionCards.contains(where: { $0.id == id }) {
             closeRegionCard(id: id, keepHistory: false)
             return
         }
         guard let key = regionDocumentKey, var list = regionHistory[key] else { return }
+        let original = list
+        let recoverySnapshot = currentRegionHistory
         list.removeAll { $0.id == id }
-        regionHistory[key] = list
-        persistRegionHistory()
-        regionStatusMessage = "Region conversation deleted from history."
-        statusMessage = regionStatusMessage ?? ""
+        let pending = list
+        regionHistory[key] = pending
+        persistRegionHistory(recoveryEntries: recoverySnapshot, completion: { [weak self] in
+            self?.regionStatusMessage = "Region conversation deleted from history."
+            self?.statusMessage = self?.regionStatusMessage ?? ""
+        }, onFailure: { [weak self] in
+            // Do not undo a newer edit queued while this publication was in flight.
+            self?.restoreRegionHistoryEntries(original, key: key)
+        })
     }
 
     public func clearRegionHistory() {
-        guard let key = regionDocumentKey else { return }
+        guard regionHistoryEditable, let key = regionDocumentKey else { return }
+        let original = regionHistory[key]
+        let recoverySnapshot = currentRegionHistory
         regionHistory[key] = []
-        persistRegionHistory()
-        regionStatusMessage = "Region history cleared for this document."
+        persistRegionHistory(recoveryEntries: recoverySnapshot, completion: { [weak self] in
+            self?.regionStatusMessage = "Region history cleared for this document."
+        }, onFailure: { [weak self] in
+            self?.restoreRegionHistoryEntries(original ?? [], key: key)
+        })
     }
 
     public var hasExportableRegionHistory: Bool {

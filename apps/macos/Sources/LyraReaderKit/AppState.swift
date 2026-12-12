@@ -1872,8 +1872,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     // MARK: - Region questions (inline cards)
     //
-    // A card is a reading aid, never an annotation: `regionCards` and `regionHistory` are
-    // in-memory only. The gap they open is a presentation shift of the page layout, computed by
+    // A card is a reading aid, never an annotation. Conversations use the private document
+    // cache. The gap is a presentation shift of the page layout, computed by
     // the helpers in AIRegionState.swift; the engine's layout is untouched, so removing a card
     // restores every page offset exactly.
     @Published public internal(set) var regionCards: [AIRegionCard] = []
@@ -1883,8 +1883,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     var regionHeightTargets: [UUID: CGFloat] = [:]
     var regionHeightMotionTasks: [UUID: Task<Void, Never>] = [:]
     var closingRegionPapers: Set<UUID> = []
-    /// Finished conversations by document key. Kept for this window's session; deliberately not
-    /// written to disk (see AIRegionState.swift's persistence note).
+    /// Readable conversations by document key; the lossless revision stays in the I/O adapter.
     @Published public internal(set) var regionHistory: [String: [AIRegionHistoryEntry]] = [:]
     @Published public internal(set) var regionSelectionArmed = false
     @Published public internal(set) var regionCaptureInFlight = false
@@ -1899,6 +1898,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public lazy var documentKnowledge = AIDocumentKnowledge()
     var regionContentObservers: [UUID: AnyCancellable] = [:]
     var regionHistoryLoadFailures = Set<String>()
+    var regionHistoryLoading = Set<String>()
+    var regionHistoryLoadTokens: [String: UUID] = [:]
+    var regionHistoryPendingWrites = 0
+    var regionHistoryWaiters: [CheckedContinuation<Void, Never>] = []
+    let regionHistoryStore = AIRegionHistoryStore()
     var regionEscapeMonitor: Any?
 
     /// What a floating preview is *for*. It decides what the panel's body shows, because the
@@ -3902,6 +3906,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.flushPendingWrites()
+                self?.finishPendingRegionHistoryWritesForTermination()
                 AISummaryCache.finishPendingCacheWrites()
             }
         }
@@ -3937,7 +3942,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
             source.setEventHandler {
                 MainActor.assumeIsolated {
-                    for state in AppState.liveStates { state.value?.flushPendingWrites() }
+                    for state in AppState.liveStates {
+                        state.value?.flushPendingWrites()
+                        state.value?.finishPendingRegionHistoryWritesForTermination()
+                    }
                     AISummaryCache.finishPendingCacheWrites()
                 }
                 // Deliberately no clean-exit marker: a signal has no user decision behind it, so
@@ -8513,6 +8521,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             .compactMap { $0 }
             .joined(separator: " + ")
         FileHandle.standardError.write(Data("lyra-reader-annotate: flushed pending \(written)\n".utf8))
+    }
+
+    /// AppKit cannot await after its termination notification returns. Normal interactions
+    /// use asynchronous continuations; only the final process exit drains physical cache I/O.
+    public func finishPendingRegionHistoryWritesForTermination() {
+        regionHistoryStore.finishPendingWrites()
     }
 
     /// Shows an annotation: selects its range (or its mark) and scrolls it into view.

@@ -1475,132 +1475,155 @@ pub fn parse_array_elements_bounded(
     data: &[u8],
     maximum: usize,
 ) -> Result<Vec<String>, RecordError> {
-    let count = data.len();
-    let mut index = 0;
-
-    fn is_whitespace(byte: u8) -> bool {
-        matches!(byte, 0x20 | 0x09 | 0x0A | 0x0D)
+    let (elements, error, _) = parse_array_elements_recovering_bounded(data, maximum);
+    match error {
+        Some(error) => Err(error),
+        None => Ok(elements),
     }
+}
 
-    fn skip_string(bytes: &[u8], index: &mut usize, count: usize) -> Result<(), RecordError> {
-        *index += 1; // opening quote
-        while *index < count {
-            match bytes[*index] {
-                b'\\' => *index += 2, // an escape can never end the string
-                b'"' => {
-                    *index += 1;
-                    return Ok(());
-                }
-                _ => *index += 1,
-            }
+/// Recover complete prefix records for read-only presentation after structural damage.
+/// The caller must retain the original file and prohibit writes whenever an error is present.
+/// The final flag identifies the entry bound without making hosts classify English errors.
+pub fn parse_array_elements_recovering_bounded(
+    data: &[u8],
+    maximum: usize,
+) -> (Vec<String>, Option<RecordError>, bool) {
+    let mut elements: Vec<String> = Vec::new();
+    let mut limit_exceeded = false;
+    let result = (|| -> Result<(), RecordError> {
+        let count = data.len();
+        let mut index = 0;
+
+        fn is_whitespace(byte: u8) -> bool {
+            matches!(byte, 0x20 | 0x09 | 0x0A | 0x0D)
         }
-        failure(format!("byte {index}: unterminated string"))
-    }
 
-    fn skip_composite(bytes: &[u8], index: &mut usize, count: usize) -> Result<(), RecordError> {
-        let mut depth = 0i64;
-        while *index < count {
-            match bytes[*index] {
-                b'"' => {
-                    skip_string(bytes, index, count)?;
-                    continue;
-                }
-                b'{' | b'[' => depth += 1,
-                b'}' | b']' => {
-                    depth -= 1;
-                    if depth == 0 {
+        fn skip_string(bytes: &[u8], index: &mut usize, count: usize) -> Result<(), RecordError> {
+            *index += 1; // opening quote
+            while *index < count {
+                match bytes[*index] {
+                    b'\\' => *index += 2, // an escape can never end the string
+                    b'"' => {
                         *index += 1;
                         return Ok(());
                     }
+                    _ => *index += 1,
                 }
-                _ => {}
             }
-            *index += 1;
+            failure(format!("byte {index}: unterminated string"))
         }
-        failure(format!("byte {index}: unterminated entry"))
-    }
 
-    fn skip_value(bytes: &[u8], index: &mut usize, count: usize) -> Result<(), RecordError> {
-        match bytes[*index] {
-            b'{' | b'[' => skip_composite(bytes, index, count),
-            b'"' => skip_string(bytes, index, count),
-            _ => {
-                let start = *index;
-                while *index < count
-                    && !is_whitespace(bytes[*index])
-                    && bytes[*index] != b','
-                    && bytes[*index] != b']'
-                    && bytes[*index] != b'}'
-                {
-                    *index += 1;
+        fn skip_composite(
+            bytes: &[u8],
+            index: &mut usize,
+            count: usize,
+        ) -> Result<(), RecordError> {
+            let mut depth = 0i64;
+            while *index < count {
+                match bytes[*index] {
+                    b'"' => {
+                        skip_string(bytes, index, count)?;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            *index += 1;
+                            return Ok(());
+                        }
+                    }
+                    _ => {}
                 }
-                if *index == start {
-                    return failure(format!("byte {index}: unexpected character"));
+                *index += 1;
+            }
+            failure(format!("byte {index}: unterminated entry"))
+        }
+
+        fn skip_value(bytes: &[u8], index: &mut usize, count: usize) -> Result<(), RecordError> {
+            match bytes[*index] {
+                b'{' | b'[' => skip_composite(bytes, index, count),
+                b'"' => skip_string(bytes, index, count),
+                _ => {
+                    let start = *index;
+                    while *index < count
+                        && !is_whitespace(bytes[*index])
+                        && bytes[*index] != b','
+                        && bytes[*index] != b']'
+                        && bytes[*index] != b'}'
+                    {
+                        *index += 1;
+                    }
+                    if *index == start {
+                        return failure(format!("byte {index}: unexpected character"));
+                    }
+                    Ok(())
                 }
-                Ok(())
             }
         }
-    }
 
-    while index < count && is_whitespace(data[index]) {
-        index += 1;
-    }
-    if index >= count || data[index] != b'[' {
-        return failure(format!(
-            "byte {index}: the annotation records must be a JSON array"
-        ));
-    }
-    index += 1;
-
-    let mut elements: Vec<String> = Vec::new();
-    while index < count && is_whitespace(data[index]) {
-        index += 1;
-    }
-    if index < count && data[index] == b']' {
-        index += 1;
-    } else {
-        loop {
-            while index < count && is_whitespace(data[index]) {
-                index += 1;
-            }
-            if index >= count {
-                return failure(format!("byte {index}: unexpected end of file"));
-            }
-            if data[index] == b',' || data[index] == b']' {
-                return failure(format!("byte {index}: empty array element"));
-            }
-            let start = index;
-            skip_value(data, &mut index, count)?;
-            if elements.len() >= maximum {
-                return failure("The record array exceeds its entry limit");
-            }
-            elements.push(String::from_utf8_lossy(&data[start..index]).into_owned());
-            while index < count && is_whitespace(data[index]) {
-                index += 1;
-            }
-            if index >= count {
-                return failure(format!("byte {index}: unexpected end of file"));
-            }
-            if data[index] == b',' {
-                index += 1;
-                continue;
-            }
-            if data[index] != b']' {
-                return failure(format!("byte {index}: unexpected character after an entry"));
-            }
+        while index < count && is_whitespace(data[index]) {
             index += 1;
-            break;
         }
-    }
-
-    while index < count && is_whitespace(data[index]) {
+        if index >= count || data[index] != b'[' {
+            return failure(format!(
+                "byte {index}: the annotation records must be a JSON array"
+            ));
+        }
         index += 1;
-    }
-    if index != count {
-        return failure(format!("byte {index}: unexpected trailing content"));
-    }
-    let _ = count;
-    Ok(elements)
+
+        while index < count && is_whitespace(data[index]) {
+            index += 1;
+        }
+        if index < count && data[index] == b']' {
+            index += 1;
+        } else {
+            loop {
+                while index < count && is_whitespace(data[index]) {
+                    index += 1;
+                }
+                if index >= count {
+                    return failure(format!("byte {index}: unexpected end of file"));
+                }
+                if data[index] == b',' || data[index] == b']' {
+                    return failure(format!("byte {index}: empty array element"));
+                }
+                let start = index;
+                skip_value(data, &mut index, count)?;
+                if elements.len() >= maximum {
+                    limit_exceeded = true;
+                    return failure("The record array exceeds its entry limit");
+                }
+                elements.push(String::from_utf8_lossy(&data[start..index]).into_owned());
+                while index < count && is_whitespace(data[index]) {
+                    index += 1;
+                }
+                if index >= count {
+                    return failure(format!("byte {index}: unexpected end of file"));
+                }
+                if data[index] == b',' {
+                    index += 1;
+                    continue;
+                }
+                if data[index] != b']' {
+                    return failure(format!("byte {index}: unexpected character after an entry"));
+                }
+                index += 1;
+                break;
+            }
+        }
+
+        while index < count && is_whitespace(data[index]) {
+            index += 1;
+        }
+        if index != count {
+            return failure(format!("byte {index}: unexpected trailing content"));
+        }
+        let _ = count;
+        Ok(())
+    })();
+    (elements, result.err(), limit_exceeded)
 }
 
 #[cfg(test)]

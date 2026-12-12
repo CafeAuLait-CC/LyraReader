@@ -144,11 +144,7 @@ public enum AIRegionAnswerState: String, Codable, Equatable, Sendable {
     case empty
 }
 
-/// One finished conversation, kept in memory for this window's lifetime.
-///
-/// It is deliberately not a PDF annotation and not stored in a file beside the PDF.
-/// The PNG lives in memory only; it is written to disk only when the reader exports the
-/// knowledge document and chooses a destination.
+/// A durable conversation in the document's private cache, never beside the PDF.
 public struct AIRegionHistoryEntry: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public var documentKey: String
@@ -167,6 +163,7 @@ public struct AIRegionHistoryEntry: Codable, Identifiable, Equatable, Sendable {
     public var draftQuestion: String?
     /// Captured content remains readable after edits, but its old location must not be reopened.
     public var locationInvalidated: Bool?
+    public var captureSha256: String?
 
     public init(
         id: UUID = UUID(),
@@ -181,7 +178,8 @@ public struct AIRegionHistoryEntry: Codable, Identifiable, Equatable, Sendable {
         turns: [AIRegionTurn] = [],
         knowledgeNote: String = "",
         noteTurnCount: Int? = nil,
-        regionNumber: Int? = nil, draftQuestion: String? = nil
+        regionNumber: Int? = nil, draftQuestion: String? = nil,
+        captureSha256: String? = nil
     ) {
         self.id = id
         self.documentKey = documentKey
@@ -196,10 +194,11 @@ public struct AIRegionHistoryEntry: Codable, Identifiable, Equatable, Sendable {
         self.knowledgeNote = knowledgeNote
         self.noteTurnCount = noteTurnCount
         self.regionNumber = regionNumber; self.draftQuestion = draftQuestion
+        self.captureSha256 = captureSha256
     }
 
     public var allTurns: [AIRegionTurn] {
-        turns.isEmpty && question.isEmpty ? [] : turns.isEmpty ? [AIRegionTurn(question: question, answer: answer, state: state,
+        turns.isEmpty && question.isEmpty ? [] : turns.isEmpty ? [AIRegionTurn(id: id, question: question, answer: answer, state: state,
                                      error: error, createdAt: createdAt)] : turns
     }
 
@@ -244,12 +243,14 @@ public struct AIRegionTurn: Codable, Identifiable, Equatable, Sendable {
     public let state: AIRegionAnswerState
     public let error: String?
     public let createdAt: Date
+    public let sourcePages: [UInt32]?
 
     public init(id: UUID = UUID(), question: String, answer: String,
                 state: AIRegionAnswerState = .finished, error: String? = nil,
-                createdAt: Date = Date()) {
+                createdAt: Date = Date(), sourcePages: [UInt32]? = nil) {
         self.id = id; self.question = question; self.answer = answer
         self.state = state; self.error = error; self.createdAt = createdAt
+        self.sourcePages = sourcePages
     }
 }
 
@@ -280,6 +281,7 @@ public final class AIRegionCard: ObservableObject, Identifiable {
     private var liveTurnID = UUID()
     private var liveTurnDate = Date()
     private var observations = Set<AnyCancellable>()
+    private var restoredEntry: AIRegionHistoryEntry?
 
     public init(id: UUID = UUID(), documentKey: String, attachment: AIRegionAttachment,
                 assistant: AIAssistantModel, createdAt: Date = Date(),
@@ -318,6 +320,7 @@ public final class AIRegionCard: ObservableObject, Identifiable {
             .map { AIConversationTurn(question: $0.question, answer: $0.answer) }
     }
     public func restore(_ entry: AIRegionHistoryEntry) {
+        restoredEntry = entry
         turns = entry.allTurns
         knowledgeNote = entry.knowledgeNote
         noteTurnCount = entry.noteTurnCount ?? 0
@@ -368,11 +371,19 @@ public final class AIRegionCard: ObservableObject, Identifiable {
     }
     public var historyEntry: AIRegionHistoryEntry? {
         let first = allTurns.first
-        return AIRegionHistoryEntry(id: id, documentKey: documentKey, attachment: attachment,
-            question: first?.question ?? "", answer: allTurns.last?.answer ?? "", state: answerState,
-            error: assistant.errorMessage, failure: assistant.requestFailure, createdAt: createdAt,
-            turns: allTurns, knowledgeNote: knowledgeNote, noteTurnCount: noteTurnCount,
-            regionNumber: regionNumber, draftQuestion: question)
+        let unchangedConversation = askedQuestion == nil && restoredEntry?.allTurns == allTurns
+        let original = unchangedConversation ? restoredEntry : nil
+        var entry = AIRegionHistoryEntry(id: id, documentKey: documentKey, attachment: attachment,
+            question: original?.question ?? first?.question ?? "",
+            answer: original?.answer ?? allTurns.last?.answer ?? "", state: original?.state ?? answerState,
+            error: original == nil ? assistant.errorMessage : original?.error,
+            failure: original == nil ? assistant.requestFailure : original?.failure,
+            createdAt: createdAt, turns: original?.turns ?? allTurns, knowledgeNote: knowledgeNote,
+            noteTurnCount: original?.knowledgeNote == knowledgeNote ? original?.noteTurnCount : noteTurnCount,
+            regionNumber: regionNumber, draftQuestion: question.isEmpty && original?.draftQuestion == nil ? nil : question,
+            captureSha256: restoredEntry?.captureSha256)
+        entry.locationInvalidated = restoredEntry?.locationInvalidated
+        return entry
     }
     public func updateHeight(_ height: CGFloat) {
         guard height.isFinite, height > 0, abs(height - heightViewPt) > 0.01 else { return }
