@@ -141,6 +141,14 @@ and rejecting failures or incomplete shard coverage. XML, coverage, and build di
 are retained as versioned artifacts. These offscreen/loader gates do not prove native
 GPU presentation or desktop integration.
 
+Cold Qt builds compile Rust and independent C++ objects concurrently; final links wait
+for the matching Rust library. CI uses Ninja with two C++ compile slots alongside two
+Cargo workers. Qt checks keep one ordered `ReaderChecks` registry, with declarations in
+`tests/ReaderChecks.h` and implementations grouped by feature. Add each new test/data
+slot to that header so discovery and all data rows remain covered. Manual CI's
+`cold_qt_compile` option bypasses CMake and ccache reuse for a controlled Qt compilation
+benchmark; it retains the usual Rust dependency and Qt SDK caches.
+
 ### Tests and data
 
 ```bash
