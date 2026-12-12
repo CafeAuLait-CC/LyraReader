@@ -79,6 +79,10 @@ struct ReaderChecks {
     }
 
     @MainActor private static func run() async throws {
+        if CommandLine.arguments.contains("--summary-fifo-probe") {
+            try summaryFIFOProbe()
+            return
+        }
         // The killed-process checks re-execute this binary; they must handle their arguments
         // before the normal check cache and fixture setup.
         if CommandLine.arguments.contains("--document-transaction-crash-child") {
@@ -218,6 +222,14 @@ struct ReaderChecks {
             return
         }
         let fastRoot = checkRoot(CommandLine.arguments.dropFirst(2).first)
+        if CommandLine.arguments.contains("--check-summary-cache") {
+            try await aiSummaryCacheChecks()
+            return
+        }
+        if CommandLine.arguments.contains("--check-layered-summary") {
+            try await aiLayeredSummaryChecks(root: fastRoot)
+            return
+        }
         if CommandLine.arguments.contains("--check-toolbar-motion") {
             try await toolbarMotionChecks(root: fastRoot)
             return
@@ -989,6 +1001,7 @@ struct ReaderChecks {
         // membership is deterministic, every suite runs exactly once across all shards, and the
         // list is the auditable statement of what "the native regression suite" means.
         let suites: [CheckSuite] = [
+            ("summary-cache-protection", { try await aiSummaryCacheChecks() }),
             ("external-document-updates", {
                 try await externalDocumentChecks(root: root)
             }),

@@ -48,6 +48,7 @@ pub mod format;
 mod index_cache;
 pub mod navigation;
 pub mod page_selection;
+pub mod summary_cache;
 pub mod transaction;
 pub mod wheel;
 pub use api::{DocumentSummary, LyraReaderDocument, LyraReaderEngine, LyraReaderFfiError};
@@ -80,7 +81,7 @@ pub fn document_index_cache_path(document: &std::path::Path) -> std::path::PathB
 /// earlier libraries reject the new profile. Version 5 adds shared document analysis handles
 /// and cache-input usage to the matching UniFFI control plane. Version 6 adds saved task
 /// history queries and validated selection replay.
-pub const ABI_VERSION: u32 = 7;
+pub const ABI_VERSION: u32 = 8;
 
 /// Largest number of page quads one draw call may submit.
 ///

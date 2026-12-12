@@ -251,13 +251,17 @@ public final class AISummaryCache {
 
     public let documentURL: URL
     private let directory: URL
+    private let worker: AISummaryCacheWorker
+    private var appliedRevision: UInt64 = 0
+    private var codec: LyraSummaryCacheCodec?
+    public private(set) var isLoaded = false
     public private(set) var entries: [AISummaryCacheEntry] = []
     public private(set) var lastError: String?
 
     public init(documentURL: URL) {
         self.documentURL = documentURL
         self.directory = DocumentEditCache.directory(for: documentURL)
-        load()
+        self.worker = AISummaryCacheWorker(fileURL: directory.appendingPathComponent(Self.fileName))
     }
 
     public var fileURL: URL {
@@ -281,10 +285,9 @@ public final class AISummaryCache {
         language: String,
         textHash: String
     ) -> String? {
-        entries.first {
-            $0.layer == layer.rawValue && $0.unit == unit && $0.model == model
-                && $0.language == language && $0.textHash == textHash
-        }?.summary
+        guard let match = codec?.find(layer: layer.rawValue, unit: unit, model: model,
+                                      language: language, textHash: textHash), match.exact else { return nil }
+        return match.record.summary
     }
 
     /// Any cached row for this unit/model/language, regardless of hash. A non-nil result whose
@@ -295,76 +298,48 @@ public final class AISummaryCache {
         model: String,
         language: String
     ) -> AISummaryCacheEntry? {
-        entries
-            .filter {
-                $0.layer == layer.rawValue && $0.unit == unit && $0.model == model
-                    && $0.language == language
-            }
-            .max { $0.savedAt < $1.savedAt }
+        codec?.find(layer: layer.rawValue, unit: unit, model: model, language: language, textHash: "")
+            .map { AISummaryCacheEntry(record: $0.record) }
+    }
+
+    /// Loading completes before the panel interprets an absent row as a cache miss.
+    public func load() async {
+        apply(await worker.load())
     }
 
     public func store(
-        layer: AISummaryLayer,
-        unit: String,
-        model: String,
-        language: String,
-        textHash: String,
-        title: String,
-        pageStart: Int,
-        pageEnd: Int,
-        summary: String
-    ) {
-        let entry = AISummaryCacheEntry(
-            layer: layer.rawValue,
-            unit: unit,
-            model: model,
-            language: language,
-            textHash: textHash,
-            title: title,
-            pageStart: pageStart,
-            pageEnd: pageEnd,
-            summary: summary,
-            savedAt: Date()
+        layer: AISummaryLayer, unit: String, model: String, language: String,
+        textHash: String, title: String, pageStart: Int, pageEnd: Int, summary: String
+    ) async {
+        guard let start = UInt32(exactly: pageStart), let end = UInt32(exactly: pageEnd) else {
+            lastError = String(localized: "The summary page range is invalid. Existing data was kept.")
+            return
+        }
+        let record = AiSummaryCacheRecord(
+            layer: layer.rawValue, unit: unit, model: model, language: language,
+            textHash: textHash, title: title, pageStart: start, pageEnd: end,
+            summary: summary, savedAt: Date().timeIntervalSinceReferenceDate,
+            sourcePages: nil, sourceSha256: nil
         )
-        entries.removeAll {
-            $0.layer == entry.layer && $0.unit == entry.unit && $0.model == entry.model
-                && $0.language == entry.language
+        let snapshot = await withCheckedContinuation { continuation in
+            worker.store(record) { continuation.resume(returning: $0) }
         }
-        entries.append(entry)
-        if entries.count > Self.maximumEntries {
-            entries.sort { $0.savedAt < $1.savedAt }
-            entries.removeFirst(entries.count - Self.maximumEntries)
-        }
-        save()
+        apply(snapshot)
     }
 
-    private struct Stored: Codable {
-        var entries: [AISummaryCacheEntry]
+    /// The application termination hook drains queued publications before process exit.
+    /// Ordinary interaction continues to await the utility worker without blocking the UI.
+    public static func finishPendingCacheWrites() {
+        AISummaryCacheWorker.finishPendingCacheWrites()
     }
 
-    private func load() {
-        let url = fileURL
-        guard let data = try? Data(contentsOf: url) else { return }
-        do {
-            entries = try JSONDecoder().decode(Stored.self, from: data).entries
-            lastError = nil
-        } catch {
-            lastError = "The summary cache could not be read; cached rows are ignored (the PDF is untouched)."
-            entries = []
-        }
-    }
-
-    private func save() {
-        do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.sortedKeys]
-            let data = try encoder.encode(Stored(entries: entries))
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: fileURL, options: .atomic)
-            lastError = nil
-        } catch {
-            lastError = "The summary was generated but could not be cached: \(error.localizedDescription)"
-        }
+    func apply(_ snapshot: AISummaryCacheSnapshot) {
+        guard snapshot.revision >= appliedRevision else { return }
+        appliedRevision = snapshot.revision
+        codec = snapshot.codec
+        entries = snapshot.entries
+        lastError = snapshot.warning
+        isLoaded = true
     }
 }
 
@@ -610,6 +585,9 @@ public final class LayeredSummaryModel: ObservableObject {
         let currentEpoch = epoch
         let model = currentModel
         let languageKey = cacheLanguage
+        await cache?.load()
+        guard currentEpoch == epoch else { return }
+        cacheError = cache?.lastError
         var firstError: String?
         for layer in AISummaryLayer.allCases {
             let rows = entries(for: layer)
@@ -683,11 +661,17 @@ public final class LayeredSummaryModel: ObservableObject {
             statusNote = errorMessage
             return
         }
+        let cacheEpoch = epoch
+        isPreparing = true
+        defer { if cacheEpoch == epoch { isPreparing = false } }
+        if cache?.isLoaded == false { await refresh() }
+        guard cacheEpoch == epoch, !Task.isCancelled else { return }
         let candidates = entries(for: layer).filter { entry in
             if let ids { return ids.contains(entry.id) }
             return !entry.state.isReady
         }
         guard !candidates.isEmpty else {
+            isPreparing = false
             statusNote = "Everything in this layer is cached. Nothing was sent."
             return
         }
@@ -1063,9 +1047,10 @@ public final class LayeredSummaryModel: ObservableObject {
         }
     }
 
-    private func storeCache(for id: String, plan: AiPlanRecord, summary: String) {
+    private func storeCache(for id: String, plan: AiPlanRecord, summary: String) async {
         guard let cache, let entry = entry(id: id) else { return }
-        cache.store(
+        let currentEpoch = epoch
+        await cache.store(
             layer: entry.kind,
             unit: id,
             model: plan.model,
@@ -1076,6 +1061,7 @@ public final class LayeredSummaryModel: ObservableObject {
             pageEnd: entry.pageEnd,
             summary: summary
         )
+        guard currentEpoch == epoch else { return }
         cacheError = cache.lastError
     }
 
@@ -1145,7 +1131,8 @@ public final class LayeredSummaryModel: ObservableObject {
         pollTask = Task { @MainActor [weak self] in
             guard let self else { return }
             while !Task.isCancelled, self.phase == .generating {
-                self.pollOnce()
+                await self.pollOnce()
+                guard !Task.isCancelled else { return }
                 if self.handles.isEmpty && self.queue.isEmpty {
                     self.finishGeneration()
                     return
@@ -1155,7 +1142,8 @@ public final class LayeredSummaryModel: ObservableObject {
         }
     }
 
-    private func pollOnce() {
+    private func pollOnce() async {
+        let currentEpoch = epoch
         let inFlight = Array(handles.keys)
         for id in inFlight {
             guard let handle = handles[id] else { continue }
@@ -1175,7 +1163,12 @@ public final class LayeredSummaryModel: ObservableObject {
                 case .usage, .diagnostics:
                     break
                 case .done:
-                    complete(id)
+                    // The provider is terminal before cache I/O suspends. Cancel must never
+                    // relabel its completed row while the publication is still pending.
+                    handles.removeValue(forKey: id)
+                    activeRequests = handles.count
+                    await complete(id)
+                    guard currentEpoch == epoch, !Task.isCancelled, phase == .generating else { return }
                     terminal = true
                 case .error(let message, let cancelled, let failure, _):
                     if cancelled {
@@ -1211,7 +1204,10 @@ public final class LayeredSummaryModel: ObservableObject {
                     }
                     finishedRequests += 1
                 } else {
-                    complete(id)
+                    handles.removeValue(forKey: id)
+                    activeRequests = handles.count
+                    await complete(id)
+                    guard currentEpoch == epoch, !Task.isCancelled, phase == .generating else { return }
                 }
                 handles.removeValue(forKey: id)
                 activeRequests = handles.count
@@ -1223,7 +1219,8 @@ public final class LayeredSummaryModel: ObservableObject {
         }
     }
 
-    private func complete(_ id: String) {
+    private func complete(_ id: String) async {
+        let currentEpoch = epoch
         let summary = (answers[id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !summary.isEmpty else {
             updateEntry(id) {
@@ -1242,7 +1239,8 @@ public final class LayeredSummaryModel: ObservableObject {
             $0.failure = nil
         }
         if let plan = preparedPlans[id] {
-            storeCache(for: id, plan: plan, summary: summary)
+            await storeCache(for: id, plan: plan, summary: summary)
+            guard currentEpoch == epoch, !Task.isCancelled, phase == .generating else { return }
         }
         finishedRequests += 1
         statusNote = "Generating \(finishedRequests) of \(batchRequests)…"
@@ -1262,7 +1260,11 @@ public final class LayeredSummaryModel: ObservableObject {
         phase = failed > 0 && ready == 0 ? .failed : .finished
         generationLayer = nil
         var note = "Batch finished: \(finishedRequests) of \(batchRequests) request\(batchRequests == 1 ? "" : "s") finished."
-        note += " \(ready) row\(ready == 1 ? " is" : "s are") ready and cached."
+        if cacheError == nil {
+            note += " \(ready) row\(ready == 1 ? " is" : "s are") ready and cached."
+        } else {
+            note += " " + String(localized: "\(ready) rows are ready. See the local cache warning.")
+        }
         if failed > 0 { note += " \(failed) failed; retry each row." }
         if cancelled > 0 { note += " \(cancelled) cancelled." }
         let remaining = entries(for: previewLayer ?? .pages).filter { !$0.state.isReady && !$0.state.needsRetry }.count

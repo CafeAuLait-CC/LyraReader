@@ -187,6 +187,7 @@ impl Cache {
                 protected |= value
                     .as_object()
                     .is_some_and(|o| o.keys().any(|k| !fields.contains(&k.as_str())));
+                protected |= result.entries.iter().any(|old| old.entry.same_key(&entry));
                 result.entries.push(StoredEntry { entry, raw: slot });
             } else {
                 protected = true;
@@ -196,6 +197,10 @@ impl Cache {
             result.warning = Some("The summary cache contains foreign, unreadable or excess records. Readable summaries remain available; saving is blocked and original bytes were kept".into());
         }
         Ok(result)
+    }
+    /// Readable records in their original order, including protected legacy records.
+    pub fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.entries.iter().map(|stored| &stored.entry)
     }
     pub fn find(
         &self,
@@ -466,6 +471,19 @@ mod tests {
         bad.summary = "a".repeat(MAX_SUMMARY_BYTES + 1);
         assert!(c.put(bad).is_err());
         assert_eq!(c.encode(), before);
+    }
+    #[test]
+    fn duplicate_legacy_keys_are_readable_but_cannot_silently_choose_a_winner() {
+        let first = entry(1);
+        let mut second = first.clone();
+        second.summary = "Conflicting answer".into();
+        second.text_hash = "b".repeat(64);
+        let bytes = serde_json::to_vec(&serde_json::json!({"entries": [first, second]})).unwrap();
+        let mut cache = Cache::decode(&bytes).unwrap();
+        assert_eq!(cache.entries().count(), 2);
+        assert!(cache.warning.is_some());
+        assert!(cache.put(entry(2)).is_err());
+        assert_eq!(cache.encode(), bytes);
     }
     #[test]
     fn foundation_primitives_and_legacy_missing_provenance_are_not_fabricated() {

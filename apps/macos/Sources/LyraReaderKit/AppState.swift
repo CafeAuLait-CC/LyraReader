@@ -3900,7 +3900,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             object: nil,
             queue: nil
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.flushPendingWrites() }
+            MainActor.assumeIsolated {
+                self?.flushPendingWrites()
+                AISummaryCache.finishPendingCacheWrites()
+            }
         }
 
         AppState.liveStates.removeAll { $0.value == nil }
@@ -3935,6 +3938,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             source.setEventHandler {
                 MainActor.assumeIsolated {
                     for state in AppState.liveStates { state.value?.flushPendingWrites() }
+                    AISummaryCache.finishPendingCacheWrites()
                 }
                 // Deliberately no clean-exit marker: a signal has no user decision behind it, so
                 // the next launch must still offer the drafts as crash recovery.
