@@ -7,6 +7,8 @@
 #
 # Usage: scripts/merge-pr.sh [--skip-verify] [--keep-branch] <pr-number> ...
 #        --keep-branch keeps the merged branch, for a pull request stacked on it.
+#        Even without --keep-branch, a branch that is another open pull request's
+#        base (or head) is kept: deleting it would close that stacked PR.
 #
 # Exits non-zero on the first problem and deletes nothing in that case.
 set -euo pipefail
@@ -157,7 +159,27 @@ if [ "$KEEP_BRANCH" -eq 1 ]; then
   exit 0
 fi
 
+# Deleting a merged PR's branch also deletes the base ref of every PR stacked on
+# it; GitHub closes those PRs instead of retargeting them. Detect dependency
+# before deleting anything and keep such branches for the next merge step.
+api "https://api.github.com/repos/$REPO/pulls?state=open&per_page=100" > /tmp/merge-open-prs.json
 for BRANCH in "${MERGED_BRANCHES[@]}"; do
+  if python3 - "$BRANCH" /tmp/merge-open-prs.json <<'PY'
+import json, sys
+branch, path = sys.argv[1], sys.argv[2]
+prs = json.load(open(path))
+if not isinstance(prs, list):
+    # Never delete a branch when dependency status is unknown.
+    raise SystemExit(0)
+if any(p.get("base", {}).get("ref") == branch or p.get("head", {}).get("ref") == branch
+       for p in prs):
+    raise SystemExit(0)
+raise SystemExit(1)
+PY
+  then
+    echo "    kept $BRANCH: another open pull request depends on it"
+    continue
+  fi
   CODE="$(curl -s -o /dev/null -w '%{http_code}' -X DELETE -H "Authorization: Bearer $TOKEN" \
         "https://api.github.com/repos/$REPO/git/refs/heads/$BRANCH")"
   echo "    deleted $BRANCH (HTTP $CODE)"
