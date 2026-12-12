@@ -64,24 +64,23 @@ public enum ReaderMathRenderer {
     ) -> Result<ReaderMathImage, ReaderMathError> {
         let trimmed = source.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .failure(.empty) }
-        let appearance = NSApp?.effectiveAppearance ?? NSAppearance(named: .aqua)
-        let dark = appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let resolvedInk = ink?.usingColorSpace(.sRGB)
-        if ink != nil && resolvedInk == nil {
+        let appearance = NSAppearance.currentDrawing()
+        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        guard let resolvedInk = (ink ?? .labelColor).usingColorSpace(.sRGB) else {
             return .failure(.unsupported("The mathematics text color could not be resolved."))
         }
-        let inkKey = resolvedInk.map { "\($0.redComponent),\($0.greenComponent),\($0.blueComponent),\($0.alphaComponent)" } ?? "system"
+        let inkKey = "\(resolvedInk.redComponent),\(resolvedInk.greenComponent),\(resolvedInk.blueComponent),\(resolvedInk.alphaComponent)"
         let key = "\(trimmed)|\(fontSize)|\(display)|\(dark)|\(inkKey)" as NSString
         if let cached = cache.object(forKey: key) {
             return .success(ReaderMathImage(
                 image: cached.image, size: cached.size, ascent: cached.ascent,
-                descent: cached.descent, source: trimmed
+                descent: cached.descent, source: source
             ))
         }
         do {
             var parser = MathParser(source: aiMathRenderSource(source: trimmed), display: display)
             let nodes = try parser.parse()
-            let box = MathLayout(ink: resolvedInk ?? .labelColor).layoutRow(nodes, size: fontSize, display: display, baseSize: fontSize)
+            let box = MathLayout(ink: resolvedInk).layoutRow(nodes, size: fontSize, display: display, baseSize: fontSize)
             let padding = max(1, fontSize * 0.14)
             let width = max(1, box.width + padding * 2)
             let height = max(1, box.ascent + box.descent + padding * 2)
@@ -90,42 +89,35 @@ public enum ReaderMathRenderer {
                 context.textMatrix = .identity
                 box.draw(context, padding, padding + box.descent)
             }
-            let image: NSImage
-            if resolvedInk != nil {
-                // Core Text colors and the bitmap must share sRGB. lockFocus uses a generic
-                // profile, which changes the apparent ink when the image is composited.
-                let scale: CGFloat = 2
-                guard width.isFinite, height.isFinite, width > 0, height > 0,
-                      width <= 4096, height <= 4096 else {
-                    return .failure(.unsupported("The mathematics image exceeds the supported dimensions."))
-                }
-                let pixelsWide = Int(ceil(width * scale)), pixelsHigh = Int(ceil(height * scale))
-                let (pixels, overflow) = pixelsWide.multipliedReportingOverflow(by: pixelsHigh)
-                guard !overflow, pixels <= 16_777_216,
-                      let space = CGColorSpace(name: CGColorSpace.sRGB),
-                      let context = CGContext(data: nil, width: pixelsWide, height: pixelsHigh,
-                          bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-                    return .failure(.unsupported("The mathematics image could not be allocated."))
-                }
-                context.scaleBy(x: scale, y: scale)
-                draw(context)
-                guard let bitmap = context.makeImage() else {
-                    return .failure(.unsupported("The mathematics image could not be created."))
-                }
-                image = NSImage(cgImage: bitmap, size: NSSize(width: width, height: height))
-            } else {
-                image = NSImage(size: NSSize(width: width, height: height))
-                image.lockFocus()
-                defer { image.unlockFocus() }
-                if let context = NSGraphicsContext.current?.cgContext { draw(context) }
+            // Resolve ink before drawing and use one bounded sRGB bitmap path for both
+            // system and themed formulas. Dynamic colors/lockFocus can otherwise bake the
+            // application's appearance into another window's image and copy representation.
+            let scale: CGFloat = 2
+            guard width.isFinite, height.isFinite, width > 0, height > 0,
+                  width <= 4096, height <= 4096 else {
+                return .failure(.unsupported("The mathematics image exceeds the supported dimensions."))
             }
+            let pixelsWide = Int(ceil(width * scale)), pixelsHigh = Int(ceil(height * scale))
+            let (pixels, overflow) = pixelsWide.multipliedReportingOverflow(by: pixelsHigh)
+            guard !overflow, pixels <= 16_777_216,
+                  let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: nil, width: pixelsWide, height: pixelsHigh,
+                      bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                return .failure(.unsupported("The mathematics image could not be allocated."))
+            }
+            context.scaleBy(x: scale, y: scale)
+            draw(context)
+            guard let bitmap = context.makeImage() else {
+                return .failure(.unsupported("The mathematics image could not be created."))
+            }
+            let image = NSImage(cgImage: bitmap, size: NSSize(width: width, height: height))
             let rendered = ReaderMathImage(
                 image: image,
                 size: CGSize(width: width, height: height),
                 ascent: box.ascent + padding,
                 descent: box.descent + padding,
-                source: trimmed
+                source: source
             )
             cache.setObject(CachedMath(rendered), forKey: key)
             return .success(rendered)
@@ -839,8 +831,8 @@ private struct MathLayout {
             }
         case .delimited(let left, let bodyNode, let right):
             let body = layout(bodyNode, size: size, display: display, baseSize: baseSize)
-            let leftBox = delimiter(left, height: max(body.height, size))
-            let rightBox = delimiter(right, height: max(body.height, size))
+            let leftBox = delimiter(left, ascent: body.ascent, descent: body.descent, minimumHeight: size)
+            let rightBox = delimiter(right, ascent: body.ascent, descent: body.descent, minimumHeight: size)
             let gap = size * 0.06
             let width = leftBox.width + gap + body.width + gap + rightBox.width
             let ascent = max(body.ascent, max(leftBox.ascent, rightBox.ascent))
@@ -867,17 +859,19 @@ private struct MathLayout {
                 (row.map(\.ascent).max() ?? size * 0.6, row.map(\.descent).max() ?? size * 0.2)
             }
             let totalWidth = widths.reduce(0, +) + cellGap * CGFloat(max(columns - 1, 0))
-            let totalHeight = rowHeights.reduce(0) { $0 + $1.ascent + $1.descent + rowGap }
+            let totalHeight = rowHeights.reduce(0) { $0 + $1.ascent + $1.descent }
+                + rowGap * CGFloat(max(rowHeights.count - 1, 0))
             let bodyAscent = totalHeight / 2 + size * 0.15
-            let leftBox = delimiter(left, height: max(totalHeight, size))
-            let rightBox = delimiter(right, height: max(totalHeight, size))
+            let bodyDescent = totalHeight - bodyAscent
+            let leftBox = delimiter(left, ascent: bodyAscent, descent: bodyDescent, minimumHeight: size)
+            let rightBox = delimiter(right, ascent: bodyAscent, descent: bodyDescent, minimumHeight: size)
             let gap = size * 0.10
             let width = leftBox.width + gap + totalWidth + gap + rightBox.width
             let ascent = max(bodyAscent, max(leftBox.ascent, rightBox.ascent))
             let descent = max(totalHeight - bodyAscent, max(leftBox.descent, rightBox.descent))
             return MathBox(width: width, ascent: ascent, descent: descent) { context, x, y in
                 leftBox.draw(context, x, y)
-                var rowBottom = y + totalHeight / 2
+                var rowBottom = y + bodyAscent
                 for (rowIndex, row) in laidOut.enumerated() {
                     let metrics = rowHeights[rowIndex]
                     rowBottom -= metrics.ascent
@@ -916,24 +910,30 @@ private struct MathLayout {
         }
     }
 
-    func delimiter(_ symbol: String, height: CGFloat) -> MathBox {
+    func delimiter(
+        _ symbol: String, ascent: CGFloat, descent: CGFloat, minimumHeight: CGFloat
+    ) -> MathBox {
         guard !symbol.isEmpty else { return MathBox.empty() }
-        let size = max(10, height * 1.02)
-        let font = font(size: size)
+        let height = max(ascent + descent, minimumHeight)
+        let extra = (height - ascent - descent) / 2
+        let top = ascent + extra, bottom = -descent - extra
+        let font = font(size: max(10, height))
         let attributed = NSAttributedString(string: symbol, attributes: [
             .font: font, .foregroundColor: ink
         ])
         let line = CTLineCreateWithAttributedString(attributed)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        let yShift = (height - (ascent + descent)) / 2
-        return MathBox(width: max(width, size * 0.18), ascent: max(ascent, height / 2),
-                       descent: max(descent, height / 2)) { context, x, y in
+        // Font ascent/descent describe the font, not this delimiter's ink. Align the actual
+        // glyph outline with the body's top and bottom, including asymmetric fractions.
+        let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        guard bounds.height > 0 else { return MathBox.empty() }
+        let scaleY = height / bounds.height
+        let width = bounds.width
+        return MathBox(width: width, ascent: top, descent: -bottom) { context, x, y in
             context.saveGState()
+            context.translateBy(x: x - bounds.minX, y: y + bottom)
+            context.scaleBy(x: 1, y: scaleY)
             context.textMatrix = .identity
-            context.textPosition = CGPoint(x: x, y: y - yShift)
+            context.textPosition = CGPoint(x: 0, y: -bounds.minY)
             CTLineDraw(line, context)
             context.restoreGState()
         }

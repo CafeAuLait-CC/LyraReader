@@ -210,6 +210,12 @@ public struct AIAnswerView: View {
 
 // MARK: - Inline text
 
+extension NSAttributedString.Key {
+    /// Only rendered mathematics carries this key; literal replacement characters and other
+    /// attachments retain AppKit's standard copy behavior.
+    static let readerMathSource = Self("LyraReaderMathSource")
+}
+
 /// A selectable, wrapping attributed paragraph with inline-math attachments.
 private struct ReadingStableTextLayoutKey: EnvironmentKey { static let defaultValue = false }
 private struct ReadingThemedLinksKey: EnvironmentKey { static let defaultValue = false }
@@ -231,6 +237,52 @@ private final class ReaderMarkdownTextView: NSTextView {
     var trailingAction: ReaderMarkdownTrailingAction?
     var trailingActionRange: NSRange?
     private var actionMarker: ReaderMarkdownActionMarker?
+
+    private static func isPlainString(_ type: NSPasteboard.PasteboardType) -> Bool {
+        // NSTextView's standard writable types still use the legacy Cocoa name on macOS.
+        type == .string || type.rawValue == "NSStringPboardType"
+    }
+
+    override func writeSelection(to pasteboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
+        let source = mathSelectionString()
+        var written = super.writeSelection(to: pasteboard, types: types)
+        // Preserve every native rich representation, replacing only requested plain text.
+        if let source {
+            for type in types where Self.isPlainString(type) {
+                written = pasteboard.setString(source, forType: type) || written
+            }
+        }
+        return written
+    }
+
+    override func writeSelection(to pasteboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
+        guard Self.isPlainString(type), let source = mathSelectionString() else {
+            return super.writeSelection(to: pasteboard, type: type)
+        }
+        return pasteboard.setString(source, forType: type)
+    }
+
+    private func mathSelectionString() -> String? {
+        guard let storage = textStorage else { return nil }
+        var containsMath = false
+        let parts = selectedRanges.map { selection -> String in
+            let range = selection.rangeValue
+            guard range.location != NSNotFound, NSMaxRange(range) <= storage.length else { return "" }
+            let selected = storage.attributedSubstring(from: range)
+            var result = ""
+            selected.enumerateAttributes(in: NSRange(location: 0, length: selected.length)) { attributes, run, _ in
+                if let source = attributes[.readerMathSource] as? String,
+                   attributes[.attachment] is NSTextAttachment {
+                    containsMath = true
+                    result += "$" + source + "$"
+                } else {
+                    result += (selected.string as NSString).substring(with: run)
+                }
+            }
+            return result
+        }
+        return containsMath ? parts.joined(separator: "\n") : nil
+    }
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
         if stableReadingLayout, newSize.width.isFinite, newSize.width > 1,
@@ -264,6 +316,7 @@ final class ReaderMarkdownActionMarker: NSView {
 
 public struct ReaderMarkdownInlineText: NSViewRepresentable {
     @Environment(\.readerMarkdownTypography) private var typography
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.readingStableTextLayout) private var stableReadingLayout
     @Environment(\.readingThemedLinks) private var themedLinks
     @Environment(\.readerMarkdownTrailingAction) private var trailingAction
@@ -299,7 +352,8 @@ public struct ReaderMarkdownInlineText: NSViewRepresentable {
     public func updateNSView(_ nsView: NSTextView, context: Context) {
         context.coordinator.onJump = onJump
         let attributed = NSMutableAttributedString()
-        nsView.effectiveAppearance.performAsCurrentDrawingAppearance {
+        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) ?? nsView.effectiveAppearance
+        appearance.performAsCurrentDrawingAppearance {
             attributed.append(ReaderMarkdownAttributed.build(
                 inlines: inlines, pageCount: pageCount, fontSize: fontSize, weight: weight,
                 typography: typography, ink: typography.themedInk ?
@@ -488,8 +542,8 @@ enum ReaderMarkdownAttributed {
                 height: rendered.size.height
             )
             let string = NSMutableAttributedString(attachment: attachment)
-            string.addAttribute(.paragraphStyle, value: paragraph,
-                                range: NSRange(location: 0, length: string.length))
+            string.addAttributes([.paragraphStyle: paragraph, .readerMathSource: source],
+                                 range: NSRange(location: 0, length: string.length))
             output.append(string)
         case .failure(let error):
             appendMathFallback(source, reason: error.localizedDescription, to: output,
@@ -589,8 +643,24 @@ private struct ReaderMarkdownTable: View {
 
 private struct ReaderMathBlockView: View {
     @Environment(\.readerMarkdownTypography) private var typography
+    @Environment(\.colorScheme) private var colorScheme
     let source: String
     let reason: String?
+
+    private var renderedMath: Result<ReaderMathImage, ReaderMathError> {
+        let render = {
+            ReaderMathRenderer.render(source, fontSize: 17, display: true,
+                ink: typography.themedInk ? LyraReaderTheme.textPrimaryColor : .labelColor)
+        }
+        // A SwiftUI theme change must rerasterize the native image, even when the system
+        // appearance stays unchanged. Resolve dynamic ink in that explicit drawing context.
+        guard let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua) else {
+            return render()
+        }
+        var result: Result<ReaderMathImage, ReaderMathError> = .failure(.empty)
+        appearance.performAsCurrentDrawingAppearance { result = render() }
+        return result
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -607,17 +677,10 @@ private struct ReaderMathBlockView: View {
                     .background(LyraReaderTheme.raisedBg,
                                 in: RoundedRectangle(cornerRadius: 4))
             } else {
-                switch ReaderMathRenderer.render(source, fontSize: 17, display: true) {
+                switch renderedMath {
                 case .success(let rendered):
-                    HStack {
-                        Spacer(minLength: 0)
-                        Image(nsImage: rendered.image)
-                            .renderingMode(typography.themedInk ? .template : .original)
-                            .foregroundStyle(LyraReaderTheme.textPrimary)
-                            .accessibilityLabel("Mathematics: \(source)")
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.vertical, 2)
+                    ReaderMathScrollableImage(image: rendered.image, source: source)
+                        .frame(maxWidth: .infinity)
                 case .failure(let error):
                     Text("Could not render this expression: \(error.localizedDescription)")
                         .font(.caption2)

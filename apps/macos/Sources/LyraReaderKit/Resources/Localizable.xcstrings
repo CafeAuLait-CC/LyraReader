@@ -786,6 +786,22 @@
         }
       }
     },
+    "Mathematics: %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mathematics: %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "数学公式：%@"
+          }
+        }
+      }
+    },
     "My thoughts": {
       "localizations": {
         "en": {

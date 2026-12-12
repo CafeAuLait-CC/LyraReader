@@ -222,6 +222,10 @@ struct ReaderChecks {
             return
         }
         let fastRoot = checkRoot(CommandLine.arguments.dropFirst(2).first)
+        if CommandLine.arguments.contains("--check-native-math-copy") {
+            try await nativeMathCopyChecks()
+            return
+        }
         if CommandLine.arguments.contains("--check-summary-cache") {
             try await aiSummaryCacheChecks()
             return
@@ -1005,6 +1009,7 @@ struct ReaderChecks {
         // membership is deterministic, every suite runs exactly once across all shards, and the
         // list is the auditable statement of what "the native regression suite" means.
         let suites: [CheckSuite] = [
+            ("native-math-copy", { try await nativeMathCopyChecks() }),
             ("summary-cache-protection", { try await aiSummaryCacheChecks() }),
             ("external-document-updates", {
                 try await externalDocumentChecks(root: root)
