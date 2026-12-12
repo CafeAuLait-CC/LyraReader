@@ -26,6 +26,7 @@ private final class ReadingNotesService: AIChatServicing {
 extension ReaderChecks {
     @MainActor
     static func regionReadingNotesChecks(root: URL) async throws {
+        try await regionHistoryProtectionChecks(root: root)
         try await optionalDocumentKnowledgeChecks(root: root)
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-reading-notes-\(UUID())")
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
@@ -118,8 +119,10 @@ extension ReaderChecks {
 
         state.closeRegionCard(id: card.id, keepHistory: true)
         require(state.pageSegments(forPage: 0).count == 1, "collapse restores the unsplit paper")
+        await state.waitForRegionHistoryWrites()
         let next = AppState(engine: try RustEngine())
         require(next.open(url: source), "a fresh session opens the same document")
+        await next.waitForRegionHistoryWrites()
         guard let entry = next.currentRegionHistory.first else { fatalError("FAIL: durable reading notes") }
         require(entry.id == card.id && entry.allTurns.count == 2 && entry.knowledgeNote.contains("Edited knowledge"),
                 "relaunch restores the same conversation and edited note")
@@ -241,11 +244,14 @@ extension ReaderChecks {
         let savedUnsent = state.currentRegionHistory.first { $0.id == unsentID }!
         require(savedUnsent.allTurns.isEmpty && savedUnsent.draftQuestion == "A draft not yet sent",
                 "an unsent selection survives collapse without inventing a conversation turn")
+        await state.waitForRegionHistoryWrites()
         let restoredState = AppState(engine: try RustEngine())
         // The open session still owns the old source and saves its notes under that identity.
         // Restore those bytes before checking a relaunch of the same document version.
         try originalBytes.write(to: source)
         require(restoredState.open(url: source), "region marker persistence fixture reopens")
+        await state.waitForRegionHistoryWrites()
+        await restoredState.waitForRegionHistoryWrites()
         require(restoredState.currentRegionHistory.contains { $0.id == unsentID && $0.regionNumber == savedUnsent.regionNumber },
                 "selection numbers and unsent records survive document relaunch")
         state.deleteRegionHistoryEntry(id: unsentID)

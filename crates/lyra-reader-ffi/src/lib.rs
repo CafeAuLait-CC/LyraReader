@@ -48,6 +48,7 @@ pub mod format;
 mod index_cache;
 pub mod navigation;
 pub mod page_selection;
+pub mod region_history;
 pub mod summary_cache;
 pub mod transaction;
 pub mod wheel;

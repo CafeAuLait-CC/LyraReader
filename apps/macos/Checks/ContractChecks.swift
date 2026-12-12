@@ -479,9 +479,12 @@ extension ReaderChecks {
             annotations: [mark], bookmarks: [], slots: [.annotation(mark.id)])
         try records.write(to: legacyDirectory.appendingPathComponent("annotations.json"))
 
-        let attachment = AIRegionAttachment(
-            page: 0, rect: CGRect(x: 10, y: 10, width: 40, height: 30),
-            text: "region text", png: Data(), pixelWidth: 1, pixelHeight: 1, captureScale: 2)
+        // Identity migration needs a valid capture now that the production reader protects
+        // malformed PNGs. Reuse the committed synthetic capture instead of empty image data.
+        let synthetic = try Data(contentsOf: root.appendingPathComponent("tests/fixtures/region-history/legacy-synthetic.json"))
+        guard let attachment = try JSONDecoder().decode([AIRegionHistoryEntry].self, from: synthetic).first?.attachment else {
+            fail("FAIL: required synthetic region capture is empty")
+        }
         let legacyEntry = AIRegionHistoryEntry(
             documentKey: real.path, attachment: attachment,
             question: "What is this?", answer: "A region.",
@@ -497,6 +500,7 @@ extension ReaderChecks {
             try await eventually("the identity fixture loads its legacy annotations", {
                 state.annotations.count == 1
             })
+            await state.waitForRegionHistoryWrites()
             return state
         }
 

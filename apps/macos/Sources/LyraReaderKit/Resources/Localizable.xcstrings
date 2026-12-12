@@ -2721,6 +2721,86 @@
           }
         }
       }
+    },
+    "A saved reading note could not be displayed. Original records were kept and saving is blocked.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A saved reading note could not be displayed. Original records were kept and saving is blocked."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有一条阅读笔记无法显示。原记录已保留，保存已被阻止。"
+          }
+        }
+      }
+    },
+    "Reading notes are still loading or protected. Original records were kept; reopen the document before editing.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading notes are still loading or protected. Original records were kept; reopen the document before editing."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阅读笔记仍在加载或受到保护。原记录已保留；请重新打开文档后再编辑。"
+          }
+        }
+      }
+    },
+    "The conversation could not be deleted. Its local draft was kept in Reading notes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The conversation could not be deleted. Its local draft was kept in Reading notes."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法删除此对话。本地草稿已保留在阅读笔记中。"
+          }
+        }
+      }
+    },
+    "A verified recovery draft was saved as %@. The original records were kept.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A verified recovery draft was saved as %@. The original records were kept."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已将经过验证的恢复草稿保存为 %@。原记录已保留。"
+          }
+        }
+      }
+    },
+    "The latest recovery draft could not be saved: %@. Keep this window open to retain the local draft.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The latest recovery draft could not be saved: %@. Keep this window open to retain the local draft."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存最新恢复草稿：%@。请保持此窗口打开以保留本地草稿。"
+          }
+        }
+      }
     }
   }
 }

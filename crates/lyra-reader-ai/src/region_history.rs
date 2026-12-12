@@ -5,7 +5,7 @@
 //! DocumentId ownership stay with the host's existing document cache.
 use crate::workspace::ReadingRecord;
 use lyra_reader_edit::records::{
-    normalize_uuid, parse_array_elements, render_string, swift_number,
+    normalize_uuid, parse_array_elements_recovering_bounded, render_string, swift_number,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -450,24 +450,63 @@ struct Slot {
 #[derive(Clone, Default)]
 pub struct History {
     slots: Vec<Slot>,
+    decode_error: Option<String>,
     pub warnings: Vec<String>,
     pub writes_blocked: bool,
 }
 
 impl History {
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
+        let history = Self::decode_recovering(bytes)?;
+        if let Some(error) = &history.decode_error {
+            return Err(error.clone());
+        }
+        Ok(history)
+    }
+    /// Recover complete records for hosts that can present a visible read-only warning.
+    /// Strict consumers retain the existing decode error contract via `decode`.
+    pub fn decode_recovering(bytes: &[u8]) -> Result<Self, String> {
         if bytes.len() > MAX_HISTORY_BYTES {
             return Err("Region history exceeds 64 MiB; original data was kept".into());
         }
-        let elements = parse_array_elements(bytes)
-            .map_err(|e| format!("Reading notes could not be read; original data was kept: {e}"))?;
-        if elements.len() > MAX_ENTRIES {
-            return Err("Region history contains too many entries; original data was kept".into());
-        }
+        let (elements, error, limit_exceeded) =
+            parse_array_elements_recovering_bounded(bytes, MAX_ENTRIES);
         let mut history = Self::default();
+        if std::str::from_utf8(bytes).is_err() {
+            history.writes_blocked = true;
+            history.decode_error =
+                Some("Reading notes contain damaged UTF-8; original bytes were kept".into());
+            history.warnings.push("Reading notes contain damaged text; writes are blocked and original bytes were kept".into());
+        }
+        if let Some(error) = error {
+            history.writes_blocked = true;
+            history.decode_error = Some(if limit_exceeded {
+                "Region history contains too many entries; original data was kept".into()
+            } else {
+                format!("Reading notes could not be read; original data was kept: {error}")
+            });
+            history.warnings.push(format!("Reading notes are damaged; readable records are shown, saving is blocked and original data was kept: {error}"));
+        }
         let mut ids = HashSet::new();
         for raw in elements {
-            let value: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+            let value: Value = match serde_json::from_str(&raw) {
+                Ok(value) => value,
+                Err(error) => {
+                    history.writes_blocked = true;
+                    history
+                        .decode_error
+                        .get_or_insert_with(|| error.to_string());
+                    history.warnings.push(format!(
+                        "A saved reading note is damaged; writes are blocked: {error}"
+                    ));
+                    history.slots.push(Slot {
+                        raw,
+                        entry: None,
+                        changed: false,
+                    });
+                    continue;
+                }
+            };
             if let Some(id) = value
                 .get("id")
                 .and_then(Value::as_str)
@@ -608,6 +647,116 @@ impl History {
         }
         Ok(())
     }
+    /// Reconcile a host's complete editable view without rewriting untouched or foreign slots.
+    /// Identity/number migration is a presentation change until an actual edit is saved.
+    /// Apply transactionally: an invalid final entry must not leave earlier entries modified.
+    pub fn reconcile(&mut self, entries: Vec<Entry>, key: &str) -> Result<bool, String> {
+        self.reconcile_entries(entries, key, true)
+    }
+    fn reconcile_entries(
+        &mut self,
+        entries: Vec<Entry>,
+        key: &str,
+        remove_missing: bool,
+    ) -> Result<bool, String> {
+        if self.writes_blocked {
+            return Err("Reading-note writes are blocked; original records were kept".into());
+        }
+        if entries.len() > MAX_ENTRIES {
+            return Err("The local region history is full; no records were removed".into());
+        }
+        let previous = self.migrated_entries(key)?;
+        let mut ids = HashSet::new();
+        let mut next = self.clone();
+        let mut changed = false;
+        for mut entry in entries {
+            entry.validate()?;
+            if entry.document_key != key {
+                return Err("The reading note belongs to another document".into());
+            }
+            let id = normalize_uuid(&entry.id).ok_or("Invalid region identity")?;
+            if !ids.insert(id.clone()) {
+                return Err("Duplicate region identities; original records were kept".into());
+            }
+            let old = previous
+                .iter()
+                .find(|old| normalize_uuid(&old.id).as_ref() == Some(&id));
+            if let Some(old) = old {
+                // Foundation renders UUIDs uppercase. Casing alone is not a user edit.
+                entry.id.clone_from(&old.id);
+                for turn in &mut entry.turns {
+                    if let Some(original) = old
+                        .turns
+                        .iter()
+                        .find(|original| normalize_uuid(&original.id) == normalize_uuid(&turn.id))
+                    {
+                        turn.id.clone_from(&original.id);
+                    }
+                }
+            }
+            if old != Some(&entry) {
+                next.put(entry)?;
+                changed = true;
+            }
+        }
+        for old in previous.iter().filter(|_| remove_missing) {
+            let id = normalize_uuid(&old.id).ok_or("Invalid saved region identity")?;
+            if !ids.contains(&id) {
+                next.remove(&id)?;
+                changed = true;
+            }
+        }
+        if changed {
+            // A real edit fixes every surviving known legacy number using the pre-edit
+            // mapping. Partial migration would move the remaining numbers on the next save.
+            // Foreign slots remain opaque; untouched known slots change only this owned token.
+            for slot in &mut next.slots {
+                if let Some(entry) = &mut slot.entry
+                    && entry.region_number.is_none()
+                    && let Some(number) = previous
+                        .iter()
+                        .find(|old| normalize_uuid(&old.id) == normalize_uuid(&entry.id))
+                        .and_then(|old| old.region_number)
+                {
+                    if !slot.changed {
+                        slot.raw = migrate_region_number(&slot.raw, number)?;
+                    }
+                    entry.region_number = Some(number);
+                }
+            }
+            // Validate the aggregate bound before committing the in-memory transaction.
+            next.encode()?;
+            *self = next;
+        }
+        Ok(changed)
+    }
+    /// Decode a bounded host snapshot with the same schema and validation as saved records.
+    /// A host cannot turn an unsupported row into an implicit deletion of a known record.
+    pub fn reconcile_snapshot(&mut self, bytes: &[u8], key: &str) -> Result<bool, String> {
+        let entries = Self::snapshot_entries(bytes)?;
+        self.reconcile(entries, key)
+    }
+    /// Failed deletions never remove a durable local draft. Newer snapshots replace matching
+    /// identities, but absent rows remain recoverable until an explicit recovery decision.
+    pub fn merge_recovery_snapshot(&mut self, bytes: &[u8], key: &str) -> Result<(), String> {
+        if self.entries().any(|entry| entry.document_key != key) {
+            return Err(
+                "The recovery draft belongs to another document; original records were kept".into(),
+            );
+        }
+        let entries = Self::snapshot_entries(bytes)?;
+        self.reconcile_entries(entries, key, false)?;
+        Ok(())
+    }
+    fn snapshot_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
+        let snapshot = Self::decode(bytes)?;
+        if snapshot.writes_blocked || snapshot.foreign_count() != 0 {
+            return Err(
+                "The edited reading notes could not be verified; original records were kept".into(),
+            );
+        }
+        Ok(snapshot.entries().cloned().collect())
+    }
     pub fn remove(&mut self, id: &str) -> Result<(), String> {
         if self.writes_blocked {
             return Err("Reading-note writes are blocked; original records were kept".into());
@@ -689,6 +838,49 @@ impl History {
             json!({"entries":entries,"foreign_count":self.foreign_count(),"warnings":self.warnings,"writes_blocked":self.writes_blocked}),
         )
     }
+}
+
+/// Borrow serde's already-validated value span instead of building a second JSON scanner.
+/// Only absent/null regionNumber is owned here; every existing byte outside that token stays.
+fn migrate_region_number(raw: &str, number: u32) -> Result<String, String> {
+    use serde_json::value::RawValue;
+    let fields: std::collections::BTreeMap<String, &RawValue> =
+        serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    let number = number.to_string();
+    let (start, end, insertion) = if let Some(value) = fields.get("regionNumber") {
+        if value.get() != "null" {
+            return Err("The saved legacy region number changed unexpectedly".into());
+        }
+        let start = value
+            .get()
+            .as_ptr()
+            .addr()
+            .checked_sub(raw.as_ptr().addr())
+            .ok_or("Invalid region-number value span")?;
+        let end = start
+            .checked_add(value.get().len())
+            .ok_or("Region-number span overflow")?;
+        if raw.get(start..end) != Some("null") {
+            return Err("Invalid region-number value span".into());
+        }
+        (start, end, number)
+    } else {
+        let end = raw.rfind('}').ok_or("Missing region object boundary")?;
+        (end, end, format!(",\"regionNumber\":{number}"))
+    };
+    let size = raw
+        .len()
+        .checked_sub(end - start)
+        .and_then(|size| size.checked_add(insertion.len()))
+        .ok_or("Region-number migration size overflow")?;
+    if size > MAX_HISTORY_BYTES {
+        return Err("Region history exceeds 64 MiB; original data was kept".into());
+    }
+    let mut output = String::with_capacity(size);
+    output.push_str(raw.get(..start).ok_or("Invalid region-number boundary")?);
+    output.push_str(&insertion);
+    output.push_str(raw.get(end..).ok_or("Invalid region-number boundary")?);
+    Ok(output)
 }
 
 /// Deterministic compact encoding; legacy unedited records bypass this writer completely.
@@ -807,6 +999,246 @@ mod tests {
             .next()
             .unwrap()
             .clone()
+    }
+    #[test]
+    fn host_snapshot_preserves_raw_foreign_slots_and_only_updates_edited_records() {
+        let raw = fixture();
+        let mut values: Vec<Value> = serde_json::from_slice(&raw).unwrap();
+        let mut foreign = values[0].clone();
+        foreign["id"] = json!("ffffffff-ffff-4fff-8fff-ffffffffffff");
+        foreign["futurePayload"] = json!({"keep": [1, 2, 3]});
+        values.insert(1, foreign);
+        let raw = serde_json::to_vec(&values).unwrap();
+        let mut history = History::decode(&raw).unwrap();
+        let original = history.encode().unwrap();
+        let mut view = history.migrated_entries("host-key").unwrap();
+        assert!(!history.reconcile(view.clone(), "host-key").unwrap());
+        assert_eq!(history.encode().unwrap(), original);
+        let foreign_raw = history.slots[1].raw.clone();
+        let untouched = history.slots.last().unwrap().raw.clone();
+        view[0].knowledge_note = "Edited on the native host".into();
+        assert!(history.reconcile(view, "host-key").unwrap());
+        assert_eq!(history.slots[1].raw, foreign_raw);
+        assert_eq!(history.slots.last().unwrap().raw, untouched);
+        assert_eq!(history.foreign_count(), 1);
+        assert_eq!(
+            history.entries().next().unwrap().knowledge_note,
+            "Edited on the native host"
+        );
+        let view = history.migrated_entries("host-key").unwrap();
+        let before = history.encode().unwrap();
+        assert!(
+            history
+                .reconcile(vec![view[0].clone(), view[0].clone()], "host-key")
+                .is_err()
+        );
+        assert_eq!(
+            history.encode().unwrap(),
+            before,
+            "failed reconciliation is transactional"
+        );
+        assert!(history.reconcile(vec![], "host-key").unwrap());
+        assert_eq!(
+            history.encode().unwrap(),
+            format!("[{foreign_raw}]").as_bytes()
+        );
+    }
+
+    #[test]
+    fn host_snapshot_cannot_replace_damaged_image_or_foreign_identity() {
+        for field in ["png", "pixelWidth"] {
+            let mut values: Vec<Value> = serde_json::from_slice(&fixture()).unwrap();
+            values[0]["attachment"][field] = if field == "png" {
+                json!("bm90IHBuZw==")
+            } else {
+                json!(123)
+            };
+            let mut history = History::decode(&serde_json::to_vec(&values).unwrap()).unwrap();
+            assert!(history.writes_blocked);
+            assert!(history.reconcile(vec![], "host-key").is_err());
+            assert!(history.encode().is_err());
+        }
+        let mut value = serde_json::to_value(sample()).unwrap();
+        value["future"] = json!(true);
+        let mut history = History::decode(&serde_json::to_vec(&vec![value]).unwrap()).unwrap();
+        let mut entry = sample();
+        entry.document_key = "host-key".into();
+        assert!(history.reconcile(vec![entry], "host-key").is_err());
+        assert_eq!(history.foreign_count(), 1);
+    }
+    #[test]
+    fn truncated_history_retains_the_complete_prefix_as_read_only() {
+        let raw = fixture();
+        let element = parse_array_elements_recovering_bounded(&raw, MAX_ENTRIES)
+            .0
+            .remove(0);
+        for suffix in [",{\"id\":", ",", "", "] trailing"] {
+            let raw = format!("[{element}{suffix}");
+            assert!(History::decode(raw.as_bytes()).is_err());
+            let mut history = History::decode_recovering(raw.as_bytes()).unwrap();
+            assert_eq!(history.entries().count(), 1, "{suffix}");
+            assert!(history.writes_blocked, "{suffix}");
+            assert!(history.reconcile(vec![], "host-key").is_err());
+            assert!(history.encode().is_err());
+        }
+    }
+    #[test]
+    fn foundation_uuid_casing_is_not_a_history_edit() {
+        let mut entry = sample();
+        entry.id = "abcdefab-cdef-4abc-8def-abcdefabcdef".into();
+        entry.materialize_legacy_turn();
+        let mut history = History::default();
+        history.put(entry).unwrap();
+        let mut history = History::decode(&history.encode().unwrap()).unwrap();
+        let original = history.encode().unwrap();
+        let mut view = history.migrated_entries("host-key").unwrap();
+        view[0].id = view[0].id.to_uppercase();
+        view[0].turns[0].id = view[0].turns[0].id.to_uppercase();
+        assert!(!history.reconcile(view, "host-key").unwrap());
+        assert_eq!(history.encode().unwrap(), original);
+    }
+    #[test]
+    fn host_snapshot_rejects_unrepresentable_rows_without_deleting_them() {
+        let mut history = History::decode(&fixture()).unwrap();
+        let original = history.encode().unwrap();
+        let mut value =
+            serde_json::to_value(history.migrated_entries("host-key").unwrap()).unwrap();
+        value[0]["future"] = json!(true);
+        assert!(
+            history
+                .reconcile_snapshot(&serde_json::to_vec(&value).unwrap(), "host-key")
+                .is_err()
+        );
+        assert!(
+            history
+                .reconcile_snapshot(b"[] broken", "host-key")
+                .is_err()
+        );
+        assert_eq!(history.encode().unwrap(), original);
+    }
+    #[test]
+    fn bounded_recovery_preserves_the_strict_entry_limit_diagnostic() {
+        let raw = serde_json::to_vec(&vec![0; MAX_ENTRIES + 1]).unwrap();
+        assert_eq!(
+            History::decode(&raw).err().unwrap(),
+            "Region history contains too many entries; original data was kept"
+        );
+        let recovered = History::decode_recovering(&raw).unwrap();
+        assert_eq!(recovered.foreign_count(), MAX_ENTRIES);
+        assert!(recovered.writes_blocked);
+    }
+    #[test]
+    fn recovery_merge_keeps_missing_drafts_across_failed_queued_deletions() {
+        let mut history = History::default();
+        let mut entry = sample();
+        entry.document_key = "host-key".into();
+        entry.draft_question = Some("Unpublished A".into());
+        history
+            .merge_recovery_snapshot(&serde_json::to_vec(&vec![&entry]).unwrap(), "host-key")
+            .unwrap();
+        for index in 0..4 {
+            let mut other = entry.clone();
+            other.id = "00000002-1111-4222-8333-000000000002".into();
+            other.draft_question = Some(format!("Newer B {index}"));
+            history
+                .merge_recovery_snapshot(&serde_json::to_vec(&vec![other]).unwrap(), "host-key")
+                .unwrap();
+            history.merge_recovery_snapshot(b"[]", "host-key").unwrap();
+        }
+        assert_eq!(
+            history.get(&entry.id).unwrap().draft_question,
+            entry.draft_question
+        );
+        assert_eq!(history.entries().count(), 2);
+        assert_eq!(
+            history
+                .get("00000002-1111-4222-8333-000000000002")
+                .unwrap()
+                .draft_question
+                .as_deref(),
+            Some("Newer B 3")
+        );
+        assert!(
+            history
+                .merge_recovery_snapshot(b"[]", "another-document")
+                .is_err()
+        );
+    }
+    #[test]
+    fn real_edits_fix_legacy_numbers_without_reencoding_other_fields() {
+        let fixture = String::from_utf8(fixture()).unwrap();
+        let first = fixture
+            .trim()
+            .strip_prefix('[')
+            .unwrap()
+            .strip_suffix(']')
+            .unwrap();
+        let first = format!(
+            "{}, \"regionNumber\" : null}}",
+            first.strip_suffix('}').unwrap()
+        );
+        let mut second = sample();
+        second.id = "00000002-1111-4222-8333-000000000002".into();
+        second.created_at += 1.0;
+        let second = serde_json::to_string(&second).unwrap();
+        let foreign =
+            r#"{"id":"00000004-1111-4222-8333-000000000004","regionNumber":10,"future":true}"#;
+        let input = format!("[{first},{foreign},{second}]");
+        let mut history = History::decode(input.as_bytes()).unwrap();
+        let mut view = history.migrated_entries("host-key").unwrap();
+        assert!(!history.reconcile(view.clone(), "host-key").unwrap());
+        assert_eq!(history.encode().unwrap(), input.as_bytes());
+        view[1].knowledge_note = "A real edit".into();
+        assert!(history.reconcile(view, "host-key").unwrap());
+        let bytes = history.encode().unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert!(text.contains(&first.replace("\"regionNumber\" : null", "\"regionNumber\" : 11")));
+        assert!(text.contains(foreign));
+        let mut history = History::decode(&bytes).unwrap();
+        let mut view = history.migrated_entries("host-key").unwrap();
+        assert_eq!(
+            view.iter()
+                .map(|entry| entry.region_number)
+                .collect::<Vec<_>>(),
+            vec![Some(11), Some(12)]
+        );
+        assert!(
+            !history.reconcile(view.clone(), "host-key").unwrap(),
+            "queued duplicate saves are no-ops"
+        );
+        let mut earlier = sample();
+        earlier.id = "00000003-1111-4222-8333-000000000003".into();
+        earlier.document_key = "host-key".into();
+        earlier.created_at = 0.0; // A newly captured record after a system-clock rollback.
+        earlier.region_number = Some(13);
+        view.push(earlier);
+        history.reconcile(view, "host-key").unwrap();
+        let mut history = History::decode(&history.encode().unwrap()).unwrap();
+        let mut view = history.migrated_entries("host-key").unwrap();
+        assert_eq!(
+            view.iter()
+                .map(|entry| entry.region_number)
+                .collect::<Vec<_>>(),
+            vec![Some(11), Some(12), Some(13)]
+        );
+        view.remove(0);
+        history.reconcile(view, "host-key").unwrap();
+        let history = History::decode(&history.encode().unwrap()).unwrap();
+        assert_eq!(
+            history
+                .entries()
+                .map(|entry| entry.region_number)
+                .collect::<Vec<_>>(),
+            vec![Some(12), Some(13)]
+        );
+    }
+    #[test]
+    fn owned_null_number_replacement_keeps_escaped_key_and_whitespace() {
+        let raw = r#"{"region\u004eumber" : null ,"future":"a\/b"}"#;
+        assert_eq!(
+            migrate_region_number(raw, 7).unwrap(),
+            r#"{"region\u004eumber" : 7 ,"future":"a\/b"}"#
+        );
     }
     #[test]
     fn knowledge_source_preserves_text_and_converts_the_recorded_turn_prefix() {
@@ -1103,6 +1535,10 @@ mod tests {
         assert!(h.remove(&sample().id).is_err());
         assert!(h.encode().is_err());
         assert!(History::decode(b"[{broken").is_err());
+        let damaged = History::decode_recovering(b"[{broken").unwrap();
+        assert!(damaged.writes_blocked);
+        assert!(damaged.entries().next().is_none());
+        assert!(damaged.encode().is_err());
     }
     #[test]
     fn migration_numbers_are_stable_without_regenerating_identity_time_or_sources() {

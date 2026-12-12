@@ -508,6 +508,10 @@ struct ReaderChecks {
             try await regionReadingNotesChecks(root: fastRoot)
             return
         }
+        if CommandLine.arguments.contains("--check-region-history-protection") {
+            try await regionHistoryProtectionChecks(root: fastRoot)
+            return
+        }
         if CommandLine.arguments.contains("--check-interleaf-layout") {
             try await interleafStreamingLayoutChecks(root: fastRoot)
             return
