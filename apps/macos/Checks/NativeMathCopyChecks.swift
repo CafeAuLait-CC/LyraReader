@@ -51,7 +51,12 @@ extension ReaderChecks {
         }
 
         let application = NSApplication.shared
-        application.setActivationPolicy(.regular)
+        let previousPolicy = application.activationPolicy()
+        _ = application.setActivationPolicy(.regular)
+        defer {
+            _ = application.setActivationPolicy(previousPolicy)
+            require(application.activationPolicy() == previousPolicy, "the math fixture restores the application's activation policy")
+        }
         let terminationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.willTerminateNotification, object: application, queue: nil
         ) { _ in print("OBSERVED: native check application will terminate") }
