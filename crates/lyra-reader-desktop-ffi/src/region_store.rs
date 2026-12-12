@@ -112,8 +112,15 @@ impl RegionStore {
             return Err("Reading notes changed during the document's cache migration; both copies were kept".into());
         }
         let (history, error) = match &bytes {
-            Some(bytes) => match History::decode(bytes) {
-                Ok(h) => (h, None),
+            Some(bytes) => match History::decode_recovering(bytes) {
+                Ok(history) => {
+                    // Keep the existing error gate for continuation/export/mutation while
+                    // exposing complete records for read-only details and thumbnails.
+                    let error = history.read_error().map(|error| {
+                        format!("{error}. Readable records are shown read-only; saving is blocked.")
+                    });
+                    (history, error)
+                }
                 Err(e) => (History::default(), Some(e)),
             },
             None => (History::default(), None),
