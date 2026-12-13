@@ -39,7 +39,9 @@ development notes. In-place body-text editing and full content editing have sepa
 
 - **Read** — GPU-composited pages at display resolution, tile pyramid for deep zoom, facing pages,
   page gap, Actual Size / Fit Width / Fit Page, independent windows, four paper-appearance presets
-  (Original, Warm Paper, Night Reading with dark or white paper).
+  (Original, Warm Paper, Night Reading with dark or white paper), and Focus Mode (⇧⌘F) that hides
+  the tab strip, toolbar, sidebar, assistant drawer and scroll lane without moving the page or
+  changing zoom; Escape or the title-row button leaves it.
 - **Navigate** — original-title outline with live highlighting, annotated thumbnails, document search,
   per-window Back/Forward across preview jumps.
 - **Annotate** — four sliding tool rows (Annotate, Edit, Fill & Sign, Export) with a contextual
