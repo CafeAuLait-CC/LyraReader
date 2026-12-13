@@ -5,6 +5,7 @@
 //! it opens with no password, reports encrypted, and a write must still reach the old
 //! encrypted-document refusal rather than a generic or new one.
 
+use lyra_reader_ffi::api::{ErrorSeverity, PasswordFailure};
 use lyra_reader_ffi::{LyraReaderEngine, LyraReaderFfiError};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +13,13 @@ use std::path::{Path, PathBuf};
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/form-fields-encrypted.pdf")
 }
+
+fn password_fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/password-protected.pdf")
+}
+
+/// The public password of `password-protected.pdf`; the fixture generator prints it too.
+const FIXTURE_PASSWORD: &str = "lyra-reader-test-password";
 
 fn scratch() -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -91,5 +99,84 @@ fn empty_password_encrypted_pdf_opens_without_a_prompt_and_keeps_its_write_refus
         before,
         fs::read(&file).expect("read fixture after refusals")
     );
+    let _ = fs::remove_dir_all(&scratch);
+}
+
+#[test]
+fn a_password_protected_pdf_reports_required_wrong_then_opens() {
+    let file = password_fixture();
+    assert!(file.is_file(), "the committed password fixture is missing");
+    let engine = LyraReaderEngine::new();
+    let path = file.to_string_lossy().into_owned();
+
+    let required = match engine.open_document(path.clone(), None) {
+        Ok(_) => panic!("a password-protected PDF must not open without a password"),
+        Err(error) => error,
+    };
+    match required {
+        LyraReaderFfiError::Password {
+            kind: PasswordFailure::Required,
+            message,
+            severity,
+        } => {
+            assert!(!message.is_empty());
+            assert_eq!(severity, ErrorSeverity::Document);
+            assert!(!message.to_ascii_lowercase().contains("incorrect"));
+        }
+        other => panic!("expected Password/Required, got {other:?}"),
+    }
+    let wrong = match engine.open_document(path.clone(), Some("wrong-password".to_string())) {
+        Ok(_) => panic!("a wrong password must not open the document"),
+        Err(error) => error,
+    };
+    match wrong {
+        LyraReaderFfiError::Password {
+            kind: PasswordFailure::Wrong,
+            message,
+            severity,
+        } => {
+            assert!(!message.is_empty());
+            assert_eq!(severity, ErrorSeverity::Document);
+        }
+        other => panic!("expected Password/Wrong, got {other:?}"),
+    }
+
+    let document = engine
+        .open_document(path.clone(), Some(FIXTURE_PASSWORD.to_string()))
+        .expect("the correct fixture password opens the document");
+    assert_eq!(document.page_count(), 1);
+    assert!(
+        document
+            .document_info()
+            .expect("document info")
+            .is_encrypted
+    );
+
+    let summary = engine
+        .probe_document(path, Some(FIXTURE_PASSWORD.to_string()))
+        .expect("probe opens with the correct password");
+    assert_eq!(summary.page_count, 1);
+    assert!(summary.is_encrypted);
+}
+
+#[test]
+fn a_missing_or_non_pdf_file_stays_a_generic_document_error() {
+    let engine = LyraReaderEngine::new();
+    let scratch = scratch();
+    let broken = scratch.join("broken.pdf");
+    fs::write(&broken, b"this is not a PDF").expect("write broken fixture");
+    for (label, path) in [
+        ("missing", scratch.join("missing.pdf")),
+        ("non-PDF", broken.clone()),
+    ] {
+        let error = match engine.open_document(path.to_string_lossy().into_owned(), None) {
+            Ok(_) => panic!("{label} must not open"),
+            Err(error) => error,
+        };
+        match error {
+            LyraReaderFfiError::Document { .. } | LyraReaderFfiError::Backend { .. } => {}
+            other => panic!("{label} must stay a generic open failure, got {other:?}"),
+        }
+    }
     let _ = fs::remove_dir_all(&scratch);
 }

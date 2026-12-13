@@ -373,6 +373,21 @@ impl AiErrorCode {
     }
 }
 
+/// Why an encrypted document did not open with the password the caller supplied.
+///
+/// The shell maps this typed value to the prompt state. It must never infer the state by
+/// looking for English words in `message`: PDFium reports one `PasswordError` for both "no
+/// password was supplied" and "the supplied password is wrong", and the distinction below is
+/// made once, here at the boundary, from whether a non-empty password was supplied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
+pub enum PasswordFailure {
+    /// The file needs a password and none was supplied (or the supplied one was empty).
+    Required,
+    /// A non-empty password was supplied and the security handler rejected it.
+    Wrong,
+}
+
 /// Errors crossing the FFI boundary (they surface as Swift `throws`).
 #[derive(Debug, uniffi::Error)]
 pub enum LyraReaderFfiError {
@@ -394,6 +409,18 @@ pub enum LyraReaderFfiError {
         /// How the shell presents this failure.
         severity: ErrorSeverity,
     },
+    /// An encrypted document could not be opened with the supplied password.
+    ///
+    /// This is a separate variant, rather than a `Document` message the shell has to parse,
+    /// because the open prompt has exactly two retry states. Other open failures remain
+    /// `Document` and are reported as unreadable/not-a-PDF by the shell.
+    Password {
+        message: String,
+        /// Required vs wrong; see [`PasswordFailure`].
+        kind: PasswordFailure,
+        /// How the shell presents this failure.
+        severity: ErrorSeverity,
+    },
     /// The AI layer could not build a plan or run a request.
     Ai {
         message: String,
@@ -411,6 +438,7 @@ impl LyraReaderFfiError {
             Self::Document { severity, .. }
             | Self::Backend { severity, .. }
             | Self::InvalidArgument { severity, .. }
+            | Self::Password { severity, .. }
             | Self::Ai { severity, .. } => *severity,
         }
     }
@@ -422,6 +450,7 @@ impl std::fmt::Display for LyraReaderFfiError {
             Self::Document { message, .. } => write!(f, "document error: {message}"),
             Self::Backend { message, .. } => write!(f, "backend error: {message}"),
             Self::InvalidArgument { message, .. } => write!(f, "invalid argument: {message}"),
+            Self::Password { message, .. } => write!(f, "password error: {message}"),
             Self::Ai { message, .. } => write!(f, "AI error: {message}"),
         }
     }
@@ -458,6 +487,35 @@ impl From<lyra_reader_core::LyraReaderError> for LyraReaderFfiError {
             _ => Self::Document { message, severity },
         }
     }
+}
+
+/// Classify an open failure without looking at human-readable text.
+///
+/// PDFium returns the same `PasswordError` for "no password" and "wrong password". Which one
+/// the reader is looking at is a fact the caller already knows (it is whether it just supplied
+/// a non-empty password), so the mapping is made here, once. Other failures keep their existing
+/// `Document`/`Backend` classification and stay "unreadable/not a PDF" in the shell.
+fn classify_open_error(
+    error: lyra_reader_core::LyraReaderError,
+    password: Option<&str>,
+) -> LyraReaderFfiError {
+    if error.code == ErrorCode::Encrypted {
+        let kind = if password.is_some_and(|value| !value.is_empty()) {
+            PasswordFailure::Wrong
+        } else {
+            PasswordFailure::Required
+        };
+        let message = match kind {
+            PasswordFailure::Required => "the document is password protected",
+            PasswordFailure::Wrong => "the password is incorrect",
+        };
+        return LyraReaderFfiError::Password {
+            message: message.to_string(),
+            kind,
+            severity: ErrorSeverity::Document,
+        };
+    }
+    error.into()
 }
 
 /// Frozen document and content identity for platform cache adapters.
@@ -806,53 +864,61 @@ impl LyraReaderEngine {
         path: String,
         password: Option<String>,
     ) -> Result<DocumentSummary, LyraReaderFfiError> {
-        let source = std::path::Path::new(&path);
-        let prepared = match lyra_reader_xfa::prepare(source, password.as_deref()) {
-            Ok(prepared) => prepared,
-            Err(lyra_reader_xfa::XfaError::PasswordRequired) => {
-                return Err(lyra_reader_core::LyraReaderError::new(
-                    ErrorCode::Encrypted,
-                    "the document is password protected",
-                )
-                .into());
-            }
-            Err(_) => None,
-        };
-        let backend = match prepared.as_ref() {
-            Some(prepared) => match &prepared.pdf {
-                Some(bytes) => PdfiumBackend::open_bytes(bytes.clone(), source)?,
-                None => PdfiumBackend::open(source, password.as_deref())?,
-            },
-            None => PdfiumBackend::open(source, password.as_deref())?,
-        };
-
-        let page_count = backend.page_count();
-        let (width, height, rotation) = if page_count > 0 {
-            let info = backend.page_info(PageIndex(0))?;
-            let view = info.geometry.view_size(1.0);
-            (view.width, view.height, info.geometry.rotation.degrees())
-        } else {
-            (0.0, 0.0, 0)
-        };
-
-        let document_id = crate::document_id::DocumentId::of(source)?
-            .key()
-            .to_string();
-        Ok(DocumentSummary {
-            path,
-            document_id,
-            page_count,
-            first_page_width_pt: width,
-            first_page_height_pt: height,
-            rotation_degrees: rotation,
-            is_encrypted: prepared
-                .as_ref()
-                .map(|prepared| prepared.file.encrypted)
-                .unwrap_or_else(|| backend.is_encrypted()),
-            is_xfa: prepared.is_some(),
-            backend: backend_description().to_string(),
-        })
+        probe_document_impl(path, password.clone())
+            .map_err(|error| classify_open_error(error, password.as_deref()))
     }
+}
+
+/// The actual one-shot open, with core errors kept separate for classification.
+fn probe_document_impl(
+    path: String,
+    password: Option<String>,
+) -> lyra_reader_core::Result<DocumentSummary> {
+    let source = std::path::Path::new(&path);
+    let prepared = match lyra_reader_xfa::prepare(source, password.as_deref()) {
+        Ok(prepared) => prepared,
+        Err(lyra_reader_xfa::XfaError::PasswordRequired) => {
+            return Err(lyra_reader_core::LyraReaderError::new(
+                ErrorCode::Encrypted,
+                "the document is password protected",
+            ));
+        }
+        Err(_) => None,
+    };
+    let backend = match prepared.as_ref() {
+        Some(prepared) => match &prepared.pdf {
+            Some(bytes) => PdfiumBackend::open_bytes(bytes.clone(), source)?,
+            None => PdfiumBackend::open(source, password.as_deref())?,
+        },
+        None => PdfiumBackend::open(source, password.as_deref())?,
+    };
+
+    let page_count = backend.page_count();
+    let (width, height, rotation) = if page_count > 0 {
+        let info = backend.page_info(PageIndex(0))?;
+        let view = info.geometry.view_size(1.0);
+        (view.width, view.height, info.geometry.rotation.degrees())
+    } else {
+        (0.0, 0.0, 0)
+    };
+
+    let document_id = crate::document_id::DocumentId::of(source)?
+        .key()
+        .to_string();
+    Ok(DocumentSummary {
+        path,
+        document_id,
+        page_count,
+        first_page_width_pt: width,
+        first_page_height_pt: height,
+        rotation_degrees: rotation,
+        is_encrypted: prepared
+            .as_ref()
+            .map(|prepared| prepared.file.encrypted)
+            .unwrap_or_else(|| backend.is_encrypted()),
+        is_xfa: prepared.is_some(),
+        backend: backend_description().to_string(),
+    })
 }
 
 /// Which fit preset a zoom request asks for.
@@ -9494,120 +9560,127 @@ impl LyraReaderEngine {
         path: String,
         password: Option<String>,
     ) -> Result<Arc<LyraReaderDocument>, LyraReaderFfiError> {
-        let original = std::path::Path::new(&path);
-        let source_snapshot = Arc::new(crate::document_source::DocumentSource::capture(original)?);
-        let source = source_snapshot.path();
-        // One full structural read at open. The same document is used for the XFA probe and the
-        // signature policy; previously each probe loaded and parsed the whole file, which was
-        // pure waste on every ordinary PDF. A blank page is not evidence of XFA: the decision
-        // comes from `/AcroForm /XFA`. The empty user password is handled by the standard
-        // security handler, so a permission-encrypted form opens without a prompt.
-        let structural = lyra_reader_xfa::load_document(source, password.as_deref());
-        let xfa = match &structural {
-            Ok(document) => {
-                match lyra_reader_xfa::prepare_in_document(document, password.as_deref()) {
-                    Ok(prepared) => prepared,
-                    Err(error) => {
-                        // A damaged XFA packet is not an ordinary PDF. Keep the normal open path
-                        // (the fallback page is still the honest fallback) and let PDFium report
-                        // what it can; the status names the error when the packet read got far
-                        // enough to build one.
-                        eprintln!("lyra-reader-xfa: detection failed: {error}");
-                        None
-                    }
+        open_document_impl(path, password.clone())
+            .map_err(|error| classify_open_error(error, password.as_deref()))
+    }
+}
+
+/// The actual open, with core errors kept separate so the FFI wrapper can classify them.
+fn open_document_impl(
+    path: String,
+    password: Option<String>,
+) -> lyra_reader_core::Result<Arc<LyraReaderDocument>> {
+    let original = std::path::Path::new(&path);
+    let source_snapshot = Arc::new(crate::document_source::DocumentSource::capture(original)?);
+    let source = source_snapshot.path();
+    // One full structural read at open. The same document is used for the XFA probe and the
+    // signature policy; previously each probe loaded and parsed the whole file, which was
+    // pure waste on every ordinary PDF. A blank page is not evidence of XFA: the decision
+    // comes from `/AcroForm /XFA`. The empty user password is handled by the standard
+    // security handler, so a permission-encrypted form opens without a prompt.
+    let structural = lyra_reader_xfa::load_document(source, password.as_deref());
+    let xfa = match &structural {
+        Ok(document) => {
+            match lyra_reader_xfa::prepare_in_document(document, password.as_deref()) {
+                Ok(prepared) => prepared,
+                Err(error) => {
+                    // A damaged XFA packet is not an ordinary PDF. Keep the normal open path
+                    // (the fallback page is still the honest fallback) and let PDFium report
+                    // what it can; the status names the error when the packet read got far
+                    // enough to build one.
+                    eprintln!("lyra-reader-xfa: detection failed: {error}");
+                    None
                 }
             }
-            Err(lyra_reader_xfa::XfaError::PasswordRequired) => {
-                return Err(lyra_reader_core::LyraReaderError::new(
-                    ErrorCode::Encrypted,
-                    "the document is password protected",
-                )
-                .with_detail(format!("path: {}", source.display()))
-                .into());
-            }
-            Err(error) => {
-                // A structural parse failure on an otherwise openable PDF: signature detection
-                // below keeps its old fallback (PDFium's signature count), and PDFium decides
-                // whether the document itself can open.
-                eprintln!("lyra-reader-xfa: structural read failed: {error}");
-                None
-            }
-        };
-        let (backend, xfa_state) = match xfa {
-            Some(prepared) => {
-                let backend = match &prepared.pdf {
-                    Some(bytes) => PdfiumBackend::open_bytes(bytes.clone(), source)?,
-                    None => PdfiumBackend::open(source, password.as_deref())?,
-                };
-                let status = XfaStatusRecord {
-                    is_xfa: true,
-                    rendered: prepared.status.rendered,
-                    page_count: if prepared.status.rendered {
-                        prepared.status.page_count
-                    } else {
-                        backend.page_count()
-                    },
-                    field_count: prepared.status.field_count,
-                    packet_names: prepared.status.packet_names.clone(),
-                    skipped: prepared.status.skipped.clone(),
-                    error: prepared.status.error.clone(),
-                    read_only_reason: Some(prepared.status.read_only_reason.clone()),
-                    encrypted: prepared.file.encrypted,
-                };
-                let state = XfaState {
-                    status,
-                    synthetic_pdf: prepared.pdf.map(std::sync::Arc::new),
-                };
-                (backend, Some(state))
-            }
-            None => (PdfiumBackend::open(source, password.as_deref())?, None),
-        };
-        // The decision cannot change while this handle lives and worker copies inherit it.
-        // Reuse the document loaded above when it parsed; only a failed structural read falls
-        // back to the path-based signature probe, whose PDFium signature count is the last
-        // resort for a structure lopdf could not read.
-        let signature = match &structural {
-            Ok(document) => lyra_reader_pdfium::detect_signature_in_document(
-                document,
-                backend.signature_count()?,
-            ),
-            Err(_) => lyra_reader_pdfium::detect_signature(
-                source,
-                password.as_deref(),
-                backend.signature_count()?,
-            ),
-        };
-        // Page sizes stay lazy: opening a 900-page document must not pay 900 page loads
-        // before the first frame. The first layout request measures them (see `page_sizes`).
+        }
+        Err(lyra_reader_xfa::XfaError::PasswordRequired) => {
+            return Err(lyra_reader_core::LyraReaderError::new(
+                ErrorCode::Encrypted,
+                "the document is password protected",
+            )
+            .with_detail(format!("path: {}", source.display())));
+        }
+        Err(error) => {
+            // A structural parse failure on an otherwise openable PDF: signature detection
+            // below keeps its old fallback (PDFium's signature count), and PDFium decides
+            // whether the document itself can open.
+            eprintln!("lyra-reader-xfa: structural read failed: {error}");
+            None
+        }
+    };
+    let (backend, xfa_state) = match xfa {
+        Some(prepared) => {
+            let backend = match &prepared.pdf {
+                Some(bytes) => PdfiumBackend::open_bytes(bytes.clone(), source)?,
+                None => PdfiumBackend::open(source, password.as_deref())?,
+            };
+            let status = XfaStatusRecord {
+                is_xfa: true,
+                rendered: prepared.status.rendered,
+                page_count: if prepared.status.rendered {
+                    prepared.status.page_count
+                } else {
+                    backend.page_count()
+                },
+                field_count: prepared.status.field_count,
+                packet_names: prepared.status.packet_names.clone(),
+                skipped: prepared.status.skipped.clone(),
+                error: prepared.status.error.clone(),
+                read_only_reason: Some(prepared.status.read_only_reason.clone()),
+                encrypted: prepared.file.encrypted,
+            };
+            let state = XfaState {
+                status,
+                synthetic_pdf: prepared.pdf.map(std::sync::Arc::new),
+            };
+            (backend, Some(state))
+        }
+        None => (PdfiumBackend::open(source, password.as_deref())?, None),
+    };
+    // The decision cannot change while this handle lives and worker copies inherit it.
+    // Reuse the document loaded above when it parsed; only a failed structural read falls
+    // back to the path-based signature probe, whose PDFium signature count is the last
+    // resort for a structure lopdf could not read.
+    let signature = match &structural {
+        Ok(document) => {
+            lyra_reader_pdfium::detect_signature_in_document(document, backend.signature_count()?)
+        }
+        Err(_) => lyra_reader_pdfium::detect_signature(
+            source,
+            password.as_deref(),
+            backend.signature_count()?,
+        ),
+    };
+    // Page sizes stay lazy: opening a 900-page document must not pay 900 page loads
+    // before the first frame. The first layout request measures them (see `page_sizes`).
 
-        // One identity for every cache and every tab: canonical path + content hash. Hashing is
-        // the same sequential read the index cache needs later, and is done once here so the
-        // shell never has to derive a second key.
-        let document_id = crate::document_id::DocumentId::from_source(original, source)?;
-        Ok(Arc::new(LyraReaderDocument {
-            backend,
-            source: source_snapshot,
-            path,
-            document_id,
-            password,
-            xfa: xfa_state,
-            signature,
-            page_sizes: Mutex::new(None),
-            layout: Mutex::new(None),
-            references: Mutex::new(None),
-            reference_scan: Mutex::new(None),
-            figures: Mutex::new(None),
-            figure_scan: Mutex::new(None),
-            annotations: Mutex::new(None),
-            metadata: Mutex::new(None),
-            outline: Mutex::new(None),
-            citations: Mutex::new(None),
-            index: Mutex::new(IndexRuntime::default()),
-            replaced: std::sync::atomic::AtomicBool::new(false),
-            ai_text: Mutex::new(std::collections::HashMap::new()),
-            text_pages: Mutex::new(TextPageCache::default()),
-        }))
-    }
+    // One identity for every cache and every tab: canonical path + content hash. Hashing is
+    // the same sequential read the index cache needs later, and is done once here so the
+    // shell never has to derive a second key.
+    let document_id = crate::document_id::DocumentId::from_source(original, source)?;
+    Ok(Arc::new(LyraReaderDocument {
+        backend,
+        source: source_snapshot,
+        path,
+        document_id,
+        password,
+        xfa: xfa_state,
+        signature,
+        page_sizes: Mutex::new(None),
+        layout: Mutex::new(None),
+        references: Mutex::new(None),
+        reference_scan: Mutex::new(None),
+        figures: Mutex::new(None),
+        figure_scan: Mutex::new(None),
+        annotations: Mutex::new(None),
+        metadata: Mutex::new(None),
+        outline: Mutex::new(None),
+        citations: Mutex::new(None),
+        index: Mutex::new(IndexRuntime::default()),
+        replaced: std::sync::atomic::AtomicBool::new(false),
+        ai_text: Mutex::new(std::collections::HashMap::new()),
+        text_pages: Mutex::new(TextPageCache::default()),
+    }))
 }
 
 // ── AI assistant: plans and streaming requests ──────────────────────────────────────────────

@@ -242,7 +242,7 @@ public final class DocumentOpenCoordinator: ObservableObject {
             }
             if state.openDocumentInTab(url) {
                 opened += 1
-            } else {
+            } else if !state.lastOpenWasCancelled {
                 let name = url.lastPathComponent
                 let detail = state.lastError.map { " \($0)" } ?? ""
                 report("Couldn’t open “\(name)”.\(detail)")
@@ -276,7 +276,7 @@ public final class DocumentOpenCoordinator: ObservableObject {
         dropHint = nil
         guard !urls.isEmpty else { return false }
         let opened = openDocuments(urls)
-        if opened == 0, state.lastError == nil {
+        if opened == 0, state.lastError == nil, !state.lastOpenWasCancelled {
             // Defensive: every refusal above reports, but a drop may never be silent.
             report("Nothing was opened. LyraReader needs a PDF file.")
         }
