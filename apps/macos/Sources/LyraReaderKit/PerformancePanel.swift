@@ -26,6 +26,7 @@ public enum PerformancePanelShortcut {
         ("g", [.command]), ("g", [.command, .shift]),
         ("s", [.command, .option]), ("a", [.command, .shift]),
         ("l", [.command, .shift]), ("d", [.command]), ("b", [.command, .shift]),
+        ("f", [.command, .shift]),
         ("1", [.command]), ("3", [.command]),
         ("r", [.command, .shift]), ("r", [.command, .option]),
         (",", [.command]),

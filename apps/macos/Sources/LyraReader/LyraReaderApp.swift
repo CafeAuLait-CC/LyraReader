@@ -180,10 +180,24 @@ struct ReaderCommands: Commands {
 
         CommandGroup(after: .toolbar) {
             Divider()
+            // Focus Mode lives in the View menu next to the presentation controls. The title
+            // says what the command will do (the item is not a checkmark toggle) and the
+            // shortcut is the one constant the menu, its checks and the docs name.
+            Button(FocusModeShortcut.menuTitle(active: focusedState?.focusReadingMode == true)) {
+                focusedState?.toggleFocusReadingMode()
+            }
+            .keyboardShortcut(FocusModeShortcut.key,
+                              modifiers: FocusModeShortcut.modifiers)
+            .disabled(focusedState?.canToggleFocusReadingMode != true)
             Picker("Paper Appearance", selection: $readingAppearance.mode) {
                 ForEach(PaperAppearance.allCases) { mode in Text(mode.title).tag(mode) }
             }
-            Button("Search Results") { focusedState?.searchSidebarVisible.toggle() }
+            // A command that reveals reader chrome leaves Focus Mode first: otherwise the
+            // shortcut would look like it did nothing while focus hides the result.
+            Button("Search Results") {
+                focusedState?.exitFocusReadingMode()
+                focusedState?.searchSidebarVisible.toggle()
+            }
                 .disabled(focusedState?.document == nil)
             Button("Document Information…") { focusedState?.showDocumentInformation = true }
                 .keyboardShortcut("i", modifiers: [.command, .option])
@@ -194,6 +208,7 @@ struct ReaderCommands: Commands {
             // See PerformancePanelShortcut for the full collision list.
             Button((focusedState?.performancePanelVisible == true ? "Hide " : "Show ")
                    + PerformancePanelShortcut.label) {
+                focusedState?.exitFocusReadingMode()
                 focusedState?.togglePerformancePanel()
             }
             .keyboardShortcut(PerformancePanelShortcut.key,
@@ -252,13 +267,19 @@ struct ReaderCommands: Commands {
             Button("Previous Search Match") { session?.state.findPrevious() }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(session == nil)
-            Button("Toggle Sidebar") { session?.state.sidebarVisible.toggle() }
+            Button("Toggle Sidebar") {
+                session?.state.exitFocusReadingMode()
+                session?.state.sidebarVisible.toggle()
+            }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(session == nil)
             // The assistant left the sidebar for its own right-hand panel. ⇧⌘A is also the
             // toolbar's Lyra button chord; it was unused by the native menu (⌥⌘I is Document
             // Information and ⌥⌘S toggles the sidebar).
-            Button(ReaderShortcuts.toggleAIPanelLabel) { session?.state.toggleAITools() }
+            Button(ReaderShortcuts.toggleAIPanelLabel) {
+                session?.state.exitFocusReadingMode()
+                session?.state.toggleAITools()
+            }
                 .keyboardShortcut(ReaderShortcuts.toggleAIPanelKey,
                                   modifiers: ReaderShortcuts.toggleAIPanelModifiers)
                 .disabled(session == nil)
@@ -335,7 +356,10 @@ struct ReaderCommands: Commands {
         // assigned: ⇧⌘R/⌥⌘R were retired with the old redaction path, and a destructive command
         // should not take a reader's existing shortcut by surprise.
         CommandGroup(after: .pasteboard) {
-            Button("Redact…") { session?.state.openRedactionWorkspace() }
+            Button("Redact…") {
+                session?.state.exitFocusReadingMode()
+                session?.state.openRedactionWorkspace()
+            }
                 .disabled(session?.state.canOpenRedactionWorkspace != true)
 
             // The toolbar's Organise pages menu is gone. Its six commands already had a home in

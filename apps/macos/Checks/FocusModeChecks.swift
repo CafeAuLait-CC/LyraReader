@@ -1,0 +1,700 @@
+import AppKit
+@testable import LyraReaderKit
+import SwiftUI
+
+/// Focus / reading mode: the View menu command, its shortcut, the chrome it hides, the reading
+/// state it must not disturb, and the Escape exit.
+///
+/// The suite has three halves:
+///
+/// * pure state checks for the mode, the shortcut's collision rules and the chrome-height maths
+///   that separates "Focus Mode hid a toolbar" from "the window was resized";
+/// * hosted-window checks that enter and leave the mode through the same `AppState` methods the
+///   menu and the title-row button call, measure the real AppKit frames of the chrome markers,
+///   and drive a real Escape key event through the local monitor;
+/// * source checks that the View menu (and only it) registers the command and that the title-row
+///   control carries its accessibility label and Escape hint.
+@MainActor
+private final class FocusModeHarness {
+    let state: AppState
+    let model: AIAssistantModel
+    let host: NSHostingView<ReaderWindow>
+    let window: NSWindow
+    private(set) var canvas: MetalCanvasView?
+
+    init(state: AppState, model: AIAssistantModel) {
+        self.state = state
+        self.model = model
+        self.host = NSHostingView(rootView: ReaderWindow(
+            state: state,
+            opener: DocumentOpenCoordinator(state: state),
+            aiAssistant: model
+        ))
+        // The reader's minimum window: the mode may not force a larger frame, and it must work
+        // when a sidebar and the assistant together leave only a narrow canvas.
+        self.window = NSWindow(
+            contentRect: CGRect(x: 120, y: 120, width: 900, height: 620),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        // The suite closes the window itself in the "close while focused" step; AppKit's default
+        // release-on-close would leave the harness's reference dangling for `defer`.
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+    }
+
+    func mount() async throws {
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+        try await ReaderChecks.eventually("the focus-mode harness lays out its canvas", {
+            self.host.layoutSubtreeIfNeeded()
+            self.canvas = self.findCanvas(in: self.host)
+            return self.canvas != nil
+        })
+        host.layoutSubtreeIfNeeded()
+    }
+
+    func close() {
+        window.orderOut(nil)
+        window.contentView = nil
+    }
+
+    private func findCanvas(in view: NSView) -> MetalCanvasView? {
+        if let found = view as? MetalCanvasView { return found }
+        return view.subviews.lazy.compactMap { self.findCanvas(in: $0) }.first
+    }
+
+    var canvasRect: CGRect {
+        host.layoutSubtreeIfNeeded()
+        guard let canvas else { return .zero }
+        if let clip = canvas.enclosingScrollView?.contentView {
+            return host.convert(clip.bounds, from: clip)
+        }
+        return host.convert(canvas.bounds, from: canvas)
+    }
+
+    var panelTotalWidth: CGFloat {
+        host.layoutSubtreeIfNeeded()
+        func find(_ view: NSView) -> ReaderSidePanelMarkerView? {
+            if let found = view as? ReaderSidePanelMarkerView { return found }
+            return view.subviews.lazy.compactMap { find($0) }.first
+        }
+        return find(host)?.bounds.width ?? 0
+    }
+
+    func chromeView(_ kind: ReaderChromeMarkerView.Kind) -> ReaderChromeMarkerView? {
+        func find(_ view: NSView) -> ReaderChromeMarkerView? {
+            if let found = view as? ReaderChromeMarkerView, found.kind == kind { return found }
+            return view.subviews.lazy.compactMap { find($0) }.first
+        }
+        host.layoutSubtreeIfNeeded()
+        return find(host)
+    }
+
+    func chromeRect(_ kind: ReaderChromeMarkerView.Kind) -> CGRect? {
+        guard let marker = chromeView(kind) else { return nil }
+        return host.convert(marker.bounds, from: marker)
+    }
+
+    func dragAreaRect() -> CGRect? {
+        func find(_ view: NSView) -> ReaderTitlebarDragView? {
+            if let found = view as? ReaderTitlebarDragView { return found }
+            return view.subviews.lazy.compactMap { find($0) }.first
+        }
+        host.layoutSubtreeIfNeeded()
+        guard let drag = find(host) else { return nil }
+        return host.convert(drag.bounds, from: drag)
+    }
+
+    func findEscapeMonitor() -> FocusModeEscapeHandler.MonitorView? {
+        func find(_ view: NSView) -> FocusModeEscapeHandler.MonitorView? {
+            if let found = view as? FocusModeEscapeHandler.MonitorView { return found }
+            return view.subviews.lazy.compactMap { find($0) }.first
+        }
+        host.layoutSubtreeIfNeeded()
+        return find(host)
+    }
+
+    /// Whether a click at the canvas centre still reaches the canvas after the chrome is hidden.
+    func canvasOwnsCentreHit() -> Bool {
+        host.layoutSubtreeIfNeeded()
+        guard let canvas else { return false }
+        let local = CGPoint(x: canvas.bounds.midX, y: canvas.bounds.midY)
+        let inHost = host.convert(local, from: canvas)
+        var hit = host.hitTest(host.convert(inHost, to: host.superview))
+        while let view = hit {
+            if view === canvas { return true }
+            hit = view.superview
+        }
+        return false
+    }
+}
+
+extension ReaderChecks {
+    /// Standalone entry point: `LyraReaderChecks --check-focus-mode .`
+    @MainActor static func focusModeChecks(root: URL) async throws {
+        focusModeShortcutChecks()
+        focusModeEscapeRulesChecks()
+        try await focusModeStateChecks(root: root)
+        try focusModeSourceChecks(root: root)
+        try await focusModeWindowChecks(root: root)
+        print("Focus-mode checks passed")
+    }
+
+    // MARK: - Shortcut and Escape rules
+
+    @MainActor
+    private static func focusModeShortcutChecks() {
+        // ⇧⌘F. The collision list is the native menu's own registry, so a future command that
+        // takes the chord trips the same test the performance panel uses.
+        require(FocusModeShortcut.key == "f", "Focus Mode uses the F key")
+        require(FocusModeShortcut.modifiers == [.command, .shift],
+                "Focus Mode uses Shift-Command-F")
+        require(FocusModeShortcut.menuTitle(active: false) == "Enter Focus Mode",
+                "the View menu offers Enter Focus Mode while reading")
+        require(FocusModeShortcut.menuTitle(active: true) == "Exit Focus Mode",
+                "the View menu reflects the active Focus Mode")
+        var registrations = 0
+        for (key, modifiers) in PerformancePanelShortcut.reservedNativeChords
+        where key == FocusModeShortcut.key && modifiers == FocusModeShortcut.modifiers {
+            registrations += 1
+        }
+        require(registrations == 1,
+                "the focus-mode chord appears once in the native menu's reserved-chord list")
+        // The two obvious immersive chords are taken by the platform: ⌥⌘H is Hide Others and
+        // ⌃⌘F is full screen. Neither may be stolen, and neither is what this command uses.
+        require(FocusModeShortcut.modifiers != [.command, .option]
+                    || FocusModeShortcut.key != "h",
+                "Focus Mode does not take macOS's Hide Others chord")
+        require(FocusModeShortcut.modifiers != [.command, .control]
+                    || FocusModeShortcut.key != "f",
+                "Focus Mode does not take the system full-screen chord")
+        require(FocusModeShortcut.modifiers != [.command],
+                "Focus Mode leaves plain Command-F to Find")
+        require(!(FocusModeShortcut.key == "s" && FocusModeShortcut.modifiers == [.command, .shift]),
+                "Focus Mode does not take Save As")
+    }
+
+    @MainActor
+    private static func focusModeEscapeRulesChecks() {
+        require(FocusModeEscape.isTextEditingResponder(NSTextView()),
+                "Escape in a text editor is the editor's own cancel, not Focus Mode's exit")
+        require(!FocusModeEscape.isTextEditingResponder(NSView()),
+                "a plain view does not own Escape")
+        require(!FocusModeChrome.exitAccessibilityLabel.isEmpty,
+                "the focus control has a spoken label")
+        require(FocusModeChrome.exitAccessibilityHint.contains("Escape"),
+                "the focus control's hint names the Escape exit")
+        require(FocusModeChrome.exitHelp.contains("Esc"),
+                "the focus control's tooltip names the Escape exit")
+        require(FocusModeChrome.exitAccessibilityIdentifier == "focusMode.exit",
+                "the focus control keeps a stable accessibility identifier")
+        require(FocusModeChrome.escapeKeyHint == "esc",
+                "the visible title-row hint spells the Escape key")
+    }
+
+    // MARK: - State
+
+    @MainActor
+    private static func focusModeStateChecks(root: URL) async throws {
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lyra-focus-state-\(UUID())")
+        do {
+            try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        } catch {
+            fail("FAIL: could not make the focus-mode scratch directory: \(error)")
+        }
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let fixture = scratch.appendingPathComponent("multi.pdf")
+        let rootFixture = root.appendingPathComponent("tests/fixtures/multipage.pdf")
+        do {
+            try FileManager.default.copyItem(at: rootFixture, to: fixture)
+        } catch {
+            fail("FAIL: could not copy the multipage fixture: \(error)")
+        }
+
+        let state = AppState(engine: focusModeEngine())
+        require(!state.canToggleFocusReadingMode,
+                "Focus Mode is unavailable before a document is open")
+        state.toggleFocusReadingMode()
+        require(!state.focusReadingMode, "a toggle without a document is a no-op")
+        state.setViewportSize(CGSize(width: 900, height: 700))
+        require(state.open(url: fixture), "the focus-mode fixture opens")
+        require(state.canToggleFocusReadingMode, "Focus Mode is available once a document is open")
+
+        state.sidebarVisible = true
+        state.sidebarTab = .outline
+        state.searchSidebarVisible = true
+        state.rightPanelVisible = true
+        state.contentTextRecovery = "Focus draft"
+        state.zoomPercent = 115
+        state.scroll(toFraction: 0.4)
+        let zoom = state.zoomPercent
+        let scroll = state.scrollYPt
+        let sidebarTab = state.sidebarTab
+
+        state.enterFocusReadingMode()
+        require(state.focusReadingMode, "entering Focus Mode sets the presentation flag")
+        require(!state.effectiveSidebarVisible
+                    && !state.effectiveSearchSidebarVisible
+                    && !state.effectiveRightPanelVisible
+                    && !state.effectivePerformancePanelVisible
+                    && !state.effectiveContentEditInspectorVisible
+                    && !state.effectiveFillSignInspectorVisible
+                    && !state.effectivePageOverviewVisible
+                    && !state.showsScrollIndicatorLane,
+                "Focus Mode hides every drawer, inspector, overview and the scroll lane")
+        require(state.sidebarVisible && state.searchSidebarVisible && state.rightPanelVisible,
+                "the raw chrome flags are preserved, not rewritten, by Focus Mode")
+        require(state.sidebarTab == sidebarTab,
+                "the selected sidebar tab survives entering Focus Mode")
+        require(state.contentTextRecovery == "Focus draft",
+                "an unresolved content draft survives entering Focus Mode")
+        require(state.zoomPercent == zoom && state.scrollYPt == scroll,
+                "entering Focus Mode changes neither zoom nor the reading offset")
+        state.enterFocusReadingMode()
+        require(state.focusReadingMode, "entering Focus Mode twice is idempotent")
+
+        state.exitFocusReadingMode()
+        require(!state.focusReadingMode, "leaving Focus Mode clears the presentation flag")
+        require(state.effectiveSidebarVisible && state.effectiveSearchSidebarVisible
+                    && state.effectiveRightPanelVisible,
+                "leaving Focus Mode restores exactly the chrome that was open")
+        require(state.sidebarTab == sidebarTab && state.contentTextRecovery == "Focus draft",
+                "leaving Focus Mode loses neither the sidebar state nor the draft")
+        require(state.zoomPercent == zoom && state.scrollYPt == scroll,
+                "leaving Focus Mode changes neither zoom nor the reading offset")
+
+        // Closing the last tab returns to the ordinary empty window instead of a chrome-less one.
+        // A fresh state has no recovered draft that would legitimately hold the tab open.
+        let closing = AppState(engine: focusModeEngine())
+        closing.setViewportSize(CGSize(width: 900, height: 700))
+        require(closing.newTab(url: fixture), "the closing fixture opens as a tab")
+        closing.enterFocusReadingMode()
+        require(closing.focusReadingMode, "the closing fixture is in Focus Mode")
+        closing.closeTab(0)
+        try await eventually("closing the last document clears it", { closing.document == nil })
+        require(!closing.focusReadingMode, "closing the last document leaves Focus Mode")
+
+        // The presentation token separates Focus Mode from a window resize.
+        let fitted = AppState(engine: focusModeEngine())
+        fitted.setViewportSize(CGSize(width: 900, height: 700))
+        require(fitted.open(url: fixture), "the fitted-page fixture opens")
+        fitted.zoomFitPage()
+        fitted.scroll(toFraction: 0.4)
+        let fittedZoom = fitted.zoomPercent
+        let fittedScroll = fitted.scrollYPt
+        let fittedSpacing = fitted.fittedPageExtraGapPt
+        fitted.enterFocusReadingMode()
+        // The sidebar, lane and toolbar collapse: the canvas grows in both axes while the
+        // window itself keeps its frame. This is the layout change the mode flags; a real
+        // window resize in the same mode must still feed Fit Page (asserted below).
+        fitted.setViewportSize(CGSize(width: 1_137, height: 746))
+        require(fitted.zoomPercent == fittedZoom,
+                "the Focus Mode layout change keeps a Fit Page document at its percentage "
+                    + "(got \(fitted.zoomPercent)%, want \(fittedZoom)%)")
+        require(abs(fitted.scrollYPt - fittedScroll) < 0.5,
+                "the Focus Mode layout change keeps the reading offset "
+                    + "(got \(fitted.scrollYPt), want \(fittedScroll))")
+        require(abs(fitted.fittedPageExtraGapPt - fittedSpacing) < 0.5,
+                "the Focus Mode layout change keeps the fitted-page spacing")
+        fitted.exitFocusReadingMode()
+        fitted.setViewportSize(CGSize(width: 900, height: 700))
+        require(fitted.zoomPercent == fittedZoom && abs(fitted.scrollYPt - fittedScroll) < 0.5,
+                "leaving Focus Mode keeps the fitted percentage and offset too")
+
+        // A real window resize still feeds the Fit Page policy: the same chrome, a taller
+        // window, and a page that now fits larger must be re-fitted.
+        fitted.setViewportSize(CGSize(width: 1_137, height: 886))
+        require(fitted.zoomPercent > fittedZoom,
+                "a taller window still re-fits a Fit Page document "
+                    + "(got \(fitted.zoomPercent)%, was \(fittedZoom)%)")
+    }
+
+    @MainActor
+    private static func focusModeEngine() -> RustEngine {
+        do { return try RustEngine() }
+        catch { fail("FAIL: the focus-mode checks need the Rust engine: \(error)") }
+    }
+
+    // MARK: - Source wiring
+
+    @MainActor
+    private static func focusModeSourceChecks(root: URL) throws {
+        let appSource: String
+        let windowSource: String
+        let focusSource: String
+        do {
+            appSource = try String(contentsOf: root.appendingPathComponent(
+                "apps/macos/Sources/LyraReader/LyraReaderApp.swift"), encoding: .utf8)
+            windowSource = try String(contentsOf: root.appendingPathComponent(
+                "apps/macos/Sources/LyraReaderKit/ReaderWindow.swift"), encoding: .utf8)
+            focusSource = try String(contentsOf: root.appendingPathComponent(
+                "apps/macos/Sources/LyraReaderKit/FocusReadingMode.swift"), encoding: .utf8)
+        } catch {
+            fail("FAIL: could not read the focus-mode sources: \(error)")
+        }
+        guard let viewGroup = appSource.range(of: "CommandGroup(after: .toolbar)"),
+              let focusMenu = appSource.range(of: "FocusModeShortcut.menuTitle") else {
+            fail("FAIL: the View command group does not carry the Focus Mode item")
+        }
+        require(viewGroup.lowerBound < focusMenu.lowerBound,
+                "the Focus Mode command is in the View menu group")
+        require(appSource.contains("keyboardShortcut(FocusModeShortcut.key"),
+                "the View menu registers the focus-mode shortcut constant")
+        require(appSource.contains("focusedState?.toggleFocusReadingMode()"),
+                "the menu item calls the reader's own focus-mode toggle")
+        require(appSource.contains("exitFocusReadingMode()"),
+                "chrome-revealing menu commands leave Focus Mode before opening chrome")
+        require(windowSource.contains("if state.focusReadingMode"),
+                "the reader window switches its top chrome on the focus-mode flag")
+        require(windowSource.contains("FocusModeEscapeHandler(isActive: state.focusReadingMode)"),
+                "the reader window installs the Escape monitor only while focused")
+        require(windowSource.contains(".accessibilityHidden(!state.effectiveSidebarVisible)"),
+                "the hidden sidebar leaves the accessibility tree")
+        require(windowSource.contains("if state.showsScrollIndicatorLane"),
+                "the scroll lane is removed by Focus Mode")
+        require(focusSource.contains(".accessibilityLabel(FocusModeChrome.exitAccessibilityLabel)"),
+                "the exit control is labelled for VoiceOver")
+        require(focusSource.contains(".accessibilityHint(FocusModeChrome.exitAccessibilityHint)"),
+                "the exit control's hint says Escape leaves the mode")
+        require(focusSource.contains(".help(FocusModeChrome.exitHelp)"),
+                "the exit control has a pointer tooltip")
+    }
+
+    // MARK: - Hosted window
+
+    @MainActor
+    private static func focusModeWindowChecks(root: URL) async throws {
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lyra-focus-window-\(UUID())")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let first = scratch.appendingPathComponent("a.pdf")
+        let second = scratch.appendingPathComponent("b.pdf")
+        try FileManager.default.copyItem(
+            at: root.appendingPathComponent("tests/fixtures/text-page.pdf"), to: first)
+        try FileManager.default.copyItem(
+            at: root.appendingPathComponent("tests/fixtures/multipage.pdf"), to: second)
+
+        let state = AppState(engine: try RustEngine())
+        let suite = "lyra-focus-mode-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AIAssistantModel(settings: AISettingsStore(
+            defaults: defaults, keyStore: InMemoryAPIKeyStore(key: nil)))
+        let harness = FocusModeHarness(state: state, model: model)
+        defer { harness.close() }
+        try await harness.mount()
+        state.setDisplayCalibration(.uncalibratedDefault)
+        require(state.newTab(url: first), "the focus-mode window fixture opens as a tab")
+        try await eventually("the focus-mode fixture paints a page", {
+            !state.canvasPageFrames.isEmpty
+        })
+
+        state.sidebarVisible = true
+        state.sidebarTab = .outline
+        state.searchSidebarVisible = false
+        state.rightPanelVisible = true
+        state.contentTextRecovery = "Focus draft"
+        model.selectedTab = .chat
+        state.scroll(toFraction: 0)
+        // Record the baseline only after the drawer's opening animation has settled: its width
+        // drives the canvas width the mode must not change.
+        let expectedPanelWidth = ReaderSidePanelMetrics.totalWidth(
+            contentWidth: state.rightPanelWidthPt)
+        try await eventually("the assistant drawer settles at its open width", {
+            abs(harness.panelTotalWidth - expectedPanelWidth) < 0.5
+        })
+        let expectedViewportWidth = harness.host.bounds.width
+            - ReaderChrome.sidebarTotalWidthPt
+            - ReaderChrome.scrollIndicatorLaneWidthPt
+            - expectedPanelWidth
+        try await eventually("the canvas reports the settled drawer widths", {
+            abs(state.viewportSizePt.width - expectedViewportWidth) < 2
+        })
+        let selection = try await selectFocusModeCharacters(state: state)
+        state.zoomPercent = 120
+        state.scroll(byScreenPoints: 140)
+        let beforeZoom = state.zoomPercent
+        let beforeScroll = state.scrollYPt
+        let beforePage = state.currentPage
+        let beforeViewport = state.viewportSizePt
+        let beforeCanvas = harness.canvasRect
+        let beforePanelWidth = harness.panelTotalWidth
+        let beforeFrame = harness.window.frame
+        let beforeMinSize = harness.window.contentMinSize
+        require(beforeViewport.width > 0 && beforeCanvas.width > 0,
+                "the reading window has a measured canvas before Focus Mode")
+
+        state.toggleFocusReadingMode()
+        require(state.focusReadingMode, "the View menu's toggle enters Focus Mode")
+        try await eventually("Focus Mode replaces the tab strip and toolbar with its title row", {
+            harness.host.layoutSubtreeIfNeeded()
+            return harness.chromeView(.focusBar) != nil
+                && harness.chromeView(.tabStrip) == nil
+                && harness.chromeView(.toolbar) == nil
+                && harness.chromeView(.focusExitButton) != nil
+                && harness.chromeView(.scrollIndicatorLane) == nil
+                && harness.chromeView(.pageHUD) == nil
+                && abs(harness.panelTotalWidth) < 0.5
+                && (harness.chromeRect(.sidebarSlot)?.width ?? 1) < 0.5
+                && abs(state.viewportSizePt.width - harness.host.bounds.width) < 2
+        })
+        guard let focusBar = harness.chromeRect(.focusBar),
+              let exitButton = harness.chromeRect(.focusExitButton) else {
+            fail("FAIL: the focus title row and its exit control have no measured frames")
+        }
+        let canvasRect = harness.canvasRect
+        require(abs(focusBar.height - FocusModeChrome.titleBarHeight) < 0.5,
+                "the focus title row keeps the 44 pt tab-row height (got \(focusBar.height))")
+        require(focusBar.width >= harness.host.bounds.width - 1,
+                "the focus title row spans the window (got \(focusBar.width))")
+        require(!focusBar.intersects(canvasRect),
+                "the focus title row does not overlap the canvas")
+        require(abs(focusBar.maxY - canvasRect.minY) < 1 || abs(canvasRect.maxY - focusBar.minY) < 1,
+                "the canvas begins at the focus title row's edge "
+                    + "(bar \(focusBar), canvas \(canvasRect))")
+        require(exitButton.width > 0 && exitButton.height > 0,
+                "the exit affordance has a real, non-zero frame")
+        require(focusBar.insetBy(dx: -0.5, dy: -0.5).contains(exitButton),
+                "the exit affordance sits inside the reserved title row, not over the page")
+        guard let dragArea = harness.dragAreaRect() else {
+            fail("FAIL: the focus title row has no window drag area")
+        }
+        require(dragArea.width > 20 && abs(dragArea.height - FocusModeChrome.titleBarHeight) < 0.5,
+                "the focus title row keeps the native drag-to-move area "
+                    + "(\(dragArea.width) x \(dragArea.height))")
+        require(canvasRect.height > beforeCanvas.height + 20,
+                "hiding the toolbar and tab strip gives their height to the document "
+                    + "(\(beforeCanvas.height) → \(canvasRect.height))")
+        require(state.viewportSizePt.width > beforeViewport.width + 200,
+                "hiding the sidebar, assistant and scroll lane gives their width to the document "
+                    + "(\(beforeViewport.width) → \(state.viewportSizePt.width))")
+        require(harness.canvasOwnsCentreHit(),
+                "the canvas still receives a click at its centre while focused")
+        require(harness.window.styleMask.contains(.resizable),
+                "the focus window keeps its resizable style")
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            require(harness.window.standardWindowButton(button)?.isHidden == false,
+                    "the native \(button) control remains available in Focus Mode")
+        }
+        require(harness.window.frame == beforeFrame,
+                "entering Focus Mode keeps the existing window frame")
+        require(harness.window.contentMinSize == beforeMinSize,
+                "entering Focus Mode does not change the window's minimum size")
+
+        // The mode must not move the reader: same zoom, same offset, same page.
+        require(state.zoomPercent == beforeZoom,
+                "entering Focus Mode keeps the zoom (\(state.zoomPercent)% vs \(beforeZoom)%)")
+        require(abs(state.scrollYPt - beforeScroll) < 0.01,
+                "entering Focus Mode keeps the reading offset "
+                    + "(\(state.scrollYPt) vs \(beforeScroll))")
+        require(state.currentPage == beforePage, "entering Focus Mode keeps the current page")
+        // Everything the reader was working on is still there, only hidden.
+        require(state.selection?.range == selection,
+                "the text selection survives entering Focus Mode")
+        require(state.contentTextRecovery == "Focus draft",
+                "the content draft survives entering Focus Mode")
+        require(state.sidebarTab == .outline,
+                "the sidebar's selected tab survives entering Focus Mode")
+        require(state.sidebarVisible, "the sidebar's raw open flag survives Focus Mode")
+        require(state.rightPanelVisible,
+                "the assistant's raw open flag survives Focus Mode (it is hidden, not closed)")
+        require(model.selectedTab == .chat,
+                "the assistant keeps its workspace while its drawer is hidden")
+
+        // Escape is the discoverable exit and goes through the real AppKit event monitor.
+        try await escapeThroughInstalledMonitor(harness)
+        try await eventually("Escape restores the reader chrome", {
+            harness.host.layoutSubtreeIfNeeded()
+            return !state.focusReadingMode
+                && harness.chromeView(.tabStrip) != nil
+                && harness.chromeView(.toolbar) != nil
+                && harness.chromeView(.focusBar) == nil
+                && harness.chromeView(.scrollIndicatorLane) != nil
+                && harness.chromeView(.pageHUD) != nil
+                && (harness.chromeRect(.sidebarSlot)?.width ?? 0) > 250
+                && abs(harness.panelTotalWidth - beforePanelWidth) < 0.5
+                && abs(state.viewportSizePt.width - beforeViewport.width) < 2
+        })
+        require(abs(state.viewportSizePt.width - beforeViewport.width) < 2,
+                "leaving Focus Mode restores the canvas width")
+        require(state.zoomPercent == beforeZoom && abs(state.scrollYPt - beforeScroll) < 0.01,
+                "Escape leaves zoom and reading offset unchanged")
+        require(state.selection?.range == selection,
+                "Escape leaves the text selection intact")
+        require(state.rightPanelVisible && state.sidebarVisible,
+                "Escape restores the drawers that were open before Focus Mode")
+        require(state.contentTextRecovery == "Focus draft",
+                "Escape leaves the content draft intact")
+        guard let tabStrip = harness.chromeRect(.tabStrip),
+              let toolbar = harness.chromeRect(.toolbar),
+              let lane = harness.chromeRect(.scrollIndicatorLane) else {
+            fail("FAIL: the restored chrome has no measurable frames")
+        }
+        require(abs(tabStrip.height - TabRowLayout.height) < 0.5,
+                "the restored tab strip has its own height")
+        require(toolbar.height > 20, "the restored toolbar has its own height")
+        require(abs(lane.width - ReaderChrome.scrollIndicatorLaneWidthPt) < 0.5,
+                "the restored scroll lane has its own width")
+
+        // The draft has now been proven to survive Focus Mode and Escape. Resolve it before the
+        // tab switches: an unresolved recovered draft deliberately blocks document changes.
+        state.contentTextRecovery = nil
+
+        // A tab switch and a document switch keep the presentation state.
+        require(state.newTab(url: second), "a second tab opens in the focus-mode window")
+        try await eventually("the second tab's document loads", { state.document?.pageCount == 3 })
+        state.selectTab(0)
+        try await eventually("the first tab returns", { state.document?.pageCount == 1 })
+        state.enterFocusReadingMode()
+        try await eventually("focus mode is active before the tab switch", {
+            harness.chromeView(.focusBar) != nil && harness.chromeView(.tabStrip) == nil
+        })
+        state.selectTab(1)
+        try await eventually("switching tabs keeps Focus Mode and hides its chrome", {
+            harness.host.layoutSubtreeIfNeeded()
+            return state.focusReadingMode
+                && state.document?.pageCount == 3
+                && harness.chromeView(.focusBar) != nil
+                && harness.chromeView(.tabStrip) == nil
+                && harness.chromeView(.toolbar) == nil
+        })
+        require(harness.canvasOwnsCentreHit(),
+                "the switched-to tab's canvas is usable while focused")
+        state.selectTab(0)
+        try await eventually("switching back keeps Focus Mode", {
+            state.focusReadingMode && state.document?.pageCount == 1
+                && harness.chromeView(.focusBar) != nil
+        })
+        require(abs(state.scrollYPt - beforeScroll) < 1,
+                "the first tab's reading offset survives the focus-mode tab switch "
+                    + "(\(state.scrollYPt) vs \(beforeScroll))")
+        require(state.newTab(url: second), "a document switch can open while focused")
+        try await eventually("opening a document while focused keeps the mode", {
+            state.focusReadingMode && state.document?.pageCount == 3
+                && harness.chromeView(.focusBar) != nil
+        })
+        try await escapeThroughInstalledMonitor(harness)
+        try await eventually("Escape exits Focus Mode after a document switch", {
+            !state.focusReadingMode && harness.chromeView(.tabStrip) != nil
+        })
+        require(state.tabs.count == 3, "the tabs opened during Focus Mode remain open")
+
+        // Fit Page is the case where the mode's title-row swap must not be treated as a resize.
+        state.selectTab(0)
+        try await eventually("the fitted tab is active", { state.document?.pageCount == 1 })
+        state.zoomFitPage()
+        let focusedFitZoom = state.zoomPercent
+        let focusedFitScroll = state.scrollYPt
+        state.enterFocusReadingMode()
+        try await eventually("the fitted document is in Focus Mode", {
+            state.focusReadingMode && harness.chromeView(.focusBar) != nil
+        })
+        require(state.zoomPercent == focusedFitZoom,
+                "entering Focus Mode keeps a Fit Page percentage")
+        require(abs(state.scrollYPt - focusedFitScroll) < 0.5,
+                "entering Focus Mode keeps a fitted document's offset")
+        state.exitFocusReadingMode()
+        try await eventually("leaving the fitted document's Focus Mode", {
+            !state.focusReadingMode && harness.chromeView(.tabStrip) != nil
+        })
+        require(state.zoomPercent == focusedFitZoom,
+                "leaving Focus Mode keeps a Fit Page percentage")
+        require(abs(state.scrollYPt - focusedFitScroll) < 0.5,
+                "leaving Focus Mode keeps a fitted document's offset")
+
+        // Closing the window while focused must tear the monitor down, not trap the app in a
+        // half-presented mode. The session owns no process-wide focus state, so the evidence is
+        // that the close path runs after a focused close without a hung event monitor.
+        state.contentTextRecovery = nil
+        state.enterFocusReadingMode()
+        try await eventually("the window is focused before it closes", {
+            state.focusReadingMode && harness.chromeView(.focusBar) != nil
+        })
+        // A real window resize while focused: the native frame still changes and the focus
+        // title row stays in place. The reader's frame is never forced; the user asked for it.
+        let focusedHeight = harness.canvasRect.height
+        harness.window.setContentSize(CGSize(width: 960, height: 660))
+        harness.window.contentView?.layoutSubtreeIfNeeded()
+        try await eventually("the focused window still accepts a resize", {
+            harness.host.layoutSubtreeIfNeeded()
+            return state.focusReadingMode
+                && harness.chromeView(.focusBar) != nil
+                && abs(harness.canvasRect.height - focusedHeight) > 10
+                && harness.window.frame.width >= 959
+        })
+        harness.window.close()
+        try await eventually("focus mode clears when its window closes", {
+            !state.focusReadingMode
+        })
+    }
+
+    // MARK: Window helpers
+
+    @MainActor
+    private static func selectFocusModeCharacters(state: AppState) async throws -> ClosedRange<Int> {
+        guard let engine = state.engine as? RustEngine else {
+            fail("FAIL: the focus-mode selection check needs the Rust engine")
+        }
+        let text = try await engine.textPage(0)
+        let characters = text.chars
+        guard characters.count > 16 else {
+            fail("FAIL: the focus-mode fixture needs a text layer")
+        }
+        guard let placement = state.canvasPageFrames.first(where: { $0.index == 0 }) else {
+            fail("FAIL: the focus-mode fixture's first page is not visible")
+        }
+        let start = characters.firstIndex { $0.unicode > 32 } ?? 0
+        let end = min(start + 10, characters.count - 1)
+        func point(_ index: Int) -> CGPoint {
+            let character = characters[index]
+            return CGPoint(
+                x: placement.leftPt + character.xPt + min(1, character.widthPt / 2),
+                y: placement.topPt + character.yPt + max(1, character.heightPt / 2))
+        }
+        var attempts = 0
+        while state.selection == nil && attempts < 100 {
+            state.beginSelection(at: point(start))
+            attempts += 1
+            if state.selection == nil { try await Task.sleep(for: .milliseconds(20)) }
+        }
+        state.extendSelection(to: point(end))
+        guard let selection = state.selection else {
+            fail("FAIL: the focus-mode fixture produced no text selection")
+        }
+        return selection.range
+    }
+
+    /// Drives the Escape path through the local monitor the reader window actually installed.
+    ///
+    /// The event is not posted into the queue: this check process does not run
+    /// `NSApplication.run()`, so pumping the application event loop here would hand the main
+    /// task to AppKit's queue drain. Creating the key event and calling the installed monitor's
+    /// own consume step exercises the same decision and the same exit closure the AppKit monitor
+    /// invokes on a real key press.
+    @MainActor
+    private static func escapeThroughInstalledMonitor(_ harness: FocusModeHarness) async throws {
+        harness.window.makeKey()
+        harness.window.orderFrontRegardless()
+        guard let monitor = harness.findEscapeMonitor() else {
+            fail("FAIL: the reader window did not install the Escape monitor")
+        }
+        require(monitor.isMonitoring, "Focus Mode installs the local Escape monitor")
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: harness.window.windowNumber, context: nil,
+            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
+            isARepeat: false, keyCode: 53) else {
+            fail("FAIL: could not create the Escape key event")
+        }
+        require(monitor.consume(event),
+                "the installed Escape monitor consumes an unmodified Escape key")
+        require(!harness.state.focusReadingMode,
+                "Escape leaves Focus Mode through the installed monitor")
+        try await eventually("the Escape monitor is removed once Focus Mode ends", {
+            harness.findEscapeMonitor()?.isMonitoring != true
+        })
+    }
+}
