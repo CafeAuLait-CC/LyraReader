@@ -637,6 +637,14 @@ struct ReaderChecks {
             try await rightPanelChecks(root: root)
             return
         }
+        // Same-window split reading on its own
+        // (`LyraReaderChecks --check-split-reading .`).
+        if CommandLine.arguments.contains("--check-split-reading") {
+            // Accept the root on either side of the flag, as the perf-trace check does.
+            let root = checkRoot(CommandLine.arguments.dropFirst().first { !$0.hasPrefix("--") })
+            try await splitReadingChecks(root: root)
+            return
+        }
         // The developer performance panel on its own
         // (`LyraReaderChecks --check-performance-panel .`).
         if CommandLine.arguments.contains("--check-performance-panel") {
@@ -1373,6 +1381,12 @@ struct ReaderChecks {
             }),
             ("right-panel", {
                 try await rightPanelChecks(root: root)
+            }),
+            ("split-reading", {
+                // Same-window split: the window grows instead of narrowing the document, the
+                // second document is independent, the Lyra pane reuses the assistant, and a
+                // narrow screen clamps the second pane rather than the primary document.
+                try await splitReadingChecks(root: root)
             }),
             ("performance-panel", {
                 try await performancePanelChecks(root: root)

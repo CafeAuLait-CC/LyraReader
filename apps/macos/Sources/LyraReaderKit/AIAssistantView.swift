@@ -740,15 +740,24 @@ public struct AIAssistantRightPanelContent: View {
     /// conversation is not discarded when the panel closes; the summary tab must not preload
     /// document-wide scans while it is clipped away.
     private let isActive: Bool
+    /// False when the host draws its own close control (the full-height Lyra split pane).
+    private let showsCloseButton: Bool
+    /// True when the host makes the assistant actively visible without `aiToolsVisible`.
+    private let hostedActive: Bool
 
-    public init(state: AppState, model: AIAssistantModel, isActive: Bool = true) {
+    public init(state: AppState, model: AIAssistantModel, isActive: Bool = true,
+                showsCloseButton: Bool = true, hostedActive: Bool = false) {
         self.state = state
         self.model = model
         self.isActive = isActive
+        self.showsCloseButton = showsCloseButton
+        self.hostedActive = hostedActive
     }
 
     public var body: some View {
-        AIReadingSidebar(state: state, navigation: model, reading: model.readingWorkspace, isActive: isActive)
+        AIReadingSidebar(state: state, navigation: model, reading: model.readingWorkspace,
+                         isActive: isActive, showsCloseButton: showsCloseButton,
+                         hostedActive: hostedActive)
     }
 
 }

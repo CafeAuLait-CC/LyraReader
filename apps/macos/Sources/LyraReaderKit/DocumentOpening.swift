@@ -534,7 +534,10 @@ public final class LyraReaderAppDelegate: NSObject, NSApplicationDelegate {
         _ sender: NSApplication
     ) -> NSApplication.TerminateReply {
         guard !terminationResolutionInProgress else { return .terminateCancel }
-        let coordinator = QuitUnsavedCoordinator(windows: registry.sessions.map(\.state))
+        // A split window owns a second document state that is not a registry session of its own;
+        // Quit must still offer its drafts instead of dropping the pane with the process.
+        let coordinator = QuitUnsavedCoordinator(
+            windows: registry.sessions.flatMap(\.windowCloseStates))
         let documents = coordinator.documents()
         guard !documents.isEmpty else { return .terminateNow }
         let decision = coordinator.decision(for: documents)
@@ -564,4 +567,3 @@ public final class LyraReaderAppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 }
-

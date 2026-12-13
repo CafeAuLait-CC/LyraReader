@@ -238,6 +238,13 @@ extension ReaderChecks {
             return find(excerpt).first { $0.id == "excerpt-card" }!.bounds.height > collapsed + 100
         })
         try captureReadingInteraction(excerpt, name: "translation-excerpt-expanded")
+        // The expanded card's "Less" action is a native overlay placed from measured line
+        // geometry; the height above can grow a layout pass before that overlay exists. Wait for
+        // the real control instead of clicking a view that has not been placed yet.
+        try await eventually("the expanded excerpt exposes its Less control", {
+            excerpt.layoutSubtreeIfNeeded()
+            return find(excerpt).contains { $0.id == "excerpt-more" }
+        })
         click("excerpt-more", in: excerpt)
         try await eventually("Less restores the compact source card", {
             excerpt.layoutSubtreeIfNeeded()

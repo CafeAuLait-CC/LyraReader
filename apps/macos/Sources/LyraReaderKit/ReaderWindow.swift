@@ -81,6 +81,21 @@ public struct ReaderWindow: View {
     /// (see `ReaderSession`).
     private let previewPanels: ReferencePreviewPanelController
     private let integratesTitlebar: Bool
+    /// The narrowest width this pane accepts. The app's own window uses 900 (the design's
+    /// minimum); the split root pins the primary pane explicitly and lets a second pane be
+    /// narrower, so it passes 0 there.
+    private let minimumContentWidth: CGFloat
+    /// The primary pane's assistant drawer in a Lyra split. The same assistant is rendered at
+    /// full height beside it, so drawing the drawer too would duplicate the content (and its
+    /// accessibility tree). The assistant's state stays in `AIAssistantModel`, so this is a
+    /// presentation-only suppression.
+    private let suppressesAssistantDrawer: Bool
+    /// Whether this pane should report `isDocumentEdited` to the window. In a document split the
+    /// split root combines both panes instead, so a clean pane cannot hide the other's drafts.
+    private let reportsWindowEdited: Bool
+    /// Whether this pane draws the full main toolbar. A narrow second document pane uses
+    /// ``ReaderCompactPaneHeader`` instead, which cannot overflow at its minimum width.
+    private let showsMainToolbar: Bool
     /// Tracked so a toggle made while the window edge is being dragged changes layout at once
     /// instead of animating against the pointer (see ``WindowLiveResizeReporter``).
     @State private var isLiveResizing = false
@@ -95,13 +110,21 @@ public struct ReaderWindow: View {
         opener: DocumentOpenCoordinator,
         previewPanels: ReferencePreviewPanelController = .shared,
         integratesTitlebar: Bool = false,
-        aiAssistant: AIAssistantModel? = nil
+        aiAssistant: AIAssistantModel? = nil,
+        minimumContentWidth: CGFloat = 900,
+        suppressesAssistantDrawer: Bool = false,
+        showsMainToolbar: Bool = true,
+        reportsWindowEdited: Bool = true
     ) {
         self.state = state
         _documentKnowledge = ObservedObject(wrappedValue: state.documentKnowledge)
         self.opener = opener
         self.previewPanels = previewPanels
         self.integratesTitlebar = integratesTitlebar
+        self.minimumContentWidth = minimumContentWidth
+        self.suppressesAssistantDrawer = suppressesAssistantDrawer
+        self.showsMainToolbar = showsMainToolbar
+        self.reportsWindowEdited = reportsWindowEdited
         _aiAssistant = StateObject(wrappedValue: aiAssistant ?? AIAssistantModel())
     }
 
@@ -113,10 +136,14 @@ public struct ReaderWindow: View {
             readerTopChrome
             readerContent
         }
-        .frame(minWidth: 900, minHeight: 600)
+        .frame(minWidth: minimumContentWidth, minHeight: 600)
         .background(LyraReaderTheme.windowBg)
         .background(WindowLiveResizeReporter { isLiveResizing = $0 })
-        .background(DocumentEditedReporter(isEdited: state.tabs.indices.contains { state.tabHasUnsavedChanges($0) }))
+        .background {
+            if reportsWindowEdited {
+                DocumentEditedReporter(isEdited: state.tabs.indices.contains { state.tabHasUnsavedChanges($0) })
+            }
+        }
         // Escape is the discoverable second exit. The monitor is active only while Focus Mode
         // is on and leaves text editors, sheets and other windows to their own Escape handling.
         .background(FocusModeEscapeHandler(isActive: state.focusReadingMode) {
@@ -156,6 +183,7 @@ public struct ReaderWindow: View {
         // viewport updates (and releases one rebuild) for the slide, because a loaded machine can
         // take longer per frame than the ordinary coalescing window.
         .onChange(of: state.rightPanelVisible) { _, _ in
+            guard !suppressesAssistantDrawer else { return }
             state.noteRightPanelVisibilityChange(animated: panelAnimation != nil)
         }
         .onChange(of: state.contentEditInspectorVisible) { _, _ in
@@ -247,9 +275,11 @@ public struct ReaderWindow: View {
     /// page horizontally while preserving its vertical scroll position.
     private var assistantDrawer: some View {
         ReaderSidePanel(
-            isVisible: state.effectiveRightPanelVisible,
+            isVisible: assistantDrawerVisible,
             contentWidth: state.rightPanelWidthPt,
-            progressOverride: state.transitionProgressOverride?.panel,
+            // A pinned transition progress is a measurement seam for the drawer being drawn;
+            // when the Lyra split owns the assistant there is no drawer to reveal.
+            progressOverride: suppressesAssistantDrawer ? nil : state.transitionProgressOverride?.panel,
             accessibilityLabel: "AI assistant panel",
             onResizeBegan: { state.beginRightPanelResize() },
             onResize: { state.resizeRightPanel(to: $0) },
@@ -258,10 +288,21 @@ public struct ReaderWindow: View {
             AIAssistantRightPanelContent(
                 state: state,
                 model: aiAssistant,
-                isActive: state.rightPanelVisible && state.document != nil
+                // Master keeps the hidden drawer's assistant active in Focus Mode; the one
+                // addition here is that a Lyra split must not run a second hidden copy of the
+                // assistant beside its full-height pane.
+                isActive: !suppressesAssistantDrawer
+                    && state.rightPanelVisible && state.document != nil
             )
         }
         .animation(panelAnimation, value: state.rightPanelVisible)
+    }
+
+    /// Whether the assistant drawer really occupies width. In a Lyra split the assistant is the
+    /// full-height pane beside this reader, so the drawer keeps its state (`rightPanelVisible`,
+    /// width, model) but is not drawn a second time.
+    private var assistantDrawerVisible: Bool {
+        !suppressesAssistantDrawer && state.effectiveRightPanelVisible
     }
 
     /// The developer-facing performance panel, in the same right-hand drawer host as the
@@ -299,8 +340,14 @@ public struct ReaderWindow: View {
                 .padding(.leading, integratesTitlebar ? TabRowLayout.tabStripLeadingInset : 0)
                 .background(LyraReaderTheme.tabbarBg)
                 .background(ReaderChromeMarkerHost(kind: .tabStrip))
-            ReaderToolbar(state: state)
-                .background(ReaderChromeMarkerHost(kind: .toolbar))
+            if showsMainToolbar {
+                ReaderToolbar(state: state)
+                    .background(ReaderChromeMarkerHost(kind: .toolbar))
+            } else {
+                // A split pane can be narrower than the compact main toolbar; this keeps the
+                // same 46 pt height so both panes' canvases start on one line.
+                ReaderCompactPaneHeader(state: state)
+            }
         }
     }
 
@@ -738,11 +785,15 @@ public struct ReaderWindow: View {
         guard !state.pageOverviewVisible, state.document != nil else { return 0 }
         var inset: CGFloat = 0
 
-        let panelVisible = state.rightPanelVisible || state.performancePanelVisible
+        let panelVisible = assistantDrawerVisible || state.performancePanelVisible
         let panelProgress = state.transitionProgressOverride?.panel
             ?? (panelVisible ? 1 : 0)
-        inset += ReaderSidePanelMetrics.totalWidth(contentWidth: state.rightPanelWidthPt)
-            * CGFloat(min(max(panelProgress, 0), 1))
+        // A pinned progress cannot reveal a drawer the Lyra split suppresses; it still applies
+        // to the performance panel, which shares the slot and is not suppressed.
+        if !suppressesAssistantDrawer || state.performancePanelVisible {
+            inset += ReaderSidePanelMetrics.totalWidth(contentWidth: state.rightPanelWidthPt)
+                * CGFloat(min(max(panelProgress, 0), 1))
+        }
 
         if state.searchSidebarVisible {
             inset += ReaderChrome.sidebarTotalWidthPt
