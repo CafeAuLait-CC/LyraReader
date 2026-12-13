@@ -32,6 +32,19 @@ add_custom_target(lyra_reader_build
     COMMENT "Checking/building the Rust document service"
     VERBATIM)
 add_dependencies(lyra_reader_rust lyra_reader_build)
+
+# Compile against tracked headers independently; Rust is needed only at final link.
+add_library(lyrareader_platform INTERFACE)
+target_include_directories(lyrareader_platform INTERFACE src)
+target_link_libraries(lyrareader_platform INTERFACE ICU::i18n ICU::uc
+    Qt6::Quick Qt6::QuickControls2 Qt6::Concurrent Qt6::Widgets Qt6::PrintSupport
+    Qt6Keychain::Qt6Keychain Threads::Threads)
+target_link_libraries(lyra_reader_rust INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
+if(WIN32)
+    target_link_libraries(lyra_reader_rust INTERFACE userenv ws2_32 bcrypt ntdll)
+elseif(UNIX AND NOT APPLE)
+    target_link_libraries(lyra_reader_rust INTERFACE m rt util)
+endif()
 add_library(lyrareader_shell STATIC src/ReadingScrollMemory.cpp src/ReadingScrollMemory.h src/ReadingMarkdown.cpp src/ReadingMarkdown.h src/ReadingSourceHighlight.cpp src/ReadingSourceHighlight.h src/ReadingTextGeometry.cpp src/ReadingTextGeometry.h src/WheelPolicy.cpp src/WheelPolicy.h src/QuitCoordinator.cpp src/QuitCoordinator.h src/SignatureArtwork.cpp src/SignatureArtwork.h src/DisplayCalibration.cpp src/DisplayCalibration.h src/AuxiliaryWindowPolicy.cpp src/AuxiliaryWindowPolicy.h src/ReaderController.cpp src/ReaderController.h src/ReaderAi.cpp src/ReaderSummary.cpp src/ReaderSummaryBatch.cpp src/ReaderTranslation.cpp src/ReaderPassages.cpp src/PageItem.cpp src/PageItem.h src/CropItem.cpp src/CropItem.h src/WorkspaceController.cpp src/WorkspaceController.h src/CredentialStore.cpp src/CredentialStore.h src/AnnotationOverlay.cpp src/AnnotationOverlay.h src/PaperAppearance.cpp src/PaperAppearance.h src/PdfPrintJob.cpp src/PdfPrintJob.h src/RasterCache.cpp src/RasterCache.h src/RasterJobs.cpp src/RasterJobs.h src/RenderBudget.cpp src/RenderBudget.h src/BudgetedTexture.cpp src/BudgetedTexture.h src/NativeRaster.cpp src/NativeRaster.h src/PreviewController.cpp src/PreviewController.h)
 target_sources(lyrareader_shell PRIVATE src/AnnotationPassageText.cpp src/AnnotationPassageText.h)
 target_sources(lyrareader_shell PRIVATE src/OutlineSidebarModel.cpp src/OutlineSidebarModel.h)
@@ -43,18 +56,11 @@ target_sources(lyrareader_shell PRIVATE src/ContentDragItem.cpp src/ContentDragI
 target_sources(lyrareader_shell PRIVATE src/RenderTrace.cpp src/RenderTrace.h)
 target_sources(lyrareader_shell PRIVATE src/RecentCoverCache.cpp src/RecentCoverCache.h)
 target_sources(lyrareader_shell PRIVATE src/WindowGeometryActivity.cpp src/WindowGeometryActivity.h)
-target_include_directories(lyrareader_shell PUBLIC src)
 target_sources(lyrareader_shell PRIVATE src/ReaderDocumentReading.cpp src/ReaderRegionPersistence.cpp)
 target_sources(lyrareader_shell PRIVATE src/FileDialogNavigation.cpp src/FileDialogNavigation.h)
 target_sources(lyrareader_shell PRIVATE src/DateFormatting.cpp src/DateFormatting.h src/AuditController.cpp src/AuditController.h src/NavigationController.cpp src/NavigationController.h)
 target_sources(lyrareader_shell PRIVATE src/ConnectionTestController.cpp src/ConnectionTestController.h)
-target_link_libraries(lyrareader_shell PUBLIC ICU::i18n ICU::uc)
-target_link_libraries(lyrareader_shell PUBLIC Qt6::Quick Qt6::QuickControls2 Qt6::Concurrent Qt6::Widgets Qt6::PrintSupport Qt6Keychain::Qt6Keychain lyra_reader_rust Threads::Threads ${CMAKE_DL_LIBS})
-if(WIN32)
-    target_link_libraries(lyrareader_shell PUBLIC userenv ws2_32 bcrypt ntdll)
-elseif(UNIX AND NOT APPLE)
-    target_link_libraries(lyrareader_shell PUBLIC m rt util)
-endif()
+target_link_libraries(lyrareader_shell PUBLIC lyrareader_platform)
 find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
 set(LYRA_READER_APP_ICON_SOURCE "${LYRA_READER_ROOT}/apps/macos/Support/AppIcon.icns")
 set(LYRA_READER_APP_ICON_SCRIPT "${LYRA_READER_ROOT}/scripts/extract-app-icon.py")
@@ -74,9 +80,11 @@ foreach(ICON_SIZE 16 32 64 128 256 512 1024)
     set_source_files_properties("${ICON_PNG}" PROPERTIES QT_RESOURCE_ALIAS "application-icons/${ICON_SIZE}.png")
     list(APPEND LYRA_READER_APP_ICON_FILES "${ICON_PNG}")
 endforeach()
-qt_add_executable(LyraReader src/main.cpp src/ApplicationIcon.cpp)
+add_library(lyrareader_main_objects OBJECT src/main.cpp src/ApplicationIcon.cpp)
+target_link_libraries(lyrareader_main_objects PRIVATE lyrareader_platform)
+qt_add_executable(LyraReader $<TARGET_OBJECTS:lyrareader_main_objects>)
 qt_add_resources(LyraReader application_icon PREFIX "/" FILES ${LYRA_READER_APP_ICON_FILES})
-target_link_libraries(LyraReader PRIVATE lyrareader_shell)
+target_link_libraries(LyraReader PRIVATE lyrareader_shell lyra_reader_rust)
 set(LYRA_READER_QML_FILES qml/NoteBadge.qml qml/ContentResizeHandles.qml qml/Main.qml qml/LyraReaderTheme.qml qml/LyraToolButton.qml qml/LyraCheckBox.qml qml/SecondaryToolStrip.qml qml/DocumentReading.qml qml/AiPrereadingWorkflow.qml qml/AiSummaryWorkflow.qml
     qml/PlacedTextEditing.qml qml/PlacedTextLayer.qml qml/AnnotationNotePaper.qml qml/ContentTextLayer.qml qml/PaperRegion.qml qml/PaperStaticRegion.qml qml/PaperTearEdges.qml qml/TranslationLayer.qml qml/ExportTools.qml qml/AiRegionCard.qml qml/RegionPaperSurface.qml qml/RegionNotes.qml qml/AuditDialog.qml
     qml/SettingsWindow.qml qml/AiTaskReviewWindow.qml qml/PdfPreviewWindow.qml qml/ReaderChrome.qml qml/SecondaryTools.qml qml/FillSignTools.qml qml/FillSignInspector.qml qml/TypedSignatureDialog.qml qml/DrawnSignatureDialog.qml qml/SignaturePad.qml qml/ContentEditing.qml qml/ContentInspector.qml qml/ContentPageLayer.qml qml/ContentAlignmentGuides.qml qml/WelcomeView.qml qml/ReaderSidebar.qml qml/OutlineSidebar.qml qml/AnnotationSidebar.js qml/DocumentCanvas.qml qml/PageTextView.qml qml/PageInteraction.qml
@@ -142,9 +150,19 @@ if(BUILD_TESTING)
     qt_add_resources(LyraReaderIconChecks application_icon_check PREFIX "/" FILES ${LYRA_READER_APP_ICON_FILES})
     add_test(NAME LyraReaderIconChecks COMMAND LyraReaderIconChecks)
     set_tests_properties(LyraReaderIconChecks PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    qt_add_executable(LyraReaderChecks tests/ReaderChecks.cpp)
-    add_dependencies(LyraReaderChecks LyraReaderCheckFixtures)
-    target_link_libraries(LyraReaderChecks PRIVATE lyrareader_shell Qt6::Test Qt6::Network)
+    # One QTest object/registry, with unchanged slot order and separately compiled bodies.
+    # Small QObject headers keep moc from parsing the full test implementations.
+    add_library(lyrareader_checks_objects OBJECT
+        tests/ReaderChecks.cpp tests/ReaderChecks.h
+        tests/ReaderChecksFixtures.h tests/ReaderChecksSupport.h tests/ReaderChecksSupport.cpp
+        tests/ReaderChecksWindow.cpp tests/ReaderChecksReading.cpp
+        tests/ReaderChecksAnnotations.cpp tests/ReaderChecksAi.cpp
+        tests/ReaderChecksSummary.cpp tests/ReaderChecksTranslation.cpp
+        tests/ReaderChecksNotes.cpp tests/ReaderChecksContent.cpp tests/ReaderChecksDocument.cpp)
+    add_dependencies(lyrareader_checks_objects LyraReaderCheckFixtures)
+    target_link_libraries(lyrareader_checks_objects PRIVATE lyrareader_platform Qt6::Test Qt6::Network)
+    qt_add_executable(LyraReaderChecks $<TARGET_OBJECTS:lyrareader_checks_objects>)
+    target_link_libraries(LyraReaderChecks PRIVATE lyrareader_shell lyra_reader_rust Qt6::Test Qt6::Network)
     qt_add_resources(LyraReaderChecks check_qml_resources PREFIX "/" FILES ${LYRA_READER_QML_FILES} tests/MultiplyCheck.qml)
     qt_add_shaders(LyraReaderChecks check_annotation_shaders BATCHABLE PREFIX "/shaders" BASE "shaders" FILES shaders/annotation.vert shaders/annotation.frag shaders/paper.vert shaders/paper.frag)
     if(QT_CORE_LIBRARY_TYPE STREQUAL "SHARED_LIBRARY")
