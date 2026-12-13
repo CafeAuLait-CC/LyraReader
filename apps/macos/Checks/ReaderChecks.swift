@@ -452,6 +452,14 @@ struct ReaderChecks {
             try await focusModeChecks(root: checkRoot(rootArgument))
             return
         }
+        if CommandLine.arguments.contains("--check-cross-page-selection") {
+            // Targeted run for the cross-page selection work, same root-argument convention as
+            // the other focused checks. The suite is also registered in the full list.
+            let rootArgument = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("--") }
+            try await crossPageSelectionChecks(root: checkRoot(rootArgument))
+            print("Cross-page selection checks passed")
+            return
+        }
         if CommandLine.arguments.contains("--check-fill-and-sign") {
             try await fillSignChecks(root: fastRoot)
             return
@@ -1516,6 +1524,11 @@ struct ReaderChecks {
                 // suite freezes the pre-change click semantics, the filtered/fallback page list,
                 // tab restore, and the page-edit remap rule. Pure state: no window or surface.
                 try await pageSelectionChecks(root: root)
+            }),
+            ("cross-page-selection", {
+                // Real multi-page drag through the canvas' selection entry points, on a fixture
+                // with repeated running headers/footers and on the two-column fixture.
+                try await crossPageSelectionChecks(root: root)
             }),
             ("document-transaction", {
                 // The pre-change freeze for the page-edit transaction/recovery state, compared

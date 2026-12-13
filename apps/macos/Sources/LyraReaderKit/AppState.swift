@@ -1619,10 +1619,99 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 }
 
-/// A selection: a page and an inclusive character range in its text layer.
+    /// A text selection: an ordered list of page fragments plus the drag's fixed anchor and
+    /// moving end.
+    ///
+    /// The one-page form is still the common case and keeps its exact old meaning: `page` is that
+    /// page and `range` is the same inclusive character range. `fragments` is the general form
+    /// used by copy, the AI context, the highlight and markup; it always describes the same
+    /// characters those consumers act on, including the running header/footer ranges Rust
+    /// removed from a cross-page selection. The ordering rule lives in `lyra-reader-text`, not
+    /// here; this type only carries the result.
     public struct Selection: Equatable, Sendable {
-        public let page: Int
-        public let range: ClosedRange<Int>
+        /// One end of a drag, in 0-based page and character indices.
+        public struct Endpoint: Equatable, Sendable {
+            public let page: Int
+            public let index: Int
+
+            public init(page: Int, index: Int) {
+                self.page = page
+                self.index = index
+            }
+        }
+
+        /// One page's part of a selection. `range` is inclusive in the page's character array;
+        /// `excluded` are the running header/footer ranges the margin model removed.
+        public struct Fragment: Equatable, Sendable {
+            public let page: Int
+            public let range: ClosedRange<Int>
+            public let excluded: [ClosedRange<Int>]
+
+            public init(
+                page: Int,
+                range: ClosedRange<Int>,
+                excluded: [ClosedRange<Int>] = []
+            ) {
+                self.page = page
+                self.range = range
+                self.excluded = excluded
+            }
+
+            /// The contiguous runs the annotation model can represent. An exclusion at either
+            /// end shortens the run; a middle exclusion splits it instead of silently marking
+            /// the running header.
+            public var textRuns: [ClosedRange<Int>] {
+                var runs: [ClosedRange<Int>] = []
+                var cursor = range.lowerBound
+                for excludedRange in excluded {
+                    if excludedRange.lowerBound > cursor {
+                        runs.append(cursor...(excludedRange.lowerBound - 1))
+                    }
+                    cursor = max(cursor, excludedRange.upperBound + 1)
+                    if cursor > range.upperBound { return runs }
+                }
+                if cursor <= range.upperBound { runs.append(cursor...range.upperBound) }
+                return runs
+            }
+        }
+
+        /// Where the drag began. Does not move while the end extends.
+        public let anchor: Endpoint
+        /// Where the drag currently ends; may be before the anchor.
+        public let end: Endpoint
+        /// Ascending page order. Pages without a text layer contribute no fragment.
+        public let fragments: [Fragment]
+
+        public init(anchor: Endpoint, end: Endpoint, fragments: [Fragment]) {
+            self.anchor = anchor
+            self.end = end
+            self.fragments = fragments
+        }
+
+        /// A selection the shell created without a drag (a search hit, a saved location, an
+        /// annotation). Keeps the pre-cross-page meaning exactly; no margin exclusion applies.
+        public init(page: Int, range: ClosedRange<Int>) {
+            self.init(
+                anchor: Endpoint(page: page, index: range.lowerBound),
+                end: Endpoint(page: page, index: range.upperBound),
+                fragments: [Fragment(page: page, range: range)]
+            )
+        }
+
+        /// The page of the moving end. Compatibility for consumers that act on "the page the
+        /// selection is on"; cross-page-aware consumers use `fragments`.
+        public var page: Int { end.page }
+
+        /// The moving end's inclusive range on its page.
+        public var range: ClosedRange<Int> {
+            fragment(on: end.page)?.range ?? end.index...end.index
+        }
+
+        public var isSinglePage: Bool { anchor.page == end.page }
+
+        public func fragment(on page: Int) -> Fragment? {
+            fragments.first { $0.page == page }
+        }
     }
 
     @Published public private(set) var selection: Selection?
@@ -1682,7 +1771,20 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// is no selection.
     public var translationSelectionAction: TranslationSelectionAction? {
         guard let selection else { return nil }
-        return inPlaceTranslation.action(for: selection.range, page: selection.page)
+        return inPlaceTranslation.action(for: translationScopes(for: selection))
+    }
+
+    /// The contiguous page/runs a translation or flip acts on.
+    ///
+    /// A cross-page selection contributes one scope per non-excluded run, so a running header
+    /// that Rust removed is not sent to the model. A one-page selection contributes exactly its
+    /// old range.
+    private func translationScopes(
+        for selection: Selection
+    ) -> [(page: Int, range: ClosedRange<Int>)] {
+        selection.fragments.flatMap { fragment in
+            fragment.textRuns.map { (fragment.page, $0) }
+        }
     }
 
     public var translationSelectionTitle: String {
@@ -1711,30 +1813,36 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             translationNotice = "Select text on the page first; there is nothing to translate."
             return false
         }
-        switch inPlaceTranslation.action(for: selection.range, page: selection.page) {
+        let scopes = translationScopes(for: selection)
+        switch inPlaceTranslation.action(for: scopes) {
         case .showOriginal:
-            for entry in inPlaceTranslation.entries(overlapping: selection.range,
-                                                     page: selection.page) {
-                inPlaceTranslation.showOriginal(entry.key)
+            for (page, range) in scopes {
+                for entry in inPlaceTranslation.entries(overlapping: range, page: page) {
+                    inPlaceTranslation.showOriginal(entry.key)
+                }
             }
             return true
         case .showTranslation:
-            for entry in inPlaceTranslation.entries(overlapping: selection.range,
-                                                     page: selection.page) {
-                inPlaceTranslation.showTranslation(entry.key)
+            for (page, range) in scopes {
+                for entry in inPlaceTranslation.entries(overlapping: range, page: page) {
+                    inPlaceTranslation.showTranslation(entry.key)
+                }
             }
             return true
         case .cancel:
-            for overlay in translationOverlays where overlay.page == selection.page
-                && overlay.isTranslating
-                && overlay.range?.overlaps(selection.range) == true {
+            for overlay in translationOverlays where overlay.isTranslating {
+                guard scopes.contains(where: { page, range in
+                    overlay.page == page && overlay.range?.overlaps(range) == true
+                }) else { continue }
                 inPlaceTranslation.cancel(overlay.id)
             }
             return true
         case .retry:
-            for overlay in translationOverlays where overlay.page == selection.page {
+            for overlay in translationOverlays {
                 guard case .failed = overlay.phase else { continue }
-                guard overlay.range?.overlaps(selection.range) == true else { continue }
+                guard scopes.contains(where: { page, range in
+                    overlay.page == page && overlay.range?.overlaps(range) == true
+                }) else { continue }
                 inPlaceTranslation.retry(overlay.id)
             }
             return true
@@ -1776,12 +1884,17 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     private func beginInPlaceTranslation(_ selection: Selection) async {
-        guard let textPage = await translationTextPage(selection.page) else {
-            translationNotice = "The text layer for this page could not be read, so nothing was sent."
-            return
+        var targets: [TranslationTarget] = []
+        for fragment in selection.fragments {
+            guard let textPage = await translationTextPage(fragment.page) else {
+                translationNotice = "The text layer for page \(fragment.page + 1) could not be read, so nothing was sent."
+                return
+            }
+            for range in fragment.textRuns {
+                targets.append(contentsOf: TranslationTargetResolver.targets(
+                    page: fragment.page, range: range, textPage: textPage))
+            }
         }
-        let targets = TranslationTargetResolver.targets(
-            page: selection.page, range: selection.range, textPage: textPage)
         guard !targets.isEmpty else {
             translationNotice = "The selection has no text to translate."
             return
@@ -2376,10 +2489,16 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     private func currentReaderLocationRecord() -> ReaderLocationRecord {
         let location = currentReaderLocation()
+        // Saved reading positions stay a one-page mirror. A cross-page selection is restored
+        // from nothing rather than truncated to one page's range: the latter would silently
+        // highlight and copy a different passage after reopening.
+        let persistedSelection = location.selection.flatMap { selection in
+            selection.isSinglePage ? selection : nil
+        }
         return ReaderLocationRecord(
             page: UInt32(location.page),
             scrollYPt: Double(location.scrollYPt),
-            selection: location.selection.map { selection in
+            selection: persistedSelection.map { selection in
                 ReaderSelectionRecord(
                     page: UInt32(selection.page),
                     start: UInt32(selection.range.lowerBound),
@@ -2820,7 +2939,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     private struct PendingMarkSelection {
         let id: UUID
         /// The character a drag from the press point would anchor a text selection at.
-        let textAnchor: (page: Int, index: Int)?
+        let textAnchor: Selection.Endpoint?
     }
     private var pendingMarkSelection: PendingMarkSelection?
     private var pendingNoteToggleID: UUID?
@@ -3144,7 +3263,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         var pageEditPendingOperations: [String]
         var pageEditIsApplied: Bool
         var selection: Selection?
-        var selectionAnchor: Int?
+        var selectionAnchor: Selection.Endpoint?
         var searchHits: [SearchHit]
         var currentHitIndex: Int?
         var searchError: String?
@@ -3291,7 +3410,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// one). A failure keeps the previous hits instead of presenting them as "No matches".
     @Published public private(set) var searchError: String?
     /// Character the drag started on, so extending the selection stays anchored.
-    private var selectionAnchor: Int?
+    private var selectionAnchor: Selection.Endpoint?
     /// 1×1 texture drawn as a translucent quad over selected characters — the same
     /// textured-quad pipeline the pages use, so selection needs no new GPU path.
     private lazy var selectionImage = PageImage(
@@ -4176,6 +4295,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 reloadVisiblePages()
                 restoreReadingPosition(for: url)
             }
+            // The running header/footer model needs a bounded page sample, not the first
+            // frame. It is queued after the visible rasters so opening the paper is unchanged.
+            prepareSelectionMarginsIfNeeded()
             loadOutline()
             loadThumbnails()
             loadReferences()
@@ -4532,6 +4654,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         searchError = nil
         selection = nil
         selectionAnchor = nil
+        selectionDragPoint = nil
+        selectionCoveragePending = false
+        stopSelectionAutoScroll()
+        selectionMarginsReady = false
+        selectionMarginsPreparing = false
+        selectionMarginEvidence = "unprepared"
         inPlaceTranslation.reset()
         translationOverlays = []
         translationNotice = nil
@@ -5427,6 +5555,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// True while a finished selection is being turned into a mark, so the canvas' mouse-up
     /// path cannot recursively add a second annotation for the same selection.
     private var isMarkingTextSelection = false
+    /// The annotations the last selection mark created, so the note path can attach its note to
+    /// the anchor page's run instead of searching the whole cache for an equal range.
+    private var lastMarkedSelectionAnnotations: [Annotation] = []
 
     /// Turns the current selection into an annotation.
     ///
@@ -5441,33 +5572,68 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         note: String = ""
     ) -> Bool {
         guard let selection, let url = document?.url else { return false }
+        guard !selectionCoveragePending else {
+            statusMessage = "The selection is still loading; try again in a moment"
+            return false
+        }
         if annotationsURL == nil { loadAnnotations(for: url) }
 
         let stamp = Self.annotationCreationStamp?()
             ?? (id: UUID(), createdAt: Date())
-        let annotation = Annotation(
-            id: stamp.id,
-            kind: kind,
-            page: selection.page,
-            start: selection.range.lowerBound,
-            end: selection.range.upperBound,
-            color: color,
-            note: note,
-            createdAt: stamp.createdAt
-        )
-        guard validateNewAnnotation(annotation) else { return false }
+        var created: [Annotation] = []
+        var noteAttached = false
+        for fragment in selection.fragments {
+            for run in fragment.textRuns {
+                let carriesNote = !noteAttached && !note.isEmpty
+                    && fragment.page == selection.anchor.page
+                if carriesNote { noteAttached = true }
+                let annotation = Annotation(
+                    id: created.isEmpty ? stamp.id : UUID(),
+                    kind: kind,
+                    page: fragment.page,
+                    start: run.lowerBound,
+                    end: run.upperBound,
+                    color: color,
+                    note: carriesNote ? note : "",
+                    createdAt: stamp.createdAt
+                )
+                guard validateNewAnnotation(annotation) else { return false }
+                created.append(annotation)
+            }
+        }
+        guard !created.isEmpty else {
+            statusMessage = "The selection has no text to mark"
+            return false
+        }
         var updated = annotations
-        updated.append(annotation)
+        updated.append(contentsOf: created)
         guard saveAnnotations(updated, trigger: "add-\(kind.rawValue)") else { return false }
-        undoStack.append(.added(annotation))
+        if created.count == 1, let annotation = created.first {
+            undoStack.append(.added(annotation))
+        } else {
+            undoStack.append(.addedMany(created))
+        }
         redoStack.removeAll()
         reloadVisiblePages()
-        let count = selection.range.count
-        statusMessage = switch kind {
-        case .highlight: "Highlighted \(count) characters"
-        case .underline: "Underlined \(count) characters"
-        case .strikeout: "Struck through \(count) characters"
-        default: "Added a \(kind.rawValue) annotation over \(count) characters"
+        lastMarkedSelectionAnnotations = created
+        let count = created.reduce(0) { total, annotation in
+            total + (annotation.end - annotation.start + 1)
+        }
+        let pages = Set(created.map(\.page)).count
+        statusMessage = if created.count == 1 {
+            switch kind {
+            case .highlight: "Highlighted \(count) characters"
+            case .underline: "Underlined \(count) characters"
+            case .strikeout: "Struck through \(count) characters"
+            default: "Added a \(kind.rawValue) annotation over \(count) characters"
+            }
+        } else {
+            switch kind {
+            case .highlight: "Highlighted \(count) characters on \(pages) pages"
+            case .underline: "Underlined \(count) characters on \(pages) pages"
+            case .strikeout: "Struck through \(count) characters on \(pages) pages"
+            default: "Added \(created.count) \(kind.rawValue) annotations over \(count) characters"
+            }
         }
         return true
     }
@@ -5648,15 +5814,24 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// The context menu starts a themed paper editor directly beside the selected line.
     public func beginNoteFromSelection() {
         guard let selected = selection else { return }
-        let existing = annotations.first {
-            $0.kind.isTextMarkup && $0.page == selected.page
-                && $0.start == selected.range.lowerBound && $0.end == selected.range.upperBound
+        let existing = annotations.first { annotation in
+            guard annotation.kind.isTextMarkup else { return false }
+            return selected.fragments.contains { fragment in
+                fragment.page == annotation.page
+                    && fragment.textRuns.contains { range in
+                        range.lowerBound == annotation.start
+                            && range.upperBound == annotation.end
+                    }
+            }
         }
         let id: UUID
         if let existing { id = existing.id }
         else {
             guard addAnnotationFromSelection(kind: .highlight, color: annotationColor),
-                  let created = annotations.last else { return }
+                  let created = lastMarkedSelectionAnnotations.first(
+                    where: { $0.page == selected.anchor.page })
+                    ?? lastMarkedSelectionAnnotations.first
+            else { return }
             id = created.id
         }
         annotationTool = .select
@@ -5726,8 +5901,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             if selectedAnnotationID == id || editingAnnotationID == id { return true }
             guard let annotation = annotations.first(where: { $0.id == id }), annotation.kind.isTextMarkup,
                   let selection else { return false }
-            return selection.page == annotation.page
-                && selection.range == annotation.start...max(annotation.start, annotation.end)
+            let range = annotation.start...max(annotation.start, annotation.end)
+            return selection.fragments.contains { fragment in
+                fragment.page == annotation.page
+                    && fragment.textRuns.contains { $0 == range }
+            }
         }
     }
 
@@ -8331,6 +8509,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// be undone and redone together with annotation creation and deletion.
     public enum UndoableAction: Sendable {
         case added(Annotation)
+        /// One gesture that became several annotations (a cross-page selection split by a
+        /// running header/footer). One ⌘Z removes all of them.
+        case addedMany([Annotation])
         case removed(Annotation)
         /// A geometry mark moved, resized or otherwise replaced. The whole annotation is stored
         /// before and after, so undo/redo does not have to know which field the gesture touched.
@@ -8410,7 +8591,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                         at: min(erased.index, documentAnnotations.count))
                 }
             }
-        case .added, .replaced, .noteChanged, .deletedFile:
+        case .added, .addedMany, .replaced, .noteChanged, .deletedFile:
             break
         }
         reloadVisiblePages()
@@ -8459,7 +8640,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             }
             let removedDocumentIDs = Set(documents.map(\.document.id))
             documentAnnotations.removeAll { removedDocumentIDs.contains($0.id) }
-        case .added, .replaced, .noteChanged, .deletedFile:
+        case .added, .addedMany, .replaced, .noteChanged, .deletedFile:
             break
         }
         reloadVisiblePages()
@@ -8474,6 +8655,16 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 updated.removeAll { $0.id == annotation.id }
             } else if !updated.contains(where: { $0.id == annotation.id }) {
                 updated.append(annotation)
+            }
+        case .addedMany(let annotations):
+            let ids = Set(annotations.map(\.id))
+            if undoing {
+                updated.removeAll { ids.contains($0.id) }
+            } else {
+                let existing = Set(updated.map(\.id))
+                for annotation in annotations where !existing.contains(annotation.id) {
+                    updated.append(annotation)
+                }
             }
         case .removed(let annotation):
             if undoing {
@@ -13656,6 +13847,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         pendingMarkSelection = nil
         guard wasClick else {
             extendSelection(to: point)
+            stopSelectionAutoScroll()
+            // Keep the last point while a page load is outstanding: `prefetchTextPage`
+            // re-resolves it and completes the selection. A finished selection drops it.
+            if !selectionCoveragePending { selectionDragPoint = nil }
             // A drag is a finished text selection. When a sticky markup tool is active, the
             // selection becomes its mark here, without a second click; when none is active this
             // is the no-op it has always been.
@@ -16979,29 +17174,37 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             // it is drawn with the same quads, colour and blend as the finished annotation, so
             // the gesture reads as annotation rather than as selection. The ordinary blue
             // selection is used for every other tool, exactly as before.
-            if let kind = annotationTool.textMarkupKind {
-                let bar = Self.textMarkupBar(for: kind)
-                appendHighlight(
-                    page: selection.page,
-                    range: selection.range,
-                    // The same tint the committed mark uses: `addAnnotationFromSelection`
-                    // stores `annotationColor`, and the own-annotation pass below draws it
-                    // through this same call.
-                    image: annotationTexture(for: annotationColor, opacity: 1.0, blend: .multiply),
-                    idBase: PlacementIndex.selection(0),
-                    verticalScale: bar.scale,
-                    verticalOffset: bar.offset,
-                    blend: .multiply,
-                    to: &pages
-                )
-            } else {
-                appendHighlight(
-                    page: selection.page,
-                    range: selection.range,
-                    image: selectionImage,
-                    idBase: PlacementIndex.selection(0),
-                    to: &pages
-                )
+            // Each fragment gets its own slot range in the selection block, in the order it is
+            // drawn. The box count is cumulative, so two fragments can never share a texture
+            // cache key even when both start at line zero.
+            var selectionBox = 0
+            for fragment in selection.fragments {
+                if let kind = annotationTool.textMarkupKind {
+                    let bar = Self.textMarkupBar(for: kind)
+                    selectionBox += appendHighlight(
+                        page: fragment.page,
+                        range: fragment.range,
+                        excluded: fragment.excluded,
+                        // The same tint the committed mark uses: `addAnnotationFromSelection`
+                        // stores `annotationColor`, and the own-annotation pass below draws it
+                        // through this same call.
+                        image: annotationTexture(for: annotationColor, opacity: 1.0, blend: .multiply),
+                        idBase: PlacementIndex.selection(selectionBox),
+                        verticalScale: bar.scale,
+                        verticalOffset: bar.offset,
+                        blend: .multiply,
+                        to: &pages
+                    )
+                } else {
+                    selectionBox += appendHighlight(
+                        page: fragment.page,
+                        range: fragment.range,
+                        excluded: fragment.excluded,
+                        image: selectionImage,
+                        idBase: PlacementIndex.selection(selectionBox),
+                        to: &pages
+                    )
+                }
             }
         }
 
@@ -17528,6 +17731,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// Appends one tinted box per fixed page-space quad, for a mark the PDF carried.
+    @discardableResult
     private func appendHighlight(
         quads: [CGRect],
         page: Int,
@@ -17537,8 +17741,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         verticalOffset: CGFloat = 0.0,
         blend: QuadBlend = .normal,
         to pages: inout [CanvasPage]
-    ) {
-        guard let placement = visiblePagePlacements.first(where: { $0.index == page }) else { return }
+    ) -> Int {
+        guard let placement = visiblePagePlacements.first(where: { $0.index == page }) else { return 0 }
         for (index, rect) in quads.enumerated() {
             pages.append(CanvasPage(
                 placement: PagePlacement(
@@ -17552,23 +17756,27 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 blend: blend
             ))
         }
+        return quads.count
     }
 
+    @discardableResult
     private func appendHighlight(
         page: Int,
         range: ClosedRange<Int>,
+        excluded: [ClosedRange<Int>] = [],
         image: PageImage,
         idBase: Int,
         verticalScale: CGFloat = 1.0,
         verticalOffset: CGFloat = 0.0,
         blend: QuadBlend = .normal,
         to pages: inout [CanvasPage]
-    ) {
-        guard let textPage = textPages[page],
+    ) -> Int {
+        guard textPages[page] != nil,
               let placement = visiblePagePlacements.first(where: { $0.index == page })
-        else { return }
+        else { return 0 }
 
-        for (index, rect) in textPage.selectionRects(in: range).enumerated() {
+        let rects = selectionRects(page: page, range: range, excluding: excluded)
+        for (index, rect) in rects.enumerated() {
             pages.append(CanvasPage(
                 placement: PagePlacement(
                     index: idBase + index,
@@ -17581,6 +17789,25 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 blend: blend
             ))
         }
+        return rects.count
+    }
+
+    /// Range→line boxes from the prepared Rust cache, with the Swift parity model as fallback.
+    private func selectionRects(
+        page: Int,
+        range: ClosedRange<Int>,
+        excluding excluded: [ClosedRange<Int>]
+    ) -> [CGRect] {
+        // The no-exclusion path stays on the page's existing rect model, which every
+        // single-page selection and annotation already draws. Only a cross-page selection with
+        // removed margin lines takes the exclusion-aware path; Rust and Swift implement the
+        // same run rule there, and the prepared Rust answer is preferred.
+        if !excluded.isEmpty {
+            if let rects = engine.selectionRects(page: page, range: range, excluding: excluded) {
+                return rects
+            }
+        }
+        return textPages[page]?.selectionRects(in: range, excluding: excluded) ?? []
     }
 
     /// The thin bar that represents a selected line in an underline or a strikeout.
@@ -17600,29 +17827,44 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     /// Fetches the text layer of every visible page (once), so hit-testing is instant.
     private func prefetchTextLayers(for placements: [PagePlacement]) {
-        for placement in placements where textPages[placement.index] == nil {
-            guard !textPagesInFlight.contains(placement.index) else { continue }
-            textPagesInFlight.insert(placement.index)
+        for placement in placements {
+            prefetchTextPage(placement.index)
+        }
+    }
 
-            let page = placement.index
-            let epoch = documentEpoch
-            let perfEnqueued: Double? = PerfTrace.enabled ? PerfTrace.now : nil
-            Task { @MainActor [weak self] in
-                guard let self else { return }
+    private func prefetchTextPages(_ pages: [Int]) {
+        for page in pages {
+            prefetchTextPage(page)
+        }
+    }
+
+    private func prefetchTextPage(_ page: Int) {
+        guard page >= 0, textPages[page] == nil, !textPagesInFlight.contains(page) else { return }
+        textPagesInFlight.insert(page)
+        let epoch = documentEpoch
+        let perfEnqueued: Double? = PerfTrace.enabled ? PerfTrace.now : nil
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard epoch == self.documentEpoch else { return }
+            defer { if epoch == self.documentEpoch { self.textPagesInFlight.remove(page) } }
+            let perfStarted: Double? = PerfTrace.enabled ? PerfTrace.now : nil
+            if let extracted = try? await self.engine.textPage(page) {
                 guard epoch == self.documentEpoch else { return }
-                defer { if epoch == self.documentEpoch { self.textPagesInFlight.remove(page) } }
-                let perfStarted: Double? = PerfTrace.enabled ? PerfTrace.now : nil
-                if let extracted = try? await self.engine.textPage(page) {
-                    guard epoch == self.documentEpoch else { return }
-                    self.textPages[page] = extracted
-                    if PerfTrace.enabled, let perfEnqueued, let perfStarted {
-                        PerfTrace.queue(instance: self.perfTraceInstanceID, category: "text", page: page,
-                                        waitMs: max(0, (perfStarted - perfEnqueued) * 1000),
-                                        execMs: max(0, (PerfTrace.now - perfStarted) * 1000),
-                                        epoch: self.documentEpoch)
-                    }
-                    self.reloadVisiblePages()
+                self.textPages[page] = extracted
+                if PerfTrace.enabled, let perfEnqueued, let perfStarted {
+                    PerfTrace.queue(instance: self.perfTraceInstanceID, category: "text", page: page,
+                                    waitMs: max(0, (perfStarted - perfEnqueued) * 1000),
+                                    execMs: max(0, (PerfTrace.now - perfStarted) * 1000),
+                                    epoch: self.documentEpoch)
                 }
+                // A cross-page drag can reach a page whose text was not prefetched (a fast
+                // flick or auto-scroll). The drag's last point is re-resolved as soon as the
+                // page arrives; the selection is never committed in a shorter form.
+                if let anchor = self.selectionAnchor, let point = self.selectionDragPoint,
+                   let target = self.selectionTarget(atContentPoint: point) {
+                    self.updateDocumentSelection(anchor: anchor, end: target)
+                }
+                self.reloadVisiblePages()
             }
         }
     }
@@ -17642,6 +17884,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// a drag starting on a highlight, or inside an unselected text box, select the text under
     /// it instead of the mark.
     public func beginSelection(at point: CGPoint) {
+        stopSelectionAutoScroll()
+        selectionDragPoint = nil
         // A click that reached the canvas is outside every field (the form overlay consumes
         // field clicks), so it ends field editing and lets the press become a text selection.
         if formFocusedFieldID != nil { blurFormField() }
@@ -17738,9 +17982,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             clearSelection()
             return
         }
-        selectionAnchor = hit.index
-        selection = Selection(page: hit.page, range: hit.index...hit.index)
-        refreshSelectionOverlay()
+        beginDragSelection(at: hit)
     }
 
     /// Remembers a press that a plain click would turn into a mark selection.
@@ -17774,11 +18016,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         pendingMarkSelection = nil
         selectedAnnotationID = nil
         if let anchor = pending.textAnchor {
-            selectionAnchor = anchor.index
-            selection = Selection(page: anchor.page, range: anchor.index...anchor.index)
+            beginDragSelection(at: anchor)
         } else {
             selectionAnchor = nil
             selection = nil
+            stopSelectionAutoScroll()
         }
         refreshSelectionOverlay()
     }
@@ -17823,30 +18065,31 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             }
             return
         }
-        guard let anchor = selectionAnchor,
-              let current = selection
-        else { return }
-        guard let hit = characterIndex(at: point, extendingSelection: true),
-              hit.page == current.page
-        else {
-            // A markup drag that leaves the page it started on is abandoned rather than
-            // clamped: the reader pointed away from those words, and committing the last
-            // in-page sample on release would mark words the gesture had left behind.
-            if annotationTool.isTextMarkup, !isOnSelectionPage(point, page: current.page) {
+        guard let anchor = selectionAnchor else { return }
+        selectionDragPoint = point
+        guard let target = selectionTarget(atContentPoint: point) else {
+            // The pointer is over a page whose text layer has not arrived. Remember that the
+            // selection is incomplete so copy and markup refuse instead of acting on the
+            // shorter selection from a moment ago; the page load re-runs this extension.
+            if let hit = pagePoint(atContentPoint: point), textPages[hit.page] == nil {
+                selectionCoveragePending = true
+                prefetchTextPage(hit.page)
+                return
+            }
+            // A markup drag released far outside every page is abandoned rather than clamped:
+            // the reader pointed away from those words, and committing the last sample would
+            // mark words the gesture had left behind. The gap between two pages is *not* this
+            // case; `selectionTarget` maps it to the nearest page edge.
+            if annotationTool.isTextMarkup {
                 cancelMarkupDragSelection()
             }
             return
         }
-
-        let range = min(anchor, hit.index)...max(anchor, hit.index)
-        guard range != current.range else { return }
-        selection = Selection(page: current.page, range: range)
-        refreshSelectionOverlay()
-    }
-
-    /// Whether a content point is inside the page a text selection belongs to.
-    private func isOnSelectionPage(_ point: CGPoint, page: Int) -> Bool {
-        pagePoint(atContentPoint: point)?.page == page
+        if !selectionMarginsReady {
+            prepareSelectionMarginsIfNeeded()
+        }
+        updateDocumentSelection(anchor: anchor, end: target)
+        updateSelectionAutoScroll(for: point)
     }
 
     /// Drops a text selection that a markup drag is still extending, without committing it.
@@ -17857,6 +18100,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         guard selectionAnchor != nil else { return }
         selection = nil
         selectionAnchor = nil
+        selectionDragPoint = nil
+        selectionCoveragePending = false
+        stopSelectionAutoScroll()
         refreshSelectionOverlay()
     }
 
@@ -17864,6 +18110,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         guard selection != nil || selectionAnchor != nil else { return }
         selection = nil
         selectionAnchor = nil
+        selectionDragPoint = nil
+        stopSelectionAutoScroll()
         refreshSelectionOverlay()
     }
 
@@ -17875,36 +18123,308 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         refreshSelectionOverlay()
     }
 
-    /// The exact character-range text already used by Copy and AI source previews.
-    public var selectedPassageText: String? {
-        guard let selection, let page = textPages[selection.page] else { return nil }
-        return page.copyText(in: selection.range)
+    // MARK: - Document-wide selection
+
+    /// Where the drag began, for rebuilding the selection after the margin model arrives.
+    private func beginDragSelection(at endpoint: Selection.Endpoint) {
+        stopSelectionAutoScroll()
+        selectionDragPoint = nil
+        selectionCoveragePending = false
+        selectionAnchor = endpoint
+        selection = Selection(page: endpoint.page, range: endpoint.index...endpoint.index)
+        refreshSelectionOverlay()
     }
+
+    /// The character a drag at `point` selects, on any page.
+    ///
+    /// Over a page this is the page's own line-aware hit test. Outside one — above the first
+    /// page, below the last, or in the gap between two pages during auto-scroll — the nearest
+    /// page segment is used and the point is clamped to that page's own text block. A page whose
+    /// text layer has not arrived yet answers `nil`; its prefetch re-runs the extension.
+    private func selectionTarget(atContentPoint point: CGPoint) -> Selection.Endpoint? {
+        if let hit = pagePoint(atContentPoint: point),
+           let index = characterIndex(on: hit.page, point: hit.point, extendingSelection: true) {
+            return Selection.Endpoint(page: hit.page, index: index)
+        }
+        guard let nearest = nearestSelectionSegment(atContentPoint: point) else { return nil }
+        // Preserve the old off-page rule sideways: a drag that leaves the paper's left/right
+        // edge while still beside it is not a text selection (a markup drag cancels instead of
+        // clamping to the nearest line). Only a vertical exit — above the first page, below the
+        // last, or through the inter-page gap during auto-scroll — is clamped to the page edge.
+        let insideVerticalBand = point.y >= nearest.topPt
+            && point.y <= nearest.topPt + nearest.heightPt
+        let insideHorizontalBand = point.x >= nearest.leftPt
+            && point.x <= nearest.leftPt + nearest.widthPt
+        if insideVerticalBand && !insideHorizontalBand { return nil }
+        let local = CGPoint(
+            x: min(max(point.x, nearest.leftPt), nearest.leftPt + nearest.widthPt),
+            y: min(max(point.y, nearest.topPt), nearest.topPt + nearest.heightPt)
+                - nearest.topPt + nearest.sourceTopPt
+        )
+        guard let index = characterIndex(
+            on: nearest.index, point: local, extendingSelection: true
+        ) else { return nil }
+        return Selection.Endpoint(page: nearest.index, index: index)
+    }
+
+    /// The visible page segment closest to a content point, with the point's distance.
+    private func nearestSelectionSegment(atContentPoint point: CGPoint) -> PagePlacement? {
+        var best: (placement: PagePlacement, distance: CGFloat)?
+        for segment in canvasPageSegments {
+            let rect = CGRect(
+                x: segment.leftPt, y: segment.topPt,
+                width: segment.widthPt, height: segment.heightPt
+            )
+            let dx = max(rect.minX - point.x, point.x - rect.maxX, 0)
+            let dy = max(rect.minY - point.y, point.y - rect.maxY, 0)
+            let distance = dx * dx + dy * dy
+            if best == nil || distance < (best?.distance ?? .greatestFiniteMagnitude) {
+                let placement = PagePlacement(
+                    index: segment.index,
+                    topPt: segment.topPt,
+                    leftPt: segment.leftPt,
+                    widthPt: segment.widthPt,
+                    heightPt: segment.heightPt,
+                    sourceTopPt: segment.sourceTopPt,
+                    sourceHeightPt: segment.sourceHeightPt
+                )
+                best = (placement, distance)
+            }
+        }
+        return best?.placement
+    }
+
+    /// One page's line-aware hit test, with the engine's clamped answer for a point outside the
+    /// text block and Swift's parity model as the fallback for a not-yet-prepared page.
+    private func characterIndex(
+        on page: Int,
+        point: CGPoint,
+        extendingSelection: Bool
+    ) -> Int? {
+        guard let textPage = textPages[page] else { return nil }
+        if let index = textPage.characterIndex(
+            at: point, extendingSelection: extendingSelection
+        ) {
+            return index
+        }
+        if let index = engine.characterIndexClamped(page: page, point: point) {
+            return index
+        }
+        return textPage.clampedCharacterIndex(at: point)
+    }
+
+    /// Hit-test the nearest visual line, including inferred whitespace, before its characters.
+    private func characterIndex(at point: CGPoint) -> Selection.Endpoint? {
+        guard let hit = pagePoint(atContentPoint: point),
+              let index = textPages[hit.page]?.characterIndex(at: hit.point)
+        else { return nil }
+        return Selection.Endpoint(page: hit.page, index: index)
+    }
+
+    /// Ask Rust for the ordered fragments of the drag and publish them.
+    ///
+    /// The ordering, endpoint clamping and running header/footer exclusion all live in
+    /// `lyra-reader-text`; this method only maps the typed record. A page without a prepared
+    /// text layer is requested and the current selection is kept until it arrives — a truncated
+    /// intermediate page would copy and mark the wrong words.
+    private func updateDocumentSelection(anchor: Selection.Endpoint, end: Selection.Endpoint) {
+        guard anchor.page >= 0, end.page >= 0 else { return }
+        let record: DocumentTextSelection
+        do {
+            record = try engine.documentSelection(
+                anchorPage: anchor.page,
+                anchorIndex: anchor.index,
+                endPage: end.page,
+                endIndex: end.index,
+                includeText: false
+            )
+        } catch {
+            // A test double without the Rust selection model (and an engine whose page text is
+            // only in the shell) still has the historical one-page selection. Keep that exact
+            // path: one page, min…max range, no cross-page ordering or margin work.
+            if anchor.page == end.page {
+                let range = min(anchor.index, end.index)...max(anchor.index, end.index)
+                let next = Selection(
+                    anchor: anchor,
+                    end: end,
+                    fragments: [Selection.Fragment(page: anchor.page, range: range)]
+                )
+                guard next != selection else { return }
+                selection = next
+                refreshSelectionOverlay()
+                return
+            }
+            // A stale cross-page endpoint after a reload is not a selection: keep the previous
+            // one rather than publishing a truncated page-local range.
+            return
+        }
+        if !record.missingPages.isEmpty {
+            selectionCoveragePending = true
+            prefetchTextPages(record.missingPages)
+            return
+        }
+        selectionCoveragePending = false
+        let fragments = record.fragments.map {
+            Selection.Fragment(page: $0.page, range: $0.range, excluded: $0.excluded)
+        }
+        let next = Selection(anchor: anchor, end: end, fragments: fragments)
+        guard next != selection else { return }
+        selection = next
+        refreshSelectionOverlay()
+    }
+
+    /// Rebuild a selection after the margin model arrives, without a new pointer event.
+    private func rebuildSelection(anchor: Selection.Endpoint, end: Selection.Endpoint) {
+        updateDocumentSelection(anchor: anchor, end: end)
+    }
+
+    /// The exact text Copy and the AI source previews use for the current selection.
+    ///
+    /// A one-page selection keeps the original fast path (including its clamped range). A
+    /// cross-page selection asks Rust for the same ordered fragments and separator it uses for
+    /// Copy, so the panel cannot show one passage and send another.
+    private func selectionText() -> String? {
+        guard let selection else { return nil }
+        guard !selectionCoveragePending else { return nil }
+        if selection.isSinglePage {
+            guard let textPage = textPages[selection.page], !textPage.chars.isEmpty else {
+                return nil
+            }
+            let range = selection.range.clamped(to: 0...(textPage.chars.count - 1))
+            guard !range.isEmpty else { return nil }
+            let string = textPage.copyText(in: range)
+            return string.isEmpty ? nil : string
+        }
+        do {
+            let record = try engine.documentSelection(
+                anchorPage: selection.anchor.page,
+                anchorIndex: selection.anchor.index,
+                endPage: selection.end.page,
+                endIndex: selection.end.index,
+                includeText: true
+            )
+            guard record.textComplete, record.missingPages.isEmpty, !record.text.isEmpty
+            else { return nil }
+            return record.text
+        } catch {
+            return nil
+        }
+    }
+
+    /// The exact character-range text already used by Copy and AI source previews.
+    public var selectedPassageText: String? { selectionText() }
 
     /// Copies the selected characters (⌘C from the canvas).
     public func copySelection(to pasteboard: NSPasteboard = .general) {
-        guard let selection, let textPage = textPages[selection.page] else { return }
-        let range = selection.range.clamped(to: 0...(textPage.chars.count - 1))
-        guard !range.isEmpty else { return }
-
-        // One range→string entry point (Rust for engine-loaded pages, the same Swift rule for
-        // synthetic ones); decoding scalars here would be the second copy this task removed.
-        let string = textPage.copyText(in: range)
-        guard !string.isEmpty else { return }
-
+        guard let string = selectionText() else {
+            statusMessage = "The selected text is not ready yet"
+            return
+        }
         pasteboard.clearContents()
         pasteboard.setString(string, forType: .string)
         statusMessage = "Copied \(string.count) characters"
     }
 
-    /// Hit-test the nearest visual line, including inferred whitespace, before its characters.
-    private func characterIndex(at point: CGPoint, extendingSelection: Bool = false) -> (page: Int, index: Int)? {
-        guard let hit = pagePoint(atContentPoint: point),
-              let textPage = textPages[hit.page] else { return nil }
-        guard let index = textPage.characterIndex(
-            at: hit.point, extendingSelection: extendingSelection
-        ) else { return nil }
-        return (hit.page, index)
+    // MARK: - Running header/footer model
+
+    /// What the document-wide margin scan found; read by the native checks.
+    @Published public private(set) var selectionMarginEvidence = "unprepared"
+    private var selectionMarginsReady = false
+    private var selectionMarginsPreparing = false
+
+    /// Build the running header/footer model once per document revision.
+    ///
+    /// The scan extracts a bounded page sample, so it runs on the engine's serial queue and the
+    /// shell keeps selecting with the page-local fallback until it lands. When it lands, an
+    /// existing cross-page selection is rebuilt so its highlight reflects the exclusions.
+    private func prepareSelectionMarginsIfNeeded() {
+        guard !selectionMarginsReady, !selectionMarginsPreparing, document != nil else { return }
+        selectionMarginsPreparing = true
+        let epoch = documentEpoch
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let summary = try? await self.engine.prepareSelectionMargins()
+            guard epoch == self.documentEpoch else { return }
+            self.selectionMarginsPreparing = false
+            self.selectionMarginEvidence = summary?.evidence ?? "unavailable"
+            self.selectionMarginsReady = summary != nil
+            guard let selection = self.selection, !selection.isSinglePage else { return }
+            self.rebuildSelection(anchor: selection.anchor, end: selection.end)
+        }
+    }
+
+    // MARK: - Drag auto-scroll
+
+    private var selectionAutoScrollTask: Task<Void, Never>?
+    private var selectionDragPoint: CGPoint?
+    private var selectionAutoScrollDirection: CGFloat = 0
+    /// True while a page inside the drag's span still has no text layer. Copy, AI and markup
+    /// refuse rather than act on the shorter selection that was on screen a moment ago.
+    private var selectionCoveragePending = false
+
+    /// Scroll toward a pointer that has left the visible band.
+    ///
+    /// `point` is content space, so the edge test is against the content viewport, not the
+    /// window. The driver keeps the gesture's last point and re-resolves it every tick: as the
+    /// next page scrolls under the pointer, the selection extends onto it. Vertical scrolling is
+    /// model-driven here; horizontal overflow is the canvas scroll view's own gesture (see
+    /// `PDFCanvasView`), because that origin belongs to the host.
+    private func updateSelectionAutoScroll(for point: CGPoint) {
+        let edge = 26 / max(zoomFactor, 0.01)
+        let top = scrollYPt
+        let bottom = scrollYPt + viewportHeightContentPt
+        if point.y < top + edge {
+            startSelectionAutoScroll(direction: -1)
+        } else if point.y > bottom - edge {
+            startSelectionAutoScroll(direction: 1)
+        } else {
+            stopSelectionAutoScroll()
+        }
+    }
+
+    private func startSelectionAutoScroll(direction: CGFloat) {
+        selectionAutoScrollDirection = direction
+        guard selectionAutoScrollTask == nil else { return }
+        selectionAutoScrollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(16))
+                guard let self, !Task.isCancelled else { return }
+                guard let point = self.selectionDragPoint,
+                      let anchor = self.selectionAnchor
+                else { break }
+                let edge = 26 / max(self.zoomFactor, 0.01)
+                let top = self.scrollYPt
+                let bottom = top + self.viewportHeightContentPt
+                let direction: CGFloat
+                if point.y < top + edge {
+                    direction = -1
+                } else if point.y > bottom - edge {
+                    direction = 1
+                } else {
+                    break
+                }
+                let before = self.scrollYPt
+                self.scroll(byScreenPoints: direction * 14)
+                // The document's own end is a stop, not a busy loop.
+                if abs(self.scrollYPt - before) <= 0.01 { break }
+                // The pointer is fixed on screen, so its content-space Y moves with the
+                // document. Carrying the stale point would put it back inside the viewport
+                // after one tick and stop the scroll under the reader's finger.
+                self.selectionDragPoint = CGPoint(
+                    x: point.x, y: point.y + (self.scrollYPt - before))
+                if let moved = self.selectionDragPoint,
+                   let target = self.selectionTarget(atContentPoint: moved) {
+                    self.updateDocumentSelection(anchor: anchor, end: target)
+                }
+            }
+            self?.selectionAutoScrollTask = nil
+        }
+    }
+
+    private func stopSelectionAutoScroll() {
+        selectionAutoScrollDirection = 0
+        selectionAutoScrollTask?.cancel()
+        selectionAutoScrollTask = nil
     }
 
     /// Rasterizes one tile in the background and folds it into the cache.

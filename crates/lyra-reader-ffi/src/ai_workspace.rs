@@ -387,3 +387,24 @@ pub fn ai_reading_scope_key(selection: Option<crate::api::AiSelectionRecord>) ->
         }
     }))
 }
+
+/// Source identity for a possibly cross-page selection.
+///
+/// Returns the same `selection:...` key as [`ai_reading_scope_key`] for one page, and a
+/// `selection-multi:...` key for several, so history entries for different cross-page passages
+/// cannot collide. Replaying such a task reports "select the passage again" rather than
+/// restoring one page's range.
+#[uniffi::export]
+pub fn ai_reading_scope_key_fragments(
+    fragments: Vec<crate::api::AiSelectionFragmentRecord>,
+) -> String {
+    let ranges: Vec<lyra_reader_ai::SelectionRange> = fragments
+        .into_iter()
+        .map(|fragment| lyra_reader_ai::SelectionRange {
+            page: fragment.page,
+            start: fragment.start,
+            end: fragment.end,
+        })
+        .collect();
+    lyra_reader_ai::workspace::reading_scope_key_fragments(&ranges)
+}

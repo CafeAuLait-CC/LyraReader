@@ -61,6 +61,15 @@ pub struct SelectionLine {
     pub stops: Vec<SelectionStop>,
 }
 
+/// An inclusive character range removed from a selection, for example a repeated running
+/// header or a footer. Inclusive to match the canvas' character ranges; `start > end` is never
+/// constructed by the selection code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExcludedRange {
+    pub start: u32,
+    pub end: u32,
+}
+
 /// The line decomposition Swift builds once per page (`SelectionLine.build`).
 ///
 /// Building is intentionally separate from a page so the engine can build it once, keep it in
@@ -358,6 +367,20 @@ impl SelectionLayout {
     /// `start`/`end` are inclusive character indices. Stops outside the range are skipped; the
     /// range itself need not be clamped.
     pub fn selection_rects(&self, start: u32, end: u32) -> Vec<Rect> {
+        self.selection_rects_excluding(start, end, &[])
+    }
+
+    /// [`Self::selection_rects`] with inclusive character ranges removed.
+    ///
+    /// Stops inside an excluded range are skipped exactly as if they were outside `start..=end`.
+    /// The line's stable height and the 1.5 × line-height run-gap rule are unchanged, so a
+    /// selection whose header line was excluded does not widen the line above or below it.
+    pub fn selection_rects_excluding(
+        &self,
+        start: u32,
+        end: u32,
+        excluded: &[ExcludedRange],
+    ) -> Vec<Rect> {
         let mut result = Vec::new();
         if start > end {
             return result;
@@ -366,6 +389,12 @@ impl SelectionLayout {
             let mut run: Option<Rect> = None;
             for stop in &line.stops {
                 if stop.index < start || stop.index > end {
+                    continue;
+                }
+                if excluded
+                    .iter()
+                    .any(|range| stop.index >= range.start && stop.index <= range.end)
+                {
                     continue;
                 }
                 let rect = Rect::new(
@@ -461,6 +490,20 @@ impl SelectionTextPage {
     /// a range lies entirely beyond the page, a case no production caller reaches because they
     /// validate first; this returns an empty string there.
     pub fn string_in_range(&self, start: u32, end: u32) -> String {
+        self.string_in_range_excluding(start, end, &[])
+    }
+
+    /// [`Self::string_in_range`] with additional inclusive character ranges removed.
+    ///
+    /// Used by document selections whose copied text must omit repeated running headers and
+    /// footers. The original character indices stay untouched, so every other consumer (the
+    /// canvas highlight, annotation ranges, the AI preview) addresses the same array.
+    pub fn string_in_range_excluding(
+        &self,
+        start: u32,
+        end: u32,
+        excluded: &[ExcludedRange],
+    ) -> String {
         let chars = &self.chars;
         if chars.is_empty() {
             return String::new();
@@ -477,6 +520,12 @@ impl SelectionTextPage {
             .filter(|(offset, _)| {
                 !u32::try_from(low + offset)
                     .is_ok_and(|i| self.layout.excluded_indices.binary_search(&i).is_ok())
+            })
+            .filter(|(offset, _)| {
+                let index = low + offset;
+                !excluded
+                    .iter()
+                    .any(|range| index >= range.start as usize && index <= range.end as usize)
             })
             .filter_map(|(_, character)| char::from_u32(*character))
             .collect()
@@ -1009,5 +1058,57 @@ mod tests {
         );
         assert_eq!(page.string_in_range(1, 99), "b", "clamped to the page");
         assert_eq!(page.string_in_range(9, 12), "");
+    }
+
+    #[test]
+    fn exclusion_aware_text_and_rects_skip_the_removed_line() {
+        let mut chars = Vec::new();
+        for (line, y) in [(0, 10.0), (1, 30.0), (2, 50.0)] {
+            let text = ["head", "body", "foot"][line];
+            let start = chars.len() as u32;
+            for (offset, c) in text.chars().enumerate() {
+                chars.push(character(
+                    c as u32,
+                    10.0 + offset as f64 * 6.0,
+                    y,
+                    5.0,
+                    10.0,
+                ));
+            }
+            chars.push(character(10, 34.0, y, 1.0, 10.0));
+            let _ = start;
+        }
+        let page = SelectionTextPage::new(TextPage {
+            page: lyra_reader_core::PageIndex(0),
+            chars,
+            blocks: Vec::new(),
+            text: String::new(),
+            is_generated: false,
+            has_unicode_map_error: false,
+        });
+        let layout = page.layout();
+        let last = layout
+            .lines()
+            .last()
+            .expect("last line")
+            .stops
+            .last()
+            .expect("last stop")
+            .index;
+        let all = layout.selection_rects(0, last);
+        assert_eq!(all.len(), 3, "{all:?}");
+        let excluded = [ExcludedRange { start: 0, end: 4 }];
+        let rects = layout.selection_rects_excluding(0, last, &excluded);
+        assert_eq!(rects.len(), 2, "{rects:?}");
+        assert!(rects[0].min_y() > 20.0, "{rects:?}");
+        assert!(
+            !page
+                .string_in_range_excluding(0, last, &excluded)
+                .contains("head")
+        );
+        assert!(
+            page.string_in_range_excluding(0, last, &excluded)
+                .contains("body")
+        );
     }
 }
