@@ -78,14 +78,14 @@ final class SplitReadingHarness {
         layout()
     }
 
-    /// Waits until the primary canvas has reported the same viewport width several times in a
+    /// Waits until one pane's canvas has reported the same viewport width several times in a
     /// row. This is a settle check, not a fixed sleep: the canvas reports its real layout width.
-    func stablePrimaryCanvasWidth() async throws -> CGFloat {
+    func stableCanvasWidth(_ paneState: AppState) async throws -> CGFloat {
         var last = CGFloat.nan
         var stableSamples = 0
         for _ in 0..<240 {
             layout()
-            let width = state.canvasViewportWidthPt
+            let width = paneState.canvasViewportWidthPt
             if width > 1, abs(width - last) < 0.5 {
                 stableSamples += 1
                 if stableSamples >= 4 { return width }
@@ -95,7 +95,37 @@ final class SplitReadingHarness {
             }
             try await Task.sleep(for: .milliseconds(20))
         }
-        ReaderChecks.fail("TIMEOUT: the primary canvas width never settled")
+        ReaderChecks.fail("TIMEOUT: a pane's canvas width never settled")
+    }
+
+    func stablePrimaryCanvasWidth() async throws -> CGFloat {
+        try await stableCanvasWidth(state)
+    }
+
+    /// Waits until one pane's zoom percentage has stopped changing across real layout passes.
+    ///
+    /// A pane can legitimately start at a Fit Page percentage instead of 100: the first real
+    /// viewport-height change applies the fit when the current percentage is below it (and the
+    /// display calibration makes that percentage machine-dependent). A check that assumed both
+    /// panes start at the same percentage therefore raced the fit on another display. Sampling
+    /// the settled value before and after the step makes the assertion about this pane's own
+    /// change, not about the display the suite happens to run on.
+    func stableZoom(_ paneState: AppState) async throws -> Int {
+        var last = Int.min
+        var stableSamples = 0
+        for _ in 0..<240 {
+            layout()
+            let zoom = paneState.zoomPercent
+            if zoom == last {
+                stableSamples += 1
+                if stableSamples >= 4 { return zoom }
+            } else {
+                stableSamples = 0
+                last = zoom
+            }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        ReaderChecks.fail("TIMEOUT: a pane's zoom never settled (last \(last)%)")
     }
 
     func waitForLayout(_ message: String, _ condition: @escaping () -> Bool) async throws {

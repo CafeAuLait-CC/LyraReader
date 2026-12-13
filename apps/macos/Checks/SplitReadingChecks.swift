@@ -234,17 +234,32 @@ extension ReaderChecks {
         // The second document is independent: scrolling and zooming it changes neither the
         // primary document's position nor its zoom.
         guard let second = split.secondaryState else { fail("the second state exists") }
+        // Settle the second pane's canvas before touching its zoom. Its first real viewport
+        // height can legitimately adopt a Fit Page percentage (the fit depends on the display
+        // calibration), so the pane may not start at 100% on a different machine. Reading the
+        // pane's own settled value makes the step assertion independent of that display.
+        _ = try await harness.stableCanvasWidth(second)
         let primaryScroll = harness.state.scrollYPt
-        let primaryZoom = harness.state.zoomPercent
         second.gotoPage(1)
         require(second.scrollYPt > 0, "the second document scrolls to its second page")
         require(harness.state.scrollYPt == primaryScroll,
                 "scrolling the second pane leaves the primary pane's position alone")
+
+        let primaryZoomBefore = try await harness.stableZoom(harness.state)
+        let secondaryZoomBefore = try await harness.stableZoom(second)
+        require(secondaryZoomBefore < AppState.maximumZoomPercent,
+                "the second pane starts below the maximum zoom "
+                    + "(settled at \(secondaryZoomBefore)%)")
         second.zoomIn()
-        require(second.zoomPercent == min(AppState.maximumZoomPercent, primaryZoom + 10),
-                "zooming the second pane changes its own zoom")
-        require(harness.state.zoomPercent == primaryZoom,
-                "zooming the second pane leaves the primary pane's zoom alone")
+        let secondaryZoomAfter = try await harness.stableZoom(second)
+        let expectedSecondaryZoom = min(AppState.maximumZoomPercent, secondaryZoomBefore + 10)
+        require(secondaryZoomAfter == expectedSecondaryZoom,
+                "zooming the second pane changes its own zoom "
+                    + "(\(secondaryZoomBefore)% → \(secondaryZoomAfter)%, "
+                    + "expected \(expectedSecondaryZoom)%)")
+        require(harness.state.zoomPercent == primaryZoomBefore,
+                "zooming the second pane leaves the primary pane's zoom alone "
+                    + "(\(harness.state.zoomPercent)% vs \(primaryZoomBefore)%)")
 
         // Swap is an arrangement change: both documents and their widths stay put.
         require(harness.session.canSwapSplitPanes, "a document split can swap its panes")
