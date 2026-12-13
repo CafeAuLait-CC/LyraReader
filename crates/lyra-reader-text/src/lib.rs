@@ -18,6 +18,7 @@ mod alphanumeric;
 mod bibliography;
 #[cfg(test)]
 mod bibliography_tests;
+pub mod document_selection;
 mod equations;
 mod figures;
 mod fragments;
@@ -35,6 +36,13 @@ mod translation;
 
 pub use bibliography::{
     AttributionReason, Bibliography, CitationAttribution, ReferenceList, SectionKind, SectionRef,
+};
+pub use document_selection::{
+    DocumentSelection, MAX_MARGIN_SAMPLE_PAGES, MAX_SELECTION_PAGES, MarginEvidence, MarginModel,
+    MarginPattern, PageExtent, PageMarginExclusions, SelectionBuildError, SelectionEndpoint,
+    SelectionFragment, apply_margin_exclusions, assemble_copy_text, assemble_copy_text_from_refs,
+    build_document_selection, clamped_char_index, detect_margin_model, margin_exclusions,
+    margin_exclusions_for_pages, normalize_margin_signature,
 };
 pub use equations::find_numbered_equations;
 pub use figures::{
@@ -55,8 +63,9 @@ pub use passages::{
 };
 pub use preview::{citation_title, display_title, is_sentence_continuation_token};
 pub use selection::{
-    MAX_REGION_TEXT_CHARS, SelectionLayout, SelectionLine, SelectionStop, SelectionTextPage,
-    is_swift_whitespace, is_swift_whitespace_or_newline, normalize_copied_text, region_text,
+    ExcludedRange, MAX_REGION_TEXT_CHARS, SelectionLayout, SelectionLine, SelectionStop,
+    SelectionTextPage, is_swift_whitespace, is_swift_whitespace_or_newline, normalize_copied_text,
+    region_text,
 };
 pub use superscript::CitationStyle;
 pub use tables::table_region;

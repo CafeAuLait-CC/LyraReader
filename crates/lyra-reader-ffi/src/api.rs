@@ -31,8 +31,9 @@ use lyra_reader_ai::chat::{
     SelectionRange as AiSelectionRange, SourceRect as AiSourceRect, SummaryLayer,
     SummaryLayerRequest, SummaryUnitRequest, abstract_sample_page_indices,
     build_connection_test_plan, build_document_chat_plan, build_document_knowledge_plan,
-    build_merge_plan, build_plan, build_region_question_plan, build_summary_layer,
-    inspect_base_url, inspect_summary_layer, summary_coverage_note, validate_model,
+    build_merge_plan, build_plan_with_selection, build_reading_task_with_selection,
+    build_region_question_plan, build_summary_layer, inspect_base_url, inspect_summary_layer,
+    summary_coverage_note, validate_model,
 };
 use lyra_reader_ai::openai::{
     CancellationToken, RunEvent, StreamDiagnostics, TokenUsage, preview_headers, run_plan,
@@ -1670,6 +1671,10 @@ pub struct LyraReaderDocument {
     /// text cache (which has the document's lifetime) because the selection structure is
     /// rebuilt per page and is much larger.
     text_pages: Mutex<TextPageCache>,
+    /// Document-wide running header/footer evidence, built once from a bounded page sample by
+    /// [`LyraReaderDocument::prepare_selection_margins`]. Page text cannot change while the
+    /// handle lives, so the model cannot go stale; a revision is a different handle.
+    selection_margins: Mutex<Option<lyra_reader_text::MarginModel>>,
 }
 
 /// The XFA handle state: the shell-facing facts plus the in-memory synthetic PDF.
@@ -2072,6 +2077,46 @@ fn prepare_content_command(
     Ok(command)
 }
 
+/// One reader-facing error for a document-selection build failure.
+///
+/// Every variant is a stale or out-of-range input, so it is Recoverable: the shell keeps its
+/// previous selection and the reader can drag again. The message names the page/range so a bug
+/// report is diagnosable without a debugger.
+fn selection_ffi_error(error: lyra_reader_text::SelectionBuildError) -> LyraReaderFfiError {
+    LyraReaderFfiError::InvalidArgument {
+        severity: ErrorSeverity::Recoverable,
+        message: format!("The text selection could not be resolved: {error}"),
+    }
+}
+
+/// The bounded, deterministic page sample for running-header/footer evidence.
+///
+/// Small documents are sampled completely. Larger ones keep the first four and last four pages
+/// (where a title page or a different front-matter layout would show up) plus four evenly spaced
+/// pages, for at most [`lyra_reader_text::MAX_MARGIN_SAMPLE_PAGES`] extractions. Keeping the
+/// duplicates out matters: the detection threshold counts sampled pages.
+fn margin_sample_pages(page_count: u32) -> Vec<u32> {
+    const MAX: usize = lyra_reader_text::MAX_MARGIN_SAMPLE_PAGES;
+    if page_count == 0 {
+        return Vec::new();
+    }
+    if usize::try_from(page_count).is_ok_and(|count| count <= MAX) {
+        return (0..page_count).collect();
+    }
+    let mut pages = std::collections::BTreeSet::new();
+    let last = page_count - 1;
+    for offset in 0..4 {
+        pages.insert(offset);
+        pages.insert(last.saturating_sub(offset));
+    }
+    for step in 1..=4u64 {
+        let page = (step * u64::from(page_count) / 5).min(u64::from(last));
+        // `page <= last < page_count`, both u32, so the conversion cannot truncate.
+        pages.insert(page as u32);
+    }
+    pages.into_iter().take(MAX).collect()
+}
+
 /// The page a selection-only AI action sends.
 ///
 /// The request validation already rejects a missing selection for these actions. Keeping the
@@ -2331,6 +2376,7 @@ impl LyraReaderDocument {
             replaced: std::sync::atomic::AtomicBool::new(false),
             ai_text: Mutex::new(std::collections::HashMap::new()),
             text_pages: Mutex::new(TextPageCache::default()),
+            selection_margins: Mutex::new(None),
         }))
     }
 
@@ -2530,6 +2576,268 @@ impl LyraReaderDocument {
             return Ok(None);
         };
         Ok(Some(page.string_in_range(start, end)))
+    }
+
+    /// Line-aware hit test clamped to the text block's nearest edge character.
+    ///
+    /// A cross-page drag routinely leaves the text block: below the last line, above the first,
+    /// or in the gap between two pages. The ordinary hit test keeps its exact rules and answers
+    /// `None` there; this entry point answers the character the gesture visibly points past.
+    /// Like the other pointer paths it never extracts a page; `Ok(None)` means "not prepared".
+    pub fn text_character_index_clamped(
+        &self,
+        page: u32,
+        x_pt: f64,
+        y_pt: f64,
+    ) -> Result<Option<u32>, LyraReaderFfiError> {
+        let Some(page) = self.prepared_selection_text_page(page)? else {
+            return Ok(None);
+        };
+        Ok(lyra_reader_text::clamped_char_index(
+            page.layout(),
+            lyra_reader_core::Point::new(x_pt, y_pt),
+        ))
+    }
+
+    /// Range→line rectangles with margin exclusions, from the prepared selection cache.
+    ///
+    /// This is the same geometry the single-page highlight has always used
+    /// ([`lyra_reader_text::SelectionLayout::selection_rects`]); `excluded` only removes the
+    /// stops of a running header/footer. `Ok(None)` is the typed "not prepared" answer.
+    pub fn text_selection_rects(
+        &self,
+        page: u32,
+        start: u32,
+        end: u32,
+        excluded: Vec<SelectionExcludedRangeRecord>,
+    ) -> Result<Option<Vec<TextRectRecord>>, LyraReaderFfiError> {
+        let Some(page) = self.prepared_selection_text_page(page)? else {
+            return Ok(None);
+        };
+        let ranges: Vec<lyra_reader_text::ExcludedRange> = excluded
+            .into_iter()
+            .filter(|range| range.start <= range.end)
+            .map(|range| lyra_reader_text::ExcludedRange {
+                start: range.start,
+                end: range.end,
+            })
+            .collect();
+        Ok(Some(
+            page.layout()
+                .selection_rects_excluding(start, end, &ranges)
+                .into_iter()
+                .map(|rect| TextRectRecord {
+                    x_pt: rect.min_x(),
+                    y_pt: rect.min_y(),
+                    width_pt: rect.size.width,
+                    height_pt: rect.size.height,
+                })
+                .collect(),
+        ))
+    }
+
+    /// Prepare the document-wide running header/footer model from a bounded page sample.
+    ///
+    /// Extracts up to [`lyra_reader_text::MAX_MARGIN_SAMPLE_PAGES`] pages (first and last four,
+    /// plus evenly spaced pages in between) and stores the deterministic model for later
+    /// selections. This is the only margin call that reads PDFium text, so the shell runs it on
+    /// its serial engine queue rather than the main thread. Calling it again rebuilds the model.
+    pub fn prepare_selection_margins(
+        &self,
+    ) -> Result<SelectionMarginSummaryRecord, LyraReaderFfiError> {
+        let page_count = self.page_count();
+        let sample = margin_sample_pages(page_count);
+        let mut pages = Vec::with_capacity(sample.len());
+        for page in sample {
+            // A page whose text layer cannot be read is left out of the sample; the model still
+            // describes the pages that were readable, and the fallback covers the rest.
+            if let Ok(model) = self.extract_text_page(page) {
+                pages.push(lyra_reader_text::SelectionTextPage::new(model));
+            }
+        }
+        let detected = lyra_reader_text::detect_margin_model(&pages);
+        // Too few readable sample pages is not a reason to stop excluding anything: the
+        // documented page-local text-margin fallback still applies to a cross-page selection.
+        let model = if detected.evidence == lyra_reader_text::MarginEvidence::Unavailable {
+            lyra_reader_text::MarginModel {
+                evidence: lyra_reader_text::MarginEvidence::TextMarginBounds,
+                sample_pages: detected.sample_pages,
+                patterns: Vec::new(),
+            }
+        } else {
+            detected
+        };
+        let summary = SelectionMarginSummaryRecord {
+            evidence: model.evidence.as_str().to_string(),
+            sample_pages: model.sample_pages,
+            // Pattern count is bounded by two zones × three lines per zone.
+            pattern_count: model.patterns.len() as u32,
+        };
+        *self
+            .selection_margins
+            .lock()
+            // poison-exempt: pure margin cache; poisoning can only cost a rebuild.
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(model);
+        Ok(summary)
+    }
+
+    /// The margin model currently cached, without extracting anything.
+    pub fn selection_margin_summary(&self) -> SelectionMarginSummaryRecord {
+        let cached = self
+            .selection_margins
+            .lock()
+            // poison-exempt: pure margin cache; poisoning can only cost a rebuild.
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        match cached {
+            Some(model) => SelectionMarginSummaryRecord {
+                evidence: model.evidence.as_str().to_string(),
+                sample_pages: model.sample_pages,
+                // Pattern count is bounded by two zones × three lines per zone.
+                pattern_count: model.patterns.len() as u32,
+            },
+            None => SelectionMarginSummaryRecord {
+                evidence: "unprepared".to_string(),
+                sample_pages: 0,
+                pattern_count: 0,
+            },
+        }
+    }
+
+    /// Build the ordered page fragments for an anchor/end pair.
+    ///
+    /// All pages between the two endpoints must already be in the selection cache (the shell
+    /// loads a page's text through [`LyraReaderDocument::text_page`], which prepares it). When
+    /// one is missing the record names it in `missing_pages` instead of answering a truncated
+    /// selection. Margin exclusion applies only to a cross-page selection; the endpoint line is
+    /// kept when the drag started or ended inside it.
+    pub fn document_selection(
+        &self,
+        anchor_page: u32,
+        anchor_index: u32,
+        end_page: u32,
+        end_index: u32,
+        include_text: bool,
+    ) -> Result<DocumentSelectionRecord, LyraReaderFfiError> {
+        let page_count = self.page_count();
+        if anchor_page >= page_count || end_page >= page_count {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Recoverable,
+                message: format!(
+                    "The selection endpoint page is outside the document ({} pages).",
+                    page_count
+                ),
+            });
+        }
+        let first = anchor_page.min(end_page);
+        let last = anchor_page.max(end_page);
+        let span = u64::from(last) - u64::from(first) + 1;
+        if span > u64::from(lyra_reader_text::MAX_SELECTION_PAGES) {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Recoverable,
+                message: format!(
+                    "The selection spans {span} pages; the supported maximum is {}.",
+                    lyra_reader_text::MAX_SELECTION_PAGES
+                ),
+            });
+        }
+        let cached_model = self
+            .selection_margins
+            .lock()
+            // poison-exempt: pure margin cache; poisoning can only cost the fallback.
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        // Before the bounded scan lands, the documented page-local text-margin fallback is
+        // already the right answer: copy and markup must not wait on a background scan, and a
+        // selection must not include a running header in the meantime.
+        let model = cached_model.unwrap_or(lyra_reader_text::MarginModel {
+            evidence: lyra_reader_text::MarginEvidence::TextMarginBounds,
+            sample_pages: 0,
+            patterns: Vec::new(),
+        });
+        let margin_evidence = model.evidence.as_str().to_string();
+
+        let mut prepared: Vec<Arc<lyra_reader_text::SelectionTextPage>> = Vec::new();
+        let mut missing = Vec::new();
+        for page in first..=last {
+            match self.prepared_selection_text_page(page)? {
+                Some(page) => prepared.push(page),
+                None => missing.push(page),
+            }
+        }
+        if !missing.is_empty() {
+            return Ok(DocumentSelectionRecord {
+                anchor_page,
+                anchor_index,
+                end_page,
+                end_index,
+                fragments: Vec::new(),
+                text: String::new(),
+                text_complete: false,
+                missing_pages: missing,
+                margin_evidence,
+            });
+        }
+
+        let anchor = lyra_reader_text::SelectionEndpoint::new(PageIndex(anchor_page), anchor_index);
+        let end = lyra_reader_text::SelectionEndpoint::new(PageIndex(end_page), end_index);
+        let mut extents = Vec::with_capacity(prepared.len());
+        for page in &prepared {
+            let char_count = u32::try_from(page.chars().len()).map_err(|_| {
+                LyraReaderFfiError::InvalidArgument {
+                    severity: ErrorSeverity::Recoverable,
+                    message: format!(
+                        "Page {} has too many characters for a text selection.",
+                        page.page().0 + 1
+                    ),
+                }
+            })?;
+            extents.push(lyra_reader_text::PageExtent {
+                page: page.page(),
+                char_count,
+            });
+        }
+        let mut selection = lyra_reader_text::build_document_selection(anchor, end, &extents)
+            .map_err(selection_ffi_error)?;
+        let refs: Vec<&lyra_reader_text::SelectionTextPage> =
+            prepared.iter().map(|page| page.as_ref()).collect();
+        let exclusions = lyra_reader_text::margin_exclusions_for_pages(&model, &refs);
+        lyra_reader_text::apply_margin_exclusions(&mut selection, &exclusions);
+        let text = if include_text {
+            let refs: Vec<&lyra_reader_text::SelectionTextPage> =
+                prepared.iter().map(|page| page.as_ref()).collect();
+            lyra_reader_text::assemble_copy_text_from_refs(&selection, &refs)
+                .map_err(selection_ffi_error)?
+        } else {
+            String::new()
+        };
+        Ok(DocumentSelectionRecord {
+            anchor_page,
+            anchor_index,
+            end_page,
+            end_index,
+            fragments: selection
+                .fragments
+                .into_iter()
+                .map(|fragment| SelectionFragmentRecord {
+                    page: fragment.page.0,
+                    start: fragment.start,
+                    end: fragment.end,
+                    excluded: fragment
+                        .excluded
+                        .into_iter()
+                        .map(|range| SelectionExcludedRangeRecord {
+                            start: range.start,
+                            end: range.end,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            text,
+            text_complete: include_text,
+            missing_pages: Vec::new(),
+            margin_evidence,
+        })
     }
 
     /// Whether `page` is currently prepared in this document's selection cache.
@@ -4228,6 +4536,41 @@ impl LyraReaderDocument {
         Ok(text.string_in_range(range.start, range.end))
     }
 
+    /// The masked text of one cross-page AI fragment, using the same exclusions as Copy.
+    ///
+    /// The page is extracted here when needed; callers (`prepare_ai_plan`) run on the engine's
+    /// serial queue, never on the main thread.
+    fn ai_fragment_text(
+        &self,
+        fragment: &AiSelectionFragmentRecord,
+    ) -> Result<String, LyraReaderFfiError> {
+        if self.prepared_selection_text_page(fragment.page)?.is_none() {
+            self.text_page(fragment.page)?;
+        }
+        let text = self
+            .prepared_selection_text_page(fragment.page)?
+            .ok_or_else(|| LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Recoverable,
+                message: "The selected page text is not prepared.".into(),
+            })?;
+        if fragment.start > fragment.end || fragment.end as usize >= text.chars().len() {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Recoverable,
+                message: "The selection range is outside the selected page.".into(),
+            });
+        }
+        let excluded: Vec<lyra_reader_text::ExcludedRange> = fragment
+            .excluded
+            .iter()
+            .filter(|range| range.start <= range.end)
+            .map(|range| lyra_reader_text::ExcludedRange {
+                start: range.start,
+                end: range.end,
+            })
+            .collect();
+        Ok(text.string_in_range_excluding(fragment.start, fragment.end, &excluded))
+    }
+
     fn prepare_ai_plan_inner(
         &self,
         request: AiPlanRequestRecord,
@@ -4294,6 +4637,49 @@ impl LyraReaderDocument {
                     selection.page + 1
                 ),
             });
+        }
+
+        // A cross-page selection arrives as ordered page fragments. Each fragment's selected
+        // text is masked exactly like Copy (line-number gutter and running header/footer), then
+        // rebased to a local 0..n-1 range, so the AI planner's untouched-text slicing cannot
+        // reintroduce a header or address the raw page offsets. One-page selections keep the
+        // existing `selection` path and its prompt bytes.
+        let mut selection_scopes: Vec<AiSelectionRange> = Vec::new();
+        let mut fragment_pages: Vec<PageText> = Vec::new();
+        if request.selection_fragments.len() > 1 {
+            for fragment in &request.selection_fragments {
+                if fragment.page >= page_count {
+                    return Err(LyraReaderFfiError::Ai {
+                        severity: AiErrorCode::EmptyContext.severity(),
+                        code: AiErrorCode::EmptyContext,
+                        message: format!(
+                            "The selected page {} is outside this document.",
+                            fragment.page + 1
+                        ),
+                    });
+                }
+                let text = self.ai_fragment_text(fragment)?;
+                let end = text
+                    .chars()
+                    .count()
+                    .checked_sub(1)
+                    .and_then(|end| u32::try_from(end).ok())
+                    .ok_or_else(|| LyraReaderFfiError::InvalidArgument {
+                        severity: ErrorSeverity::Recoverable,
+                        message: "Select a readable passage within the supported size.".into(),
+                    })?;
+                selection_scopes.push(AiSelectionRange {
+                    page: fragment.page,
+                    start: 0,
+                    end,
+                });
+                fragment_pages.push(PageText {
+                    page: fragment.page,
+                    text,
+                    chars: Vec::new(),
+                });
+            }
+            selection = selection_scopes.first().copied();
         }
 
         let knowledge = document_knowledge_input(
@@ -4417,12 +4803,15 @@ impl LyraReaderDocument {
         }
 
         let reading_range = request.selection.filter(|_| {
-            !request.document_knowledge
+            fragment_pages.is_empty()
+                && !request.document_knowledge
                 && reading.as_ref().is_some_and(|options| {
                     matches!(options.kind.as_str(), "summary" | "translation" | "term")
                 })
         });
-        let pages = if let Some(range) = reading_range {
+        let pages = if !fragment_pages.is_empty() {
+            fragment_pages
+        } else if let Some(range) = reading_range {
             // The canvas range is over the untouched page indices. The selection reader
             // applies the same excluded-glyph mask as Copy. Rebase only this local plan,
             // keeping the caller's original range valid for source/history navigation.
@@ -4550,9 +4939,14 @@ impl LyraReaderDocument {
             } else if request.document_knowledge {
                 build_document_knowledge_plan(input)?
             } else if let Some(options) = reading {
-                lyra_reader_ai::chat::build_reading_task(input, &options.kind, &options.detail)?
+                build_reading_task_with_selection(
+                    input,
+                    &options.kind,
+                    &options.detail,
+                    selection_scopes,
+                )?
             } else {
-                build_plan(input)?
+                build_plan_with_selection(input, selection_scopes)?
             }
         };
         Ok(ai_plan_record(plan))
@@ -9110,6 +9504,59 @@ pub struct TextRange {
     pub end: u32,
 }
 
+/// One excluded character range inside a selection fragment (for example a running footer).
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SelectionExcludedRangeRecord {
+    pub start: u32,
+    pub end: u32,
+}
+
+/// One page's part of a document-wide text selection.
+///
+/// `start`/`end` are inclusive character indices into the page's text layer. `excluded` lists
+/// the margin lines removed from the fragment; copy, the AI context, the highlight and
+/// annotation ranges all use the fragment minus these ranges, so they cannot disagree.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SelectionFragmentRecord {
+    pub page: u32,
+    pub start: u32,
+    pub end: u32,
+    pub excluded: Vec<SelectionExcludedRangeRecord>,
+}
+
+/// An ordered cross-page selection, with the page-local replacement for the old one-page model.
+///
+/// `fragments` is ascending page order. `missing_pages` is non-empty when one of the pages in
+/// the span has no prepared text layer yet; in that case `fragments` is empty and the shell must
+/// load those pages and retry instead of showing a truncated selection. `text` is the exact
+/// clipboard text when `include_text` was requested and every page was prepared.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct DocumentSelectionRecord {
+    pub anchor_page: u32,
+    pub anchor_index: u32,
+    pub end_page: u32,
+    pub end_index: u32,
+    pub fragments: Vec<SelectionFragmentRecord>,
+    pub text: String,
+    pub text_complete: bool,
+    pub missing_pages: Vec<u32>,
+    /// `repeated-text`, `repeated-position`, `text-margin-bounds`, `unprepared` or
+    /// `unavailable`. Read-only diagnostics; the shell does not interpret it.
+    pub margin_evidence: String,
+}
+
+/// What the document-wide margin scan found. Empty evidence means the fallback applies.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SelectionMarginSummaryRecord {
+    pub evidence: String,
+    pub sample_pages: u32,
+    pub pattern_count: u32,
+}
+
 /// Convert the Rust text model into the FFI record.
 fn text_page_record(
     page: u32,
@@ -9680,6 +10127,7 @@ fn open_document_impl(
         replaced: std::sync::atomic::AtomicBool::new(false),
         ai_text: Mutex::new(std::collections::HashMap::new()),
         text_pages: Mutex::new(TextPageCache::default()),
+        selection_margins: Mutex::new(None),
     }))
 }
 
@@ -9792,6 +10240,24 @@ pub struct AiPlanRequestRecord {
     pub document_knowledge_text: Option<String>,
     /// 1-based pages the reading covered; carried with the text as one input record.
     pub document_knowledge_pages: Vec<u32>,
+    /// Ordered page fragments for a cross-page text selection. Empty for the ordinary
+    /// one-page selection, which keeps `selection` and the existing prompt bytes unchanged.
+    #[cfg_attr(feature = "desktop-json", serde(default))]
+    pub selection_fragments: Vec<AiSelectionFragmentRecord>,
+}
+
+/// One page's part of a cross-page AI selection.
+///
+/// `start`/`end` are inclusive character indices into the page's text layer. `excluded` lists
+/// the running header/footer ranges Rust removed from the selection, so the AI request sees the
+/// same words Copy and the highlight do.
+#[cfg_attr(feature = "desktop-json", derive(serde::Serialize, serde::Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct AiSelectionFragmentRecord {
+    pub page: u32,
+    pub start: u32,
+    pub end: u32,
+    pub excluded: Vec<SelectionExcludedRangeRecord>,
 }
 
 /// One part summary used by the consolidation request.
@@ -13319,4 +13785,49 @@ pub fn ai_reading_note_input(turns: Vec<AiConversationTurnRecord>, previous: Str
         })
         .collect();
     lyra_reader_ai::workspace::note_input(&turns, &previous)
+}
+
+#[cfg(test)]
+mod cross_page_selection_tests {
+    use super::*;
+
+    #[test]
+    fn margin_sample_is_bounded_deterministic_and_unique() {
+        assert!(margin_sample_pages(0).is_empty());
+        assert_eq!(margin_sample_pages(3), vec![0, 1, 2]);
+        let sample = margin_sample_pages(500);
+        assert_eq!(sample.len(), lyra_reader_text::MAX_MARGIN_SAMPLE_PAGES);
+        let mut sorted = sample.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted, sample, "sample is ascending and unique");
+        assert!(sample.iter().all(|page| *page < 500));
+        assert_eq!(sample, margin_sample_pages(500), "deterministic");
+    }
+
+    #[test]
+    fn fragment_scope_keys_distinguish_cross_page_selections() {
+        let one = lyra_reader_ai::SelectionRange {
+            page: 1,
+            start: 3,
+            end: 9,
+        };
+        let two = lyra_reader_ai::SelectionRange {
+            page: 2,
+            start: 0,
+            end: 4,
+        };
+        assert_eq!(
+            lyra_reader_ai::workspace::reading_scope_key_fragments(&[one]),
+            "selection:2:3:9"
+        );
+        assert_eq!(
+            lyra_reader_ai::workspace::reading_scope_key_fragments(&[one, two]),
+            "selection-multi:2:3:9,3:0:4"
+        );
+        assert_eq!(
+            lyra_reader_ai::workspace::reading_scope_key_fragments(&[]),
+            "document"
+        );
+    }
 }

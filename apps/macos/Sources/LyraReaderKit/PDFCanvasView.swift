@@ -1346,7 +1346,45 @@ public final class MetalCanvasView: NSView {
             }
         }
         onPointerDragged?(contentPoint(for: event))
+        // A text-selection drag that reaches the window edge scrolls the horizontal overflow
+        // (a page wider than the viewport). Vertical scrolling is the session model's own
+        // `AppState` driver, because that offset belongs to the reader, not this scroll view.
+        autoscrollHorizontallyDuringSelection(for: event)
         syncInteraction()
+    }
+
+    /// Scroll the host's horizontal overflow while a text-selection drag is at an edge.
+    ///
+    /// The host scroll view owns the horizontal origin (`HorizontalDocumentViewport` reports it
+    /// back to `AppState`), so moving its clip view is the one correct way to autoscroll
+    /// sideways. The step grows with the distance past the edge and is capped, so holding the
+    /// pointer still does not accelerate without bound.
+    private func autoscrollHorizontallyDuringSelection(for event: NSEvent) {
+        guard annotationTool == .select, !regionSelectionArmed,
+              !annotationSelectGesture, drawingKind == nil,
+              let scrollView = enclosingScrollView
+        else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        // The pointer is measured against what is *visible*, not the whole (possibly wider)
+        // canvas: at deep zoom the canvas frame is wider than the viewport, and an edge test on
+        // `bounds.width` would never fire.
+        let visible = scrollView.contentView.bounds
+        let edge: CGFloat = 22
+        let step: CGFloat
+        if point.x < visible.minX + edge {
+            step = -min(24, max(3, (visible.minX + edge - point.x) * 0.6))
+        } else if point.x > visible.maxX - edge {
+            step = min(24, max(3, (point.x - (visible.maxX - edge)) * 0.6))
+        } else {
+            return
+        }
+        let clip = scrollView.contentView
+        let documentWidth = scrollView.documentView?.frame.width ?? clip.bounds.width
+        let maximum = max(0, documentWidth - clip.bounds.width)
+        let target = min(max(0, clip.bounds.minX + step), maximum)
+        guard abs(target - clip.bounds.minX) > 0.01 else { return }
+        clip.scroll(to: CGPoint(x: target, y: clip.bounds.minY))
+        scrollView.reflectScrolledClipView(clip)
     }
 
     public override func mouseUp(with event: NSEvent) {

@@ -253,6 +253,100 @@ public struct PagePlacement: Equatable, Sendable {
     }
 }
 
+/// One page's part of a document-wide text selection, in the shell's 0-based character indices.
+///
+/// `excluded` lists the running header/footer character ranges the Rust margin model removed.
+/// Copy, the AI context, the highlight and annotation ranges all consume this same value, which
+/// is why a cross-page selection cannot show one set of words and send another.
+public struct DocumentTextSelection: Equatable, Sendable {
+    public struct Fragment: Equatable, Sendable {
+        public let page: Int
+        public let range: ClosedRange<Int>
+        public let excluded: [ClosedRange<Int>]
+
+        public init(page: Int, range: ClosedRange<Int>, excluded: [ClosedRange<Int>] = []) {
+            self.page = page
+            self.range = range
+            self.excluded = excluded
+        }
+
+        /// The contiguous runs an annotation can represent (one inclusive range each).
+        public var textRuns: [ClosedRange<Int>] {
+            var runs: [ClosedRange<Int>] = []
+            var cursor = range.lowerBound
+            for excludedRange in excluded {
+                if excludedRange.lowerBound > cursor {
+                    runs.append(cursor...(excludedRange.lowerBound - 1))
+                }
+                cursor = max(cursor, excludedRange.upperBound + 1)
+                if cursor > range.upperBound { return runs }
+            }
+            if cursor <= range.upperBound { runs.append(cursor...range.upperBound) }
+            return runs
+        }
+    }
+
+    public let anchorPage: Int
+    public let anchorIndex: Int
+    public let endPage: Int
+    public let endIndex: Int
+    /// Ascending page order.
+    public let fragments: [Fragment]
+    /// The exact clipboard text, when `includeText` was requested and every page was prepared.
+    public let text: String
+    public let textComplete: Bool
+    /// Pages that still need their text layer prepared; the caller retries instead of showing a
+    /// truncated selection.
+    public let missingPages: [Int]
+    /// Diagnostics from the Rust margin model: `repeated-text`, `repeated-position`,
+    /// `text-margin-bounds`, `unprepared` or `unavailable`.
+    public let marginEvidence: String
+
+    public var pageSpan: ClosedRange<Int> {
+        min(anchorPage, endPage)...max(anchorPage, endPage)
+    }
+
+    init(record: DocumentSelectionRecord) {
+        anchorPage = Int(record.anchorPage)
+        anchorIndex = Int(record.anchorIndex)
+        endPage = Int(record.endPage)
+        endIndex = Int(record.endIndex)
+        fragments = record.fragments.map { fragment in
+            Fragment(
+                page: Int(fragment.page),
+                range: Int(fragment.start)...Int(fragment.end),
+                excluded: fragment.excluded.map { Int($0.start)...Int($0.end) }
+            )
+        }
+        text = record.text
+        textComplete = record.textComplete
+        missingPages = record.missingPages.map(Int.init)
+        marginEvidence = record.marginEvidence
+    }
+}
+
+/// What the document-wide running-header/footer scan found.
+public struct SelectionMarginSummary: Equatable, Sendable {
+    public let evidence: String
+    public let samplePages: Int
+    public let patternCount: Int
+
+    public static let unavailable = SelectionMarginSummary(
+        evidence: "unavailable", samplePages: 0, patternCount: 0)
+
+    init(record: SelectionMarginSummaryRecord) {
+        evidence = record.evidence
+        samplePages = Int(record.samplePages)
+        patternCount = Int(record.patternCount)
+    }
+
+    public init(evidence: String, samplePages: Int, patternCount: Int) {
+        self.evidence = evidence
+        self.samplePages = samplePages
+        self.patternCount = patternCount
+    }
+}
+
 /// One character of a page's text layer, boxed in view space (points, top-left origin).
 public struct TextChar: Sendable {
     public let unicode: UInt32
@@ -1884,6 +1978,34 @@ public protocol PDFEngine: AnyObject {
     ) async throws -> TileImage
     /// Extracts the text layer of a page (character boxes in view space).
     func textPage(_ page: Int) async throws -> TextPage
+    /// Builds the ordered fragments of a drag from `anchor` to `end`.
+    ///
+    /// Synchronous on purpose: it answers from the already-prepared selection cache (the same
+    /// one `textPage` fills) and never reads PDFium, so a pointer event can call it. A page that
+    /// is not prepared is reported in `missingPages`; the shell loads it and retries rather than
+    /// rendering a truncated selection.
+    func documentSelection(
+        anchorPage: Int,
+        anchorIndex: Int,
+        endPage: Int,
+        endIndex: Int,
+        includeText: Bool
+    ) throws -> DocumentTextSelection
+    /// The document-wide running header/footer evidence, computed from a bounded page sample.
+    ///
+    /// Runs off the main thread because it extracts the sample's text layers.
+    func prepareSelectionMargins() async throws -> SelectionMarginSummary
+    /// Range→line boxes, excluding running header/footer ranges, from the prepared cache.
+    /// `nil` means the page is not prepared; the caller uses its parity-tested Swift model.
+    func selectionRects(
+        page: Int,
+        range: ClosedRange<Int>,
+        excluding excluded: [ClosedRange<Int>]
+    ) -> [CGRect]?
+    /// Hit test clamped to the nearest character when the pointer is outside the text block.
+    ///
+    /// `nil` means the page is not prepared; the caller's Swift model answers instead.
+    func characterIndexClamped(page: Int, point: CGPoint) -> Int?
     /// Extracts the text inside one page-local rectangle.
     ///
     /// The real engine delegates to `lyra-reader-text`, where the rectangle-coverage selection
@@ -2135,6 +2257,26 @@ public extension PDFEngine {
         }
         return try openDocument(at: url)
     }
+    func documentSelection(
+        anchorPage: Int,
+        anchorIndex: Int,
+        endPage: Int,
+        endIndex: Int,
+        includeText: Bool
+    ) throws -> DocumentTextSelection {
+        throw NSError(
+            domain: "LyraReader",
+            code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "This engine has no text selection model"]
+        )
+    }
+    func prepareSelectionMargins() async throws -> SelectionMarginSummary { .unavailable }
+    func selectionRects(
+        page: Int,
+        range: ClosedRange<Int>,
+        excluding excluded: [ClosedRange<Int>]
+    ) -> [CGRect]? { nil }
+    func characterIndexClamped(page: Int, point: CGPoint) -> Int? { nil }
     func reloadDocument(at url: URL) throws -> LoadedDocument { try openDocument(at: url) }
     func saveSourceCopy(to url: URL) async throws {
         _ = try await saveEditedCopy(to: url)
@@ -2871,6 +3013,106 @@ public final class RustEngine: PDFEngine {
                     continuation.resume(throwing: error)
                 }
             }
+        }
+    }
+
+    public func documentSelection(
+        anchorPage: Int,
+        anchorIndex: Int,
+        endPage: Int,
+        endIndex: Int,
+        includeText: Bool
+    ) throws -> DocumentTextSelection {
+        guard let document else {
+            throw NSError(
+                domain: "LyraReader",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "No document is open"]
+            )
+        }
+        guard let anchorPage = UInt32(exactly: anchorPage),
+              let anchorIndex = UInt32(exactly: anchorIndex),
+              let endPage = UInt32(exactly: endPage),
+              let endIndex = UInt32(exactly: endIndex)
+        else {
+            throw NSError(
+                domain: "LyraReader",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "The selection indices are outside the supported range"]
+            )
+        }
+        return DocumentTextSelection(record: try document.documentSelection(
+            anchorPage: anchorPage,
+            anchorIndex: anchorIndex,
+            endPage: endPage,
+            endIndex: endIndex,
+            includeText: includeText
+        ))
+    }
+
+    public func prepareSelectionMargins() async throws -> SelectionMarginSummary {
+        guard let document else {
+            throw NSError(
+                domain: "LyraReader",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "No document is open"]
+            )
+        }
+        return try await withCheckedThrowingContinuation { continuation in
+            rasterQueue.async {
+                do {
+                    continuation.resume(
+                        returning: SelectionMarginSummary(
+                            record: try document.prepareSelectionMargins()))
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    public func selectionRects(
+        page: Int,
+        range: ClosedRange<Int>,
+        excluding excluded: [ClosedRange<Int>]
+    ) -> [CGRect]? {
+        guard let document,
+              let page = UInt32(exactly: page),
+              let start = UInt32(exactly: range.lowerBound),
+              let end = UInt32(exactly: range.upperBound)
+        else { return nil }
+        var excludedRecords: [SelectionExcludedRangeRecord] = []
+        excludedRecords.reserveCapacity(excluded.count)
+        for range in excluded {
+            guard let start = UInt32(exactly: range.lowerBound),
+                  let end = UInt32(exactly: range.upperBound)
+            else { continue }
+            excludedRecords.append(SelectionExcludedRangeRecord(start: start, end: end))
+        }
+        do {
+            guard let rects = try document.textSelectionRects(
+                page: page, start: start, end: end, excluded: excludedRecords)
+            else { return nil }
+            return rects.map {
+                CGRect(x: $0.xPt, y: $0.yPt, width: $0.widthPt, height: $0.heightPt)
+            }
+        } catch {
+            // The page is prepared but the engine rejected the range. The caller's parity-tested
+            // Swift model answers; the next event retries the Rust cache.
+            return nil
+        }
+    }
+
+    public func characterIndexClamped(page: Int, point: CGPoint) -> Int? {
+        guard let document,
+              let page = UInt32(exactly: page)
+        else { return nil }
+        do {
+            return try document.textCharacterIndexClamped(
+                page: page, xPt: Double(point.x), yPt: Double(point.y)).map(Int.init)
+        } catch {
+            // See `selectionRects`: a rejected cache query falls back to Swift's model.
+            return nil
         }
     }
 
@@ -5138,10 +5380,22 @@ extension TextPage {
     }
 
     public func selectionRects(in range: ClosedRange<Int>) -> [CGRect] {
+        selectionRects(in: range, excluding: [])
+    }
+
+    /// [`Self.selectionRects(in:)`] with inclusive character ranges removed.
+    ///
+    /// Used for a cross-page selection whose running header/footer was excluded: the quad list
+    /// shows exactly the characters Copy and markup see.
+    public func selectionRects(
+        in range: ClosedRange<Int>,
+        excluding excluded: [ClosedRange<Int>]
+    ) -> [CGRect] {
         var result: [CGRect] = []
         for line in selectionLines {
             var run: CGRect?
             for stop in line.stops where range.contains(stop.index) {
+                if excluded.contains(where: { $0.contains(stop.index) }) { continue }
                 // Use one stable line height, including spaces with no PDF ink box.
                 let rect = CGRect(x: stop.rect.minX, y: line.bounds.minY,
                                   width: stop.rect.width, height: line.bounds.height)
@@ -5160,5 +5414,31 @@ extension TextPage {
             if let run { result.append(run) }
         }
         return result
+    }
+
+    /// The character a drag points past when it leaves the text block.
+    ///
+    /// Mirrors `lyra_reader_text::clamped_char_index`: the ordinary hit test is tried first, then
+    /// the nearest line is used and the point's vertical half decides between its first and last
+    /// stop. This is the fallback for synthetic pages and not-yet-prepared engine pages; an
+    /// engine page normally answers from the prepared Rust cache instead.
+    public func clampedCharacterIndex(at point: CGPoint) -> Int? {
+        if let index = localCharacterIndex(at: point, extendingSelection: true) {
+            return index
+        }
+        var nearest: (line: SelectionLine, distance: CGFloat)?
+        for line in selectionLines {
+            let dx = max(line.bounds.minX - point.x, point.x - line.bounds.maxX, 0)
+            let dy = max(line.bounds.minY - point.y, point.y - line.bounds.maxY, 0)
+            let distance = dx * dx + dy * dy
+            if nearest.map({ distance < $0.distance }) ?? true {
+                nearest = (line, distance)
+            }
+        }
+        guard let line = nearest?.line else { return nil }
+        if point.y < line.bounds.midY {
+            return line.stops.first?.index
+        }
+        return line.stops.last?.index
     }
 }

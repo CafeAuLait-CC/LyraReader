@@ -90,17 +90,49 @@ public enum AIAssistantAction: String, CaseIterable, Identifiable, Sendable {
 
 /// A selected character range in the reader's 0-based text layer. `page` is 1-based for display.
 public struct AIReaderSelection: Equatable, Sendable {
+    /// One page's part of a cross-page selection. `page` is 1-based for display, indices are
+    /// 0-based text-layer characters.
+    public struct Fragment: Equatable, Sendable {
+        public let page: Int
+        public let start: Int
+        public let end: Int
+        /// Running header/footer ranges removed from this fragment before it is sent.
+        public let excluded: [ClosedRange<Int>]
+
+        public init(
+            page: Int,
+            start: Int,
+            end: Int,
+            excluded: [ClosedRange<Int>] = []
+        ) {
+            self.page = max(1, page)
+            self.start = max(0, start)
+            self.end = max(self.start, end)
+            self.excluded = excluded
+        }
+    }
+
     public let page: Int
     public let start: Int
     public let end: Int
+    /// Empty for the ordinary one-page selection. For a cross-page selection each entry names
+    /// one page fragment; the Rust planner sends exactly these ranges, in this order.
+    public let fragments: [Fragment]
 
-    public init(page: Int, start: Int, end: Int) {
+    public init(page: Int, start: Int, end: Int, fragments: [Fragment] = []) {
         self.page = page
         self.start = max(0, start)
         self.end = max(self.start, end)
+        self.fragments = fragments
     }
 
-    public var characterCount: Int { end - start + 1 }
+    public var characterCount: Int {
+        if fragments.isEmpty { return end - start + 1 }
+        return fragments.reduce(0) { $0 + ($1.end - $1.start + 1) }
+    }
+
+    /// True when this selection spans more than one page fragment.
+    public var isCrossPage: Bool { fragments.count > 1 }
 }
 
 /// The local reading context at the moment an action is pressed. It is also what lets the model
@@ -729,6 +761,19 @@ public final class RustAIChatService: AIChatServicing {
                 end: UInt32($0.end)
             )
         }
+        let selectionFragments: [AiSelectionFragmentRecord] = request.selection?.fragments.map {
+            AiSelectionFragmentRecord(
+                page: UInt32(max(0, $0.page - 1)),
+                start: UInt32($0.start),
+                end: UInt32($0.end),
+                excluded: $0.excluded.map {
+                    SelectionExcludedRangeRecord(
+                        start: UInt32($0.lowerBound),
+                        end: UInt32($0.upperBound)
+                    )
+                }
+            )
+        } ?? []
         let region = request.region.map { attachment in
             AiRegionRecord(
                 page: UInt32(max(0, attachment.page)),
@@ -762,7 +807,8 @@ public final class RustAIChatService: AIChatServicing {
             reasoningMode: request.settings.reasoningMode.rawValue,
             reasoningEncoding: request.settings.reasoningEncoding.rawValue,
             documentKnowledgeText: request.documentKnowledgeText,
-            documentKnowledgePages: request.documentKnowledgePages.map { UInt32(max(0, $0)) }
+            documentKnowledgePages: request.documentKnowledgePages.map { UInt32(max(0, $0)) },
+            selectionFragments: selectionFragments
         )
         return record
     }
@@ -1375,11 +1421,19 @@ extension AppState {
     /// The local context shown in a request preview and used to detect document switches.
     public var aiReaderContext: AIReaderContext? {
         guard let document else { return nil }
-        let selection: AIReaderSelection? = selection.map {
+        let selection: AIReaderSelection? = selection.map { selection in
             AIReaderSelection(
-                page: $0.page + 1,
-                start: $0.range.lowerBound,
-                end: $0.range.upperBound
+                page: selection.anchor.page + 1,
+                start: selection.anchor.index,
+                end: selection.end.index,
+                fragments: selection.fragments.map { fragment in
+                    AIReaderSelection.Fragment(
+                        page: fragment.page + 1,
+                        start: fragment.range.lowerBound,
+                        end: fragment.range.upperBound,
+                        excluded: fragment.excluded
+                    )
+                }
             )
         }
         return AIReaderContext(
@@ -1477,7 +1531,7 @@ public extension AiPlanRequestRecord {
             region: region, baseUrl: baseUrl, model: model, temperature: temperature,
             maxTokens: maxTokens, reasoningMode: reasoningMode,
             reasoningEncoding: reasoningEncoding, documentKnowledgeText: nil,
-            documentKnowledgePages: [])
+            documentKnowledgePages: [], selectionFragments: [])
     }
 }
 

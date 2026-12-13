@@ -451,26 +451,43 @@ final class InPlaceTranslationController {
     /// source is already showing, it offers "Translate": a flip when the cached entry matches the
     /// current language/model, a new request otherwise.
     func action(for range: ClosedRange<Int>, page: Int) -> TranslationSelectionAction {
-        if active.values.contains(where: {
-            !$0.cancelled && $0.target.page == page && $0.target.range.overlaps(range)
+        action(for: [(page, range)])
+    }
+
+    /// The action for a selection that may span pages and exclude margin lines.
+    ///
+    /// Every scope is one contiguous character run of one page fragment. The combined action is
+    /// cancel/retry when any scope is in that state, a flip when any overlapping entry is
+    /// showing, and translate otherwise — the same precedence the one-page rule used.
+    func action(
+        for scopes: [(page: Int, range: ClosedRange<Int>)]
+    ) -> TranslationSelectionAction {
+        guard !scopes.isEmpty else { return .translate }
+        if scopes.contains(where: { page, range in
+            active.values.contains {
+                !$0.cancelled && $0.target.page == page && $0.target.range.overlaps(range)
+            }
         }) {
             return .cancel
         }
-        if failed.values.contains(where: { $0.target.page == page && $0.target.range.overlaps(range) }) {
+        if scopes.contains(where: { page, range in
+            failed.values.contains { $0.target.page == page && $0.target.range.overlaps(range) }
+        }) {
             return .retry
         }
-        let overlapping = entries(overlapping: range, page: page)
-        if !overlapping.isEmpty {
-            if overlapping.contains(where: { !originalKeys.contains($0.key) }) {
-                return .showOriginal
-            }
-            let model = (try? currentModel()) ?? ""
-            if overlapping.allSatisfy({
-                $0.language == currentLanguage && $0.model == model
-                    && $0.promptVersion == Self.promptVersion
-            }) {
-                return .showTranslation
-            }
+        let overlapping = scopes.flatMap { page, range in
+            entries(overlapping: range, page: page)
+        }
+        guard !overlapping.isEmpty else { return .translate }
+        if overlapping.contains(where: { !originalKeys.contains($0.key) }) {
+            return .showOriginal
+        }
+        let model = (try? currentModel()) ?? ""
+        if overlapping.allSatisfy({
+            $0.language == currentLanguage && $0.model == model
+                && $0.promptVersion == Self.promptVersion
+        }) {
+            return .showTranslation
         }
         return .translate
     }

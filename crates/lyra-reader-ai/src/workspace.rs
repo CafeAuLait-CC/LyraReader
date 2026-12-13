@@ -700,6 +700,34 @@ pub fn reading_scope_key(selection: Option<crate::SelectionRange>) -> String {
     }
 }
 
+/// Source identity for a selection that may span pages.
+///
+/// One fragment uses the existing `selection:page:start:end` key, so a one-page selection is
+/// byte-identical to the old format. Several fragments use
+/// `selection-multi:page:start:end,page:start:end,...` in page order. That key is deliberately
+/// not replayable by [`Workspace::task_selection`] yet: a saved cross-page task reports that its
+/// selection must be made again instead of silently replaying one page's range.
+pub fn reading_scope_key_fragments(fragments: &[crate::SelectionRange]) -> String {
+    if fragments.is_empty() {
+        return "document".into();
+    }
+    if fragments.len() == 1 {
+        return reading_scope_key(Some(fragments[0]));
+    }
+    let parts: Vec<String> = fragments
+        .iter()
+        .map(|selection| {
+            format!(
+                "{}:{}:{}",
+                u64::from(selection.page) + 1,
+                selection.start,
+                selection.end
+            )
+        })
+        .collect();
+    format!("selection-multi:{}", parts.join(","))
+}
+
 /// A prereading choice gates every AI entry point, including inline conversations.
 pub fn reading_gate(policy: &str, state: &str, has_cache: bool) -> Result<String, String> {
     if !matches!(policy, "ask" | "always" | "never") {
