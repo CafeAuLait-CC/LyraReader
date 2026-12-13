@@ -324,7 +324,22 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// failure path can be exercised without making the whole cache directory unwritable.
     /// Production leaves this nil and writes through ``DocumentEditCache/recordSource(for:)``.
     nonisolated(unsafe) package var sourceStampWriterOverrideForChecks: ((URL) throws -> Void)?
-    @Published public var document: LoadedDocument?
+    @Published public var document: LoadedDocument? {
+        didSet {
+            // Focus Mode is a presentation of an open document. Closing the last tab returns
+            // the window to its ordinary chrome instead of leaving a title-row-only empty
+            // window; a tab or document switch (`document` replaced by another one) keeps it.
+            if document == nil, focusReadingMode { focusReadingMode = false }
+        }
+    }
+    /// Whether the window presents only the document, without reader chrome.
+    ///
+    /// This is a presentation state, not a second copy of the chrome state. The tab strip,
+    /// toolbar, drawers and scroll lane read their *effective* visibility from this flag while
+    /// the underlying flags (`sidebarVisible`, `rightPanelVisible`, the editing workspaces)
+    /// keep their values, so leaving the mode restores exactly the chrome the reader had and
+    /// no drawer content (an AI answer, a sidebar selection, a draft) is rebuilt.
+    @Published public private(set) var focusReadingMode = false
     @Published public var sidebarTab: SidebarTab = .thumbnails {
         didSet {
             guard oldValue != sidebarTab, Self.usesStoredSidebarTab else { return }
@@ -332,6 +347,32 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
         }
     }
     @Published public var sidebarVisible: Bool = true
+
+    // MARK: Focus / reading mode
+
+    /// Whether Focus Mode has a document to present. Without one the home screen stays.
+    public var canToggleFocusReadingMode: Bool { document != nil }
+
+    /// View > Enter/Exit Focus Mode and its keyboard shortcut both land here.
+    public func toggleFocusReadingMode() {
+        guard canToggleFocusReadingMode else { return }
+        if focusReadingMode { exitFocusReadingMode() } else { enterFocusReadingMode() }
+    }
+
+    /// Hides every piece of reader chrome and leaves the document in the window it has.
+    ///
+    /// Nothing is resized, zoomed or scrolled here. The window keeps its frame and native
+    /// controls; the chrome views derive their effective visibility from this flag.
+    public func enterFocusReadingMode() {
+        guard canToggleFocusReadingMode, !focusReadingMode else { return }
+        focusReadingMode = true
+    }
+
+    /// Restores the chrome the reader had before entering Focus Mode.
+    public func exitFocusReadingMode() {
+        guard focusReadingMode else { return }
+        focusReadingMode = false
+    }
     /// Whether the right-hand panel (the AI assistant's new home) is open.
     ///
     /// The panel is a drawer, not a conditional view: this stays true while the window animates
@@ -717,6 +758,13 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
 
     /// Viewport size in screen points, reported by the canvas.
     var viewportSizePt: CGSize = .zero
+    /// The Focus Mode presentation in effect for the previous viewport report.
+    ///
+    /// Focus Mode replaces the tab strip and toolbar with a shorter title row, so its viewport
+    /// grows without the window resizing. Comparing this value with ``focusReadingMode`` lets
+    /// ``setViewportSize`` recognise exactly that layout change and keep the reader's zoom, Fit
+    /// Page spacing and scroll offset instead of treating it as a window resize.
+    private var lastViewportFocusMode: Bool?
     /// One coalesced rebuild for width-only changes that can move the visible columns.
     private var pendingViewportReload: DispatchWorkItem?
     /// True while the right panel is sliding or being dragged. Its width changes arrive once per
@@ -5049,6 +5097,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// When the content is wider than one of the widths the visible columns can change. Those
     /// changes are coalesced into one rebuild shortly after the width stops moving, so a slide or
     /// a live window resize still settles correctly without doing that work per frame.
+    ///
+    /// A height change caused by Focus Mode replacing the tab strip and toolbar with its short
+    /// title row is treated separately: the reader's zoom, Fit Page spacing and reading offset
+    /// are kept, and only the visible band is rebuilt. The mode token on the report is what
+    /// distinguishes this from a window resize; a real resize in the same mode still re-fits.
     // The inspector may cover part of a wider drawing surface. Fit commands use the visible
     // viewport; tiles, hit-test anchors and torn-page overlays use the drawing transform.
     private var presentationWidthPt: CGFloat?
@@ -5059,6 +5112,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         let drawingWidthChanged = abs(drawingWidth - canvasPresentationWidthPt) > 0.5
         presentationWidthPt = drawingWidth
         guard size != viewportSizePt else {
+            lastViewportFocusMode = focusReadingMode
             if drawingWidthChanged { scheduleViewportReload() }
             return
         }
@@ -5066,6 +5120,17 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         viewportSizePt = size
 
         let heightChanged = abs(size.height - previous.height) > 0.5
+        // The mode token is the report's own description of what it shows. A change between two
+        // reports with established viewports is the Focus Mode title-row swap, not a window
+        // resize: the window's frame is untouched in that transition.
+        let focusLayoutChanged = lastViewportFocusMode.map { $0 != focusReadingMode } ?? false
+        lastViewportFocusMode = focusReadingMode
+        if heightChanged, focusLayoutChanged, previous.height > 0 {
+            // Keep the zoom, the fitted-page spacing and the exact reading offset; only what
+            // can be seen changes.
+            reloadVisiblePages()
+            return
+        }
         if !heightChanged {
             let contentWidth = contentWidthPt * max(zoomFactor, 0.01)
             let fitsBoth = contentWidth <= min(previous.width, size.width) + 0.5

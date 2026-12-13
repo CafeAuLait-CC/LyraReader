@@ -445,6 +445,21 @@ struct ReaderChecks {
             try await toolbarRowsChecks(root: fastRoot)
             return
         }
+        if CommandLine.arguments.contains("--check-focus-mode") {
+            // Accept both `<root> --check-focus-mode` and `--check-focus-mode <root>`: the
+            // focus-mode checks are run on their own while the window layout is being worked on.
+            let rootArgument = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("--") }
+            try await focusModeChecks(root: checkRoot(rootArgument))
+            return
+        }
+        if CommandLine.arguments.contains("--check-cross-page-selection") {
+            // Targeted run for the cross-page selection work, same root-argument convention as
+            // the other focused checks. The suite is also registered in the full list.
+            let rootArgument = CommandLine.arguments.dropFirst().first { !$0.hasPrefix("--") }
+            try await crossPageSelectionChecks(root: checkRoot(rootArgument))
+            print("Cross-page selection checks passed")
+            return
+        }
         if CommandLine.arguments.contains("--check-fill-and-sign") {
             try await fillSignChecks(root: fastRoot)
             return
@@ -1160,6 +1175,9 @@ struct ReaderChecks {
             }),
             ("toolbar-rows", {
                 try await toolbarRowsChecks(root: root)
+            }),
+            ("focus-mode", {
+                try await focusModeChecks(root: root)
             }),
             ("fill-and-sign", {
                 try await fillSignChecks(root: root)
