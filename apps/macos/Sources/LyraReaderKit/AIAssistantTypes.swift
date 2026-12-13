@@ -1356,7 +1356,8 @@ public enum AIReadableError {
         if let ffi = error as? LyraReaderFfiError {
             switch ffi {
             case .Document(let message, _), .Backend(let message, _),
-                 .InvalidArgument(let message, _), .Ai(let message, _, _):
+                 .InvalidArgument(let message, _), .Password(let message, _, _),
+                 .Ai(let message, _, _):
                 return message
             }
         }

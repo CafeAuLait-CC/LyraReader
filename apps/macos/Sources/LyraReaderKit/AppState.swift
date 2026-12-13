@@ -3481,6 +3481,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     public let engine: PDFEngine
 
+    /// Presents the secure prompt for encrypted opens. The app uses the native AppKit panel;
+    /// checks inject a scripted session so no window or modal loop is needed.
+    private let passwordPrompter: PDFPasswordPrompting
+
     /// Domain the right panel's width/visibility are remembered in. The app uses `.standard`; a
     /// check can pass an isolated suite so "remembered across launches" is proved without
     /// touching the reader's own preferences.
@@ -3504,8 +3508,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public init(engine: PDFEngine? = nil, tileCacheBudgetBytes: Int? = nil,
                 preferFullPageRasters: Bool? = nil,
                 panelDefaults: UserDefaults = .standard,
+                passwordPrompter: PDFPasswordPrompting? = nil,
                 rustEngineFactory: () throws -> PDFEngine = { try RustEngine() }) {
         self.panelDefaults = panelDefaults
+        self.passwordPrompter = passwordPrompter ?? AppKitPDFPasswordPrompter()
         let positionDefaults = Self.readingPositionDefaults
         self.positionDefaults = positionDefaults
         self.preferFullPageRasters = preferFullPageRasters
@@ -4021,9 +4027,15 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// loader that would skip the rest of `open(url:)`.
     public private(set) var openRequestCount = 0
 
+    /// Whether the most recent open request ended because the reader cancelled the secure
+    /// password prompt. The system-delivery coordinator reads this to avoid reporting a
+    /// cancellation as a failed open; it is false for success and for every real failure.
+    public private(set) var lastOpenWasCancelled = false
+
     @discardableResult
     public func open(url: URL) -> Bool {
-        open(url: url, restoringTabScroll: nil)
+        lastOpenWasCancelled = false
+        return open(url: url, restoringTabScroll: nil)
     }
 
     /// The shared open path. `restoringTabScroll` is non-nil for a tab arriving from another
@@ -4067,6 +4079,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                               preservingPageEditSessionInSnapshot: Bool = false,
                               preparedDocument: LoadedDocument? = nil) -> Bool {
         openRequestCount += 1
+        lastOpenWasCancelled = false
         if let session = pageEditSession, !preservingPageEditSessionInSnapshot {
             // A working copy with no staged change is not something to confirm discarding; it
             // only has to be closed before the new document takes its place.
@@ -4096,7 +4109,16 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             if PerfTrace.enabled {
                 PerfTrace.document(instance: self.perfTraceInstanceID, phase: "open_start", epoch: documentEpoch)
             }
-            let loaded = try preparedDocument ?? engine.openDocument(at: url)
+            let loaded: LoadedDocument
+            if let preparedDocument {
+                loaded = preparedDocument
+            } else if let opened = try openDocumentWithPasswordPrompt(at: url) {
+                loaded = opened
+            } else {
+                lastOpenWasCancelled = true
+                statusMessage = "Opening “\(url.lastPathComponent)” cancelled"
+                return false
+            }
             resetDocumentState()
             // A tab switch already put the old document's page-edit session in its retained
             // snapshot. The live copy belongs to the document being replaced and must not leak
@@ -4191,6 +4213,35 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             present(error, message: String(describing: error))
             statusMessage = "Couldn't open the document"
             return false
+        }
+    }
+
+    /// Opens a document, asking for a password only when the engine says one is required.
+    ///
+    /// Returns `nil` when the reader cancelled the prompt. A wrong password re-runs the same
+    /// prompt session with the inline error instead of reporting a system alert, and the value
+    /// never leaves this stack frame: the shell keeps no password, writes none to defaults or a
+    /// cache, and includes none in an error or status sentence.
+    private func openDocumentWithPasswordPrompt(at url: URL) throws -> LoadedDocument? {
+        do {
+            return try engine.openDocument(at: url)
+        } catch let error as LyraReaderFfiError where error.pdfOpenFailure == .passwordRequired {
+            let session = passwordPrompter.makeSession(for: url)
+            defer { session.dismiss() }
+            var previousPasswordWasWrong = false
+            while true {
+                guard let password = session.requestPassword(
+                    reportingWrongPassword: previousPasswordWasWrong
+                ) else {
+                    return nil
+                }
+                do {
+                    return try engine.openDocument(at: url, password: password)
+                } catch let error as LyraReaderFfiError
+                    where error.pdfOpenFailure == .wrongPassword {
+                    previousPasswordWasWrong = true
+                }
+            }
         }
     }
 
@@ -14842,6 +14893,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     @discardableResult
     public func openDocumentInTab(_ url: URL) -> Bool {
         if deferContentTransition({[weak self] in _ = self?.openDocumentInTab(url)}) {return true}
+        lastOpenWasCancelled = false
         finishRegionCardsForDocumentSwitch(reason: "A document was opened. The region conversation was moved to Region questions.")
         saveActiveTabPosition()
         guard open(url: url) else { return false }
