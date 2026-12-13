@@ -20,13 +20,15 @@ outline, metadata and BibTeX, and an optional AI assistant. The repository, Rust
 | Linux (Qt) | **Beta / preview** | Qt 6.8/6.10 CI covers offscreen checks and disposable installation; desktop integration and some device/accessibility acceptance remain |
 | Windows | Not started | Qt shell planned to be reused; platform glue/packaging TBD |
 
-The Linux Qt shell is part of the same tree and shares the engine, session policy,
-text/annotation/AI contracts and reading-position identity with macOS. It is called beta because packaging, portal/printer/multi-monitor integration, screen-reader
-speech and physical-trackpad/FPS acceptance are not complete. See *Known limitations* below.
+The Linux Qt shell shares the engine, session policy and reading-position identity with macOS;
+it is beta because packaging, portal/printer/multi-monitor, screen-reader speech and physical
+trackpad/FPS acceptance are not complete. See *Known limitations* below.
 
 Working today on macOS and the Qt shell's beta scope: GPU-composited reading with sharp deep zoom,
-selection and search, tabs and independent windows, outline and live section tracking, annotated
-thumbnails and replies, highlight/underline/strikethrough/ink/shapes/sticky notes/text boxes/stamps
+selection and search (including cross-page/cross-column selection that skips repeated running
+headers/footers), encrypted PDF password prompts, tabs, independent windows and same-window split
+views (second document or a full-height Lyra pane), focus reading mode, outline and live section
+tracking, annotated thumbnails and replies, highlight/underline/strikethrough/ink/shapes/sticky notes/text boxes/stamps
 and image signatures written back to the PDF, staged page editing with undo, merge/split, forms,
 redaction that removes content, printing, bookmarks, citation/figure/table previews, paper metadata
 with BibTeX, annotation export, an index cache, and the AI assistant (summary, chat, translation,
@@ -39,9 +41,12 @@ development notes. In-place body-text editing and full content editing have sepa
 
 - **Read** — GPU-composited pages at display resolution, tile pyramid for deep zoom, facing pages,
   page gap, Actual Size / Fit Width / Fit Page, independent windows, four paper-appearance presets
-  (Original, Warm Paper, Night Reading with dark or white paper), and Focus Mode (⇧⌘F) that hides
-  the tab strip, toolbar, sidebar, assistant drawer and scroll lane without moving the page or
-  changing zoom; Escape or the title-row button leaves it.
+  (Original, Warm Paper, Night Reading with dark or white paper).
+- **Open and split** — encrypted PDFs ask for a password in a native secure panel; cross-page and
+  cross-column selection skips repeated running headers/footers; split the same window into a second
+  document or a full-height Lyra pane (chat, summary, translation, notes). The window widens instead
+  of shrinking the primary document; Focus Reading (⇧⌘F) hides the chrome without moving the page or
+  changing zoom, and Escape/title-row exits.
 - **Navigate** — original-title outline with live highlighting, annotated thumbnails, document search,
   per-window Back/Forward across preview jumps.
 - **Annotate** — four sliding tool rows (Annotate, Edit, Fill & Sign, Export) with a contextual
@@ -56,8 +61,6 @@ development notes. In-place body-text editing and full content editing have sepa
 - **AI** — Summary, Translate, Chat and Reading notes in a native sidebar; local request preview and
   history; OpenAI-compatible endpoints or ChatGPT; credentials in the system vault; metadata-only
   request log. In-place translation draws over the source block and writes nothing to the PDF.
-- **Qt beta differences** — the Linux shell covers these workflows through the shared engine, but
-  platform integration is still being completed; see *Known limitations*.
 
 ## Tech stack
 
