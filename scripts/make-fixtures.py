@@ -2341,6 +2341,38 @@ def two_column_body_pdf() -> bytes:
     return build_pdf([("\n".join(parts), 0)])
 
 
+def running_headers_pdf() -> bytes:
+    """Three body pages with the same running header and a page-number footer.
+
+    The header and footer are separated from the body by more than the ordinary line pitch, so
+    the margin model has both repeated text and position evidence. Each body line is unique to
+    its page, which lets a cross-page selection prove that intermediate running margins are
+    excluded while the body text of every page is kept.
+    """
+    pages = []
+    for number in (1, 2, 3):
+        operations = [
+            "0 0 0 rg",
+            f"BT /F1 8 Tf 60 800 Td (Journal of Synthetic Selection) Tj ET",
+            f"BT /F1 8 Tf 500 800 Td (2026) Tj ET",
+        ]
+        body = [
+            f"Page {number} opening body line for the cross-page selection.",
+            f"Page {number} second body line remains selectable.",
+            f"Page {number} third body line ends the middle paragraph.",
+        ]
+        # Leave a clear gap below the running header so it is an isolated margin line.
+        for offset, line in enumerate(body):
+            operations.append(
+                f"BT /F1 10 Tf 60 {720 - offset * 14} Td ({escape_pdf_string(line)}) Tj ET"
+            )
+        operations.append(
+            f"BT /F1 8 Tf 280 60 Td (Page {number}) Tj ET"
+        )
+        pages.append(("\n".join(operations), 0))
+    return build_pdf(pages)
+
+
 def two_column_line_numbers_pdf(with_hyphens: bool = False) -> bytes:
     """Margin counters are interleaved with prose in both columns, as in review manuscripts."""
     operations = []
@@ -2843,6 +2875,11 @@ def main() -> int:
         path = out_dir / name
         path.write_bytes(build_pdf(pages))
         print(f"  {path}  ({path.stat().st_size} bytes, {len(pages)} page(s))")
+
+    # Cross-page selection: repeated running header/footer and unique body lines on every page.
+    path = out_dir / "running-headers.pdf"
+    path.write_bytes(running_headers_pdf())
+    print(f"  {path}  ({path.stat().st_size} bytes, 3 page(s))")
 
     # 13) Mixed paper sizes: A4, US Letter and a page just inside A4's tolerance but smaller
     #     than the stock, plus a landscape Letter page. Printing must choose paper per page,

@@ -1182,6 +1182,21 @@ pub fn build_reading_task(
     kind: &str,
     detail: &str,
 ) -> Result<ChatPlan, AiError> {
+    build_reading_task_with_selection(request, kind, detail, Vec::new())
+}
+
+/// [`build_reading_task`] for a selection that spans pages.
+///
+/// `fragments` are the ordered page ranges, already rebased onto the page texts in
+/// `request.pages`. An empty list keeps the one-page `request.selection` behaviour byte for
+/// byte; a non-empty list is the only source of selected text, so a caller cannot accidentally
+/// send the first page twice or fall back to the whole document.
+pub fn build_reading_task_with_selection(
+    request: PlanRequest,
+    kind: &str,
+    detail: &str,
+    fragments: Vec<SelectionRange>,
+) -> Result<ChatPlan, AiError> {
     if request.page_count == 0 || request.current_page >= request.page_count {
         return Err(empty_context(
             "The reading task has no valid document page.",
@@ -1201,6 +1216,33 @@ pub fn build_reading_task(
             .filter(|text| !text.trim().is_empty())
             .ok_or_else(|| empty_context("There is no completed discussion to organise."))?;
         sources.push((request.current_page + 1, discussion.clone()));
+    } else if !fragments.is_empty() {
+        for fragment in &fragments {
+            if fragment.page >= request.page_count {
+                return Err(empty_context(
+                    "The selected source page is outside the document.",
+                ));
+            }
+            let page = request
+                .pages
+                .iter()
+                .find(|p| p.page == fragment.page)
+                .ok_or_else(|| empty_context("The selected source page is unavailable."))?;
+            // Slice the untouched text first: normalization before slicing changes character offsets.
+            let text = selection_text(&page.text, *fragment)?;
+            if text.trim().is_empty() {
+                continue;
+            }
+            if kind == "translation" {
+                sources.extend(
+                    translation_paragraphs(&text)
+                        .into_iter()
+                        .map(|text| (fragment.page + 1, text.to_string())),
+                );
+            } else {
+                sources.push((fragment.page + 1, text));
+            }
+        }
     } else if let Some(selection) = request.selection {
         if selection.page >= request.page_count {
             return Err(empty_context(
@@ -1488,6 +1530,17 @@ pub fn build_inplace_translation_plan(
 }
 
 pub fn build_plan(request: PlanRequest) -> Result<ChatPlan, AiError> {
+    build_plan_with_selection(request, Vec::new())
+}
+
+/// [`build_plan`] for a selection that spans pages.
+///
+/// The ordered `fragments` are already rebased onto the page texts in `request.pages`; when the
+/// list is empty the one-page `request.selection` path runs exactly as before.
+pub fn build_plan_with_selection(
+    request: PlanRequest,
+    fragments: Vec<SelectionRange>,
+) -> Result<ChatPlan, AiError> {
     if request.page_count == 0 {
         return Err(empty_context("This document has no pages."));
     }
@@ -1527,6 +1580,24 @@ pub fn build_plan(request: PlanRequest) -> Result<ChatPlan, AiError> {
         }
     }
 
+    // One list for both forms. Fragments are already ordered by page; the one-page path keeps
+    // its old `selection` exactly. Every scope is validated before the builder can slice text.
+    let scopes: Vec<SelectionRange> = if fragments.is_empty() {
+        request.selection.into_iter().collect()
+    } else {
+        fragments
+    };
+    for scope in &scopes {
+        if scope.page >= request.page_count {
+            return Err(empty_context("The selected page is outside this document."));
+        }
+        if scope.start > scope.end {
+            return Err(empty_context(
+                "The selection range is outside the document.",
+            ));
+        }
+    }
+
     let mut builder = PlanBuilder {
         request: &request,
         reasoning,
@@ -1535,24 +1606,40 @@ pub fn build_plan(request: PlanRequest) -> Result<ChatPlan, AiError> {
 
     let (parts, note) = match request.action {
         Action::TranslateSelection => {
-            let selection = request.selection.ok_or_else(|| {
-                empty_context("Select text first; there is no selection to translate.")
-            })?;
-            builder.translate(selection, &pages)?
+            if scopes.is_empty() {
+                return Err(empty_context(
+                    "Select text first; there is no selection to translate.",
+                ));
+            }
+            if scopes.len() == 1 {
+                builder.translate(scopes[0], &pages)?
+            } else {
+                builder.translate_scopes(&scopes, &pages)?
+            }
         }
         Action::AskSelection => {
-            let selection = request.selection.ok_or_else(|| {
-                empty_context("Select text first; there is no selection to ask about.")
-            })?;
-            builder.ask(selection, &pages)?
+            if scopes.is_empty() {
+                return Err(empty_context(
+                    "Select text first; there is no selection to ask about.",
+                ));
+            }
+            if scopes.len() == 1 {
+                builder.ask(scopes[0], &pages)?
+            } else {
+                builder.ask_scopes(&scopes, &pages)?
+            }
         }
         Action::SummarizePage => builder.summarize_page(&pages)?,
         Action::SummarizeDocument => builder.summarize_document(&pages)?,
         Action::SummarizeSelection => {
-            let selection = request
-                .selection
-                .ok_or_else(|| empty_context("Select text to summarise."))?;
-            builder.summarize_selection(selection, &pages)?
+            if scopes.is_empty() {
+                return Err(empty_context("Select text to summarise."));
+            }
+            if scopes.len() == 1 {
+                builder.summarize_selection(scopes[0], &pages)?
+            } else {
+                builder.summarize_selection_scopes(&scopes, &pages)?
+            }
         }
         Action::DocumentChat => {
             return Err(empty_context(
@@ -1880,6 +1967,185 @@ impl PlanBuilder<'_> {
             vec![selection.page + 1],
             selection.page + 1,
             selected.chars().count() as u64,
+            summary_system_prompt(),
+            user,
+            None,
+        );
+        Ok((vec![part], None))
+    }
+
+    /// Slice every scope from the untouched page text, preserving page order.
+    ///
+    /// Every scope is validated; an out-of-range page/range or an empty passage is an error, not
+    /// a skipped fragment. This is what stops a cross-page request from silently dropping the
+    /// page whose text did not load.
+    fn scope_passages(
+        &self,
+        scopes: &[SelectionRange],
+        pages: &[Option<&PageText>],
+    ) -> Result<Vec<(u32, String)>, AiError> {
+        let mut passages = Vec::with_capacity(scopes.len());
+        for scope in scopes {
+            if scope.page >= self.request.page_count {
+                return Err(empty_context("The selected page is outside this document."));
+            }
+            let page_data = pages
+                .get(scope.page as usize)
+                .and_then(|page| *page)
+                .ok_or_else(|| empty_context("A selected page has no text layer."))?;
+            let selected = selection_text(&page_data.text, *scope)?;
+            if selected.trim().is_empty() {
+                return Err(empty_context(
+                    "The selection is empty, so there is nothing to send.",
+                ));
+            }
+            passages.push((scope.page, selected));
+        }
+        Ok(passages)
+    }
+
+    /// The selected passages with a page label before each one, in page order.
+    fn scope_text(passages: &[(u32, String)]) -> String {
+        passages
+            .iter()
+            .map(|(page, text)| format!("[Page {}]\n{text}", page + 1))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    fn ask_scopes(
+        &mut self,
+        scopes: &[SelectionRange],
+        pages: &[Option<&PageText>],
+    ) -> Result<(Vec<ChatPart>, Option<String>), AiError> {
+        // The caller supplies only the selected pages, so retrieval is bounded to the selected
+        // passage even for a question. A cross-page selection never pulls in unrelated document
+        // content just because the question path normally can.
+        let passages = self.scope_passages(scopes, pages)?;
+        let total: usize = passages.iter().map(|(_, text)| text.chars().count()).sum();
+        if total > MAX_SELECTION_CHARS {
+            return Err(empty_context(format!(
+                "The selection is {total} characters; ask about at most {MAX_SELECTION_CHARS} characters at a time."
+            )));
+        }
+        let selected = Self::scope_text(&passages);
+        let question = self
+            .request
+            .question
+            .as_deref()
+            .map(str::trim)
+            .filter(|question| !question.is_empty())
+            .unwrap_or("Explain this passage.");
+        let primary = scopes[0].page;
+        let blocks = document_blocks(pages);
+        let query = format!("{selected} {question}");
+        let retrieved = retrieve(
+            &blocks,
+            &query,
+            Some(primary),
+            RETRIEVED_BLOCKS,
+            MAX_RETRIEVED_CHARS,
+        );
+        self.record_sources(&retrieved);
+        let context = RetrievalText::render(&retrieved);
+
+        let scope_pages: Vec<u32> = scopes.iter().map(|scope| scope.page + 1).collect();
+        let mut used_pages = scope_pages.clone();
+        used_pages.extend(retrieved.iter().map(|block| block.page + 1));
+        used_pages.sort_unstable();
+        used_pages.dedup();
+        let labels = page_label(&scope_pages);
+
+        let mut user = format!(
+            "Answer this question about a selection in \"{}\".\n\nQuestion: {question}\n\n[Selected text - {labels}]\n{selected}\n",
+            self.request.document_title
+        );
+        if !context.is_empty() {
+            user.push_str("\n[Related context retrieved from elsewhere in the document]\n");
+            user.push_str(&context);
+        }
+        user.push_str("\nAnswer in a few short paragraphs. Cite the pages you use as [p.N].");
+        let page_characters = total as u64 + context.chars().count() as u64;
+        let part = self.make_part(
+            0,
+            1,
+            labels,
+            used_pages,
+            primary + 1,
+            page_characters,
+            question_system_prompt(),
+            user,
+            None,
+        );
+        Ok((vec![part], None))
+    }
+
+    fn translate_scopes(
+        &mut self,
+        scopes: &[SelectionRange],
+        pages: &[Option<&PageText>],
+    ) -> Result<(Vec<ChatPart>, Option<String>), AiError> {
+        let passages = self.scope_passages(scopes, pages)?;
+        let total: usize = passages.iter().map(|(_, text)| text.chars().count()).sum();
+        if total > MAX_SELECTION_CHARS {
+            return Err(empty_context(format!(
+                "The selection is {total} characters; translate at most {MAX_SELECTION_CHARS} characters at a time."
+            )));
+        }
+        let selected = Self::scope_text(&passages);
+        let language = self
+            .request
+            .language
+            .as_deref()
+            .map(str::trim)
+            .filter(|language| !language.is_empty())
+            .unwrap_or("English");
+        let scope_pages: Vec<u32> = scopes.iter().map(|scope| scope.page + 1).collect();
+        let labels = page_label(&scope_pages);
+        let user = format!(
+            "Translate the selected passages from \"{}\" into {}.\n\n[Selected text - {}]\n{}\n",
+            self.request.document_title, language, labels, selected
+        );
+        let part = self.make_part(
+            0,
+            1,
+            labels,
+            scope_pages,
+            scopes[0].page + 1,
+            total as u64,
+            translate_system_prompt(language),
+            user,
+            None,
+        );
+        Ok((vec![part], None))
+    }
+
+    fn summarize_selection_scopes(
+        &mut self,
+        scopes: &[SelectionRange],
+        pages: &[Option<&PageText>],
+    ) -> Result<(Vec<ChatPart>, Option<String>), AiError> {
+        let passages = self.scope_passages(scopes, pages)?;
+        let total: usize = passages.iter().map(|(_, text)| text.chars().count()).sum();
+        if total > MAX_COMPLETE_SUMMARY_CHARS {
+            return Err(empty_context(
+                "The selection is too large for one complete summary request. Select a shorter passage; nothing was sent.",
+            ));
+        }
+        let selected = Self::scope_text(&passages);
+        let scope_pages: Vec<u32> = scopes.iter().map(|scope| scope.page + 1).collect();
+        let labels = page_label(&scope_pages);
+        let user = format!(
+            "Summarise only the selected passages from \"{}\". Do not infer the rest of the paper.\n\n[{}]\n{}",
+            self.request.document_title, labels, selected
+        );
+        let part = self.make_part(
+            0,
+            1,
+            "Selected text".to_string(),
+            scope_pages,
+            scopes[0].page + 1,
+            total as u64,
             summary_system_prompt(),
             user,
             None,

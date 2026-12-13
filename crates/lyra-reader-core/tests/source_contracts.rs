@@ -118,12 +118,14 @@ const POISON_EXEMPT_MARKER: &str = "// poison-exempt:";
 /// ignoring acquisitions in each file.
 ///
 /// `docs/24` A7 counted 13 production sites; the Linux branch's bounded AI event queue then
-/// consolidated its two append/drain exemptions into one `events()` helper, so the reviewed
-/// total is 12 (the other twelve sites are unchanged).
+/// consolidated its two append/drain exemptions into one `events()` helper, and the document-wide
+/// running-margin cache added three more (pure cache; a poisoned guard only costs the documented
+/// fallback), so the reviewed total is 15.
 const POISON_EXEMPT_SITES: &[(&str, usize)] = &[
-    // Page-text/selection and AI-text caches plus the append-only AI event queue: immutable
-    // entries or independent records, so a poisoned guard can only cost a miss or a retry.
-    ("crates/lyra-reader-ffi/src/api.rs", 7),
+    // Page-text/selection and AI-text caches, the document-wide running-margin model and the
+    // append-only AI event queue: immutable entries or independent records, so a poisoned guard
+    // can only cost a miss, a rebuild or a retry.
+    ("crates/lyra-reader-ffi/src/api.rs", 10),
     // The "this endpoint rejected stream_options" cache: retrying without the field is safe.
     ("crates/lyra-reader-ai/src/openai.rs", 2),
     // Back/Forward stacks: disposable value records; an empty history is a defined state.
@@ -365,8 +367,8 @@ fn the_poison_exempt_allowlist_matches_each_file_exactly() {
     );
     assert_eq!(
         counts.values().sum::<usize>(),
-        12,
-        "the 12 reviewed production sites are exactly the exempted acquisitions"
+        15,
+        "the 15 reviewed production sites are exactly the exempted acquisitions"
     );
 }
 

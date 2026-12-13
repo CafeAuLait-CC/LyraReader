@@ -161,6 +161,17 @@ final class AIReadingModel: ObservableObject {
         let selected = kind == "summary" ? summarySelection : translationSelection
         guard selected else { return aiReadingScopeKey(selection: nil) }
         let selection = (kind == "summary" ? frozenSummary : frozenTranslation)?.selection
+        if let selection, selection.fragments.count > 1 {
+            let fragments = selection.fragments.map { fragment in
+                AiSelectionFragmentRecord(
+                    page: UInt32(max(0, fragment.page - 1)),
+                    start: UInt32(max(0, fragment.start)),
+                    end: UInt32(max(0, fragment.end)),
+                    excluded: []
+                )
+            }
+            return aiReadingScopeKeyFragments(fragments: fragments)
+        }
         guard let selection, selection.page > 0,
               let page = UInt32(exactly: selection.page - 1), let start = UInt32(exactly: selection.start),
               let end = UInt32(exactly: selection.end) else { return "selection:missing" }

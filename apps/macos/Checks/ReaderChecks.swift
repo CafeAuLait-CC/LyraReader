@@ -1493,6 +1493,11 @@ struct ReaderChecks {
                 // tab restore, and the page-edit remap rule. Pure state: no window or surface.
                 try await pageSelectionChecks(root: root)
             }),
+            ("cross-page-selection", {
+                // Real multi-page drag through the canvas' selection entry points, on a fixture
+                // with repeated running headers/footers and on the two-column fixture.
+                try await crossPageSelectionChecks(root: root)
+            }),
             ("document-transaction", {
                 // The pre-change freeze for the page-edit transaction/recovery state, compared
                 // byte for byte against the Rust-owned implementation.

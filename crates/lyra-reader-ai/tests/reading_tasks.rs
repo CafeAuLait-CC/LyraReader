@@ -1,4 +1,7 @@
-use lyra_reader_ai::chat::{ChatTransport, PageChar, build_reading_task, locate_reading_source};
+use lyra_reader_ai::chat::{
+    ChatTransport, PageChar, build_plan_with_selection, build_reading_task,
+    build_reading_task_with_selection, locate_reading_source,
+};
 use lyra_reader_ai::workspace::translation_blocks;
 use lyra_reader_ai::{
     Action, ChatSettings, DocumentKnowledgeInput, PageText, PlanRequest, SelectionRange,
@@ -204,4 +207,89 @@ fn normalized_reading_sources_locate_raw_crlf_geometry() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn cross_page_selection_reading_task_keeps_every_page_and_order() {
+    let mut input = request(&["Alpha page text.", "Beta page text."]);
+    input.action = Action::SummarizeSelection;
+    input.selection = Some(SelectionRange {
+        page: 0,
+        start: 0,
+        end: 15,
+    });
+    let fragments = vec![
+        SelectionRange {
+            page: 0,
+            start: 0,
+            end: 15,
+        },
+        SelectionRange {
+            page: 1,
+            start: 0,
+            end: 14,
+        },
+    ];
+    let plan = build_reading_task_with_selection(input, "summary", "Brief", fragments).unwrap();
+    assert_eq!(plan.source_pages, vec![1, 2]);
+    let prompt = &plan.parts[0].user_prompt;
+    assert!(prompt.contains("Alpha page text."), "{prompt}");
+    assert!(prompt.contains("Beta page text."), "{prompt}");
+    assert!(
+        prompt.find("Alpha page text.").unwrap() < prompt.find("Beta page text.").unwrap(),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn cross_page_selection_question_uses_every_fragment_once() {
+    let mut input = request(&["Alpha page text.", "Beta page text."]);
+    input.action = Action::AskSelection;
+    input.question = Some("What is compared?".into());
+    input.selection = Some(SelectionRange {
+        page: 0,
+        start: 0,
+        end: 15,
+    });
+    let fragments = vec![
+        SelectionRange {
+            page: 0,
+            start: 0,
+            end: 15,
+        },
+        SelectionRange {
+            page: 1,
+            start: 0,
+            end: 14,
+        },
+    ];
+    let plan = build_plan_with_selection(input, fragments).unwrap();
+    assert_eq!(plan.source_pages, vec![1, 2]);
+    let prompt = &plan.parts[0].user_prompt;
+    assert_eq!(prompt.matches("Alpha page text.").count(), 1, "{prompt}");
+    assert_eq!(prompt.matches("Beta page text.").count(), 1, "{prompt}");
+}
+
+#[test]
+fn cross_page_selection_rejects_a_missing_fragment_page() {
+    let mut input = request(&["Alpha page text.", "Beta page text."]);
+    input.action = Action::SummarizeSelection;
+    input.selection = Some(SelectionRange {
+        page: 0,
+        start: 0,
+        end: 15,
+    });
+    let fragments = vec![
+        SelectionRange {
+            page: 0,
+            start: 0,
+            end: 15,
+        },
+        SelectionRange {
+            page: 9,
+            start: 0,
+            end: 14,
+        },
+    ];
+    assert!(build_reading_task_with_selection(input, "summary", "Brief", fragments).is_err());
 }
