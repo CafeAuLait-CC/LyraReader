@@ -116,7 +116,7 @@ struct ReaderCommands: Commands {
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("Open…") { session?.state.showFileImporter = true }
+            Button("Open…") { session?.commandState.showFileImporter = true }
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(session == nil)
         }
@@ -125,21 +125,21 @@ struct ReaderCommands: Commands {
         // an explicit destination; signed originals retain the protected-copy workflow.
         CommandGroup(replacing: .saveItem) {
             Button("Save") {
-                session?.state.saveDocument()
+                session?.commandState.saveDocument()
             }
             .keyboardShortcut("s", modifiers: .command)
-            .disabled(session?.state.canSaveDocument != true)
+            .disabled(session?.commandState.canSaveDocument != true)
 
             Button("Save As…") {
-                session?.state.presentSaveDocumentCopyPanel()
+                session?.commandState.presentSaveDocumentCopyPanel()
             }
             .keyboardShortcut("s", modifiers: [.command, .shift])
-            .disabled(session?.state.canSaveDocument != true)
+            .disabled(session?.commandState.canSaveDocument != true)
 
             Button("Reload from Disk…") {
-                session?.state.reloadDocumentFromDisk()
+                session?.commandState.reloadDocumentFromDisk()
             }
-            .disabled(session?.state.document == nil)
+            .disabled(session?.commandState.document == nil)
 
             Divider()
 
@@ -147,13 +147,13 @@ struct ReaderCommands: Commands {
             // Sign is a row now (its inspector repeats them while a tool is armed), so File
             // carries them for whenever no Fill & Sign tool is open.
             Button("Save Filled Form Copy…") {
-                session?.state.presentSaveFilledFormPanel()
+                session?.commandState.presentSaveFilledFormPanel()
             }
-            .disabled(session?.state.canSaveFilledForm != true)
+            .disabled(session?.commandState.canSaveFilledForm != true)
             Button("Write Form Values to Original…") {
-                session?.state.presentReplaceOriginalWithFilledFormConfirmation()
+                session?.commandState.presentReplaceOriginalWithFilledFormConfirmation()
             }
-            .disabled(session?.state.canReplaceOriginalWithFilledForm != true)
+            .disabled(session?.commandState.canReplaceOriginalWithFilledForm != true)
 
             Divider()
 
@@ -162,20 +162,20 @@ struct ReaderCommands: Commands {
             // for the paper. Both are grouped here because neither touches the document.
             Menu("Export") {
                 Button("Annotations…") {
-                    session?.state.presentExportAnnotationsPanel()
+                    session?.commandState.presentExportAnnotationsPanel()
                 }
                 .keyboardShortcut("e", modifiers: .command)
-                .disabled(session?.state.canExportAnnotations != true)
+                .disabled(session?.commandState.canExportAnnotations != true)
 
-                Button("BibTeX…") { session?.state.presentSaveBibtexPanel() }
-                    .disabled(session?.state.canCopyMetadataBibtex != true)
+                Button("BibTeX…") { session?.commandState.presentSaveBibtexPanel() }
+                    .disabled(session?.commandState.canCopyMetadataBibtex != true)
             }
         }
 
         CommandGroup(replacing: .printItem) {
-            Button("Print…") { session?.state.printDocument() }
+            Button("Print…") { session?.commandState.printDocument() }
                 .keyboardShortcut("p", modifiers: .command)
-                .disabled(session?.state.document == nil)
+                .disabled(session?.commandState.document == nil)
         }
 
         CommandGroup(after: .toolbar) {
@@ -202,33 +202,52 @@ struct ReaderCommands: Commands {
 
             Divider()
 
+            // Split reading. The window widens by the new pane instead of narrowing the current
+            // document; the second pane is another document or the Lyra workspace at full height.
+            // ⌘\ is the split-editor convention; ⌥⌘\ chooses the assistant, ⇧⌘\ closes the split.
+            // The plain ⌘W stays AppKit's Close Window, which asks about both panes' drafts.
+            Button("Split with Document…") { session?.presentSplitWithDocumentChooser() }
+                .keyboardShortcut("\\", modifiers: .command)
+                .disabled(session?.canSplitWithDocument != true)
+            Button("Split with Lyra") { session?.splitWithLyra() }
+                .keyboardShortcut("\\", modifiers: [.command, .option])
+                .disabled(session?.canSplitWithLyra != true)
+            Button("Swap Split Panes") { session?.swapSplitPanes() }
+                .keyboardShortcut("\\", modifiers: [.command, .control])
+                .disabled(session?.canSwapSplitPanes != true)
+            Button("Close Split") { session?.closeSplit() }
+                .keyboardShortcut("\\", modifiers: [.command, .shift])
+                .disabled(session?.isSplit != true)
+
+            Divider()
+
             // The zoom presets. "Actual Size" is physical size on the current display: the
             // screen's own logical density calibrates the percentage (see DisplayCalibration).
-            Button("Actual Size (100%)") { session?.state.zoomActual() }
+            Button("Actual Size (100%)") { session?.commandState.zoomActual() }
                 .keyboardShortcut("0", modifiers: .command)
                 .disabled(session == nil)
-            Button("Fit Width") { session?.state.zoomFitWidth() }
+            Button("Fit Width") { session?.commandState.zoomFitWidth() }
                 .keyboardShortcut("9", modifiers: .command)
                 .disabled(session == nil)
-            Button("Fit Page") { session?.state.zoomFitPage() }
+            Button("Fit Page") { session?.commandState.zoomFitPage() }
                 .keyboardShortcut("9", modifiers: [.command, .shift])
                 .disabled(session == nil)
 
             Divider()
 
-            Button("Zoom In") { session?.state.zoomIn() }
+            Button("Zoom In") { session?.commandState.zoomIn() }
                 .keyboardShortcut("+", modifiers: .command)
                 .disabled(session == nil)
-            Button("Zoom Out") { session?.state.zoomOut() }
+            Button("Zoom Out") { session?.commandState.zoomOut() }
                 .keyboardShortcut("-", modifiers: .command)
                 .disabled(session == nil)
         }
 
         CommandMenu("Reading") {
-            Button("Previous Page") { session?.state.previousPage() }
+            Button("Previous Page") { session?.commandState.previousPage() }
                 .keyboardShortcut(.leftArrow, modifiers: .command)
                 .disabled(session == nil)
-            Button("Next Page") { session?.state.nextPage() }
+            Button("Next Page") { session?.commandState.nextPage() }
                 .keyboardShortcut(.rightArrow, modifiers: .command)
                 .disabled(session == nil)
 
@@ -237,28 +256,28 @@ struct ReaderCommands: Commands {
             // History for jumps the floating preview started (and the forward branch those
             // jumps truncate). ⌘[ / ⌘] are the window-navigation pair macOS readers share,
             // and they stay available after the preview is closed.
-            Button("Back") { session?.state.goBack() }
+            Button("Back") { session?.commandState.goBack() }
                 .keyboardShortcut("[", modifiers: .command)
-                .disabled(session?.state.canGoBack != true)
-            Button("Forward") { session?.state.goForward() }
+                .disabled(session?.commandState.canGoBack != true)
+            Button("Forward") { session?.commandState.goForward() }
                 .keyboardShortcut("]", modifiers: .command)
-                .disabled(session?.state.canGoForward != true)
+                .disabled(session?.commandState.canGoForward != true)
 
             Divider()
 
-            Button("Next Search Match") { session?.state.findNext() }
+            Button("Next Search Match") { session?.commandState.findNext() }
                 .keyboardShortcut("g", modifiers: .command)
                 .disabled(session == nil)
-            Button("Previous Search Match") { session?.state.findPrevious() }
+            Button("Previous Search Match") { session?.commandState.findPrevious() }
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(session == nil)
-            Button("Toggle Sidebar") { session?.state.sidebarVisible.toggle() }
+            Button("Toggle Sidebar") { session?.commandState.sidebarVisible.toggle() }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(session == nil)
             // The assistant left the sidebar for its own right-hand panel. ⇧⌘A is also the
             // toolbar's Lyra button chord; it was unused by the native menu (⌥⌘I is Document
             // Information and ⌥⌘S toggles the sidebar).
-            Button(ReaderShortcuts.toggleAIPanelLabel) { session?.state.toggleAITools() }
+            Button(ReaderShortcuts.toggleAIPanelLabel) { session?.commandState.toggleAITools() }
                 .keyboardShortcut(ReaderShortcuts.toggleAIPanelKey,
                                   modifiers: ReaderShortcuts.toggleAIPanelModifiers)
                 .disabled(session == nil)
@@ -267,46 +286,46 @@ struct ReaderCommands: Commands {
             // closed tab". The title follows the selection: Show original after a translation,
             // Translate otherwise. The command is disabled without a selection, so it cannot
             // appear to do something to a page that has no text selected.
-            Button(session?.state.translationSelectionTitle ?? "Translate Selection") {
-                session?.state.performTranslationAction()
+            Button(session?.commandState.translationSelectionTitle ?? "Translate Selection") {
+                session?.commandState.performTranslationAction()
             }
             .keyboardShortcut("l", modifiers: [.command, .shift])
-            .disabled(session?.state.canTranslateSelection != true)
+            .disabled(session?.commandState.canTranslateSelection != true)
 
             Divider()
 
-            Button("Add Bookmark") { session?.state.addBookmarkAtCurrentPage() }
+            Button("Add Bookmark") { session?.commandState.addBookmarkAtCurrentPage() }
                 .keyboardShortcut("d", modifiers: .command)
                 .disabled(focusedState?.document == nil)
 
-            Button("Close Reference Preview") { session?.state.closeReferencePreview() }
-                .disabled(session?.state.referencePreview == nil)
-            Button("Export Region Questions…") { session?.state.presentRegionHistoryExportPanel() }
-                .disabled(session?.state.hasExportableRegionHistory != true)
+            Button("Close Reference Preview") { session?.commandState.closeReferencePreview() }
+                .disabled(session?.commandState.referencePreview == nil)
+            Button("Export Region Questions…") { session?.commandState.presentRegionHistoryExportPanel() }
+                .disabled(session?.commandState.hasExportableRegionHistory != true)
 
             Divider()
 
             // The payload is the panel's generated entry, not a fresh extraction: edit the
             // fields in the Metadata sidebar section and both commands use the corrected values.
-            Button("Copy BibTeX") { session?.state.copyMetadataBibtex() }
+            Button("Copy BibTeX") { session?.commandState.copyMetadataBibtex() }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
-                .disabled(session?.state.canCopyMetadataBibtex != true)
+                .disabled(session?.commandState.canCopyMetadataBibtex != true)
 
             Menu("Page Layout") {
-                Button("Continuous") { session?.state.setLayoutMode(.continuous) }
+                Button("Continuous") { session?.commandState.setLayoutMode(.continuous) }
                     .keyboardShortcut("1", modifiers: .command)
                     .disabled(session == nil)
-                Button("Facing Pages") { session?.state.setLayoutMode(.facing) }
+                Button("Facing Pages") { session?.commandState.setLayoutMode(.facing) }
                     .keyboardShortcut("3", modifiers: .command)
                     .disabled(session == nil)
                 Divider()
                 Button("Increase Page Gap") {
-                    guard let state = session?.state else { return }
+                    guard let state = session?.commandState else { return }
                     state.setPageGap(state.pageGapPt + 4)
                 }
                 .disabled(session == nil)
                 Button("Decrease Page Gap") {
-                    guard let state = session?.state else { return }
+                    guard let state = session?.commandState else { return }
                     state.setPageGap(state.pageGapPt - 4)
                 }
                 .disabled(session == nil)
@@ -317,16 +336,16 @@ struct ReaderCommands: Commands {
             // Recovery for an annotation cache that could not be read. The file is moved aside, never
             // overwritten, and a fresh empty annotation cache takes its place.
             Button("Back Up Unreadable Annotations and Start Fresh…") {
-                if let backup = session?.state.recoverUnreadableAnnotationRecords() {
-                    session?.state.revealAnnotationBackupInFinder(backup)
+                if let backup = session?.commandState.recoverUnreadableAnnotationRecords() {
+                    session?.commandState.revealAnnotationBackupInFinder(backup)
                 }
             }
-            .disabled(session?.state.canRecoverUnreadableAnnotationRecords != true)
+            .disabled(session?.commandState.canRecoverUnreadableAnnotationRecords != true)
 
             Button("Reveal Annotation Backup in Finder") {
-                session?.state.revealAnnotationBackupInFinder()
+                session?.commandState.revealAnnotationBackupInFinder()
             }
-            .disabled(session?.state.lastAnnotationBackupURL == nil)
+            .disabled(session?.commandState.lastAnnotationBackupURL == nil)
         }
 
         // Redaction (T3.12) lives only in the Edit workspace. This entry opens that workspace
@@ -335,8 +354,8 @@ struct ReaderCommands: Commands {
         // assigned: ⇧⌘R/⌥⌘R were retired with the old redaction path, and a destructive command
         // should not take a reader's existing shortcut by surprise.
         CommandGroup(after: .pasteboard) {
-            Button("Redact…") { session?.state.openRedactionWorkspace() }
-                .disabled(session?.state.canOpenRedactionWorkspace != true)
+            Button("Redact…") { session?.commandState.openRedactionWorkspace() }
+                .disabled(session?.commandState.canOpenRedactionWorkspace != true)
 
             // The toolbar's Organise pages menu is gone. Its six commands already had a home in
             // the Pages menu below; this submenu gives them the Edit-menu home next to the
@@ -358,46 +377,46 @@ struct ReaderCommands: Commands {
         // two explicit save commands; "Discard" throws the staging away and leaves the file alone.
         CommandMenu("Pages") {
             Button("Rotate Selected Pages Clockwise") {
-                session?.state.rotateSelectedPages(clockwise: true)
+                session?.commandState.rotateSelectedPages(clockwise: true)
             }
-            .disabled(session?.state.canPageEdit != true)
+            .disabled(session?.commandState.canPageEdit != true)
             Button("Rotate Selected Pages Anticlockwise") {
-                session?.state.rotateSelectedPages(clockwise: false)
+                session?.commandState.rotateSelectedPages(clockwise: false)
             }
-            .disabled(session?.state.canPageEdit != true)
+            .disabled(session?.commandState.canPageEdit != true)
             Button("Reset Rotation to the File's Original") {
-                session?.state.resetSelectedPageRotations()
+                session?.commandState.resetSelectedPageRotations()
             }
-            .disabled(session?.state.canPageEdit != true)
+            .disabled(session?.commandState.canPageEdit != true)
 
             Divider()
 
             Button("Delete Selected Pages…") {
-                session?.state.confirmDeleteSelectedPages()
+                session?.commandState.confirmDeleteSelectedPages()
             }
-            .disabled(session?.state.canPageEdit != true)
+            .disabled(session?.commandState.canPageEdit != true)
 
             Button("Move Selected Pages Up") {
-                session?.state.moveSelectedPagesUp()
+                session?.commandState.moveSelectedPagesUp()
             }
-            .disabled(session?.state.canPageEdit != true)
+            .disabled(session?.commandState.canPageEdit != true)
             Button("Move Selected Pages Down") {
-                session?.state.moveSelectedPagesDown()
+                session?.commandState.moveSelectedPagesDown()
             }
-            .disabled(session?.state.canPageEdit != true)
+            .disabled(session?.commandState.canPageEdit != true)
 
             Divider()
 
             Button("Insert Blank Page Before") {
-                session?.state.insertBlankPage(before: true)
+                session?.commandState.insertBlankPage(before: true)
             }
-            .disabled(session?.state.canPageEdit != true)
+            .disabled(session?.commandState.canPageEdit != true)
             Button("Insert Blank Page After") {
-                session?.state.insertBlankPage(before: false)
+                session?.commandState.insertBlankPage(before: false)
             }
-            .disabled(session?.state.canPageEdit != true)
+            .disabled(session?.commandState.canPageEdit != true)
             Button("Extract Selected Pages…") {
-                session?.state.presentExtractPagesPanel()
+                session?.commandState.presentExtractPagesPanel()
             }
             .disabled(focusedState?.document == nil)
 
@@ -406,32 +425,32 @@ struct ReaderCommands: Commands {
             // Merge and split are immediate-to-a-new-file, like Extract: they never end the
             // staged page-edit session and are not undoable, because the source is only read.
             Button("Append Pages from PDFs…") {
-                session?.state.presentMergeDocumentsPanel()
+                session?.commandState.presentMergeDocumentsPanel()
             }
             .disabled(focusedState?.document == nil)
             Button("Split Pages…") {
-                session?.state.presentSplitPagesPanel()
+                session?.commandState.presentSplitPagesPanel()
             }
             .disabled(focusedState?.document == nil)
 
             Divider()
 
-            Button("Undo Page Change") { session?.state.undoPageEdit() }
-                .disabled(session?.state.canUndoPageEdit != true)
-            Button("Redo Page Change") { session?.state.redoPageEdit() }
-                .disabled(session?.state.canRedoPageEdit != true)
+            Button("Undo Page Change") { session?.commandState.undoPageEdit() }
+                .disabled(session?.commandState.canUndoPageEdit != true)
+            Button("Redo Page Change") { session?.commandState.redoPageEdit() }
+                .disabled(session?.commandState.canRedoPageEdit != true)
 
             Divider()
 
             Button("Discard Page Changes…") {
-                session?.state.presentDiscardPageEditsConfirmation()
+                session?.commandState.presentDiscardPageEditsConfirmation()
             }
-            .disabled(session?.state.pageEditHasPendingChanges != true)
+            .disabled(session?.commandState.pageEditHasPendingChanges != true)
 
             Divider()
 
-            Button("Clear Page Selection") { session?.state.clearPageSelection() }
-                .disabled(session?.state.pageSelection.isEmpty != false)
+            Button("Clear Page Selection") { session?.commandState.clearPageSelection() }
+                .disabled(session?.commandState.pageSelection.isEmpty != false)
         }
     }
 }

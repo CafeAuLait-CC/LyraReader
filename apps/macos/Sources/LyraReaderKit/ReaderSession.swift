@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// One LyraReader window's own document session: its tabs, its current document, its reading position,
 /// its zoom and its own engine.
@@ -40,6 +41,13 @@ public final class ReaderSession: ObservableObject, Identifiable {
     /// This window's view model: document, tabs, reading position, zoom, tile cache, engine.
     public let state: AppState
 
+    /// This window's one assistant. It lives with the session, not inside the view branch that
+    /// inserts or removes a split pane, so opening or closing a Lyra split never discards a
+    /// draft, an answer or the selected workspace. The primary reader and the Lyra pane observe
+    /// the same instance; a second *document* pane gets its own assistant through its own
+    /// ``ReaderWindow``.
+    public let aiAssistant: AIAssistantModel
+
     /// Documents this window should open — from the system (routed here by
     /// ``ReaderWindowRegistry``) and from files dropped on its own canvas.
     public let opener: DocumentOpenCoordinator
@@ -65,17 +73,49 @@ public final class ReaderSession: ObservableObject, Identifiable {
     /// registry on registration; nothing else reads it.
     var registrationOrdinal = 0
 
+    // MARK: - Split reading
+
+    /// The second surface beside this window's document, or `nil` when the window is not split.
+    ///
+    /// A split belongs to the window, not to a second session: the window keeps one registry
+    /// entry, one titlebar, one close path and one focused-scene value, while the second document
+    /// gets its own `AppState` (and so its own engine, tabs, scroll and zoom) inside this state.
+    @Published public private(set) var split: ReaderSplitState?
+
+    /// Whether the two document panes are drawn with the secondary on the left.
+    @Published public private(set) var splitPanesSwapped = false
+
+    /// Which document pane the reading commands act on. Set by a click inside a pane; the primary
+    /// pane is active when a split opens and after one closes.
+    @Published public private(set) var activeSplitPane: ReaderSplitPane = .primary
+
+    /// A sentence explaining a screen-clamped split, cleared when the split closes. The status
+    /// line also carries it; this property is what the hosted checks assert without parsing UI
+    /// copy.
+    @Published public private(set) var splitNotice: String?
+
+    /// The screen a split is planned against. `nil` in production, where the window's screen is
+    /// used; the native checks inject narrow/wide frames so the geometry does not depend on the
+    /// display the test happens to run on.
+    public var splitScreenFrameOverride: CGRect?
+
+    /// The full-screen state a split is planned against. `nil` in production.
+    public var splitFullScreenOverride: Bool?
+
     private var windowObservers: [NSObjectProtocol] = []
     private var titlebarLayout: ReaderTitlebarLayout?
     private var closeDelegate: ReaderWindowCloseDelegate?
     private lazy var externalDocumentMonitor = ExternalDocumentMonitor(state: state)
 
     /// `state` is injectable so the checks can drive a session against a known engine; the app
-    /// leaves it out and gets a session with its own engine.
-    public init(state: AppState? = nil, registry: ReaderWindowRegistry) {
+    /// leaves it out and gets a session with its own engine. `aiAssistant` is injectable for the
+    /// same reason; the app leaves it out and gets the window's own isolated settings store.
+    public init(state: AppState? = nil, registry: ReaderWindowRegistry,
+                aiAssistant: AIAssistantModel? = nil) {
         self.state = state ?? AppState()
         self.opener = DocumentOpenCoordinator(state: self.state, registry: registry)
         self.previewPanels = ReferencePreviewPanelController()
+        self.aiAssistant = aiAssistant ?? AIAssistantModel()
         self.registry = registry
     }
 
@@ -110,6 +150,291 @@ public final class ReaderSession: ObservableObject, Identifiable {
         }
     }
 
+    // MARK: - Split reading lifecycle
+
+    /// The primary document's state plus, while a document split is open, the second pane's.
+    ///
+    /// The window close delegate and Quit's Save All ask this list, so a draft in either pane is
+    /// offered for saving instead of the second pane being dropped silently with the window.
+    public var windowCloseStates: [AppState] {
+        if let secondary = split?.secondaryState { return [state, secondary] }
+        return [state]
+    }
+
+    /// The state the focused-window commands act on: the pane the reader last clicked.
+    ///
+    /// The Lyra pane is not a document pane, so commands keep acting on the document side while
+    /// it is open. The primary pane is active whenever the split opens or closes.
+    public var commandState: AppState {
+        if split?.mode == .document, activeSplitPane == .secondary,
+           let secondary = split?.secondaryState {
+            return secondary
+        }
+        return state
+    }
+
+    public var isSplit: Bool { split != nil }
+    public var canSplitWithDocument: Bool { split == nil && state.document != nil }
+    public var canSplitWithLyra: Bool { split == nil && state.document != nil }
+    public var canSwapSplitPanes: Bool { split?.mode == .document }
+
+    /// Asks for the second PDF and opens it in a document split. Cancelling changes nothing.
+    public func presentSplitWithDocumentChooser() {
+        guard canSplitWithDocument else { return }
+        let panel = NSOpenPanel()
+        panel.title = "Split with Document"
+        panel.message = "Choose a PDF to read beside this document. The window widens so this "
+            + "document keeps its current width."
+        panel.allowedContentTypes = [.pdf]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        if let url = state.document?.url {
+            panel.directoryURL = url.deletingLastPathComponent()
+        }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        splitWithDocument(url)
+    }
+
+    /// Opens `url` in a second document pane beside the primary one.
+    ///
+    /// The document goes through the same validation and open funnel as every other document
+    /// (``FileOpenPolicy`` and ``DocumentOpenCoordinator``), into the second pane's own state.
+    /// The split is only committed after the document opened, so a refusal or an engine failure
+    /// leaves the primary window exactly as it was.
+    @discardableResult
+    public func splitWithDocument(_ url: URL) -> Bool {
+        enterSplit(mode: .document, documentURL: url)
+    }
+
+    /// Opens the Lyra workspace at full height beside the primary document.
+    @discardableResult
+    public func splitWithLyra() -> Bool {
+        enterSplit(mode: .lyra, documentURL: nil)
+    }
+
+    /// Closes the split. A second pane with unsaved changes goes through the same per-tab
+    /// confirmation as closing a window; cancelling keeps the split and the work.
+    public func closeSplit() {
+        guard let split else { return }
+        guard let secondary = split.secondaryState else {
+            finishClosingSplit()
+            return
+        }
+        // `prepareWindowClose` opens the secondary pane's own confirmation dialog (that reader
+        // window's `ReaderConfirmationModifier`) and calls the closure after save/discard. The
+        // closure re-checks rather than closing at once, so several dirty tabs are each offered.
+        let recheck: () -> Void = { [weak self] in self?.closeSplit() }
+        guard secondary.prepareWindowClose(continueClosing: recheck) else { return }
+        finishClosingSplit()
+    }
+
+    /// Swaps which document pane is drawn on the left. The two states (and so their documents,
+    /// positions, zoom and tabs) are untouched; only the arrangement changes.
+    public func swapSplitPanes() {
+        guard split?.mode == .document else { return }
+        splitPanesSwapped.toggle()
+        state.statusMessage = splitPanesSwapped ? "Split panes swapped" : "Split panes restored"
+    }
+
+    /// The reader clicked a pane: reading commands follow that pane from now on. The click's own
+    /// focus is left alone — this only records which state commands should use.
+    public func activateSplitPane(_ pane: ReaderSplitPane) {
+        guard let split, split.mode == .document else { return }
+        guard activeSplitPane != pane else { return }
+        activeSplitPane = pane
+    }
+
+    private func enterSplit(mode: ReaderSplitMode, documentURL: URL?) -> Bool {
+        guard split == nil else {
+            reportSplit("A split is already open. Close it before opening another.")
+            return false
+        }
+        guard state.document != nil else {
+            reportSplit("Open a document before splitting the window.")
+            return false
+        }
+        guard let window else {
+            reportSplit("This window isn’t ready to split yet. Try again in a moment.")
+            return false
+        }
+        let isFullScreen = splitFullScreenOverride ?? window.styleMask.contains(.fullScreen)
+        guard !isFullScreen else {
+            reportSplit("Exit full screen to split the window.")
+            return false
+        }
+
+        var validatedDocument: URL?
+        if mode == .document {
+            guard let documentURL,
+                  let normalized = DocumentOpenCoordinator.normalizedFileURL(documentURL) else {
+                reportSplit(FileOpenRefusal.notAFile.message(
+                    for: documentURL ?? URL(fileURLWithPath: "/")))
+                return false
+            }
+            if let refusal = FileOpenPolicy.refusal(for: normalized) {
+                reportSplit(refusal.message(for: normalized))
+                return false
+            }
+            validatedDocument = normalized
+        }
+
+        let contentWidth = window.contentView?.bounds.width ?? 0
+        let availableWidth = splitAvailableContentWidth(for: window)
+        let plan: ReaderSplitGeometry.Plan
+        switch ReaderSplitGeometry.resolve(mode: mode, primaryWidth: contentWidth,
+                                           availableWidth: availableWidth) {
+        case .refused(let refusal):
+            reportSplit(refusal.message)
+            return false
+        case .opened(let opened):
+            plan = opened
+        }
+
+        var secondaryState: AppState?
+        var secondaryOpener: DocumentOpenCoordinator?
+        var secondaryPanels: ReferencePreviewPanelController?
+        if let validatedDocument {
+            let newState = AppState()
+            // A split pane is a reading surface, not another full editor: start lean so the
+            // document gets the width the geometry plan reserved for it.
+            newState.sidebarVisible = false
+            newState.rightPanelVisible = false
+            let newOpener = DocumentOpenCoordinator(state: newState, registry: registry)
+            newOpener.markReady()
+            let newPanels = ReferencePreviewPanelController()
+            guard newOpener.openDocuments([validatedDocument]) == 1,
+                  newState.document != nil else {
+                let detail = newState.lastError.map { " \($0)" } ?? ""
+                reportSplit("Couldn’t open “\(validatedDocument.lastPathComponent)” in the "
+                            + "second pane.\(detail)")
+                // A failed open may still have written a draft for the partial state.
+                newState.flushPendingWrites()
+                newPanels.close()
+                return false
+            }
+            secondaryState = newState
+            secondaryOpener = newOpener
+            secondaryPanels = newPanels
+        }
+
+        let splitState = ReaderSplitState(
+            mode: mode,
+            plan: plan,
+            secondaryState: secondaryState,
+            secondaryOpener: secondaryOpener,
+            secondaryPreviewPanels: secondaryPanels
+        )
+        split = splitState
+        splitPanesSwapped = false
+        activeSplitPane = .primary
+        splitNotice = plan.wasClamped
+            ? "The second pane is narrower than requested because this screen has no room for "
+                + "two full-width panes. This document kept its width."
+            : nil
+        applySplitWindowGeometry(plan, to: window)
+        if let splitNotice {
+            state.statusMessage = splitNotice
+        } else if let validatedDocument {
+            state.statusMessage = "Split with “\(validatedDocument.lastPathComponent)”"
+        } else {
+            state.statusMessage = "Lyra opened in the split pane"
+        }
+        traceSplit(mode: mode, plan: plan)
+        return true
+    }
+
+    private func finishClosingSplit() {
+        guard let split else { return }
+        // Land the second pane's pending position and annotation drafts before its state (and
+        // engine) goes away. Dirty tabs were already resolved through `prepareWindowClose`.
+        split.secondaryState?.flushPendingWrites()
+        split.secondaryPreviewPanels?.close()
+        self.split = nil
+        splitPanesSwapped = false
+        activeSplitPane = .primary
+        splitNotice = nil
+        restoreSplitWindowGeometry(primaryWidth: split.plan.primaryWidth)
+        state.statusMessage = "Split closed"
+        FileHandle.standardError.write(Data("lyra-reader-split: closed\n".utf8))
+    }
+
+    /// The window is going away: release the second pane without asking again (the close
+    /// delegate's `windowShouldClose` already offered both panes' drafts).
+    private func discardSplitForWindowClose() {
+        guard let split else { return }
+        split.secondaryState?.flushPendingWrites()
+        split.secondaryPreviewPanels?.close()
+        self.split = nil
+        splitPanesSwapped = false
+        activeSplitPane = .primary
+        splitNotice = nil
+    }
+
+    /// The screen width a split can use, in content points. The window's frame chrome (none for
+    /// a standard titled window) is subtracted so the comparison is against content width.
+    private func splitAvailableContentWidth(for window: NSWindow) -> CGFloat? {
+        let visible = splitScreenFrameOverride
+            ?? window.screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+        guard let visible else { return nil }
+        let contentWidth = window.contentView?.bounds.width ?? window.frame.width
+        let chrome = max(0, window.frame.width - contentWidth)
+        return max(0, visible.width - chrome)
+    }
+
+    /// Grows the window by the second pane and divider, then keeps it inside the screen
+    /// horizontally. The primary pane is pinned separately by the layout.
+    ///
+    /// The window's minimum width needs no assignment here: both panes carry their own minimum
+    /// (the primary is pinned, the second pane has `mode.minimumPaneWidth`), so the hosting view
+    /// reports that sum to AppKit and the reader cannot drag the split below it.
+    private func applySplitWindowGeometry(_ plan: ReaderSplitGeometry.Plan, to window: NSWindow) {
+        let contentHeight = window.contentView?.bounds.height ?? window.frame.height
+        window.setContentSize(NSSize(width: plan.totalContentWidth, height: contentHeight))
+        clampSplitWindowOrigin(window)
+    }
+
+    private func restoreSplitWindowGeometry(primaryWidth: CGFloat) {
+        guard let window else { return }
+        let contentHeight = window.contentView?.bounds.height ?? window.frame.height
+        window.setContentSize(NSSize(width: primaryWidth, height: contentHeight))
+        clampSplitWindowOrigin(window)
+    }
+
+    /// Keeps the window fully inside the screen horizontally after a programmatic resize. The
+    /// window grows to the right; if its right edge would leave the screen it shifts left, never
+    /// narrower than the primary pane's pinned width.
+    private func clampSplitWindowOrigin(_ window: NSWindow) {
+        let visible = splitScreenFrameOverride
+            ?? window.screen?.visibleFrame
+            ?? NSScreen.main?.visibleFrame
+        guard let visible, window.frame.width > 0 else { return }
+        var frame = window.frame
+        if frame.width <= visible.width {
+            frame.origin.x = min(max(frame.origin.x, visible.minX),
+                                 visible.maxX - frame.width)
+        } else {
+            frame.origin.x = visible.minX
+        }
+        if abs(frame.origin.x - window.frame.origin.x) > 0.01 {
+            window.setFrame(frame, display: true)
+        }
+    }
+
+    private func reportSplit(_ message: String) {
+        state.statusMessage = message
+        state.lastError = message
+        FileHandle.standardError.write(Data("lyra-reader-split: refused · \(message)\n".utf8))
+    }
+
+    private func traceSplit(mode: ReaderSplitMode, plan: ReaderSplitGeometry.Plan) {
+        let clamped = plan.wasClamped ? " (clamped to the screen)" : ""
+        let line = "lyra-reader-split: \(mode.rawValue) primary \(Int(plan.primaryWidth)) pt"
+            + " + divider \(Int(plan.dividerWidth)) pt + second \(Int(plan.secondaryWidth)) pt"
+            + "\(clamped)\n"
+        FileHandle.standardError.write(Data(line.utf8))
+    }
+
     // MARK: - Window lifecycle
 
     /// This session's window appeared (or changed). Called by the window's view host.
@@ -131,7 +456,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
         if window !== self.window {
             removeWindowObservers()
             self.window = window
-            let delegate = ReaderWindowCloseDelegate(state: state, previous: window.delegate)
+            let delegate = ReaderWindowCloseDelegate(session: self, previous: window.delegate)
             closeDelegate = delegate
             window.delegate = delegate
             window.backgroundColor = LyraReaderTheme.titlebarColor
@@ -187,6 +512,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
         externalDocumentMonitor.stop()
         registry?.unregister(self)
         previewPanels.close()
+        discardSplitForWindowClose()
         removeWindowObservers()
         window = nil
     }
@@ -202,17 +528,24 @@ public final class ReaderSession: ObservableObject, Identifiable {
 
 @MainActor
 private final class ReaderWindowCloseDelegate: NSObject, NSWindowDelegate {
-    weak var state: AppState?
+    weak var session: ReaderSession?
     // NSObject's selector forwarding hooks are nonisolated; AppKit installs and invokes this
     // proxy on the window's main thread.
     nonisolated(unsafe) weak var previous: (any NSWindowDelegate)?
-    init(state: AppState, previous: (any NSWindowDelegate)?) {
-        self.state = state
+    init(session: ReaderSession, previous: (any NSWindowDelegate)?) {
+        self.session = session
         self.previous = previous
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard state?.prepareWindowClose(continueClosing: { [weak sender] in sender?.performClose(nil) }) != false else {
-            return false
+        if let session {
+            for state in session.windowCloseStates {
+                // Continue through `performClose` so a state with several dirty tabs is asked
+                // until clean, exactly like the old single-document path.
+                let continueClosing: () -> Void = { [weak sender] in sender?.performClose(nil) }
+                guard state.prepareWindowClose(continueClosing: continueClosing) else {
+                    return false
+                }
+            }
         }
         return previous?.windowShouldClose?(sender) ?? true
     }
@@ -244,13 +577,14 @@ public struct ReaderWindowRoot: View {
     }
 
     public var body: some View {
-        ReaderWindow(state: session.state, opener: session.opener,
-                     previewPanels: session.previewPanels, integratesTitlebar: true)
+        ReaderSplitRoot(session: session)
             .ignoresSafeArea(.container, edges: .top)
             // The reading commands (⌘O, ⌘←/→, ⌘G, zoom, sidebar) are app-wide menu items, so they
             // read the session of the *focused* window rather than a single global one.
             .focusedSceneValue(\.readerSession, session)
-            .focusedSceneObject(session.state)
+            // The pane the reader last clicked. A split's second document is a full state of its
+            // own; the commands must act on the pane they are looking at, not always the left one.
+            .focusedSceneObject(session.commandState)
             .background(ReaderWindowAttachment { session.attach(window: $0) })
             .onAppear {
                 session.register()

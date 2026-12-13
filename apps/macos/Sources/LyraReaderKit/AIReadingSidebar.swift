@@ -20,9 +20,20 @@ struct AIReadingSidebar: View {
     @State private var notesTrailingGutter = AIReadingScrollMetrics.initialAdditionalInset
     @State private var noteDetailTrailingGutter = AIReadingScrollMetrics.initialAdditionalInset
     let isActive: Bool
+    /// Whether the header draws the assistant's own close button. The full-height split pane puts
+    /// its close control in the pane's workspace bar, so a second X in the same column would be a
+    /// duplicate control (and a duplicate VoiceOver stop).
+    let showsCloseButton: Bool
+    /// True when the assistant is hosted as a reading surface that is active without
+    /// `AppState.aiToolsVisible` (the split pane). The Lyra row and the drawer keep their existing
+    /// gating; this only lets the full-height pane do the same work when the row is closed.
+    let hostedActive: Bool
 
-    init(state: AppState, navigation: AIAssistantModel, reading: AIReadingModel, isActive: Bool) {
+    init(state: AppState, navigation: AIAssistantModel, reading: AIReadingModel, isActive: Bool,
+         showsCloseButton: Bool = true, hostedActive: Bool = false) {
         self.state = state; self.navigation = navigation; self.reading = reading; self.isActive = isActive
+        self.showsCloseButton = showsCloseButton
+        self.hostedActive = hostedActive
         _knowledge = ObservedObject(wrappedValue: state.documentKnowledge)
     }
     var body: some View {
@@ -34,25 +45,28 @@ struct AIReadingSidebar: View {
             else {
                 if knowledge.isBlocking { readiness }
                 if let error = reading.store.error { Text(error).font(.caption).foregroundStyle(LyraReaderTheme.errorFg).padding(12) }
-                if navigation.selectedTab == .chat {
-                    if history { conversationHistory }
-                    AIDocumentChatView(state: state, model: reading.chat,
-                        onKeep: { reading.keepChat($0) }, onAsk: { reading.askChat(state: state) },
-                        onLocate: { reading.locate(page: UInt32($0.page), excerpt: $0.snippet, state: state) })
-                        .disabled(knowledge.isBlocking)
-                } else if navigation.selectedTab == .regions { notes }
-                else if navigation.selectedTab == .translation {
-                    AITranslationView(state: state, reading: reading, isActive: isActive && state.aiToolsVisible).background(AIReadingSidebarMarker())
+                Group {
+                    if navigation.selectedTab == .chat {
+                        if history { conversationHistory }
+                        AIDocumentChatView(state: state, model: reading.chat,
+                            onKeep: { reading.keepChat($0) }, onAsk: { reading.askChat(state: state) },
+                            onLocate: { reading.locate(page: UInt32($0.page), excerpt: $0.snippet, state: state) })
+                            .disabled(knowledge.isBlocking)
+                    } else if navigation.selectedTab == .regions { notes }
+                    else if navigation.selectedTab == .translation {
+                        AITranslationView(state: state, reading: reading, isActive: isActive && (state.aiToolsVisible || hostedActive)).background(AIReadingSidebarMarker())
+                    }
+                    else if showingTaskHistory { taskHistory("summary") }
+                    else { summaryTask.background(AIReadingSidebarMarker()) }
+                    if let notice = reading.notice {
+                        HStack { Image(systemName: "info.circle"); Text(aiReadingLabel(notice)); Spacer(); Button { reading.notice = nil } label: { Image(systemName: "xmark") } }
+                            .font(.caption).padding(10).background(LyraReaderTheme.noteBg)
+                            .task(id: notice) {
+                                do { try await Task.sleep(for: .seconds(4)); reading.notice = nil } catch { }
+                            }
+                    }
                 }
-                else if showingTaskHistory { taskHistory("summary") }
-                else { summaryTask.background(AIReadingSidebarMarker()) }
-                if let notice = reading.notice {
-                    HStack { Image(systemName: "info.circle"); Text(aiReadingLabel(notice)); Spacer(); Button { reading.notice = nil } label: { Image(systemName: "xmark") } }
-                        .font(.caption).padding(10).background(LyraReaderTheme.noteBg)
-                        .task(id: notice) {
-                            do { try await Task.sleep(for: .seconds(4)); reading.notice = nil } catch { }
-                        }
-                }
+                .background(AIReadingWorkspaceMarker(tab: navigation.selectedTab))
             }
         }
         .environment(\.readingStableTextLayout, true)
@@ -94,7 +108,9 @@ struct AIReadingSidebar: View {
                     label: { Image(systemName: "doc.on.doc") }.help(aiReadingLabel("Copy reading notes"))
             }
             SettingsLink { Image(systemName: "gearshape") }.help(aiReadingLabel("Lyra AI settings"))
-            Button { state.toggleRightPanel() } label: { Image(systemName: "xmark") }.accessibilityLabel(aiReadingLabel("Close AI assistant"))
+            if showsCloseButton {
+                Button { state.toggleRightPanel() } label: { Image(systemName: "xmark") }.accessibilityLabel(aiReadingLabel("Close AI assistant"))
+            }
         }.buttonStyle(.plain).padding(.horizontal, 16).frame(height: 46).background(LyraReaderTheme.sidebarBg)
     }
     private var readiness: some View {
@@ -210,7 +226,7 @@ struct AIReadingSidebar: View {
         }
     }
     private var summarySelectionObservation: AIReadingSelectionObservation {
-        let enabled = isActive && state.aiToolsVisible && navigation.selectedTab == .summary
+        let enabled = isActive && (state.aiToolsVisible || hostedActive) && navigation.selectedTab == .summary
             && reading.summarySelection && !reading.store.isLoading && !showingTaskHistory
         return AIReadingSelectionObservation(document: state.document?.id,
             selection: enabled ? state.selection : nil, enabled: enabled)
