@@ -270,6 +270,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-qt-runtime-${{ matrix.qt-version }}
+          overwrite: true
           path: build/ci-qt/runtime.tar.gz
           retention-days: 2
           compression-level: 0
@@ -278,6 +279,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-qt-plan-${{ matrix.qt-version }}
+          overwrite: true
           path: |
             build/ci-qt/function-plan.json
             build/ci-qt/bundle-manifest.json
@@ -391,6 +393,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: linux-qt-shard-${{ matrix.qt-version }}-${{ matrix.shard }}
+          overwrite: true
           path: build/ci-qt/shard-${{ matrix.shard }}/
           retention-days: 7
           if-no-files-found: error
