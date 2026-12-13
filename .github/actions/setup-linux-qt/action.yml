@@ -14,7 +14,16 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        sudo apt-get update
+        # GitHub's Ubuntu image can ship a Microsoft package source that now returns
+        # 403; apt-get update then fails the whole job even though every package we
+        # need comes from Ubuntu. Drop only sources that point at microsoft.com.
+        for source in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
+          if [ -f "$source" ] && grep -q "packages.microsoft.com" "$source"; then
+            echo "Removing unavailable Microsoft apt source: $source"
+            sudo rm -f "$source"
+          fi
+        done
+        sudo apt-get update -o Acquire::Retries=3
         sudo apt-get install -y --no-install-recommends \
           python3 cmake libicu74 libqt6keychain1 libgl1 libxcb-cursor0 \
           fonts-dejavu-core fonts-noto-core fonts-noto-cjk
