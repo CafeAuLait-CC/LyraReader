@@ -930,6 +930,14 @@ struct ReaderChecks {
             print("Document-opening checks passed")
             return
         }
+        // Encrypted-PDF password prompt, native dialog and every shell entry point
+        // (`LyraReaderChecks --check-pdf-password .`).
+        if CommandLine.arguments.contains("--check-pdf-password") {
+            let root = checkRoot(CommandLine.arguments.dropFirst().first)
+            try await pdfPasswordChecks(root: root)
+            print("PDF password checks passed")
+            return
+        }
         // Lets the context-menu/new-window checks be run on their own while they are being
         // worked on (`LyraReaderChecks --check-desktop-interaction .`).
         if CommandLine.arguments.contains("--check-desktop-interaction") {
@@ -1581,6 +1589,12 @@ struct ReaderChecks {
                 // The severity → surface table and the captured presentation of every existing
                 // error path. Pure state; no window or document is needed.
                 try await errorPresentationChecks()
+            }),
+            ("pdf-password", {
+                // The native secure prompt, typed FFI classification, the real encrypted fixture,
+                // cancel/wrong/correct states and the drop/recent/launch entry points. No window
+                // is ordered on screen: the scripted prompter replaces the modal session.
+                try await pdfPasswordChecks(root: root)
             }),
             ("failure-visibility", {
                 // A failed read must not be presented as empty state: outline, search, page text

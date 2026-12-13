@@ -44,6 +44,8 @@
 "During prereading, other AI requests wait. A ready status appears when you can continue." = "预读期间暂停其他 AI 请求，完成后会显示就绪提示。";
 "Edit note" = "编辑笔记";
 "English" = "英语";
+"Enter the password for “%@”." = "请输入“%@”的密码。";
+"Enter the password to open this document." = "请输入密码以打开此文档。";
 "Expand or collapse this section" = "展开或收起此章节";
 "Expanded" = "已展开";
 "Explain “%@”" = "解释“%@”";
@@ -71,6 +73,7 @@
 "No requests recorded." = "尚无请求记录。";
 "No saved task results" = "尚无任务结果";
 "Note update stopped. Your existing note is preserved." = "笔记更新已停止，原笔记已保留。";
+"Open" = "打开";
 "Open a document" = "打开文档";
 "Outline unavailable" = "大纲不可用";
 "Output language (blank uses document language)" = "输出语言（留空则使用文档语言）";
@@ -79,6 +82,8 @@
 "Page order" = "原文页序";
 "Paragraph alignment is unavailable for this response. The returned text is preserved below." = "本次返回内容无法逐段对齐，已在下方保留原始结果。";
 "Partial result · stopped or interrupted" = "部分结果 · 已停止或中断";
+"Password" = "密码";
+"Password required" = "需要密码";
 "Preparing document…" = "正在准备文档…";
 "Preparing source…" = "正在准备来源…";
 "Preread before using AI" = "使用 AI 前预读";
@@ -131,6 +136,7 @@
 "TO" = "译为";
 "Task history" = "任务历史";
 "Text coverage: %d of %d pages" = "文本覆盖：%d / %d 页";
+"That password didn’t open the document. Try again." = "该密码无法打开此文档，请重试。";
 "The annotation cache's source stamp could not be written: %@. Later saves retry it." = "无法写入批注缓存的源文件标识：%@。之后的保存会重试。";
 "The annotation export omitted the quote or position of %lld annotation(s): the text layer for page(s) %@ could not be read." = "批注导出省略了 %lld 条批注的引用原文或位置：无法读取第 %@ 页的文本层。";
 "The document analysis could not start. Please try again." = "无法开始文档分析，请重试。";

@@ -64,7 +64,8 @@ impl State {
                 (message, AiErrorCode::InvalidSettings)
             }
             LyraReaderFfiError::Document { message, .. }
-            | LyraReaderFfiError::Backend { message, .. } => (message, AiErrorCode::Other),
+            | LyraReaderFfiError::Backend { message, .. }
+            | LyraReaderFfiError::Password { message, .. } => (message, AiErrorCode::Other),
         };
         self.phase = "failed";
         self.message = Some(message);

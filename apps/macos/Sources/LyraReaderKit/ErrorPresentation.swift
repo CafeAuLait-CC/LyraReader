@@ -41,6 +41,7 @@ public extension LyraReaderFfiError {
         case .Document(_, let severity),
              .Backend(_, let severity),
              .InvalidArgument(_, let severity),
+             .Password(_, _, let severity),
              .Ai(_, _, let severity):
             return severity
         }
