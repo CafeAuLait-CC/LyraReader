@@ -89,7 +89,8 @@ extension ReaderChecks {
                 if let ffi = error as? LyraReaderFfiError {
                     switch ffi {
                     case .Document(let value, _), .Backend(let value, _),
-                         .InvalidArgument(let value, _), .Ai(let value, _, _):
+                         .InvalidArgument(let value, _), .Password(let value, _, _),
+                         .Ai(let value, _, _):
                         message = value
                     }
                 } else {

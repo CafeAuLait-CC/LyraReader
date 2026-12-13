@@ -44,6 +44,8 @@
 "During prereading, other AI requests wait. A ready status appears when you can continue." = "During prereading, other AI requests wait. A ready status appears when you can continue.";
 "Edit note" = "Edit note";
 "English" = "English";
+"Enter the password for “%@”." = "Enter the password for “%@”.";
+"Enter the password to open this document." = "Enter the password to open this document.";
 "Expand or collapse this section" = "Expand or collapse this section";
 "Expanded" = "Expanded";
 "Explain “%@”" = "Explain “%@”";
@@ -71,6 +73,7 @@
 "No requests recorded." = "No requests recorded.";
 "No saved task results" = "No saved task results";
 "Note update stopped. Your existing note is preserved." = "Note update stopped. Your existing note is preserved.";
+"Open" = "Open";
 "Open a document" = "Open a document";
 "Outline unavailable" = "Outline unavailable";
 "Output language (blank uses document language)" = "Output language (blank uses document language)";
@@ -79,6 +82,8 @@
 "Page order" = "Page order";
 "Paragraph alignment is unavailable for this response. The returned text is preserved below." = "Paragraph alignment is unavailable for this response. The returned text is preserved below.";
 "Partial result · stopped or interrupted" = "Partial result · stopped or interrupted";
+"Password" = "Password";
+"Password required" = "Password required";
 "Preparing document…" = "Preparing document…";
 "Preparing source…" = "Preparing source…";
 "Preread before using AI" = "Preread before using AI";
@@ -131,6 +136,7 @@
 "TO" = "TO";
 "Task history" = "Task history";
 "Text coverage: %d of %d pages" = "Text coverage: %d of %d pages";
+"That password didn’t open the document. Try again." = "That password didn’t open the document. Try again.";
 "The annotation cache's source stamp could not be written: %@. Later saves retry it." = "The annotation cache's source stamp could not be written: %@. Later saves retry it.";
 "The annotation export omitted the quote or position of %lld annotation(s): the text layer for page(s) %@ could not be read." = "The annotation export omitted the quote or position of %lld annotation(s): the text layer for page(s) %@ could not be read.";
 "The document analysis could not start. Please try again." = "The document analysis could not start. Please try again.";

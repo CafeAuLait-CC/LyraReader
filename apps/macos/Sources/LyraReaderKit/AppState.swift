@@ -324,7 +324,22 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// failure path can be exercised without making the whole cache directory unwritable.
     /// Production leaves this nil and writes through ``DocumentEditCache/recordSource(for:)``.
     nonisolated(unsafe) package var sourceStampWriterOverrideForChecks: ((URL) throws -> Void)?
-    @Published public var document: LoadedDocument?
+    @Published public var document: LoadedDocument? {
+        didSet {
+            // Focus Mode is a presentation of an open document. Closing the last tab returns
+            // the window to its ordinary chrome instead of leaving a title-row-only empty
+            // window; a tab or document switch (`document` replaced by another one) keeps it.
+            if document == nil, focusReadingMode { focusReadingMode = false }
+        }
+    }
+    /// Whether the window presents only the document, without reader chrome.
+    ///
+    /// This is a presentation state, not a second copy of the chrome state. The tab strip,
+    /// toolbar, drawers and scroll lane read their *effective* visibility from this flag while
+    /// the underlying flags (`sidebarVisible`, `rightPanelVisible`, the editing workspaces)
+    /// keep their values, so leaving the mode restores exactly the chrome the reader had and
+    /// no drawer content (an AI answer, a sidebar selection, a draft) is rebuilt.
+    @Published public private(set) var focusReadingMode = false
     @Published public var sidebarTab: SidebarTab = .thumbnails {
         didSet {
             guard oldValue != sidebarTab, Self.usesStoredSidebarTab else { return }
@@ -332,6 +347,32 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
         }
     }
     @Published public var sidebarVisible: Bool = true
+
+    // MARK: Focus / reading mode
+
+    /// Whether Focus Mode has a document to present. Without one the home screen stays.
+    public var canToggleFocusReadingMode: Bool { document != nil }
+
+    /// View > Enter/Exit Focus Mode and its keyboard shortcut both land here.
+    public func toggleFocusReadingMode() {
+        guard canToggleFocusReadingMode else { return }
+        if focusReadingMode { exitFocusReadingMode() } else { enterFocusReadingMode() }
+    }
+
+    /// Hides every piece of reader chrome and leaves the document in the window it has.
+    ///
+    /// Nothing is resized, zoomed or scrolled here. The window keeps its frame and native
+    /// controls; the chrome views derive their effective visibility from this flag.
+    public func enterFocusReadingMode() {
+        guard canToggleFocusReadingMode, !focusReadingMode else { return }
+        focusReadingMode = true
+    }
+
+    /// Restores the chrome the reader had before entering Focus Mode.
+    public func exitFocusReadingMode() {
+        guard focusReadingMode else { return }
+        focusReadingMode = false
+    }
     /// Whether the right-hand panel (the AI assistant's new home) is open.
     ///
     /// The panel is a drawer, not a conditional view: this stays true while the window animates
@@ -717,6 +758,13 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
 
     /// Viewport size in screen points, reported by the canvas.
     var viewportSizePt: CGSize = .zero
+    /// The Focus Mode presentation in effect for the previous viewport report.
+    ///
+    /// Focus Mode replaces the tab strip and toolbar with a shorter title row, so its viewport
+    /// grows without the window resizing. Comparing this value with ``focusReadingMode`` lets
+    /// ``setViewportSize`` recognise exactly that layout change and keep the reader's zoom, Fit
+    /// Page spacing and scroll offset instead of treating it as a window resize.
+    private var lastViewportFocusMode: Bool?
     /// One coalesced rebuild for width-only changes that can move the visible columns.
     private var pendingViewportReload: DispatchWorkItem?
     /// True while the right panel is sliding or being dragged. Its width changes arrive once per
@@ -3433,6 +3481,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     public let engine: PDFEngine
 
+    /// Presents the secure prompt for encrypted opens. The app uses the native AppKit panel;
+    /// checks inject a scripted session so no window or modal loop is needed.
+    private let passwordPrompter: PDFPasswordPrompting
+
     /// Domain the right panel's width/visibility are remembered in. The app uses `.standard`; a
     /// check can pass an isolated suite so "remembered across launches" is proved without
     /// touching the reader's own preferences.
@@ -3456,8 +3508,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public init(engine: PDFEngine? = nil, tileCacheBudgetBytes: Int? = nil,
                 preferFullPageRasters: Bool? = nil,
                 panelDefaults: UserDefaults = .standard,
+                passwordPrompter: PDFPasswordPrompting? = nil,
                 rustEngineFactory: () throws -> PDFEngine = { try RustEngine() }) {
         self.panelDefaults = panelDefaults
+        self.passwordPrompter = passwordPrompter ?? AppKitPDFPasswordPrompter()
         let positionDefaults = Self.readingPositionDefaults
         self.positionDefaults = positionDefaults
         self.preferFullPageRasters = preferFullPageRasters
@@ -3973,9 +4027,15 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// loader that would skip the rest of `open(url:)`.
     public private(set) var openRequestCount = 0
 
+    /// Whether the most recent open request ended because the reader cancelled the secure
+    /// password prompt. The system-delivery coordinator reads this to avoid reporting a
+    /// cancellation as a failed open; it is false for success and for every real failure.
+    public private(set) var lastOpenWasCancelled = false
+
     @discardableResult
     public func open(url: URL) -> Bool {
-        open(url: url, restoringTabScroll: nil)
+        lastOpenWasCancelled = false
+        return open(url: url, restoringTabScroll: nil)
     }
 
     /// The shared open path. `restoringTabScroll` is non-nil for a tab arriving from another
@@ -4019,6 +4079,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                               preservingPageEditSessionInSnapshot: Bool = false,
                               preparedDocument: LoadedDocument? = nil) -> Bool {
         openRequestCount += 1
+        lastOpenWasCancelled = false
         if let session = pageEditSession, !preservingPageEditSessionInSnapshot {
             // A working copy with no staged change is not something to confirm discarding; it
             // only has to be closed before the new document takes its place.
@@ -4048,7 +4109,16 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             if PerfTrace.enabled {
                 PerfTrace.document(instance: self.perfTraceInstanceID, phase: "open_start", epoch: documentEpoch)
             }
-            let loaded = try preparedDocument ?? engine.openDocument(at: url)
+            let loaded: LoadedDocument
+            if let preparedDocument {
+                loaded = preparedDocument
+            } else if let opened = try openDocumentWithPasswordPrompt(at: url) {
+                loaded = opened
+            } else {
+                lastOpenWasCancelled = true
+                statusMessage = "Opening “\(url.lastPathComponent)” cancelled"
+                return false
+            }
             resetDocumentState()
             // A tab switch already put the old document's page-edit session in its retained
             // snapshot. The live copy belongs to the document being replaced and must not leak
@@ -4143,6 +4213,35 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             present(error, message: String(describing: error))
             statusMessage = "Couldn't open the document"
             return false
+        }
+    }
+
+    /// Opens a document, asking for a password only when the engine says one is required.
+    ///
+    /// Returns `nil` when the reader cancelled the prompt. A wrong password re-runs the same
+    /// prompt session with the inline error instead of reporting a system alert, and the value
+    /// never leaves this stack frame: the shell keeps no password, writes none to defaults or a
+    /// cache, and includes none in an error or status sentence.
+    private func openDocumentWithPasswordPrompt(at url: URL) throws -> LoadedDocument? {
+        do {
+            return try engine.openDocument(at: url)
+        } catch let error as LyraReaderFfiError where error.pdfOpenFailure == .passwordRequired {
+            let session = passwordPrompter.makeSession(for: url)
+            defer { session.dismiss() }
+            var previousPasswordWasWrong = false
+            while true {
+                guard let password = session.requestPassword(
+                    reportingWrongPassword: previousPasswordWasWrong
+                ) else {
+                    return nil
+                }
+                do {
+                    return try engine.openDocument(at: url, password: password)
+                } catch let error as LyraReaderFfiError
+                    where error.pdfOpenFailure == .wrongPassword {
+                    previousPasswordWasWrong = true
+                }
+            }
         }
     }
 
@@ -4870,6 +4969,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// When the content is wider than one of the widths the visible columns can change. Those
     /// changes are coalesced into one rebuild shortly after the width stops moving, so a slide or
     /// a live window resize still settles correctly without doing that work per frame.
+    ///
+    /// A height change caused by Focus Mode replacing the tab strip and toolbar with its short
+    /// title row is treated separately: the reader's zoom, Fit Page spacing and reading offset
+    /// are kept, and only the visible band is rebuilt. The mode token on the report is what
+    /// distinguishes this from a window resize; a real resize in the same mode still re-fits.
     // The inspector may cover part of a wider drawing surface. Fit commands use the visible
     // viewport; tiles, hit-test anchors and torn-page overlays use the drawing transform.
     private var presentationWidthPt: CGFloat?
@@ -4880,6 +4984,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         let drawingWidthChanged = abs(drawingWidth - canvasPresentationWidthPt) > 0.5
         presentationWidthPt = drawingWidth
         guard size != viewportSizePt else {
+            lastViewportFocusMode = focusReadingMode
             if drawingWidthChanged { scheduleViewportReload() }
             return
         }
@@ -4887,6 +4992,17 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         viewportSizePt = size
 
         let heightChanged = abs(size.height - previous.height) > 0.5
+        // The mode token is the report's own description of what it shows. A change between two
+        // reports with established viewports is the Focus Mode title-row swap, not a window
+        // resize: the window's frame is untouched in that transition.
+        let focusLayoutChanged = lastViewportFocusMode.map { $0 != focusReadingMode } ?? false
+        lastViewportFocusMode = focusReadingMode
+        if heightChanged, focusLayoutChanged, previous.height > 0 {
+            // Keep the zoom, the fitted-page spacing and the exact reading offset; only what
+            // can be seen changes.
+            reloadVisiblePages()
+            return
+        }
         if !heightChanged {
             let contentWidth = contentWidthPt * max(zoomFactor, 0.01)
             let fitsBoth = contentWidth <= min(previous.width, size.width) + 0.5
@@ -14777,6 +14893,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     @discardableResult
     public func openDocumentInTab(_ url: URL) -> Bool {
         if deferContentTransition({[weak self] in _ = self?.openDocumentInTab(url)}) {return true}
+        lastOpenWasCancelled = false
         finishRegionCardsForDocumentSwitch(reason: "A document was opened. The region conversation was moved to Region questions.")
         saveActiveTabPosition()
         guard open(url: url) else { return false }

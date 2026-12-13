@@ -279,6 +279,23 @@ extension ReaderChecks {
         require(harness.session.commandState === harness.state,
                 "activating the primary pane routes commands back")
 
+        // Focus Mode and the split coexist: the mode is per document state, so entering it in
+        // the primary pane must leave the second document, the split state and both canvases
+        // intact, and leaving it must restore the split's normal chrome.
+        harness.session.activateSplitPane(.primary)
+        harness.state.toggleFocusReadingMode()
+        try await harness.waitForLayout("Focus Mode leaves the split and the second document intact") {
+            harness.state.focusReadingMode
+                && harness.session.split != nil
+                && split.secondaryState?.document != nil
+                && harness.paneFrame(.primary) != nil
+                && harness.paneFrame(.secondary) != nil
+        }
+        harness.state.exitFocusReadingMode()
+        try await harness.waitForLayout("leaving Focus Mode restores the split's normal chrome") {
+            !harness.state.focusReadingMode && harness.session.split != nil
+        }
+
         // Closing the split restores the single pane and the pre-split window range.
         harness.session.closeSplit()
         try await harness.waitForLayout("closing the split restores the primary window width") {

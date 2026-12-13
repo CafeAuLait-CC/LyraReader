@@ -446,6 +446,11 @@ PDF_PASSWORD_PAD = bytes([
     0x64, 0x53, 0x69, 0x7A,
 ])
 
+# The user password for `password-protected.pdf`. It is a public test value: the encrypted
+# fixture is synthetic and committed, and the checks must be able to open it. It is not used
+# anywhere in the app or stored in any preference/cache.
+PASSWORD_FIXTURE_PASSWORD = "lyra-reader-test-password"
+
 
 def _rc4(key: bytes, data: bytes) -> bytes:
     state = list(range(256))
@@ -473,6 +478,14 @@ def _literal_escape(data: bytes) -> bytes:
         else:
             out += ("\\%03o" % byte).encode("ascii")
     return bytes(out)
+
+
+def _pad_password(password: str) -> bytes:
+    """The 32-byte password padding the standard security handler hashes (PDF 1.7 Alg. 2)."""
+    raw = password.encode("latin-1")
+    if len(raw) > 32:
+        raise ValueError("fixture passwords are at most 32 Latin-1 bytes")
+    return (raw + PDF_PASSWORD_PAD)[:32]
 
 
 def _encrypt_literals(body: bytes, key: bytes) -> bytes:
@@ -534,6 +547,7 @@ def build_form_pdf(
     info: dict[str, str] | None = None,
     encrypt: bool = False,
     sig_flags: int | None = None,
+    user_password: str = "",
 ) -> bytes:
     """Assemble the form fixture: pages, AcroForm fields, their widget appearances and `/Info`.
 
@@ -763,10 +777,19 @@ def build_form_pdf(
     file_id = _md5(b"lyra-reader-form-fixture")
     encrypt_id = None
     if encrypt:
-        owner = b"lyra-reader-fixture-owner"
-        owner_key = _md5(owner)[:5]
-        o_value = _rc4(owner_key, PDF_PASSWORD_PAD)
-        key = _md5(PDF_PASSWORD_PAD + o_value + struct.pack("<i", -1) + file_id)[:5]
+        owner = "lyra-reader-fixture-owner"
+        if user_password:
+            # A real user password, so PDFium refuses to open the file without it. The
+            # owner-password derivation is the standard padded algorithm; the empty-password
+            # branch below keeps its historical derivation so those fixtures do not churn.
+            user_padded = _pad_password(user_password)
+            owner_key = _md5(_pad_password(owner))[:5]
+            o_value = _rc4(owner_key, user_padded)
+            key = _md5(user_padded + o_value + struct.pack("<i", -1) + file_id)[:5]
+        else:
+            owner_key = _md5(owner.encode("ascii"))[:5]
+            o_value = _rc4(owner_key, PDF_PASSWORD_PAD)
+            key = _md5(PDF_PASSWORD_PAD + o_value + struct.pack("<i", -1) + file_id)[:5]
         u_value = _rc4(key, PDF_PASSWORD_PAD)
         encrypt_object = len(objects) + 1
         objects = {
@@ -3273,6 +3296,37 @@ def main() -> int:
     path = out_dir / "form-fields-encrypted.pdf"
     path.write_bytes(build_form_pdf(form_pages, FORM_FIELDS, info=form_info, encrypt=True))
     print(f"  {path}  ({path.stat().st_size} bytes, encrypted with an empty user password)")
+
+    # A genuinely password-protected PDF for the open prompt: PDFium must report PasswordError
+    # with no password and with a wrong one, and open it with the known user password. The
+    # password is a public fixture value, never a real document secret.
+    password_page = text_page(
+        "Password-protected fixture",
+        "the open prompt must ask for this document's password",
+        [
+            "This page is readable only after the correct user password is supplied.",
+            "A wrong password must leave no tab; the prompt keeps the reader in place.",
+        ],
+    )
+    path = out_dir / "password-protected.pdf"
+    path.write_bytes(
+        build_form_pdf(
+            [(password_page, 0)],
+            [],
+            info={
+                "Title": "LyraReader Password Fixture",
+                "Author": "Fixture Author",
+                "Creator": "make-fixtures.py",
+                "Producer": "make-fixtures.py",
+            },
+            encrypt=True,
+            user_password=PASSWORD_FIXTURE_PASSWORD,
+        )
+    )
+    print(
+        f"  {path}  ({path.stat().st_size} bytes, user password "
+        f"'{PASSWORD_FIXTURE_PASSWORD}')"
+    )
 
     # 10c) Signature evidence. The reader opens a document read-only when any evidence of a
     #      digital signature is present; these two fixtures isolate the evidence kinds:

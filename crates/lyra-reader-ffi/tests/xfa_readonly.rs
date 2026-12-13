@@ -13,7 +13,7 @@
 //!   LYRA_READER_REQUIRE_XFA=1 LYRA_READER_PDF_SAMPLES=pdf-samples \
 //!     cargo test -p lyra-reader-ffi --test xfa_readonly
 
-use lyra_reader_ffi::api::{ContentBoxRecord, ContentCommandRecord};
+use lyra_reader_ffi::api::{ContentBoxRecord, ContentCommandRecord, PasswordFailure};
 use lyra_reader_ffi::{LyraReaderDocument, LyraReaderEngine, LyraReaderFfiError};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -384,10 +384,14 @@ fn a_genuinely_password_protected_pdf_still_refuses_to_open() {
     let engine = LyraReaderEngine::new();
     let result = engine.open_document(protected.to_string_lossy().into_owned(), None);
     match result {
-        Err(LyraReaderFfiError::Document { message, .. }) => {
+        Err(LyraReaderFfiError::Password {
+            kind: PasswordFailure::Required,
+            message,
+            ..
+        }) => {
             assert!(
-                message.to_ascii_lowercase().contains("password"),
-                "the refusal names the password: {message}"
+                !message.is_empty(),
+                "the refusal explains the password state"
             );
         }
         Err(other) => panic!("wrong refusal for a password-protected PDF: {other:?}"),

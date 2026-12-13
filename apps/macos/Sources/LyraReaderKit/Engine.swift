@@ -1832,6 +1832,12 @@ public struct CanvasPage: Sendable {
 @MainActor
 public protocol PDFEngine: AnyObject {
     func openDocument(at url: URL) throws -> LoadedDocument
+    /// Opens `url` with an explicit password (nil for no password).
+    ///
+    /// `openDocument(at:)` stays the password-less convenience used by unencrypted and
+    /// empty-user-password files. Test doubles that only implement the convenience inherit the
+    /// default below, which refuses a non-nil password instead of silently ignoring it.
+    func openDocument(at url: URL, password: String?) throws -> LoadedDocument
     func reloadDocument(at url: URL) throws -> LoadedDocument
     func saveSourceCopy(to url: URL) async throws
     /// Makes an already-open document current without reading the file again.
@@ -2120,6 +2126,15 @@ public protocol PDFEngine: AnyObject {
 }
 
 public extension PDFEngine {
+    func openDocument(at url: URL, password: String?) throws -> LoadedDocument {
+        guard password == nil else {
+            throw LyraReaderFfiError.InvalidArgument(
+                message: "this engine cannot open a password-protected document",
+                severity: .document
+            )
+        }
+        return try openDocument(at: url)
+    }
     func reloadDocument(at url: URL) throws -> LoadedDocument { try openDocument(at: url) }
     func saveSourceCopy(to url: URL) async throws {
         _ = try await saveEditedCopy(to: url)
@@ -2495,11 +2510,15 @@ public final class RustEngine: PDFEngine {
     }
 
     public func openDocument(at url: URL) throws -> LoadedDocument {
-        try loadDocument(at: url, forceReload: false)
+        try loadDocument(at: url, password: nil, forceReload: false)
+    }
+
+    public func openDocument(at url: URL, password: String?) throws -> LoadedDocument {
+        try loadDocument(at: url, password: password, forceReload: false)
     }
 
     public func reloadDocument(at url: URL) throws -> LoadedDocument {
-        try loadDocument(at: url, forceReload: true)
+        try loadDocument(at: url, password: nil, forceReload: true)
     }
 
     public func saveSourceCopy(to url: URL) async throws {
@@ -2518,7 +2537,11 @@ public final class RustEngine: PDFEngine {
         invalidateCachedCopy(at: url)
     }
 
-    private func loadDocument(at url: URL, forceReload: Bool) throws -> LoadedDocument {
+    private func loadDocument(
+        at url: URL,
+        password: String?,
+        forceReload: Bool
+    ) throws -> LoadedDocument {
         let key = url.standardizedFileURL
         // A tab that was never closed must not pay for a second open. The shell normally calls
         // `activateDocument`, but `openDocument` itself stays safe for direct callers (page-edit
@@ -2532,7 +2555,7 @@ public final class RustEngine: PDFEngine {
             return loaded
         }
 
-        let opened = try engine.openDocument(path: url.path, password: nil)
+        let opened = try engine.openDocument(path: url.path, password: password)
         // A new document means a new caption index; keeping the old one would resolve a
         // `Figure 3` click to the previous paper's artwork.
         let firstPage = opened.pageCount() > 0 ? try opened.pageSizePt(page: 0) : nil
@@ -4840,8 +4863,55 @@ public final class MockEngine: PDFEngine {
 
     public var version: String { "mock engine (the Rust backend did not start)" }
 
+    /// Test-only open behaviour, keyed by standardized URL.
+    ///
+    /// The reader prompt checks need a deterministic encrypted document without depending on a
+    /// real PDFium build. Unconfigured URLs keep the historical "always opens" behaviour, so
+    /// every existing check that uses `MockEngine` is unchanged.
+    private var requiredPasswords: [URL: String] = [:]
+    private var unreadableDocumentURLs: Set<URL> = []
+    /// Every open attempt this instance served, with the password it was given (nil for the
+    /// password-less convenience). Checks use it to prove the shell retries the same URL.
+    public private(set) var openAttempts: [(url: URL, password: String?)] = []
+
+    public func requirePassword(_ password: String, for url: URL) {
+        requiredPasswords[url.standardizedFileURL] = password
+    }
+
+    public func refuseAsUnreadable(_ url: URL) {
+        unreadableDocumentURLs.insert(url.standardizedFileURL)
+    }
+
     public func openDocument(at url: URL) throws -> LoadedDocument {
-        LoadedDocument(
+        try openDocument(at: url, password: nil)
+    }
+
+    public func openDocument(at url: URL, password: String?) throws -> LoadedDocument {
+        let key = url.standardizedFileURL
+        openAttempts.append((url, password))
+        if unreadableDocumentURLs.contains(key) {
+            throw LyraReaderFfiError.Document(
+                message: "the file could not be read as a PDF",
+                severity: .document
+            )
+        }
+        if let expected = requiredPasswords[key] {
+            guard let password, !password.isEmpty else {
+                throw LyraReaderFfiError.Password(
+                    message: "the document is password protected",
+                    kind: .required,
+                    severity: .document
+                )
+            }
+            guard password == expected else {
+                throw LyraReaderFfiError.Password(
+                    message: "the password is incorrect",
+                    kind: .wrong,
+                    severity: .document
+                )
+            }
+        }
+        return LoadedDocument(
             title: url.deletingPathExtension().lastPathComponent,
             pageCount: 0,
             url: url
