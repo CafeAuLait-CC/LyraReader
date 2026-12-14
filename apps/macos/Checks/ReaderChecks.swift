@@ -306,6 +306,10 @@ struct ReaderChecks {
             try await captureTilePlanFixtures(root: fastRoot)
             return
         }
+        if CommandLine.arguments.contains("--check-screen-density") {
+            try await screenDensityChecks(url: fastRoot.appendingPathComponent("tests/fixtures/multipage.pdf"))
+            return
+        }
         if CommandLine.arguments.contains("--check-tile-plan-fixtures") {
             try await tilePlanFixtureChecks(root: fastRoot)
             return
@@ -1136,6 +1140,9 @@ struct ReaderChecks {
                 // Pure shell ordering: a controlled engine holds the first visible page raster
                 // open and records whether any offscreen index scan was requested behind it.
                 try await startupPrefetchChecks(url: b)
+            }),
+            ("screen-density", {
+                try await screenDensityChecks(url: b)
             }),
             ("screen-page", {
                 try await screenPageChecks(url: b)

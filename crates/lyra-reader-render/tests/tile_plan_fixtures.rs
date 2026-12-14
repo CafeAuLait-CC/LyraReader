@@ -317,6 +317,7 @@ impl Driver {
             zoom: self.zoom_factor(),
             tile_size_px: TILE_SIZE_PX,
             lod: self.raster_lod(),
+            raster_scale: None,
             cache_budget_bytes: CACHE_BUDGET_BYTES,
             band_budget_override_bytes: Some(BAND_BUDGET_OVERRIDE_BYTES),
             ring_override_vh: Some(ring_vh),

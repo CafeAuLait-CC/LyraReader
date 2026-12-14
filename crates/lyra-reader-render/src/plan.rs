@@ -189,6 +189,8 @@ pub struct PlanRequest {
     pub tile_size_px: u32,
     /// The current tile-pyramid level (`2^lod` = raster scale).
     pub lod: u8,
+    /// Exact screen density when present; LOD remains the cache eviction family.
+    pub raster_scale: Option<f64>,
     /// The live cache's byte budget, from which the band's byte target is derived.
     pub cache_budget_bytes: u64,
     /// `LYRA_READER_PREFETCH_BAND_MIB` when it is set (measurement override).
@@ -277,7 +279,7 @@ struct Span {
 pub fn plan_tiles(request: &PlanRequest) -> Option<TilePlan> {
     validate(request)?;
 
-    let scale = (1u64 << request.lod) as f64;
+    let scale = request.raster_scale.unwrap_or((1u64 << request.lod) as f64);
     let tile_pt = request.tile_size_px as f64 / scale;
     let full_tile_bytes = (request.tile_size_px as u64)
         .checked_mul(request.tile_size_px as u64)?
@@ -592,6 +594,11 @@ fn validate(request: &PlanRequest) -> Option<()> {
     {
         return None;
     }
+    if request.raster_scale.is_some_and(|scale| {
+        !scale.is_finite() || scale <= 0.0 || scale > (1u64 << request.lod) as f64
+    }) {
+        return None;
+    }
     if request
         .ring_override_vh
         .is_some_and(|ring| !ring.is_finite() || ring < 0.0)
@@ -628,7 +635,8 @@ fn validate(request: &PlanRequest) -> Option<()> {
     {
         return None;
     }
-    let edge = f64::from(request.tile_size_px) / (1u64 << request.lod) as f64;
+    let edge = f64::from(request.tile_size_px)
+        / request.raster_scale.unwrap_or((1u64 << request.lod) as f64);
     if ![viewport.max_x(), viewport.max_y()]
         .iter()
         .all(|v| v.is_finite())
@@ -692,6 +700,7 @@ mod tests {
             zoom: 1.0,
             tile_size_px: 512,
             lod: 1,
+            raster_scale: None,
             cache_budget_bytes: 48 * 1024 * 1024,
             band_budget_override_bytes: None,
             ring_override_vh: None,
@@ -702,6 +711,23 @@ mod tests {
             pages,
             cached_tiles: Vec::new(),
             prior_tiles: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn screen_density_changes_grid_without_rounding_up_to_lod() {
+        let mut r = request(vec![page(0)]);
+        r.lod = 3;
+        r.raster_scale = Some(4.520833333);
+        r.ring_override_vh = Some(0.0);
+        let plan = plan_tiles(&r).expect("screen-density plan");
+        assert_eq!(plan.pages[0].last_column, 5);
+        r.raster_scale = None;
+        let legacy = plan_tiles(&r).expect("legacy pyramid plan");
+        assert!(legacy.pages[0].last_column > plan.pages[0].last_column);
+        for scale in [f64::NAN, f64::INFINITY, 0.0, -1.0, 8.01] {
+            r.raster_scale = Some(scale);
+            assert!(plan_tiles(&r).is_none());
         }
     }
 

@@ -93,7 +93,7 @@ struct Uniforms {
     // Surface size in physical pixels.
     surface: vec2<f32>,
     paper_mode: f32,
-    _padding: f32,
+    native_pixels: f32,
     // Normalized source rectangle: u0, v0, u1, v1. (0,0,1,1) is the whole texture.
     source: vec4<f32>,
     background: vec4<f32>,
@@ -165,9 +165,21 @@ fn neutral_amount(rgb: vec3<f32>) -> f32 {
     return 1.0 - smoothstep(0.0, 0.02, chroma);
 }
 
+// Compute exact-pixel sampling from fragment position. Interpolated UVs can round either
+// side of a nearest-sampler boundary at a half-pixel translation, duplicating/skipping texels.
+fn sample_page(in: VertexOutput) -> vec4<f32> {
+    if uniforms.native_pixels > 0.5 {
+        let size = vec2<i32>(textureDimensions(page_texture));
+        let pixel = vec2<i32>(floor(in.position.xy - uniforms.dest.xy
+                                  + uniforms.source.xy * vec2<f32>(size)));
+        return textureLoad(page_texture, clamp(pixel, vec2<i32>(0), size - vec2<i32>(1)), 0);
+    }
+    return textureSample(page_texture, page_sampler, in.uv);
+}
+
 @fragment
 fn fs_page(in: VertexOutput) -> @location(0) vec4<f32> {
-    let colour = textureSample(page_texture, page_sampler, in.uv);
+    let colour = sample_page(in);
     if uniforms.paper_mode == 5.0 {
         // PDFium composites coverage in encoded sRGB on opaque paper. Ordinary GPU alpha-over
         // instead blends in linear light, making transparent glyph edges much paler. Resolve
@@ -209,7 +221,7 @@ fn fs_page(in: VertexOutput) -> @location(0) vec4<f32> {
 // arithmetic in linear light *without* that round trip would darken every highlight.
 @fragment
 fn fs_page_multiply(in: VertexOutput) -> @location(0) vec4<f32> {
-    let colour = textureSample(page_texture, page_sampler, in.uv);
+    let colour = sample_page(in);
     return vec4<f32>(colour.rgb * colour.a, colour.a);
 }
 "#;
@@ -278,7 +290,7 @@ pub struct PageState {
     bind_group_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     pipelines: HashMap<(wgpu::TextureFormat, QuadBlend), wgpu::RenderPipeline>,
-    textures: HashMap<TextureId, wgpu::TextureView>,
+    textures: HashMap<TextureId, (wgpu::TextureView, [u32; 2])>,
     next_texture_id: u64,
 }
 
@@ -342,6 +354,15 @@ impl PageState {
             textures: HashMap::new(),
             next_texture_id: 1,
         }
+    }
+
+    /// A fractional translation must not filter coverage already rasterized for this display.
+    /// Scaled previews, glyphs and zoom transitions still need the linear sampler.
+    fn native_pixels(size: [u32; 2], dest: [f32; 4], source: [f32; 4]) -> bool {
+        (0..2).all(|axis| {
+            let pixels = (source[axis + 2] - source[axis]) * size[axis] as f32;
+            pixels > 0.0 && (dest[axis + 2] - pixels).abs() <= pixels * 1e-5
+        })
     }
 
     /// Creates, once per (target format, blend mode), the textured-quad pipeline.
@@ -464,7 +485,7 @@ impl GpuContext {
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let id = TextureId(self.page.next_texture_id);
         self.page.next_texture_id += 1;
-        self.page.textures.insert(id, view);
+        self.page.textures.insert(id, (view, [width, height]));
 
         Ok(id)
     }
@@ -617,6 +638,13 @@ impl GpuContext {
         let mut bind_groups = Vec::with_capacity(draws.len());
         let mut uniform_buffers = Vec::with_capacity(draws.len());
         for (texture_id, rect, source, blend) in draws {
+            let (texture_view, texture_size) =
+                self.page.textures.get(texture_id).ok_or_else(|| {
+                    LyraReaderError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("texture {} is not uploaded", texture_id.0),
+                    )
+                })?;
             let uniforms: [f32; 16] = [
                 rect[0],
                 rect[1],
@@ -625,7 +653,11 @@ impl GpuContext {
                 width as f32,
                 height as f32,
                 appearance.uniform_mode(*blend),
-                0.0,
+                if PageState::native_pixels(*texture_size, *rect, *source) {
+                    1.0
+                } else {
+                    0.0
+                },
                 source[0],
                 source[1],
                 source[2],
@@ -644,12 +676,6 @@ impl GpuContext {
             self.queue
                 .write_buffer(&buffer, 0, &f32s_to_bytes(&uniforms));
 
-            let texture_view = self.page.textures.get(texture_id).ok_or_else(|| {
-                LyraReaderError::new(
-                    ErrorCode::InvalidArgument,
-                    format!("texture {} is not uploaded", texture_id.0),
-                )
-            })?;
             bind_groups.push(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("lyra-reader-page-bind-group"),
                 layout: &self.page.bind_group_layout,
@@ -831,6 +857,13 @@ impl GpuContext {
         let mut uniform_buffers = Vec::with_capacity(draws.len());
         let mut bind_groups = Vec::with_capacity(draws.len());
         for (texture_id, rect, source, blend) in draws {
+            let (texture_view, texture_size) =
+                self.page.textures.get(texture_id).ok_or_else(|| {
+                    LyraReaderError::new(
+                        ErrorCode::InvalidArgument,
+                        format!("texture {} is not uploaded", texture_id.0),
+                    )
+                })?;
             let uniforms: [f32; 16] = [
                 rect[0],
                 rect[1],
@@ -839,7 +872,11 @@ impl GpuContext {
                 width as f32,
                 height as f32,
                 appearance.uniform_mode(*blend),
-                0.0,
+                if PageState::native_pixels(*texture_size, *rect, *source) {
+                    1.0
+                } else {
+                    0.0
+                },
                 source[0],
                 source[1],
                 source[2],
@@ -858,12 +895,6 @@ impl GpuContext {
             self.queue
                 .write_buffer(&uniform_buffer, 0, &f32s_to_bytes(&uniforms));
 
-            let texture_view = self.page.textures.get(texture_id).ok_or_else(|| {
-                LyraReaderError::new(
-                    ErrorCode::InvalidArgument,
-                    format!("texture {} is not uploaded", texture_id.0),
-                )
-            })?;
             bind_groups.push(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("page-probe-bind-group"),
                 layout: &self.page.bind_group_layout,
@@ -1045,6 +1076,94 @@ fn f32s_to_bytes(values: &[f32]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_pixel_translations_preserve_ink_and_scaled_previews_still_filter() {
+        let mut context = match GpuContext::new(false) {
+            Ok(context) => context,
+            Err(error) => {
+                eprintln!("skipping: {error}");
+                return;
+            }
+        };
+        let mut pixels = vec![255; 8 * 8 * 4];
+        for y in 0..8 {
+            pixels[(y * 8 + 3) * 4..(y * 8 + 3) * 4 + 3].fill(0);
+        }
+        let texture = context.upload_page_texture(8, 8, &pixels).unwrap();
+        let paper = context.upload_page_texture(1, 1, &[255; 4]).unwrap();
+        for phase in [0.0, 0.25, 0.49, 0.5, 0.75] {
+            let out = context
+                .offscreen_probe_layers(
+                    &[
+                        (paper, [0.0, 0.0, 8.0, 8.0], QuadBlend::Normal),
+                        (texture, [phase, phase, 8.0, 8.0], QuadBlend::Normal),
+                    ],
+                    8,
+                    8,
+                )
+                .unwrap();
+            let row: Vec<_> = out[4 * 8 * 4..5 * 8 * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[0])
+                .collect();
+            assert_eq!(
+                row.iter().filter(|&&v| v == 0).count(),
+                1,
+                "phase {phase}: {row:?}"
+            );
+            assert!(row.iter().all(|&v| v == 0 || v == 255));
+        }
+        let out = context
+            .offscreen_probe_layers(
+                &[(texture, [0.25, 0.0, 12.0, 8.0], QuadBlend::Normal)],
+                12,
+                8,
+            )
+            .unwrap();
+        assert!(
+            out.as_chunks::<4>()
+                .0
+                .iter()
+                .any(|p| p[0] > 0 && p[0] < 255)
+        );
+        let ramp: Vec<u8> = (0..64)
+            .flat_map(|i| {
+                let value = ((i % 8) * 25 + (i / 8) * 3) as u8;
+                [value, value, value, 255]
+            })
+            .collect();
+        let ramp_texture = context.upload_page_texture(8, 8, &ramp).unwrap();
+        let out = context
+            .offscreen_probe_layers(
+                &[(ramp_texture, [0.5, 0.5, 8.0, 8.0], QuadBlend::Normal)],
+                8,
+                8,
+            )
+            .unwrap();
+        for y in 1..8 {
+            for x in 1..8 {
+                let i = (y * 8 + x) * 4;
+                assert!(out[i].abs_diff(ramp[i]) <= 1, "half-pixel texel ({x},{y})");
+            }
+        }
+        let tint = context
+            .upload_page_texture(1, 1, &[255, 128, 0, 85])
+            .unwrap();
+        let out = context
+            .offscreen_probe_layers(
+                &[
+                    (texture, [0.0, 0.0, 8.0, 8.0], QuadBlend::Normal),
+                    (tint, [0.0, 0.0, 8.0, 8.0], QuadBlend::Multiply),
+                ],
+                8,
+                8,
+            )
+            .unwrap();
+        assert_eq!(&out[(4 * 8 + 3) * 4..(4 * 8 + 3) * 4 + 3], &[0, 0, 0]);
+    }
 
     #[test]
     fn interface_artwork_keeps_its_palette_in_every_paper_mode() {

@@ -143,7 +143,7 @@ extension ReaderChecks {
                     widthPt: rect.width,
                     heightPt: rect.height,
                     bgra: Data([0xFF, 0x80, 0x00, 0x55]),
-                    blend: .normal
+                    blend: .multiply
                 )
             }
         }
@@ -206,8 +206,8 @@ extension ReaderChecks {
         let plainExpected = expectedSelection(plainSelection.range)
         require(!plainExpected.isEmpty && overlayQuads() == plainExpected,
                 "with no tool armed the overlay is the ordinary blue selection")
-        require(overlayQuads().allSatisfy { $0.blend == .normal },
-                "the ordinary selection is not multiplied like a markup preview")
+        require(overlayQuads().allSatisfy { $0.blend == .multiply },
+                "ordinary selection preserves dark glyphs while tinting the paper")
         release(at: plainRange)
         require(state.selection != nil, "releasing a plain selection keeps it for copying")
         require(state.annotations.isEmpty, "releasing a plain selection creates nothing")
