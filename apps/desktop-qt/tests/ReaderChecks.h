@@ -197,6 +197,7 @@ private slots:
     void coldCitationQueriesUseTheCooperativeReferenceGate();
     void indexQueriesCancelOnTabSwitchTabCloseAndGlobalQuit();
     void previewIndexesShareTheFrozenSourceAndKeepIndependentCancellation();
+    void concurrentWindowsKeepFrozenIndexesAndRasterConsumersIndependent();
     void sharedNavigationControllerKeepsFullPayloadAndTheTwentyEntryPolicy();
     void readingBackForwardRestoresSelectionFractionalZoomAndBothLayoutAnchors_data();
     void readingBackForwardRestoresSelectionFractionalZoomAndBothLayoutAnchors();
