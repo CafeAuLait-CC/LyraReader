@@ -232,11 +232,15 @@ extension ReaderChecks {
                 && state.canvasPages.filter { $0.placement.index == pageZeroRaster }.count == 1
         })
         state.zoomOut()
-        require(pageZeroWidth() == 1800 && state.isScreenPageCached(0),
-                "zooming back keeps the raster it already has instead of dropping to the fallback")
-        try await Task.sleep(for: .milliseconds(200))
-        require(!engine.pendingPages.contains(0) && engine.tileRequests == 0,
-                "zooming back neither re-rasterizes page 0 nor falls back to tiles for it")
-        require(pageZeroWidth() == 1800, "the reused raster stays on screen after the zoom settles")
+        require(pageZeroWidth() == 1800 && !state.isScreenPageCached(0),
+                "zooming back retains the old raster while exact-density pixels are pending")
+        try await eventually("zooming back requests its own density instead of permanently shrinking pixels", {
+            for page in engine.pendingPages where page != 0 { engine.finish(page) }
+            return engine.pendingPages.contains(0)
+        })
+        engine.finish(0)
+        try await eventually("zoom-back swaps to exact-density pixels without a tile fallback", {
+            pageZeroWidth() == 1680 && state.isScreenPageCached(0) && engine.tileRequests == 0
+        })
     }
 }

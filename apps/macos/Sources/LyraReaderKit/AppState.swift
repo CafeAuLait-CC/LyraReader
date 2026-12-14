@@ -1026,7 +1026,8 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     public var pageRasterCacheUsedBytes: Int { pagePreviews.values.reduce(0) { $0 + $1.bgra.count } }
     public var pageRasterCacheCount: Int { pagePreviews.count }
     public func isScreenPageCached(_ page: Int) -> Bool {
-        guard let image = pagePreviews[page] else { return false }
+        guard let image = pagePreviews[page],
+              pagePreviewScales[page] == max(zoomFactor * deviceScale, 0.05) else { return false }
         return image.pixelWidth >= Int(floor(image.pointSize.width * zoomFactor * deviceScale))
             && image.pixelHeight >= Int(floor(image.pointSize.height * zoomFactor * deviceScale))
     }
@@ -3445,13 +3446,18 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         generation: 1
     )
 
-    /// Raster scale as a discrete pyramid level: the smallest LOD whose scale covers the
-    /// zoom. Zooming therefore stops re-rasterizing anything — the GPU scales the quad from
-    /// the nearest LOD, and only the tile *set* changes.
+    /// The smallest pyramid level covering the device density, retained as the eviction family.
+    /// Screen tiles use the exact density inside that family and cache each density separately.
     private var rasterLod: UInt8 {
         let scale = max(zoomFactor * deviceScale, 0.05)
         let level = Int(ceil(log2(scale)))
         return UInt8(min(max(level, 0), Int(maxLod)))
+    }
+
+    private var tileRasterScale: CGFloat { min(max(zoomFactor * deviceScale, 0.05), CGFloat(1 << Int(rasterLod))) }
+
+    private func tileKey(page: Int, lod: UInt8, x: Int, y: Int) -> TileKey {
+        TileKey(page: page, lod: lod, x: x, y: y, rasterScale: Double(tileRasterScale))
     }
 
     /// Unique id per tile, used by the canvas as its texture-cache key.
@@ -16493,7 +16499,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         )
 
         let lod = rasterLod
-        let scale = CGFloat(1 << Int(lod))
+        let scale = tileRasterScale
         let tilePt = CGFloat(tileSizePx) / scale
 
         // What the reader can actually see, in content points. The canvas centres the content
@@ -16523,6 +16529,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             zoom: Double(zoomFactor),
             tileSizePx: UInt32(tileSizePx),
             lod: lod,
+            rasterScale: Double(scale),
             cacheBudgetBytes: UInt64(max(0, tileCache.budgetBytes)),
             bandBudgetOverrideBytes: bandBudgetOverride.map { UInt64(max(0, $0)) },
             ringOverrideVh: Self.prefetchRingOverride.map(Double.init),
@@ -16544,14 +16551,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 )
             },
             cachedTiles: tileCache.keys().compactMap { key in
-                guard let bytes = tileCache.bytes(for: key) else { return nil }
+                guard key.rasterScale == Double(scale), let bytes = tileCache.bytes(for: key) else { return nil }
                 return TilePlanCachedTileRecord(
                     page: UInt32(key.page), lod: key.lod,
                     x: UInt32(key.x), y: UInt32(key.y), bytes: UInt64(bytes))
             },
             priorTiles: canvasTiles.compactMap { tile in
                 let id = tile.placement.index
-                guard id >= 0 else { return nil }
+                guard id >= 0, tile.image.rasterScale == scale else { return nil }
                 return TilePlanPriorTileRecord(
                     page: UInt32(id >> 24), lod: UInt8((id >> 20) & 15),
                     x: UInt32(id & 1023), y: UInt32((id >> 10) & 1023),
@@ -16586,10 +16593,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
         let ringVh = CGFloat(plan.ringVh)
         let wanted = Set(plan.pinned.map {
-            TileKey(page: Int($0.page), lod: $0.lod, x: Int($0.x), y: Int($0.y))
+            tileKey(page: Int($0.page), lod: $0.lod, x: Int($0.x), y: Int($0.y))
         })
         let retainedTiles = Set(plan.retained.map {
-            TileKey(page: Int($0.page), lod: $0.lod, x: Int($0.x), y: Int($0.y))
+            tileKey(page: Int($0.page), lod: $0.lod, x: Int($0.x), y: Int($0.y))
         })
 
         visiblePagePlacements = Array(visible)
@@ -16646,10 +16653,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             var complete = true
             var pageSharp = false
             let previous = canvasTiles.filter { $0.placement.index >= 0 && $0.placement.index >> 24 == placement.index }
-            let changingLOD = previous.contains { ($0.placement.index >> 20) & 15 != Int(lod) }
+            let changingDensity = previous.contains { ($0.placement.index >> 20) & 15 != Int(lod) || $0.image.rasterScale != scale }
             if usesScreenPageRasters, !failedPreviewPages.contains(placement.index) {
                 let preview = pagePreviews[placement.index]
-                let attempted = (pagePreviewScales[placement.index] ?? 0) >= screenScale
+                let attempted = pagePreviewScales[placement.index] == screenScale
                 // A backend-clamped/invalid page raster must fall back to tiles,
                 // rather than treating an undersized image as screen-resolution.
                 if !attempted || isScreenPageCached(placement.index) {
@@ -16690,8 +16697,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             // without raster or upload work.
             for tile in previous {
                 let id = tile.placement.index
-                guard (id >> 20) & 15 == Int(lod) else { continue }
-                let key = TileKey(page: placement.index, lod: lod,
+                guard (id >> 20) & 15 == Int(lod), tile.image.rasterScale == scale else { continue }
+                let key = tileKey(page: placement.index, lod: lod,
                                   x: id & 1023, y: (id >> 10) & 1023)
                 guard retainedTiles.contains(key) else { continue }
                 sharpRows.append(tile)
@@ -16702,7 +16709,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 var rowReady: [CanvasPage] = []
                 var rowComplete = true
                 for tx in span.columns {
-                    let key = TileKey(page: placement.index, lod: lod, x: tx, y: ty)
+                    let key = tileKey(page: placement.index, lod: lod, x: tx, y: ty)
 
                     let tilePlacement = PagePlacement(
                         index: tileIdentifier(key),
@@ -16750,7 +16757,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                     })
                 }
             }
-            if !complete, !changingLOD {
+            if !complete, !changingDensity {
                 // The fallback is only a backdrop for uncovered rows, never a replacement
                 // for the sharp content the reader is already looking at.
                 let fallback = pagePreviews[placement.index]
@@ -16775,7 +16782,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                     perfContentSources?[placement.index] = "partial-tile"
                 }
             }
-            if changingLOD && !complete {
+            if changingDensity && !complete {
                 pages.append(contentsOf: previous)
                 perfContentSources?[placement.index] = "previous-tile"
             } else {
@@ -16822,7 +16829,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // planner's sort is stable, so equal distances keep the band's page/row/column order —
         // the same order the shell's own sort produced before the plan moved to Rust.
         for tile in plan.tiles {
-            let key = TileKey(page: Int(tile.page), lod: tile.lod,
+            let key = tileKey(page: Int(tile.page), lod: tile.lod,
                               x: Int(tile.x), y: Int(tile.y))
             guard missedTiles.contains(key), !tilesInFlight.contains(key),
                   !failedTiles.contains(key), let placement = tilePlacements[key] else {
@@ -16950,7 +16957,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             )
         }
         let pinned = plan.pinned.map {
-            TileKey(page: Int($0.page), lod: $0.lod, x: Int($0.x), y: Int($0.y))
+            tileKey(page: Int($0.page), lod: $0.lod, x: Int($0.x), y: Int($0.y))
         }.sorted { a, b in
             if a.page != b.page { return a.page < b.page }
             if a.lod != b.lod { return a.lod < b.lod }
@@ -17202,6 +17209,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                         excluded: fragment.excluded,
                         image: selectionImage,
                         idBase: PlacementIndex.selection(selectionBox),
+                        blend: .multiply,
                         to: &pages
                     )
                 }
@@ -18440,7 +18448,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             PerfTrace.tile(instance: self.perfTraceInstanceID, phase: "enqueue", source: "tile", page: key.page, lod: Int(key.lod),
                            x: key.x, y: key.y, epoch: documentEpoch,
                            contentVersion: perfContentVersion, offsetPt: scrollYPt,
-                           detail: prefetch ? "prefetch" : "visible")
+                           scale: CGFloat(key.rasterScale), detail: prefetch ? "prefetch" : "visible")
         }
     }
 
@@ -18519,18 +18527,19 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             perfTileStartedAt[key] = PerfTrace.now
             PerfTrace.tile(instance: self.perfTraceInstanceID, phase: "start", source: "tile", page: key.page, lod: Int(key.lod),
                            x: key.x, y: key.y, epoch: documentEpoch,
-                           contentVersion: perfContentVersion, offsetPt: scrollYPt)
+                           contentVersion: perfContentVersion, offsetPt: scrollYPt, scale: CGFloat(key.rasterScale))
         }
         Task { @MainActor [weak self] in
             guard let self, epoch == self.renderEpoch else { return }
 
             do {
-                let tile = try await self.engine.rasterizeTile(
+                let tile = try await self.engine.rasterizeScreenTile(
                     page: key.page,
                     lod: key.lod,
                     tileX: key.x,
                     tileY: key.y,
-                    tileSize: tileSize
+                    tileSize: tileSize,
+                    scale: CGFloat(key.rasterScale)
                 )
                 if PerfTrace.enabled {
                     // Gap from the engine's `raster_resume_scheduled` to here is main-actor wait.
@@ -18584,7 +18593,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                                    lod: Int(key.lod), x: key.x, y: key.y, epoch: documentEpoch,
                                    contentVersion: self.perfContentVersion,
                                    offsetPt: self.scrollYPt,
-                                   detail: String(describing: error))
+                                   scale: CGFloat(key.rasterScale), detail: String(describing: error))
                 }
                 // The failed slot is free now, so the next queued tile can start without
                 // waiting for the coalesced commit. The startup gate is checked after that
@@ -18740,7 +18749,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             let tileBytes = band.reduce(0) { total, span in
                 total + span.rows.reduce(0) { rowTotal, y in
                     rowTotal + span.columns.reduce(0) { columnTotal, x in
-                        columnTotal + (tileCache.bytes(for: TileKey(page: span.placement.index,
+                        columnTotal + (tileCache.bytes(for: tileKey(page: span.placement.index,
                             lod: rasterLod, x: x, y: y)) ?? tileSizePx * tileSizePx * 4)
                     }
                 }
@@ -18779,7 +18788,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     private func schedulePagePreview() {
         guard pagePreviewInFlight == nil,
               let page = desiredPreviewPages.first(where: {
-                  (pagePreviewScales[$0] ?? 0) < desiredPreviewScale && !failedPreviewPages.contains($0)
+                  (usesScreenPageRasters ? pagePreviewScales[$0] != desiredPreviewScale
+                      : (pagePreviewScales[$0] ?? 0) < desiredPreviewScale) && !failedPreviewPages.contains($0)
               }) else { return }
         pagePreviewInFlight = page
         let scale = desiredPreviewScale
@@ -18812,7 +18822,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                                     epoch: self.documentEpoch)
                 }
                 guard epoch == self.renderEpoch else { return }
-                if self.desiredPreviewPages.contains(page), scale >= (self.pagePreviewScales[page] ?? 0) {
+                if self.desiredPreviewPages.contains(page), scale == self.desiredPreviewScale {
                     self.pagePreviews[page] = image
                     if self.onScreenThumbnailPages.contains(page) { self.retainPageBackdrop(image, page: page) }
                     self.pagePreviewScales[page] = scale
@@ -19854,7 +19864,7 @@ extension AppState {
                        x: key.x, y: key.y, epoch: documentEpoch,
                        contentVersion: perfContentVersion, offsetPt: scrollYPt,
                        waitMs: max(0, (started - enqueued) * 1000),
-                       execMs: max(0, (finished - started) * 1000), bytes: bytes)
+                       execMs: max(0, (finished - started) * 1000), bytes: bytes, scale: CGFloat(key.rasterScale))
     }
 
     /// Walks the page list that was just committed. A positive index is a tile (the only
@@ -19866,11 +19876,12 @@ extension AppState {
             let id = page.placement.index
             if id >= 0 {
                 let key = TileKey(page: id >> 24, lod: UInt8((id >> 20) & 15),
-                                  x: id & 1023, y: (id >> 10) & 1023)
+                                  x: id & 1023, y: (id >> 10) & 1023,
+                                  rasterScale: page.image.rasterScale.map(Double.init))
                 guard perfDrawnTiles.insert(key).inserted else { continue }
                 PerfTrace.tile(instance: self.perfTraceInstanceID, phase: "drawn", source: "tile", page: key.page, lod: Int(key.lod),
                                x: key.x, y: key.y, epoch: documentEpoch,
-                               contentVersion: perfContentVersion, offsetPt: scrollYPt)
+                               contentVersion: perfContentVersion, offsetPt: scrollYPt, scale: CGFloat(key.rasterScale))
                 continue
             }
             guard let pageIndex = PlacementIndex.pageRasterPage(id),

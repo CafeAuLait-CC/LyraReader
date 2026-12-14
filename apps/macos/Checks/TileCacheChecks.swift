@@ -211,12 +211,15 @@ extension ReaderChecks {
         state.zoomPercent = 300
         state.reloadVisiblePages()
         let lod = state.currentRasterLOD
-        let covered = TileKey(page: 0, lod: lod, x: 3, y: 0)
+        // At 3 physical pixels per point, the trailing visible 512px tile is column 2.
+        let covered = TileKey(page: 0, lod: lod, x: 2, y: 0, rasterScale: 3)
+        // This fixture logs its legacy tile producer; the protocol adapter supplies density.
+        let rasterCallKey = TileKey(page: 0, lod: lod, x: 2, y: 0)
         let id = (covered.page << 24) | (Int(lod) << 20) | (covered.y << 10) | covered.x
         try await eventually("the wide deep-zoom viewport has its trailing sharp column", {
             state.canvasPages.contains { $0.placement.index == id } && state.isTileCached(covered)
         })
-        let calls = engine.tileCalls[covered]
+        let calls = engine.tileCalls[rasterCallKey]
         for editing in [false, true] {
             state.rightPanelVisible = !editing
             state.contentEditEnabled = editing
@@ -244,7 +247,7 @@ extension ReaderChecks {
                     "the first closing frame retains the covered tile")
             state.setViewportSize(CGSize(width: 1280, height: 500))
             state.reloadVisiblePages()
-            require(engine.tileCalls[covered] == calls,
+            require(engine.tileCalls[rasterCallKey] == calls,
                     "revealing the \(editing ? "Edit" : "AI") covered column requests no new raster")
         }
         state.gotoPage(9)

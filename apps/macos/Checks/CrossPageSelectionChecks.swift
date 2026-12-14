@@ -173,6 +173,8 @@ extension ReaderChecks {
         let selectionQuads = state.canvasPages.filter {
             PlacementIndex.isSelection($0.placement.index)
         }
+        require(selectionQuads.allSatisfy { $0.blend == .multiply },
+                "selection tint preserves the document's dark glyphs")
         for page in 0..<3 {
             let top = placement(page).topPt
             let pageQuads = selectionQuads.filter {

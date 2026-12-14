@@ -28,6 +28,7 @@ pub fn captures() -> Value {
                     zoom: 1.375,
                     tile_size_px: 512,
                     lod,
+                    raster_scale: None,
                     cache_budget_bytes: 48 * 1024 * 1024,
                     band_budget_override_bytes: (step == 1).then_some(8 * 1024 * 1024),
                     ring_override_vh: (step == 2).then_some(0.0),

@@ -161,6 +161,8 @@ public struct PageImage: Sendable {
     /// Page size in points (already rotated); the canvas scales it by the zoom factor.
     public let pointSize: CGSize
     public let bgra: Data
+    /// Exact pixels per PDF point; trailing bitmap pixels are padding at this density.
+    public let rasterScale: CGFloat?
     /// Monotonic id, so the canvas can tell a new rasterization from a repeated one.
     public let generation: UInt64
 
@@ -169,13 +171,23 @@ public struct PageImage: Sendable {
         pixelHeight: Int,
         pointSize: CGSize,
         bgra: Data,
-        generation: UInt64
+        generation: UInt64,
+        rasterScale: CGFloat? = nil
     ) {
         self.pixelWidth = pixelWidth
         self.pixelHeight = pixelHeight
         self.pointSize = pointSize
         self.bgra = bgra
         self.generation = generation
+        self.rasterScale = rasterScale
+    }
+
+    /// Keep pixel rounding outside the sampled document, rather than stretching its glyphs.
+    public var sourceRect: CGRect {
+        guard let rasterScale else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        return CGRect(x: 0, y: 0,
+                      width: min(1, pointSize.width * rasterScale / CGFloat(pixelWidth)),
+                      height: min(1, pointSize.height * rasterScale / CGFloat(pixelHeight)))
     }
 }
 
@@ -1816,6 +1828,7 @@ public struct TileImage: Sendable {
     public let lod: UInt8
     public let tileX: Int
     public let tileY: Int
+    public let rasterScale: CGFloat
     public let sizePx: Int
     public let bgra: Data
     public let generation: UInt64
@@ -1827,7 +1840,8 @@ public struct TileImage: Sendable {
         tileY: Int,
         sizePx: Int,
         bgra: Data,
-        generation: UInt64
+        generation: UInt64,
+        rasterScale: CGFloat? = nil
     ) {
         self.page = page
         self.lod = lod
@@ -1836,11 +1850,12 @@ public struct TileImage: Sendable {
         self.sizePx = sizePx
         self.bgra = bgra
         self.generation = generation
+        self.rasterScale = rasterScale ?? CGFloat(1 << Int(lod))
     }
     /// Edge tiles carry a square raster but must not paint past the PDF page bounds.
     /// Crop pixels rather than squeezing the entire square into a narrower placement.
     public func pageImage(pointSize: CGSize) -> PageImage {
-        let scale = CGFloat(1 << Int(lod))
+        let scale = rasterScale
         let width = min(sizePx, max(1, Int(ceil(pointSize.width * scale))))
         let height = min(sizePx, max(1, Int(ceil(pointSize.height * scale))))
         var pixels = Data(capacity: width * height * 4)
@@ -1849,7 +1864,7 @@ public struct TileImage: Sendable {
             pixels.append(bgra[start..<(start + width * 4)])
         }
         return PageImage(pixelWidth: width, pixelHeight: height, pointSize: pointSize,
-                         bgra: pixels, generation: generation)
+                         bgra: pixels, generation: generation, rasterScale: rasterScale)
     }
 
 }
@@ -1910,12 +1925,12 @@ public struct CanvasPage: Sendable {
         placement: PagePlacement,
         image: PageImage,
         blend: QuadBlend = .normal,
-        source: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+        source: CGRect? = nil
     ) {
         self.placement = placement
         self.image = image
         self.blend = blend
-        self.source = source
+        self.source = source ?? image.sourceRect
     }
 }
 
@@ -1976,6 +1991,8 @@ public protocol PDFEngine: AnyObject {
         tileY: Int,
         tileSize: Int
     ) async throws -> TileImage
+    func rasterizeScreenTile(page: Int, lod: UInt8, tileX: Int, tileY: Int,
+                             tileSize: Int, scale: CGFloat) async throws -> TileImage
     /// Extracts the text layer of a page (character boxes in view space).
     func textPage(_ page: Int) async throws -> TextPage
     /// Builds the ordered fragments of a drag from `anchor` to `end`.
@@ -2248,6 +2265,13 @@ public protocol PDFEngine: AnyObject {
 }
 
 public extension PDFEngine {
+    func rasterizeScreenTile(page: Int, lod: UInt8, tileX: Int, tileY: Int,
+                             tileSize: Int, scale: CGFloat) async throws -> TileImage {
+        let tile = try await rasterizeTile(page: page, lod: lod, tileX: tileX, tileY: tileY, tileSize: tileSize)
+        return TileImage(page: page, lod: lod, tileX: tileX, tileY: tileY, sizePx: tile.sizePx,
+                         bgra: tile.bgra, generation: tile.generation, rasterScale: scale)
+    }
+
     func openDocument(at url: URL, password: String?) throws -> LoadedDocument {
         guard password == nil else {
             throw LyraReaderFfiError.InvalidArgument(
@@ -2847,7 +2871,7 @@ public final class RustEngine: PDFEngine {
                             page: UInt32(page),
                             scale: requestedScale
                         )
-                        : document.rasterizePage(
+                        : document.rasterizeScreenPage(
                             page: UInt32(page),
                             scale: requestedScale
                         )
@@ -2885,7 +2909,8 @@ public final class RustEngine: PDFEngine {
                             pixelHeight: Int(bitmap.heightPx),
                             pointSize: CGSize(width: bitmap.widthPt, height: bitmap.heightPt),
                             bgra: bitmap.pixels,
-                            generation: generation
+                            generation: generation,
+                            rasterScale: withAnnotations ? nil : CGFloat(bitmap.scaleUsed)
                         )
                     )
                 } catch {
@@ -2901,13 +2926,18 @@ public final class RustEngine: PDFEngine {
         }
     }
 
-    public func rasterizeTile(
-        page: Int,
-        lod: UInt8,
-        tileX: Int,
-        tileY: Int,
-        tileSize: Int
-    ) async throws -> TileImage {
+    public func rasterizeTile(page: Int, lod: UInt8, tileX: Int, tileY: Int,
+                              tileSize: Int) async throws -> TileImage {
+        try await renderTile(page: page, lod: lod, tileX: tileX, tileY: tileY, tileSize: tileSize, scale: nil)
+    }
+
+    public func rasterizeScreenTile(page: Int, lod: UInt8, tileX: Int, tileY: Int,
+                                    tileSize: Int, scale: CGFloat) async throws -> TileImage {
+        try await renderTile(page: page, lod: lod, tileX: tileX, tileY: tileY, tileSize: tileSize, scale: scale)
+    }
+
+    private func renderTile(page: Int, lod: UInt8, tileX: Int, tileY: Int,
+                            tileSize: Int, scale: CGFloat?) async throws -> TileImage {
         guard let document else {
             throw NSError(
                 domain: "LyraReader",
@@ -2929,13 +2959,14 @@ public final class RustEngine: PDFEngine {
                 }
                 let perfCore = PerfTrace.enabled ? PerfTrace.now : 0
                 do {
-                    let tile = try document.rasterizeTile(
-                        page: UInt32(page),
-                        lod: lod,
-                        tileX: UInt32(tileX),
-                        tileY: UInt32(tileY),
-                        tileSize: UInt32(tileSize)
-                    )
+                    let tile: TileBitmap
+                    if let scale {
+                        tile = try document.rasterizeScreenTile(page: UInt32(page), lod: lod,
+                            tileX: UInt32(tileX), tileY: UInt32(tileY), tileSize: UInt32(tileSize), scale: Double(scale))
+                    } else {
+                        tile = try document.rasterizeTile(page: UInt32(page), lod: lod,
+                            tileX: UInt32(tileX), tileY: UInt32(tileY), tileSize: UInt32(tileSize))
+                    }
                     if PerfTrace.enabled {
                         PerfTrace.stage("raster_core", source: "tile", page: page,
                                         generation: generation,
@@ -2951,7 +2982,8 @@ public final class RustEngine: PDFEngine {
                             tileY: tileY,
                             sizePx: Int(tile.sizePx),
                             bgra: tile.pixels,
-                            generation: generation
+                            generation: generation,
+                            rasterScale: scale
                         )
                     )
                 } catch {

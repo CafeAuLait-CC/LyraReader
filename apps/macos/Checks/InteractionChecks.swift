@@ -91,7 +91,8 @@ extension ReaderChecks {
         func tileKey(_ page: CanvasPage) -> TileKey {
             let id = page.placement.index
             return TileKey(page: id >> 24, lod: UInt8((id >> 20) & 15),
-                           x: id & 1023, y: (id >> 10) & 1023)
+                           x: id & 1023, y: (id >> 10) & 1023,
+                           rasterScale: page.image.rasterScale.map(Double.init))
         }
         func tileGenerations() -> [TileKey: UInt64] {
             var map: [TileKey: UInt64] = [:]
@@ -132,34 +133,27 @@ extension ReaderChecks {
                     && drawn.allSatisfy { state.isTileCached($0) }
                     && state.scheduledTileWork == (0, 0)
             })
-        // Snapshot the map the zoom must preserve: every tile key in the page list to its raster
-        // generation, the plan's LOD, and the engine counters. Comparing keys as well as
-        // generations catches a dropped or re-keyed tile (an empty or shrunken page list
-        // satisfied the old set-containment assertion), and the counters catch a rebuild that
-        // re-requests or re-rasterizes a tile the cache already held.
+        // A same-family zoom keeps the complete old image until its exact new density is
+        // ready. Reusing that image permanently would filter text at the wrong density.
         let sharp = tileGenerations()
         let planLod = state.lastTilePlan?.lod
         let zoomBefore = state.zoomPercent
         let requestsBefore = state.tileRequestCount
         let rastersBefore = state.tileRasterCount
-        state.zoomIn() // Still 4x: no rasterization or texture churn.
+        state.zoomIn()
         require(state.zoomPercent > zoomBefore, "zoom within a LOD advances the zoom percentage")
-        require(state.lastTilePlan?.lod == planLod, "zoom within a LOD stays on the same raster LOD")
-        let zoomed = tileGenerations()
-        if zoomed != sharp {
-            func describe(_ key: TileKey) -> String { "\(key.page)/\(key.lod)/\(key.x)/\(key.y)" }
-            let added = zoomed.keys.filter { sharp[$0] == nil }.map(describe).sorted()
-            let removed = sharp.keys.filter { zoomed[$0] == nil }.map(describe).sorted()
-            let changed = sharp.keys
-                .filter { zoomed[$0] != nil && zoomed[$0] != sharp[$0] }
-                .map { "\(describe($0)):\(sharp[$0]!)->\(zoomed[$0]!)" }
-                .sorted()
-            FileHandle.standardError.write(Data(
-                "zoom within a LOD: added=\(added) removed=\(removed) changed=\(changed)\n".utf8))
-        }
-        require(zoomed == sharp, "zoom within a LOD reuses existing tiles")
-        require(state.tileRequestCount == requestsBefore && state.tileRasterCount == rastersBefore,
-                "zoom within a LOD neither queues nor runs a tile raster")
+        require(state.lastTilePlan?.lod == planLod, "zoom within a LOD keeps its eviction family")
+        require(tileGenerations() == sharp, "a density change immediately retains the complete old frame")
+        require(state.tileRequestCount > requestsBefore && state.tileRasterCount == rastersBefore,
+                "a same-family zoom queues its exact density without blocking the pointer")
+        try await eventually("same-family density replaces the old frame atomically", {
+            let drawn = Set(tileGenerations().keys)
+            return !drawn.isEmpty && drawn == state.pinnedTiles
+                && drawn.isDisjoint(with: sharp.keys)
+                && drawn.allSatisfy { state.isTileCached($0) }
+                && state.scheduledTileWork == (0, 0)
+        })
+        require(state.tileRasterCount > rastersBefore, "new density receives fresh text coverage")
         state.zoomActual()
         require(state.canvasPages.map(\.image.generation) == initial,
                 "zooming back reuses the previous cached LOD")

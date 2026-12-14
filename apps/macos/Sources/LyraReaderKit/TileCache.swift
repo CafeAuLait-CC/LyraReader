@@ -1,6 +1,6 @@
 import Foundation
 
-/// Identity of one tile in the pyramid: page, LOD, column, row.
+/// Identity of one tile: page, LOD eviction family, column, row and raster density.
 ///
 /// Public (like `TileCache` itself) so the budget checks in `apps/macos/Checks` can drive the
 /// cache directly instead of only through a full `AppState` viewport update.
@@ -9,12 +9,14 @@ public struct TileKey: Hashable, Sendable {
     public let lod: UInt8
     public let x: Int
     public let y: Int
+    public let rasterScale: Double
 
-    public init(page: Int, lod: UInt8, x: Int, y: Int) {
+    public init(page: Int, lod: UInt8, x: Int, y: Int, rasterScale: Double? = nil) {
         self.page = page
         self.lod = lod
         self.x = x
         self.y = y
+        self.rasterScale = rasterScale ?? Double(1 << Int(lod))
     }
 }
 

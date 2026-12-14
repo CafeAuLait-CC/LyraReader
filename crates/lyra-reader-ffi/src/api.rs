@@ -1094,8 +1094,9 @@ pub struct TilePlanPriorTileRecord {
 
 /// Everything one viewport update needs for its tile plan.
 ///
-/// Lengths are points, `zoom` is the viewer scale, `lod` the tile-pyramid level (`2^lod` is the
-/// raster scale), and `tile_size_px` the LOD-0 tile edge in device pixels. The prefetch settings
+/// Lengths are points and `zoom` is the viewer scale. `lod` is the eviction family and its
+/// default raster scale is `2^lod`; `raster_scale` selects an exact device density instead.
+/// `tile_size_px` is the tile edge in device pixels. The prefetch settings
 /// are the shell's resolved values for its measurement environment overrides; `None` means the
 /// measured default (`max(8 MiB, cache_budget / 3)` for the band, the ladder for the ring).
 #[derive(Debug, Clone, uniffi::Record)]
@@ -1111,6 +1112,7 @@ pub struct TilePlanRequestRecord {
     pub zoom: f64,
     pub tile_size_px: u32,
     pub lod: u8,
+    pub raster_scale: Option<f64>,
     pub cache_budget_bytes: u64,
     /// `LYRA_READER_PREFETCH_BAND_MIB` in bytes, when the measurement override is set.
     pub band_budget_override_bytes: Option<u64>,
@@ -1211,6 +1213,7 @@ pub fn plan_tiles(request: TilePlanRequestRecord) -> Option<TilePlanRecord> {
         zoom: request.zoom,
         tile_size_px: request.tile_size_px,
         lod: request.lod,
+        raster_scale: request.raster_scale,
         cache_budget_bytes: request.cache_budget_bytes,
         band_budget_override_bytes: request.band_budget_override_bytes,
         ring_override_vh: request.ring_override_vh,
@@ -1959,6 +1962,67 @@ impl LyraReaderDocument {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn rasterize_tile_bitmap(
+        &self,
+        page: u32,
+        lod: u8,
+        tile_x: u32,
+        tile_y: u32,
+        tile_size: u32,
+        scale: f64,
+        screen_text: bool,
+    ) -> Result<TileBitmap, LyraReaderFfiError> {
+        let max_lod = EngineConfig::default().max_lod;
+        if lod > max_lod {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Document,
+                message: format!("lod {lod} exceeds the maximum of {max_lod}"),
+            });
+        }
+        if !scale.is_finite() || scale <= 0.0 || scale > 2f64.powi(i32::from(max_lod)) {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Document,
+                message: format!("screen raster scale {scale} is outside the supported range"),
+            });
+        }
+        if tile_size == 0 || tile_size > 4096 {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Document,
+                message: format!("tile size {tile_size} is outside 1..=4096"),
+            });
+        }
+        let page_count = self.backend.page_count();
+        lyra_reader_core::checked_page_index(page, page_count, |page| {
+            LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Document,
+                message: lyra_reader_core::page_out_of_range_message(page, page_count),
+            }
+        })?;
+
+        let tile_size_pt = f64::from(tile_size) / scale;
+        let mut request = RasterRequest::tile(
+            PageIndex(page),
+            scale,
+            (
+                f64::from(tile_x) * tile_size_pt,
+                f64::from(tile_y) * tile_size_pt,
+            ),
+            (tile_size_pt, tile_size_pt),
+        );
+
+        request.flags.lcd_text = screen_text;
+        let tile = self.backend.rasterize(&request)?;
+        Ok(TileBitmap {
+            page,
+            lod,
+            tile_x,
+            tile_y,
+            size_px: tile.size.width.round() as u32,
+            pixels: tile.pixels,
+        })
+    }
+
     /// An opaque, physical-pixel screen crop. Not exported through UniFFI: existing
     /// platform/print/crop consumers retain their grayscale and alpha contracts.
     pub fn rasterize_screen_region(
@@ -2394,48 +2458,53 @@ impl LyraReaderDocument {
         tile_y: u32,
         tile_size: u32,
     ) -> Result<TileBitmap, LyraReaderFfiError> {
-        let max_lod = EngineConfig::default().max_lod;
-        if lod > max_lod {
-            return Err(LyraReaderFfiError::InvalidArgument {
-                severity: ErrorSeverity::Document,
-                message: format!("lod {lod} exceeds the maximum of {max_lod}"),
-            });
-        }
-        if tile_size == 0 || tile_size > 4096 {
-            return Err(LyraReaderFfiError::InvalidArgument {
-                severity: ErrorSeverity::Document,
-                message: format!("tile size {tile_size} is outside 1..=4096"),
-            });
-        }
-        let page_count = self.backend.page_count();
-        lyra_reader_core::checked_page_index(page, page_count, |page| {
-            LyraReaderFfiError::InvalidArgument {
-                severity: ErrorSeverity::Document,
-                message: lyra_reader_core::page_out_of_range_message(page, page_count),
-            }
-        })?;
-
-        let scale = 2f64.powi(i32::from(lod));
-        let tile_size_pt = f64::from(tile_size) / scale;
-        let request = RasterRequest::tile(
-            PageIndex(page),
-            scale,
-            (
-                f64::from(tile_x) * tile_size_pt,
-                f64::from(tile_y) * tile_size_pt,
-            ),
-            (tile_size_pt, tile_size_pt),
-        );
-
-        let tile = self.backend.rasterize(&request)?;
-        Ok(TileBitmap {
+        self.rasterize_tile_bitmap(
             page,
             lod,
             tile_x,
             tile_y,
-            size_px: tile.size.width.round() as u32,
-            pixels: tile.pixels,
-        })
+            tile_size,
+            2f64.powi(i32::from(lod)),
+            false,
+        )
+    }
+
+    /// Opaque screen text at its actual device density, on the same bounded tile grid.
+    pub fn rasterize_screen_tile(
+        &self,
+        page: u32,
+        lod: u8,
+        tile_x: u32,
+        tile_y: u32,
+        tile_size: u32,
+        scale: f64,
+    ) -> Result<TileBitmap, LyraReaderFfiError> {
+        self.rasterize_tile_bitmap(page, lod, tile_x, tile_y, tile_size, scale, true)
+    }
+
+    /// Matrix rendering preserves the exact density; trailing fractional pixels are padding.
+    pub fn rasterize_screen_page(
+        &self,
+        page: u32,
+        scale: f64,
+    ) -> Result<PageBitmap, LyraReaderFfiError> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(LyraReaderFfiError::InvalidArgument {
+                severity: ErrorSeverity::Document,
+                message: format!("scale must be positive and finite, got {scale}"),
+            });
+        }
+        let info = self.backend.page_info(PageIndex(page))?;
+        let size = info.geometry.view_size(1.0);
+        let scale = clamp_scale((size.width, size.height), scale);
+        self.rasterize_region_bitmap(
+            page,
+            scale,
+            (0.0, 0.0, size.width, size.height),
+            false,
+            false,
+            true,
+        )
     }
 
     /// Rasterizes an arbitrary rectangle of `page`, in **view space** (points, top-left origin).
@@ -12690,6 +12759,45 @@ mod tests {
             20_000.0 * narrow <= f64::from(MAX_PAGE_EDGE_PX) * 1.01,
             "edge not clamped: {narrow}"
         );
+    }
+
+    #[test]
+    fn screen_page_and_tile_preserve_one_exact_matrix_and_opaque_text() {
+        if !lyra_reader_pdfium::is_available() {
+            return;
+        }
+        let document = LyraReaderEngine::new()
+            .open_document(fixture("text-page.pdf").display().to_string(), None)
+            .unwrap();
+        let scale = 1.49;
+        let page = document.rasterize_screen_page(0, scale).unwrap();
+        let tile = document
+            .rasterize_screen_tile(0, 1, 0, 0, 512, scale)
+            .unwrap();
+        assert_eq!(page.width_px, (595.0_f64 * scale).ceil() as u32);
+        assert_eq!(page.height_px, (842.0_f64 * scale).ceil() as u32);
+        assert!(page.pixels.as_chunks::<4>().0.iter().all(|p| p[3] == 255));
+        for y in 0..500usize {
+            assert_eq!(
+                &page.pixels[y * page.stride as usize..y * page.stride as usize + 500 * 4],
+                &tile.pixels
+                    [y * tile.size_px as usize * 4..y * tile.size_px as usize * 4 + 500 * 4]
+            );
+        }
+        let mut expected = RasterRequest::tile(PageIndex(0), scale, (0.0, 0.0), (595.0, 842.0));
+        expected.flags.lcd_text = true;
+        assert_eq!(
+            page.pixels,
+            document.backend.rasterize(&expected).unwrap().pixels
+        );
+        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(document.rasterize_screen_page(0, invalid).is_err());
+            assert!(
+                document
+                    .rasterize_screen_tile(0, 1, 0, 0, 512, invalid)
+                    .is_err()
+            );
+        }
     }
 
     #[test]
