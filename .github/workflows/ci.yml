@@ -343,7 +343,8 @@ jobs:
       - name: Install isolated Mesa rendering support
         run: |
           sudo apt-get install -y --no-install-recommends \
-            xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers libxkbcommon-x11-0
+            xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers libvulkan1 \
+            libxcb-icccm4 libxcb-keysyms1 libxkbcommon-x11-0
       - name: Check screen-pixel coverage on both RHI backends
         run: |
           set -euo pipefail
