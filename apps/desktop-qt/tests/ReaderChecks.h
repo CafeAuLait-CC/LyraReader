@@ -670,6 +670,11 @@ private slots:
     void deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop_data();
     void deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop();
     void exactTilesPreserveLcdInkAtFractionalScenePlacement();
+    void screenPixelSamplingKeepsEveryTexelAtFractionalOrigins_data();
+    void screenPixelSamplingKeepsEveryTexelAtFractionalOrigins();
+    void rhiPixelSamplingTracksSplitPaperAndLiveTransforms_data();
+    void rhiPixelSamplingTracksSplitPaperAndLiveTransforms();
+    void screenPixelSamplingRespectsOffscreenLayerCoordinates();
     void sameTierExactTilesKeepPreviousPixelsUntilReplacement();
     void surfacePlansSeparateExactDensityFromQuarterOctaveCacheKeys();
     void surfaceDensityPlansKeepTheResidentBudgetAndReportRejection();

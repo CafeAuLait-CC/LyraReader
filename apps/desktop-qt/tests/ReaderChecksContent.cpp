@@ -1,5 +1,6 @@
 #include "ReaderChecks.h"
 #include "ReaderChecksSupport.h"
+#include "BudgetedTexture.h"
 
 void ReaderChecks::revisitBackdropCacheIsBoundedAndKeepsItsResidentLease() {
         QTRY_COMPARE_WITH_TIMEOUT(RenderBudget::statistics().value("residentBytes").toLongLong(),0,10000);
@@ -1570,3 +1571,160 @@ void ReaderChecks::ordinaryTextBoxesEditInlineAndCancelWithoutDeletingTheExistin
         QCOMPARE(reader->data().value("marks").toMap().value("annotations").toList().last().toMap().value("fontSize").toInt(),15);
         QVERIFY(QMetaObject::invokeMethod(dialog,"close"));
     }
+
+namespace {
+class ScreenCoverageItem final : public QQuickItem {
+public:
+    explicit ScreenCoverageItem(QQuickItem *parent):QQuickItem(parent) {setFlag(ItemHasContents,true);}
+    ResidentImage image;
+    QRectF source{0,0,1,1};
+    std::array<PaperAppearance::Quad,2> pieces;
+    int pieceCount=0;
+protected:
+    QSGNode *updatePaintNode(QSGNode *old,UpdatePaintNodeData *)override {
+        auto *node=static_cast<BudgetedTexture *>(old);
+        if(!node)node=new BudgetedTexture(this);
+        node->setImage(window(),image,0);
+        if(pieceCount)node->setRects(pieces.data(),pieceCount);else node->setRect(boundingRect(),source);
+        return node;
+    }
+};
+}
+void ReaderChecks::screenPixelSamplingKeepsEveryTexelAtFractionalOrigins_data() {
+    QTest::addColumn<double>("phase");QTest::addColumn<bool>("padding");QTest::addColumn<bool>("scaled");QTest::addColumn<int>("edge");
+    for(double phase:{0.,.25,.49,.5,.75,1.5})for(bool padding:{false,true})for(int edge:{8,31,127,509,922}) {
+        const auto name=QString::number(phase)+(padding?"-padding-":"-full-")+QString::number(edge);
+        QTest::newRow(qPrintable(name+"-native"))<<phase<<padding<<false<<edge;
+        if(edge==8)QTest::newRow(qPrintable(name+"-scaled"))<<phase<<padding<<true<<edge;
+    }
+}
+void ReaderChecks::screenPixelSamplingKeepsEveryTexelAtFractionalOrigins() {
+    QFETCH(double,phase);QFETCH(bool,padding);QFETCH(bool,scaled);QFETCH(int,edge);
+    QQuickWindow window;window.resize(qMax(96,edge+64),qMax(80,edge+64));window.setColor(Qt::white);
+    const double dpr=window.effectiveDevicePixelRatio();
+    ScreenCoverageItem item(window.contentItem());const int imageEdge=edge+(padding?1:0);
+    QImage pixels(imageEdge,imageEdge,QImage::Format_ARGB32_Premultiplied);pixels.fill(Qt::white);
+    for(int y=0;y<edge;++y)for(int x=0;x<edge;++x){const int value=(x*37+y*19+x*y*3)%211+20;pixels.setPixel(x,y,qRgb(value,value,value));}
+    item.image=ResidentImage::retain(pixels);QVERIFY(!item.image.isNull());
+    item.source=QRectF(0,0,double(edge)/imageEdge,double(edge)/imageEdge);item.setPosition(QPointF((24+phase)/dpr,(24+phase)/dpr));
+    item.setSize(QSizeF((scaled?12.:edge)/dpr,double(edge)/dpr));
+    window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));QTest::qWait(60);
+    const auto scene=window.grabWindow();QVERIFY(!scene.isNull());
+    if(scaled) {
+        // True scaling must interpolate rather than apply native-pixel addressing.
+        for(int y=2;y<6;++y)for(int x=2;x<10;++x) {
+            const double sx=(x+.5-phase)*8./12.-.5,sy=y-phase;
+            const int ix=int(std::floor(sx)),iy=int(std::floor(sy));
+            const double fx=sx-ix,fy=sy-iy;
+            const auto value=[&](int dx,int dy){return pixels.pixelColor(ix+dx,iy+dy).red();};
+            const double expected=(1-fy)*((1-fx)*value(0,0)+fx*value(1,0))+fy*((1-fx)*value(0,1)+fx*value(1,1));
+            QVERIFY2(qAbs(scene.pixelColor(24+x,24+y).red()-expected)<=2,"Scaled previews must retain bilinear filtering");
+        }
+        return;
+    }
+    QList<int> coordinates;
+    for(int begin:{2,qMax(2,edge/2-8),qMax(2,edge-18)})for(int value=begin;value<qMin(begin+16,edge-2);++value)
+        if(!coordinates.contains(value))coordinates.append(value);
+    // At an exact half-pixel boundary either *consistent* neighboring phase is valid.
+    // Repeated/dropped columns or a triangle-dependent phase is not a global translation.
+    const bool tie=qAbs(phase-std::floor(phase)-.5)<1e-9;
+    int best=coordinates.size()*coordinates.size()+1;QString first;
+    for(int oy=tie?-1:0;oy<=0;++oy)for(int ox=tie?-1:0;ox<=0;++ox) {
+        int mismatches=0;QString detail;
+        for(int y:coordinates)for(int x:coordinates) {
+            const int sx=int(std::floor(x+.5-phase))+ox,sy=int(std::floor(y+.5-phase))+oy;
+            const auto actual=scene.pixelColor(24+x,24+y),expected=pixels.pixelColor(sx,sy);
+            if(qAbs(actual.red()-expected.red())>1 || qAbs(actual.green()-expected.green())>1 || qAbs(actual.blue()-expected.blue())>1) {
+                ++mismatches;if(detail.isEmpty())detail=QString("pixel (%1,%2) source (%3,%4): expected %5, got %6").arg(x).arg(y).arg(sx).arg(sy).arg(expected.red()).arg(actual.red());
+            }
+        }
+        if(mismatches<best){best=mismatches;first=detail;}
+    }
+    QVERIFY2(best==0,qPrintable(QString("%1 texels changed after global phase alignment; %2").arg(best).arg(first)));
+}
+
+void ReaderChecks::rhiPixelSamplingTracksSplitPaperAndLiveTransforms_data() {
+    QTest::addColumn<bool>("split");QTest::addColumn<QString>("change");
+    for(bool split:{false,true})for(const auto &change:{"still","move","scale"})
+        QTest::newRow(qPrintable(QString(split?"split-":"page-")+change))<<split<<QString(change);
+}
+void ReaderChecks::rhiPixelSamplingTracksSplitPaperAndLiveTransforms() {
+    QFETCH(bool,split);QFETCH(QString,change);
+    QQuickWindow window;window.resize(160,160);window.setColor(Qt::white);
+    if(window.rendererInterface()->graphicsApi()==QSGRendererInterface::Software)QSKIP("This case exercises live RHI uniform matrices; software rendering uses its separate QPainter presentation contract.");
+    const double dpr=window.effectiveDevicePixelRatio();
+    QQuickItem parent(window.contentItem());parent.setTransformOrigin(QQuickItem::TopLeft);
+    ScreenCoverageItem item(&parent);item.setPosition(QPointF(24.5/dpr,24.5/dpr));
+    constexpr int edge=31,imageEdge=32;constexpr double cut=15.5,gap=5.25;
+    QImage pixels(imageEdge,imageEdge,QImage::Format_ARGB32_Premultiplied);pixels.fill(Qt::white);
+    for(int y=0;y<edge;++y)for(int x=0;x<edge;++x){const int v=(x*37+y*19+x*y*3)%211+20;pixels.setPixel(x,y,qRgb(v,v,v));}
+    item.image=ResidentImage::retain(pixels);QVERIFY(!item.image.isNull());
+    item.setSize(QSizeF(edge/dpr,(edge+(split?gap:0))/dpr));
+    item.pieceCount=split?2:1;
+    item.pieces[0]={QRectF(0,0,edge/dpr,(split?cut:edge)/dpr),QRectF(0,0,double(edge)/imageEdge,(split?cut:edge)/imageEdge)};
+    if(split)item.pieces[1]={QRectF(0,(cut+gap)/dpr,edge/dpr,(edge-cut)/dpr),QRectF(0,cut/imageEdge,double(edge)/imageEdge,(edge-cut)/imageEdge)};
+    window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));QTest::qWait(60);QVERIFY(!window.grabWindow().isNull());
+    // Change only the ancestor's scene transform: do not update the image or child geometry.
+    if(change=="move")parent.setPosition(QPointF(3.25/dpr,3.25/dpr));
+    else if(change=="scale")parent.setScale(1.5);
+    QTest::qWait(60);const auto scene=window.grabWindow();QVERIFY(!scene.isNull());
+    struct Sample {int x,y;double sx,sy;};
+    for(int piece=0;piece<item.pieceCount;++piece) {
+        const auto &q=item.pieces[piece];QList<Sample> samples;
+        const QRectF source(q.source.x()*imageEdge,q.source.y()*imageEdge,q.source.width()*imageEdge,q.source.height()*imageEdge);
+        for(int y=0;y<scene.height();++y)for(int x=0;x<scene.width();++x) {
+            const auto point=item.mapFromScene(QPointF((x+.5)/dpr,(y+.5)/dpr));if(!q.target.contains(point))continue;
+            double sx=source.x()+(point.x()-q.target.x())/q.target.width()*source.width();
+            double sy=source.y()+(point.y()-q.target.y())/q.target.height()*source.height();
+            // Inverse double arithmetic can represent the same exact boundary as
+            // 2.999999999999998 and 3.0. Keep the tie oracle globally consistent.
+            if(qAbs(sx-std::round(sx))<1e-9)sx=std::round(sx);
+            if(qAbs(sy-std::round(sy))<1e-9)sy=std::round(sy);
+            if(sx<source.x()+2 || sy<source.y()+2 || sx>=source.right()-2 || sy>=source.bottom()-2)continue;
+            samples.append({x,y,sx,sy});
+        }
+        QVERIFY(samples.size()>20);
+        if(change=="scale") {
+            for(const auto &sample:samples) {
+                const double sx=sample.sx-.5,sy=sample.sy-.5;const int ix=int(std::floor(sx)),iy=int(std::floor(sy));
+                const double fx=sx-ix,fy=sy-iy;
+                const auto value=[&](int dx,int dy){return pixels.pixelColor(ix+dx,iy+dy).red();};
+                const double expected=(1-fy)*((1-fx)*value(0,0)+fx*value(1,0))+fy*((1-fx)*value(0,1)+fx*value(1,1));
+                QVERIFY2(qAbs(scene.pixelColor(sample.x,sample.y).red()-expected)<=2,"A live scale must retire native-pixel addressing");
+            }
+        }else {
+            const bool xTie=qAbs(samples.first().sx-std::round(samples.first().sx))<1e-7;
+            const bool yTie=qAbs(samples.first().sy-std::round(samples.first().sy))<1e-7;
+            int best=samples.size();
+            for(int oy=yTie?-1:0;oy<=0;++oy)for(int ox=xTie?-1:0;ox<=0;++ox) {
+                int changed=0;for(const auto &sample:samples) {
+                    const int sx=int(std::floor(sample.sx))+ox,sy=int(std::floor(sample.sy))+oy;
+                    if(qAbs(scene.pixelColor(sample.x,sample.y).red()-pixels.pixelColor(sx,sy).red())>1)++changed;
+                }
+                best=qMin(best,changed);
+            }
+            QVERIFY2(best==0,qPrintable(QString("Paper piece %1 changed %2 native texels after %3").arg(piece).arg(best).arg(change)));
+        }
+    }
+}
+
+void ReaderChecks::screenPixelSamplingRespectsOffscreenLayerCoordinates() {
+    QQuickWindow window;window.resize(160,160);window.setColor(Qt::white);
+    const double dpr=window.effectiveDevicePixelRatio();
+    QQuickItem parent(window.contentItem());parent.setSize(QSizeF(64/dpr,64/dpr));
+    parent.setPosition(QPointF(57.5/dpr,31.5/dpr));
+    QVERIFY(QQmlProperty::write(&parent,"layer.enabled",true));
+    ScreenCoverageItem item(&parent);item.setPosition(QPointF(7/dpr,11/dpr));item.setSize(QSizeF(32/dpr,32/dpr));
+    QImage pixels(32,32,QImage::Format_ARGB32_Premultiplied);
+    for(int y=0;y<32;++y)for(int x=0;x<32;++x){const int v=y<16?(x<16?10:80):(x<16?160:230);pixels.setPixel(x,y,qRgb(v,v,v));}
+    item.image=ResidentImage::retain(pixels);QVERIFY(!item.image.isNull());
+    window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));QTest::qWait(80);
+    const auto scene=window.grabWindow();QVERIFY(!scene.isNull());
+    // Layer framebuffers use their own camera origin. Their local fragments
+    // must not be addressed as if they belonged to the full window surface.
+    for(int y:{4,12,20,28})for(int x:{4,12,20,28}) {
+        const auto point=item.mapToScene(QPointF(x/dpr,y/dpr))*dpr;
+        const auto expected=pixels.pixelColor(x,y),actual=scene.pixelColor(qRound(point.x()),qRound(point.y()));
+        QVERIFY2(qAbs(actual.red()-expected.red())<=1,qPrintable(QString("Layer pixel (%1,%2) expected %3, got %4").arg(x).arg(y).arg(expected.red()).arg(actual.red())));
+    }
+}

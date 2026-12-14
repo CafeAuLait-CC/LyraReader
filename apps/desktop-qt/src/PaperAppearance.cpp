@@ -39,12 +39,23 @@ std::array<double, 3> convert(double r, double g, double b, int mode,bool correc
 class PaperShader;
 class PaperMaterial final : public QSGTextureMaterial {
 public:
+    PaperMaterial(){setFlag(RequiresFullMatrix);}
     int appearance=0;
+    bool nativePixels=false,framebufferYUp=false;
+    int quadCount=0;
+    std::array<PaperAppearance::Quad,2> quads;
     QSGMaterialType *type() const override { static QSGMaterialType type; return &type; }
     QSGMaterialShader *createShader(QSGRendererInterface::RenderMode) const override;
     int compare(const QSGMaterial *other) const override {
         const auto *b=static_cast<const PaperMaterial *>(other);
-        if (appearance!=b->appearance) return appearance<b->appearance ? -1 : 1;
+        if(appearance!=b->appearance)return appearance<b->appearance?-1:1;
+        if(nativePixels!=b->nativePixels)return nativePixels?-1:1;
+        if(framebufferYUp!=b->framebufferYUp)return framebufferYUp?-1:1;
+        if(nativePixels) {
+            if(quadCount!=b->quadCount)return quadCount<b->quadCount?-1:1;
+            const auto key=[](const PaperAppearance::Quad &q){return std::array<double,8>{q.target.x(),q.target.y(),q.target.width(),q.target.height(),q.source.x(),q.source.y(),q.source.width(),q.source.height()};};
+            for(int i=0;i<quadCount;++i){const auto left=key(quads[i]),right=key(b->quads[i]);if(left!=right)return left<right?-1:1;}
+        }
         return QSGTextureMaterial::compare(other);
     }
 };
@@ -57,10 +68,44 @@ public:
     bool updateUniformData(RenderState &state,QSGMaterial *material,QSGMaterial *) override {
         auto *bytes=state.uniformData();
         if(state.isMatrixDirty()) std::memcpy(bytes->data(),state.combinedMatrix().constData(),64);
+        const auto *paint=static_cast<PaperMaterial *>(material);
         const float opacity=state.opacity();
-        const int mode=static_cast<PaperMaterial *>(material)->appearance;
+        const int mode=paint->appearance;
         std::memcpy(bytes->data()+64,&opacity,4);
         std::memcpy(bytes->data()+68,&mode,4);
+        const auto size=paint->texture()->textureSize();
+        const auto projection=state.projectionMatrix();
+        // Qt reverses the offscreen layer camera on OpenGL. Fragment coordinates
+        // need the active camera direction, not just the window backend.
+        const bool yUp=paint->framebufferYUp && projection(1,1)<0;
+        const std::array<float,4> surface{float(size.width()),float(size.height()),float(state.deviceRect().height()),yUp?1.f:0.f};
+        std::memcpy(bytes->data()+80,surface.data(),sizeof(surface));
+        const auto transform=state.modelViewMatrix();
+        const double dpr=state.devicePixelRatio();
+        const bool pixelCamera=state.viewportRect()==state.deviceRect() && projection.isAffine()
+            && projection(0,1)==0 && projection(1,0)==0 && projection(0,3)==-1
+            && qAbs(projection(1,3))==1
+            // A fractional-DPR render target rounds its logical extent to whole pixels.
+            && qAbs(.5*projection(0,0)*state.deviceRect().width()-dpr)<=.5*qAbs(projection(0,0))+1e-5*dpr
+            && qAbs(.5*qAbs(projection(1,1))*state.deviceRect().height()-dpr)<=.5*qAbs(projection(1,1))+1e-5*dpr;
+        for(int i=0;i<2;++i) {
+            std::array<float,4> address{};
+            if(paint->nativePixels && pixelCamera && i<paint->quadCount && transform.isAffine()) {
+                const auto &q=paint->quads[i];
+                const auto origin=transform.map(q.target.topLeft())*dpr;
+                const auto x=transform.map(q.target.topRight())*dpr-origin;
+                const auto y=transform.map(q.target.bottomLeft())*dpr-origin;
+                const double width=q.source.width()*size.width(),height=q.source.height()*size.height();
+                if(std::isfinite(origin.x()) && std::isfinite(origin.y()) && width>0 && height>0
+                   && qAbs(x.y())<1e-6 && qAbs(y.x())<1e-6
+                   && qAbs(x.x()-width)<1e-5*width && qAbs(y.y()-height)<1e-5*height) {
+                    // Use the live model transform, including pure ancestor scrolling.
+                    // Projection/UV interpolation must not choose a different texel per triangle.
+                    address={float(q.source.x()*size.width()-origin.x()),float(q.source.y()*size.height()-origin.y()),1.f,0.f};
+                }
+            }
+            std::memcpy(bytes->data()+96+16*i,address.data(),sizeof(address));
+        }
         return true;
     }
     void updateSampledImage(RenderState &state,int binding,QSGTexture **texture,QSGMaterial *material,QSGMaterial *) override {
@@ -71,12 +116,22 @@ public:
     }
 };
 QSGMaterialShader *PaperMaterial::createShader(QSGRendererInterface::RenderMode) const { return new PaperShader; }
+struct PaperVertex {float x,y,u,v,piece;};
+static_assert(sizeof(PaperVertex)==5*sizeof(float));
+const QSGGeometry::AttributeSet &paperAttributes() {
+    static const auto attributes=[] {
+        const auto &original=QSGGeometry::defaultAttributes_TexturedPoint2D();
+        return std::array<QSGGeometry::Attribute,3>{original.attributes[0],original.attributes[1],QSGGeometry::Attribute::create(2,1,QSGGeometry::FloatType)};
+    }();
+    static const QSGGeometry::AttributeSet set{int(attributes.size()),sizeof(PaperVertex),attributes.data()};
+    return set;
+}
 class PaperNode final : public QSGGeometryNode {
 public:
-    QSGGeometry vertices{QSGGeometry::defaultAttributes_TexturedPoint2D(),4};
+    QSGGeometry vertices{paperAttributes(),4};
     PaperMaterial paint;
     QSGTexture *pixels=nullptr;
-    PaperNode() { vertices.setDrawingMode(QSGGeometry::DrawTriangleStrip); setGeometry(&vertices); setMaterial(&paint); }
+    PaperNode() { vertices.setDrawingMode(QSGGeometry::DrawTriangleStrip);setGeometry(&vertices);setMaterial(&paint); }
     ~PaperNode() override { delete pixels; }
 };
 }
@@ -159,6 +214,7 @@ QSGNode *PaperAppearance::createNode(QQuickWindow *window,const QImage &source,i
     if(!node->pixels) { delete node; return nullptr; }
     node->paint.setTexture(node->pixels);
     node->paint.appearance=mode;
+    node->paint.framebufferYUp=window->rendererInterface()->graphicsApi()==QSGRendererInterface::OpenGL;
     node->paint.setFiltering(QSGTexture::Linear);
     return node;
 }
@@ -168,27 +224,22 @@ void PaperAppearance::updateNode(QSGNode *base,const QRectF &bounds,int mode,con
 void PaperAppearance::updateNodeQuads(QSGNode *base,const Quad *quads,int count,int mode,bool nativePixels) {
     Q_ASSERT(count==1 || count==2);
     auto *node=static_cast<PaperNode *>(base);
-    if(count==1) {
-        if(node->vertices.vertexCount()!=4)node->vertices.allocate(4);
-        node->vertices.setDrawingMode(QSGGeometry::DrawTriangleStrip);
-        QSGGeometry::updateTexturedRectGeometry(&node->vertices,quads[0].target,quads[0].source);
-    }else {
-        if(node->vertices.vertexCount()!=12)node->vertices.allocate(12);
-        node->vertices.setDrawingMode(QSGGeometry::DrawTriangles);
-        auto *vertices=node->vertices.vertexDataAsTexturedPoint2D();
-        for(int i=0;i<2;++i) {
-            const auto &r=quads[i].target;const auto &uv=quads[i].source;
-            const std::array<QPointF,6> positions{r.topLeft(),r.bottomLeft(),r.topRight(),r.topRight(),r.bottomLeft(),r.bottomRight()};
-            const std::array<QPointF,6> sources{uv.topLeft(),uv.bottomLeft(),uv.topRight(),uv.topRight(),uv.bottomLeft(),uv.bottomRight()};
-            for(int v=0;v<6;++v)vertices[i*6+v].set(float(positions[v].x()),float(positions[v].y()),float(sources[v].x()),float(sources[v].y()));
-        }
+    const int vertexCount=count==1?4:12;
+    if(node->vertices.vertexCount()!=vertexCount)node->vertices.allocate(vertexCount);
+    node->vertices.setDrawingMode(count==1?QSGGeometry::DrawTriangleStrip:QSGGeometry::DrawTriangles);
+    auto *vertices=reinterpret_cast<PaperVertex *>(node->vertices.vertexData());
+    for(int i=0;i<count;++i) {
+        const auto &r=quads[i].target;const auto &uv=quads[i].source;
+        const std::array<QPointF,6> positions{r.topLeft(),r.bottomLeft(),r.topRight(),r.topRight(),r.bottomLeft(),r.bottomRight()};
+        const std::array<QPointF,6> sources{uv.topLeft(),uv.bottomLeft(),uv.topRight(),uv.topRight(),uv.bottomLeft(),uv.bottomRight()};
+        if(count==1) {
+            for(int v=0;v<4;++v){const int k=v==3?5:v;vertices[v]={float(positions[k].x()),float(positions[k].y()),float(sources[k].x()),float(sources[k].y()),0.f};}
+        }else for(int v=0;v<6;++v)vertices[i*6+v]={float(positions[v].x()),float(positions[v].y()),float(sources[v].x()),float(sources[v].y()),float(i)};
+        node->paint.quads[i]=quads[i];
     }
+    node->paint.nativePixels=nativePixels;node->paint.quadCount=count;
     node->markDirty(QSGNode::DirtyGeometry);
-    const auto filtering=nativePixels?QSGTexture::Nearest:QSGTexture::Linear;
-    if(node->paint.filtering()!=filtering) {
-        node->paint.setFiltering(filtering);
-        node->markDirty(QSGNode::DirtyMaterial);
-    }
+    node->markDirty(QSGNode::DirtyMaterial);
     if(node->paint.appearance!=mode) {
         node->paint.appearance=mode;
         node->markDirty(QSGNode::DirtyMaterial);

@@ -340,6 +340,30 @@ jobs:
             deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop \
             -o -,txt -o build/ci-qt/focused/checks.xml,xml \
             2>&1 | tee build/ci-qt/focused/checks.log
+      - name: Install isolated Mesa rendering support
+        run: |
+          sudo apt-get install -y --no-install-recommends \
+            xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers libxkbcommon-x11-0
+      - name: Check screen-pixel coverage on both RHI backends
+        run: |
+          set -euo pipefail
+          lvp=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          if [ ! -f "$lvp" ]; then lvp=/usr/share/vulkan/icd.d/lvp_icd.json; fi
+          test -f "$lvp"
+          for backend in opengl vulkan; do
+            for scale in 1 1.25; do
+              env -u QT_QUICK_BACKEND -u LYRA_READER_CHECK_PERFORMANCE -u LYRA_READER_CHECK_SCROLL_DRAG \
+                QT_QPA_PLATFORM=xcb QT_SCALE_FACTOR="$scale" QT_ACCESSIBILITY=0 LIBGL_ALWAYS_SOFTWARE=1 \
+                VK_DRIVER_FILES="$lvp" VK_ICD_FILENAMES="$lvp" \
+                xvfb-run -a -s '-screen 0 1280x1024x24 -nolisten tcp' \
+                build/desktop-qt-debug/LyraReaderChecks "$PWD" --graphics "$backend" -nocrashhandler \
+                screenPixelSamplingKeepsEveryTexelAtFractionalOrigins \
+                rhiPixelSamplingTracksSplitPaperAndLiveTransforms \
+                screenPixelSamplingRespectsOffscreenLayerCoordinates \
+                -o -,txt -o "build/ci-qt/focused/pixels-$backend-$scale.xml,xml" \
+                2>&1 | tee "build/ci-qt/focused/pixels-$backend-$scale.log"
+            done
+          done
       - name: Preserve focused diagnostics
         if: always()
         continue-on-error: true
