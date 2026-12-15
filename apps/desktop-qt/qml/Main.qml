@@ -200,7 +200,15 @@ ApplicationWindow {
         width: Math.min(480,host.width-32)
         title: qsTr("Split within this window?")
         standardButtons: Dialog.Ok | Dialog.Cancel
-        contentItem: Label {
+        // Keep intrinsic chrome stable while the hidden popup is reparented or resized.
+        implicitHeight: topPadding + bottomPadding + splitDescription.implicitHeight
+            + (header ? header.implicitHeight + spacing : 0)
+            + (footer ? footer.implicitHeight + spacing : 0)
+        Label {
+            id: splitDescription
+            objectName: "splitFitDescription"
+            width: splitFitDialog.availableWidth
+            textFormat: Text.PlainText
             text: qsTr("The screen or window manager cannot add space beside this document. Splitting here will narrow its pane and keep the current zoom. You can also cancel and resize the window first.")
             wrapMode: Text.WordWrap;color:host.colors.textPrimary
         }

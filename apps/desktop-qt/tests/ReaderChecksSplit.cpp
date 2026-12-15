@@ -14,7 +14,17 @@ bool currentWindowSplit(QQuickWindow *window,const QString &mode=QStringLiteral(
     while(!opened() && deadline.elapsed()<4000) {
         QCoreApplication::processEvents(QEventLoop::AllEvents,10);
         auto *dialog=window->findChild<QObject *>("splitCurrentWindowDialog");
-        if(dialog && dialog->property("opened").toBool())QMetaObject::invokeMethod(dialog,"accept");
+        if(dialog && dialog->property("opened").toBool()) {
+            auto *content=dialog->property("contentItem").value<QQuickItem *>();
+            auto *header=dialog->property("header").value<QQuickItem *>();auto *footer=dialog->property("footer").value<QQuickItem *>();
+            auto *message=window->findChild<QQuickItem *>("splitFitDescription");
+            if(!content || !content->parentItem() || !header || !footer || !message)return false;
+            const auto rect=[](QQuickItem *item){return item->mapRectToScene(item->boundingRect());};
+            const auto frame=rect(content->parentItem()).adjusted(-1,-1,1,1),text=rect(message);
+            if(!frame.contains(text) || !frame.contains(rect(header)) || !frame.contains(rect(footer))
+                || rect(header).bottom()>text.top()+1 || text.bottom()>rect(footer).top()+1)return false;
+            QMetaObject::invokeMethod(dialog,"accept");
+        }
         QThread::msleep(1);
     }
     return opened();
