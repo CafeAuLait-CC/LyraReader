@@ -125,3 +125,55 @@ void ReaderChecks::documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows
     }
 
 }
+
+void ReaderChecks::documentSelectionMarkupAndReadingRequestsKeepEveryPage() {
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign).*"));
+    ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;
+    QSettings settings;settings.setValue("chatGptPlan/connectionMode","apiKey");settings.remove("chatGptPlan/accounts");settings.sync();
+    MockChatServer server;QVERIFY(server.listen());
+    server.responses.append({{MockChatServer::delta({{"content","Synthetic translated passage [p.1] [p.3]."}}),MockChatServer::usage(),QByteArray("data: [DONE]\n\n")},10,200});
+    QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("reviewed-pages.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+    NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+    view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+    QTRY_VERIFY(reader->pageCount()==3 && !reader->loading() && !reader->pendingCommands());
+    QVERIFY(settleReaderViewport(window));
+    const QVariantMap range{{"page",0},{"start",0},{"end",10},{"anchorPage",0},{"anchorIndex",0},{"endPage",2},{"endIndex",10}};
+    window->setProperty("selection",range);QTRY_VERIFY(!reader->documentSelection().value("pending").toBool());
+    QVERIFY(reader->documentSelection().value("error").toString().isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(window,"markSelection",Q_ARG(QVariant,"highlight")));
+    QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+    QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));
+    const auto marks=reader->data().value("marks").toMap().value("annotations").toList();
+    QSet<int> pages;for(const auto &mark:marks)pages.insert(mark.toMap().value("page").toInt());
+    QCOMPARE(pages,QSet<int>({0,1,2}));
+    reader->submit("marks_undo");QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+    QVERIFY(reader->data().value("marks").toMap().value("annotations").toList().isEmpty());
+    window->setProperty("selection",range);QTRY_VERIFY(!reader->documentSelection().value("pending").toBool());
+    window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-multi"}});
+    QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
+    auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);
+    reader->setAiInput("view","summary");reader->setAiInput("action",5);
+    QTRY_COMPARE(panel->property("action").toInt(),5);
+    QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));
+    QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+    QTRY_VERIFY2_WITH_TIMEOUT(!reader->aiState().value("plan").toMap().isEmpty(),qPrintable(reader->aiState().value("status").toString()+window->property("operationStatus").toString()),10000);
+    auto plan=reader->aiState().value("plan").toMap();
+    QCOMPARE(plan.value("action").toString(),QString("SummarizeSelection"));
+    QCOMPARE(plan.value("source_pages").toList(),QVariantList({1,2,3}));
+    QCOMPARE(plan.value("reading_scope").toMap().value("selection_fragments").toList().size(),3);
+    QCOMPARE(server.requests.size(),0);
+    reader->setAiInput("view","translation");reader->setAiInput("translationScope","selection");reader->setAiInput("inplace",false);
+    QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));
+    QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+    QTRY_VERIFY2_WITH_TIMEOUT(!reader->aiState().value("plan").toMap().isEmpty(),qPrintable(reader->aiState().value("status").toString()+window->property("operationStatus").toString()),10000);
+    plan=reader->aiState().value("plan").toMap();
+    QCOMPARE(plan.value("action").toString(),QString("TranslateSelection"));
+    QCOMPARE(plan.value("source_pages").toList(),QVariantList({1,2,3}));
+    QCOMPARE(plan.value("reading_scope").toMap().value("selection_fragments").toList().size(),3);
+    QCOMPARE(server.requests.size(),0);
+    const auto body=plan.value("parts").toList().first().toMap().value("wire_body").toString().toUtf8();QVERIFY(!body.isEmpty());
+    QVERIFY(reader->startAi("local",plan));QTRY_VERIFY_WITH_TIMEOUT(!reader->aiState().value("running").toBool(),10000);
+    QCOMPARE(server.requests.size(),1);const auto sent=server.requests.first();
+    QCOMPARE(sent.mid(sent.indexOf("\r\n\r\n")+4),body);
+}
