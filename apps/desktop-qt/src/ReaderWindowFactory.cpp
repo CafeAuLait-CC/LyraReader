@@ -15,7 +15,9 @@ void finishTransfer(QPointer<WorkspaceController> source,QPointer<QQuickWindow> 
     if(window)window->requestActivate();
     if(window && window->isVisible() && emptySource && source && oldWindow && source->tabs().size()==1 && source->activeReader()==emptySource && emptySource->fileUrl().isEmpty()) {
         QVariant reason;
-        if(QMetaObject::invokeMethod(oldWindow,"tabTransferUiBlockReason",Q_RETURN_ARG(QVariant,reason)) && reason.toString().isEmpty() && oldWindow)oldWindow->close();
+        QPointer<QObject> surface(source->readerSurface());
+        if(surface && QMetaObject::invokeMethod(surface,"tabTransferUiBlockReason",Q_RETURN_ARG(QVariant,reason))
+            && reason.toString().isEmpty() && surface)QMetaObject::invokeMethod(surface,"close");
     }
 }
 }

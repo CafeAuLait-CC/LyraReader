@@ -54,6 +54,7 @@ ApplicationWindow {
     property bool auditOnOpen: false
     objectName:"settingsWindow"
     required property var app
+    readonly property var ownerWindow: typeof app.nativeWindow === "undefined" ? app : app.nativeWindow
     readonly property var accounts: app.session ? app.session.chatGptAccounts : null
     readonly property var connectionTest:app.session ? app.session.connectionTest : null
     readonly property var connectionTestState:connectionTest ? connectionTest.state : ({})
@@ -75,7 +76,7 @@ ApplicationWindow {
     title:qsTr("Settings · LyraReader")
     visible:false
     flags:Qt.Dialog
-    transientParent:app
+    transientParent:ownerWindow
     color:app.colors.windowBg
     font.pixelSize: 13
     palette:app.palette
@@ -111,7 +112,7 @@ ApplicationWindow {
         loadPrereadingDraft();prereadingPolicyEdited=false;
         apiKey.clear();
         const saved=app.session ? app.session.preference("auxiliarySettingsGeometry",{}) : ({});
-        if(!policy.prepare(settings,app,saved,560,650)){auditOnOpen=false;app.operationStatus=qsTr("The Settings window could not find an available display.");return;}
+        if(!policy.prepare(settings,ownerWindow,saved,560,650)){auditOnOpen=false;app.operationStatus=qsTr("The Settings window could not find an available display.");return;}
         policy.present(app.auxiliaryWindowOwner);
     }
     function openAudit() {

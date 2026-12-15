@@ -27,6 +27,14 @@ namespace {
 constexpr qint64 maximumEventBytes=1024*1024;
 const QByteArray prefix=QByteArrayLiteral("lyra-reader-perf-trace: ");
 QJsonObject gap(quint64 count){return {{"kind","trace-gap"},{"time",now()},{"dropped_records",qint64(count)}};}
+QObject *readerContext(QQuickWindow *window) {
+    if(!window)return nullptr;
+    const auto value=window->property("readerPane");
+    auto *surface=value.value<QObject *>();
+    if(!surface && value.metaType()==QMetaType::fromType<QJSValue>())surface=value.value<QJSValue>().toQObject();
+    // Preview and standalone trace windows retain their own reading properties.
+    return surface?surface:window;
+}
 }
 struct Sink::State {
     mutable std::mutex mutex;
@@ -218,7 +226,7 @@ bool Window::eventFilter(QObject *watched,QEvent *event) {
         if(!increment(m_state->inputSeq)){m_state->diagnostic=QStringLiteral("Render trace input sequence exhausted.");m_state->active=false;return false;}
         sequence=m_state->inputSeq;
     }
-    bool known=false;const auto zoom=m_window->property("zoom").toDouble(&known);
+    bool known=false;const auto zoom=readerContext(m_window)->property("zoom").toDouble(&known);
     const auto position=input->position();
     QJsonObject record{{"kind",isWheel?QStringLiteral("input-wheel"):QStringLiteral("input-native-gesture")},
         {"time",now()},{"instance",m_state->instance},{"input_seq",qint64(sequence)},
@@ -242,14 +250,15 @@ void Window::captureGui() {
     State::Gui gui;gui.keyboardActive=m_window->isActive();const bool preview=m_window->objectName()==QStringLiteral("pdfPreviewWindow");
     gui.role=preview?QStringLiteral("pdf-preview"):m_window->objectName()==QStringLiteral("readerWindow")?QStringLiteral("reader"):QStringLiteral("standalone");
     // QML properties are evaluated only here on the GUI thread, never in render callbacks.
-    const auto value=m_window->property(preview?"previewReader":"currentReader");
+    auto *context=readerContext(m_window);
+    const auto value=context->property(preview?"previewReader":"currentReader");
     gui.reader=value.value<ReaderController *>();
     if(!gui.reader && value.metaType()==QMetaType::fromType<QJSValue>())gui.reader=qobject_cast<ReaderController *>(value.value<QJSValue>().toQObject());
-    bool anchorKnown=false;gui.anchor=m_window->property(preview?"page":"currentPage").toInt(&anchorKnown);if(!anchorKnown)gui.anchor=-1;
-    bool zoomKnown=false;gui.zoom=m_window->property("zoom").toDouble(&zoomKnown);if(!zoomKnown || !std::isfinite(gui.zoom) || gui.zoom<=0)gui.zoom=0;
-    gui.mode=m_window->property(preview?"textMode":"textViewVisible").toBool()?QStringLiteral("text"):m_window->property("overviewVisible").toBool()?QStringLiteral("overview"):QStringLiteral("pdf-canvas");
+    bool anchorKnown=false;gui.anchor=context->property(preview?"page":"currentPage").toInt(&anchorKnown);if(!anchorKnown)gui.anchor=-1;
+    bool zoomKnown=false;gui.zoom=context->property("zoom").toDouble(&zoomKnown);if(!zoomKnown || !std::isfinite(gui.zoom) || gui.zoom<=0)gui.zoom=0;
+    gui.mode=context->property(preview?"textMode":"textViewVisible").toBool()?QStringLiteral("text"):context->property("overviewVisible").toBool()?QStringLiteral("overview"):QStringLiteral("pdf-canvas");
     if(!preview) {
-        const auto view=m_window->property("pageList").value<QQuickItem *>();
+        const auto view=context->property("pageList").value<QQuickItem *>();
         if(view && gui.zoom>0) {
             bool yKnown=false,originKnown=false;const auto y=view->property("contentY").toDouble(&yKnown),origin=view->property("originY").toDouble(&originKnown);
             gui.offset=(y-origin)/gui.zoom;gui.offsetKnown=yKnown && originKnown && std::isfinite(gui.offset);
@@ -382,7 +391,8 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
         auto error=m_state->sink->error();{std::lock_guard lock(m_state->mutex);if(error.isEmpty())error=m_state->diagnostic;}
         if(error.isEmpty() || !m_window || error==property("lastDiagnostic").toString())return;
         setProperty("lastDiagnostic",error);qWarning().noquote()<<error;
-        if(m_window->property("operationStatus").isValid())m_window->setProperty("operationStatus",error);
+        auto *context=readerContext(m_window);
+        if(context->property("operationStatus").isValid())context->setProperty("operationStatus",error);
     });m_diagnostics.start();
 }
 Window::~Window() {

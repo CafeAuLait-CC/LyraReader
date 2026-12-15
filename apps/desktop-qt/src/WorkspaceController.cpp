@@ -429,7 +429,7 @@ void WorkspaceController::finishNativeTabDrag(const QString &token, bool moved) 
         } else if (drop.window!=source) {
             emit source->moveTabToWindowRequested(drop.window,drag.reader,drag.generation,drop.before);
         } else {
-            QMetaObject::invokeMethod(sourceWindow,"reorderReaderTab",Q_ARG(QVariant,QVariant::fromValue(drag.reader.data())),
+            QMetaObject::invokeMethod(source->readerSurface(),"reorderReaderTab",Q_ARG(QVariant,QVariant::fromValue(drag.reader.data())),
                                       Q_ARG(QVariant,QVariant::fromValue(drop.before.data())),Q_ARG(QVariant,false));
         }
     });
@@ -474,8 +474,8 @@ QString WorkspaceController::transferTabTo(WorkspaceController *target, ReaderCo
                 }
             }
             QVariant reason;
-            if(!QMetaObject::invokeMethod(window,"tabTransferUiBlockReason",Q_RETURN_ARG(QVariant,reason)))return tr("This reader window cannot prepare a tab move.");
-            const auto value=window->property("aiSettings");
+            if(!QMetaObject::invokeMethod(workspace->readerSurface(),"tabTransferUiBlockReason",Q_RETURN_ARG(QVariant,reason)))return tr("This reader window cannot prepare a tab move.");
+            const auto value=workspace->readerSurface()->property("aiSettings");
             const auto settings=(value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant() : value).toMap();
             if(workspace==source)sourceAiSettings=settings;else targetAiSettings=settings;
             return reason.toString();

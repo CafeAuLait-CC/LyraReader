@@ -9,6 +9,12 @@ QRectF nativeMathGlyphInk(const QTextDocument *document,const QString &glyph,int
     return metrics.tightBoundingRect(glyph).translated(document->documentLayout()->blockBoundingRect(block).topLeft()+QPointF(line.cursorToX(offset),line.y()+line.ascent()));
 }
 
+QObject *readerSurfaceForTest(QObject *object) {
+    if(!object || !qobject_cast<QQuickWindow *>(object))return object;
+    auto *surface=object->property("readerPane").value<QObject *>();
+    return surface ? surface : object;
+}
+
 void registerReaderTypes() {
     qmlRegisterUncreatableType<ReaderController>("LyraReader",1,0,"ReaderController","Created by host");
     qmlRegisterType<ReadingScrollMemory>("LyraReader",1,0,"ReadingScrollMemory");
@@ -131,9 +137,9 @@ bool settleReaderViewport(QQuickWindow *window) {
     QElapsedTimer timer;timer.start();QVariantList previous;int stable=0;
     while(timer.elapsed()<5000) {
         QTest::qWait(40);auto *list=visualItem(window->contentItem(),"pageList");if(!list)return false;
-        const QVariantList current{window->width(),window->height(),window->effectiveDevicePixelRatio(),window->property("calibrationFactor"),window->property("zoom"),list->width(),list->height(),list->property("contentWidth"),list->property("contentHeight"),list->property("contentX"),list->property("contentY")};
-        if(current==previous && !window->property("positionRestoring").toBool()
-                && !window->property("sidePanelMotionActive").toBool())++stable;else stable=0;
+        const QVariantList current{window->width(),window->height(),window->effectiveDevicePixelRatio(),readerSurfaceForTest(window)->property("calibrationFactor"),readerSurfaceForTest(window)->property("zoom"),list->width(),list->height(),list->property("contentWidth"),list->property("contentHeight"),list->property("contentX"),list->property("contentY")};
+        if(current==previous && !readerSurfaceForTest(window)->property("positionRestoring").toBool()
+                && !readerSurfaceForTest(window)->property("sidePanelMotionActive").toBool())++stable;else stable=0;
         if(stable>=3)return true;previous=current;
     }
     return false;

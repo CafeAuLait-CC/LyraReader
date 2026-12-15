@@ -78,7 +78,7 @@ Item {
     // Track two queued scene frames, with a bounded event-loop fallback for hidden
     // surfaces. No document query, raster or animation is created by this correction.
     Timer {id:paperZoomDeadline;interval:100;onTriggered:{canvas.settlePaperZoom(false);canvas.stopPaperZoomSettlement();}}
-    Connections {target:app;enabled:!!canvas.settlingPaperZoom;function onFrameSwapped(){canvas.settlePaperZoom(true);}}
+    Connections {target:typeof app.nativeWindow === "undefined" ? app : app.nativeWindow;enabled:!!canvas.settlingPaperZoom;function onFrameSwapped(){canvas.settlePaperZoom(true);}}
 
     // A fixed-pixel conversation keeps the fitted blank below it when a pointer
     // zoom removes document fitting. This bounded view-only tail is not a PDF gap

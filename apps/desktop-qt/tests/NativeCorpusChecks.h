@@ -1,4 +1,5 @@
 #pragma once
+#include "ReaderSurfaceTestSupport.h"
 #include "WorkspaceController.h"
 #include "NativeRaster.h"
 #include <QCryptographicHash>
@@ -57,7 +58,7 @@ inline bool cropEvidence(Viewer &view,const QString &stem) {
 inline void coldNarrativeAndTablePreviews(const QString &root) {
     QTemporaryDir scratch;QVERIFY(scratch.isValid());
     for(const auto &name:{"narrative-citation.pdf","booktabs-bounds.pdf"})QVERIFY(QFile::copy(root+"/tests/fixtures/"+name,scratch.path()+"/"+name));
-    Viewer view;QVERIFY(view.window);view.window->setProperty("appearance","light");view.window->setProperty("paperAppearance","original");auto *preview=view.workspace.preview();
+    Viewer view;QVERIFY(view.window);readerSurfaceForTest(view.window)->setProperty("appearance","light");readerSurfaceForTest(view.window)->setProperty("paperAppearance","original");auto *preview=view.workspace.preview();
     view.workspace.openFile(QUrl::fromLocalFile(scratch.path()+"/narrative-citation.pdf"));auto *reader=view.workspace.activeReader();
     QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),2,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
     // Actual year-only link bounds, before references/citations/figures were queried.
@@ -85,7 +86,7 @@ inline void realPapers(const QString &root) {
     if(!qEnvironmentVariableIsSet("LYRA_READER_CHECK_CORPUS"))QSKIP("Opt-in three-paper native corpus; fetch the locked 1512.03385, 1706.03762, 2303.08774 PDFs first");
     QFile lock(root+"/tests/eval/arxiv-lock.tsv");QVERIFY(lock.open(QIODevice::ReadOnly));QHash<QString,QByteArray> hashes;
     for(const auto &line:lock.readAll().split('\n')){const auto fields=line.simplified().split(' ');if(fields.size()>=3 && !fields[0].startsWith('#'))hashes.insert(QString::fromLatin1(fields[0]),fields[2]);}
-    QTemporaryDir scratch;QVERIFY(scratch.isValid());Viewer view;QVERIFY(view.window);view.window->setProperty("appearance","light");view.window->setProperty("paperAppearance","original");QVariantList report;
+    QTemporaryDir scratch;QVERIFY(scratch.isValid());Viewer view;QVERIFY(view.window);readerSurfaceForTest(view.window)->setProperty("appearance","light");readerSurfaceForTest(view.window)->setProperty("paperAppearance","original");QVariantList report;
     for(const auto &id:{QString("1512.03385"),QString("1706.03762"),QString("2303.08774")}) {
         const auto input=root+"/eval-papers/"+id+".pdf";QFile file(input);QVERIFY2(file.open(QIODevice::ReadOnly),qPrintable(input));
         QCOMPARE(QCryptographicHash::hash(file.readAll(),QCryptographicHash::Sha256).toHex(),hashes.value(id));file.close();
@@ -111,7 +112,7 @@ inline void realPapers(const QString &root) {
                 auto *pdf=item(auxiliary->contentItem(),"pdfPreviewPage");QVERIFY(pdf);QTRY_VERIFY_WITH_TIMEOUT(pdf->property("texturesReady").toBool(),15000);
                 snapshot->requestText(target.value("page").toInt());QTRY_COMPARE_WITH_TIMEOUT(snapshot->pendingCommands(),0,30000);
                 QVERIFY(snapshot->textPages().value(QString::number(target.value("page").toInt())).toMap().value("text").toString().size()>100);
-                QVERIFY(QMetaObject::invokeMethod(auxiliary,"changeZoom",Q_ARG(QVariant,3.0),Q_ARG(QVariant,200),Q_ARG(QVariant,160)));
+                QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(auxiliary),"changeZoom",Q_ARG(QVariant,3.0),Q_ARG(QVariant,200),Q_ARG(QVariant,160)));
                 QTRY_VERIFY_WITH_TIMEOUT(pdf->property("refined").toBool() && pdf->property("loadedTileCount").toInt()>0 && pdf->property("texturesReady").toBool(),30000);
                 const auto directory=qEnvironmentVariable("LYRA_READER_CORPUS_SNAPSHOTS");if(!directory.isEmpty())QVERIFY(auxiliary->grabWindow().save(directory+"/"+id+"-qt-window.png"));
                 report.append(QVariantMap{{"id",id},{"pages",reader->pageCount()},{"references",references.size()},{"sourcePage",page},{"previewPage",target.value("page")},{"region",target.value("region")},{"fragments",target.value("fragments")},{"devicePixelRatio",view.window->effectiveDevicePixelRatio()},{"snapshotWidth",auxiliary->width()},{"snapshotHeight",auxiliary->height()},{"snapshotDevicePixelRatio",auxiliary->effectiveDevicePixelRatio()},{"snapshotTileCount",pdf->property("loadedTileCount")}});

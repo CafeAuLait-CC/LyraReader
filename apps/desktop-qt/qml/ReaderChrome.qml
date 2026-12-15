@@ -83,6 +83,7 @@ ColumnLayout {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 MouseArea {
                     anchors.fill: parent
+                    objectName: "focusWindowMoveArea"
                     acceptedButtons: Qt.LeftButton
                     onPressed: app.startSystemMove()
                 }

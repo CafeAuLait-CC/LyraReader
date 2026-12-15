@@ -1,4 +1,5 @@
 #pragma once
+#include "ReaderSurfaceTestSupport.h"
 #include <QEventLoop>
 #include <limits>
 #include <QEasingCurve>
