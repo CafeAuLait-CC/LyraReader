@@ -2440,8 +2440,11 @@ void ReaderChecks::globalOutputLanguageMatchesTheActualReadingRequest() {
         } else if(route.startsWith("region-")) {
             QVERIFY(reader->captureAiRegion(0,{{"x",60},{"y",55},{"width",420},{"height",180}},1));
             QTRY_VERIFY(!reader->aiRegion().value("image_png").toString().isEmpty());
-            QVERIFY(reader->saveAiRegionNote());
-            QTRY_COMPARE(reader->pendingCommands(),0);
+            // Autosave can already own this snapshot. Flush is idempotent while
+            // it is in flight; durability, not admission of a second save, is required.
+            reader->flushAiRegionNote(false);reader->flushAiRegionNote(false);
+            QTRY_VERIFY(!reader->regionPersistencePending() && !reader->pendingCommands()
+                && reader->aiRegion().value("persisted").toBool());
             reader->setAiRegionQuestion("Explain this synthetic discussion.");
             QTRY_VERIFY(!reader->hasUnsavedReadingNotes() && !reader->pendingCommands());
             reader->prepareAiRegion(settings);
