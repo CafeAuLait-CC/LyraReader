@@ -1975,7 +1975,14 @@ mod tests {
 
     #[test]
     fn typed_open_keeps_required_wrong_and_unreadable_distinct() {
-        let fixture = Fixture::new("password-protected.pdf");
+        for name in ["password-protected.pdf", "password-inline-aes256.pdf"] {
+            check_typed_open(name);
+        }
+    }
+
+    fn check_typed_open(name: &str) {
+        let fixture = Fixture::new(name);
+        let original = fs::read(&fixture.path).unwrap();
         if !lyra_reader_pdfium::is_available() {
             assert_ne!(
                 std::env::var("LYRA_READER_REQUIRE_PDFIUM").as_deref(),
@@ -2018,6 +2025,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(opened.active().unwrap().page_count(), 1);
+        assert!(
+            opened
+                .active()
+                .unwrap()
+                .document_info()
+                .unwrap()
+                .is_encrypted
+        );
+        let worker = opened.active().unwrap().reopen().unwrap();
+        assert!(!worker.rasterize_page(0, 1.0).unwrap().pixels.is_empty());
+        assert_eq!(fs::read(&fixture.path).unwrap(), original);
         let invalid = fixture.directory.join("not-a-pdf.pdf");
         fs::write(&invalid, b"unreadable synthetic input").unwrap();
         let result = DesktopDocument::open_typed_with_cache_root(&invalid, None, Some(&cache));

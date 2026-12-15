@@ -62,7 +62,7 @@ ApplicationWindow {
     property string aiPanelMode:"assistant"
     property bool aiPanelVisible: false
     // Transient ancestors can stay active; only the focused reader owns its shortcuts.
-    readonly property bool readerKeyboardEnabled: navigationController.keyboardFocus && (!dialogs.settingsDialog || !dialogs.settingsDialog.visible || !dialogs.settingsDialog.active)
+    readonly property bool readerKeyboardEnabled: (!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus && (!dialogs.settingsDialog || !dialogs.settingsDialog.visible || !dialogs.settingsDialog.active)
     // Action equivalents keep their menu hints; direct reader keys yield to popup navigation.
     readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !mainFileMenu.visible && !mainViewMenu.visible && !aiContent.taskMenuOpen
     readonly property bool readerPageNavigationEnabled: documentKeysEnabled && !textViewVisible
@@ -3109,7 +3109,7 @@ ApplicationWindow {
                 currentReader.openFile(selectedFiles[0]);
         }
     }
-    PDFPasswordDialog {
+    PDFPasswordScreen {
         id: passwordDialog
         app: root
     }
