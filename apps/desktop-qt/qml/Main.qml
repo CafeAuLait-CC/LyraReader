@@ -87,7 +87,7 @@ ApplicationWindow {
     property string aiPanelMode:"assistant"
     property bool aiPanelVisible: false
     // Transient ancestors can stay active; only the focused reader owns its shortcuts.
-    readonly property bool readerKeyboardEnabled: navigationController.keyboardFocus && (!dialogs.settingsDialog || !dialogs.settingsDialog.visible || !dialogs.settingsDialog.active)
+    readonly property bool readerKeyboardEnabled: (!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus && (!dialogs.settingsDialog || !dialogs.settingsDialog.visible || !dialogs.settingsDialog.active)
     // Action equivalents keep their menu hints; direct reader keys yield to popup navigation.
     readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !mainFileMenu.visible && !mainViewMenu.visible && !aiContent.taskMenuOpen
     readonly property bool readerPageNavigationEnabled: documentKeysEnabled && !textViewVisible
@@ -706,6 +706,7 @@ ApplicationWindow {
     onAppearanceChanged: if (session)
         session.setPreference("appearance", appearance)
     onCurrentReaderChanged: {
+        if(passwordDialog){passwordDialog.dismiss();Qt.callLater(passwordDialog.showForCurrent);}
         if (currentReader && !currentReader.loading && currentReader.pageCount === 0) setFocusReadingMode(false);
         if(externalReload)externalReload.cancel("");
         abandonStaleSummaryCredential();
@@ -3248,30 +3249,9 @@ ApplicationWindow {
                 currentReader.openFile(selectedFiles[0]);
         }
     }
-    Dialog {
+    PDFPasswordScreen {
         id: passwordDialog
-        anchors.centerIn: parent
-        title: qsTr("Password required")
-        modal: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        ColumnLayout {
-            Label {
-                textFormat: Text.PlainText
-                text: qsTr("Enter the password for this PDF.")
-            }
-            TextField {
-                id: passwordField
-                echoMode: TextInput.Password
-                Accessible.name: qsTr("PDF password")
-                onAccepted: passwordDialog.accept()
-            }
-        }
-        onOpened: passwordField.forceActiveFocus()
-        onAccepted: {
-            currentReader.retryPassword(passwordField.text);
-            passwordField.clear();
-        }
-        onRejected: passwordField.clear()
+        app: root
     }
     ReaderDialogs {
         id: dialogs
@@ -3562,7 +3542,7 @@ ApplicationWindow {
         }
         function onPasswordRequiredChanged() {
             if (currentReader.passwordRequired)
-                passwordDialog.open();
+                passwordDialog.showForCurrent();
         }
     }
 }

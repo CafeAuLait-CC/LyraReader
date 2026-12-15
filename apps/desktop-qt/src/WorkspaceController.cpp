@@ -281,6 +281,11 @@ void WorkspaceController::connectReader(ReaderController *reader) {
         connect(reader,&ReaderController::documentChanged,this,&WorkspaceController::tabsChanged),
         connect(reader,&ReaderController::loadingChanged,this,&WorkspaceController::tabsChanged),
         connect(reader,&ReaderController::openFinished,this,[this,reader](bool success){if(success)remember(reader);}),
+        connect(reader,&ReaderController::passwordOpenCancelled,this,[this,reader]{
+            // A cancelled secure prompt never publishes an empty failed document tab.
+            const auto index=m_tabs.indexOf(reader);
+            if(index>=0 && !reader->pageCount() && !reader->hasUnsavedChanges())closeTab(int(index));
+        }),
         connect(reader,&ReaderController::documentIdentityReplaced,this,[this,reader](const QVariantMap &previous){carryReadingPosition(reader,previous);}),
         connect(reader,&ReaderController::pageReady,this,[this,reader](int page,double scale){if(page==0)rememberCover(reader,scale);}),
         connect(reader,&QObject::destroyed,this,[this,reader]{m_coverAttempts.remove(reader);})

@@ -19,6 +19,11 @@ private slots:
     void documentSelectionMarkupAndReadingRequestsKeepEveryPage();
     void documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows();
     void nativeHandoffInteractiveSmoke();
+    void securePdfPasswordPromptRetriesTheSharedTypedFailure_data();
+    void securePdfPasswordPromptRetriesTheSharedTypedFailure();
+    void securePdfPasswordPromptRetiresItsOwnerAndLateResults_data();
+    void securePdfPasswordPromptRetiresItsOwnerAndLateResults();
+    void securePasswordScreenAttachesAfterLaunchAndKeepsOtherWindowsReadable();
     void prereadingPoliciesConsumeTheExplicitTaskWithoutSendingItOnCompletion_data();
     void prereadingPoliciesConsumeTheExplicitTaskWithoutSendingItOnCompletion();
     void failedPrereadingNeedsAnotherExplicitChoiceAndNeverReplaysTheQuestion_data();

@@ -86,6 +86,7 @@ class ReaderController : public QObject {
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(bool snapshotReadOnly READ snapshotReadOnly NOTIFY documentChanged)
     Q_PROPERTY(bool passwordRequired READ passwordRequired NOTIFY passwordRequiredChanged)
+    Q_PROPERTY(bool wrongPassword READ wrongPassword NOTIFY passwordRequiredChanged)
     Q_PROPERTY(qulonglong completedRasters READ completedRasters NOTIFY statisticsChanged)
     Q_PROPERTY(qulonglong discardedRasters READ discardedRasters NOTIFY statisticsChanged)
     Q_PROPERTY(int pendingRasters READ pendingRasters NOTIFY statisticsChanged)
@@ -231,12 +232,14 @@ public:
     Q_INVOKABLE void closeSnapshot();
     std::shared_ptr<NativeRasterSource> renderSource()const{return m_source;}
     bool passwordRequired() const { return m_passwordRequired; }
+    bool wrongPassword() const { return m_wrongPassword; }
     qulonglong completedRasters() const { return m_completed; }
     qulonglong tilePlanBatches()const{return m_tilePlanBatches;}
     qulonglong discardedRasters() const { return m_discarded; }
     int pendingRasters() const { return int(m_requests.size()+m_activeRasters.size()); }
     Q_INVOKABLE void openFile(const QUrl &url, const QString &password = {});
-    Q_INVOKABLE void retryPassword(const QString &password);
+    Q_INVOKABLE bool retryPassword(const QString &password,qulonglong generation);
+    Q_INVOKABLE bool cancelPasswordOpen(qulonglong generation);
     Q_INVOKABLE void dismissError();
     Q_INVOKABLE bool checkExternalDocument(bool force=false);
     Q_INVOKABLE quint64 submit(const QString &operation, const QVariantMap &arguments = {});
@@ -297,6 +300,7 @@ signals:
     void loadingChanged();
     void errorChanged();
     void passwordRequiredChanged();
+    void passwordOpenCancelled();
     void statisticsChanged();
     void pageReady(int page, double scale);
     void tileReady(int page);
@@ -532,6 +536,7 @@ private:
     bool m_loading = false;
     bool m_snapshotMode = false;
     bool m_passwordRequired = false;
+    bool m_wrongPassword = false;
     bool m_rendering = false;
     bool m_rasterRetryQueued=false;
     quint64 m_generation = 0;
