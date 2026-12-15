@@ -733,7 +733,9 @@ Page {
     property bool closeApproved: false
     property int closingTab: -2
     property var pendingCloseReader: null
-    function tabTransferUiBlockReason(allowViewMenu) {
+    function tabTransferUiBlockReason() {return paneOperationUiBlockReason(false);}
+    function splitUiBlockReason() {return paneOperationUiBlockReason(true);}
+    function paneOperationUiBlockReason(allowViewMenu) {
         // Popups added by inspectors must be protected too. The invoking File menu
         // may still be open during Action.triggered; its own panel is harmless.
         const overlay=Overlay.overlay;

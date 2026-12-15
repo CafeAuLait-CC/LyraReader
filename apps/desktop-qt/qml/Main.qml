@@ -62,7 +62,7 @@ ApplicationWindow {
     }
     function splitAllowed() {
         if(!session || !primary.currentReader.pageCount || splitOpen || splitIntent || passwordBlocking)return false;
-        const reason=activePane.tabTransferUiBlockReason(true);
+        const reason=activePane.splitUiBlockReason();
         if(reason.length){activePane.operationStatus=reason;return false;}
         return true;
     }
