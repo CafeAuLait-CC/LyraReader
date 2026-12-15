@@ -90,6 +90,7 @@ struct OpenResult {
     QString revision;
     QString documentId;
     QString error;
+    LyraReaderOpenOutcome outcome=LyraReaderOpenOutcome::Unreadable;
 };
 struct RasterResult { ResidentImage image,backdrop; QString error; double actualScale = 0; qint64 elapsedMs = 0;bool cancelled=false,pressure=false; };
 struct CommandResult { QVariant result; QString error; std::shared_ptr<NativeRasterSource> source; };
@@ -240,6 +241,7 @@ void ReaderController::openFile(const QUrl &url, const QString &password) {
     m_title = QFileInfo(url.toLocalFile()).fileName();
     m_loading = true;
     m_passwordRequired = false;
+    m_wrongPassword = false;
     setError({});
     emit documentReset();
     emit documentChanged();
@@ -251,11 +253,12 @@ void ReaderController::openFile(const QUrl &url, const QString &password) {
         watcher->deleteLater();
         if (generation != m_generation) return;
         m_loading = false;
-        emit loadingChanged();
         if (!result.error.isEmpty()) {
+            m_passwordRequired = result.outcome==LyraReaderOpenOutcome::PasswordRequired || result.outcome==LyraReaderOpenOutcome::WrongPassword;
+            m_wrongPassword = result.outcome==LyraReaderOpenOutcome::WrongPassword;
             setError(result.error);
-            m_passwordRequired = result.error.contains(QStringLiteral("Encrypted:"));
             emit passwordRequiredChanged();
+            emit loadingChanged();
             emit openFinished(false);
             return;
         }
@@ -273,6 +276,7 @@ void ReaderController::openFile(const QUrl &url, const QString &password) {
         m_documentWidth = result.width;
         m_documentHeight = result.height;
         emit documentChanged();
+        emit loadingChanged();
         emit openFinished(true);
         submit(QStringLiteral("outline"));
         submit(QStringLiteral("metadata"));
@@ -284,8 +288,8 @@ void ReaderController::openFile(const QUrl &url, const QString &password) {
     watcher->setFuture(QtConcurrent::run([path, secret] {
         OpenResult result;
         LyraReaderBuffer error{}, info{};
-        auto *raw = lyra_reader_desktop_open(reinterpret_cast<const std::uint8_t *>(path.constData()), path.size(),
-            secret.isEmpty() ? nullptr : reinterpret_cast<const std::uint8_t *>(secret.constData()), secret.size(), &error);
+        auto *raw = lyra_reader_desktop_open_checked(reinterpret_cast<const std::uint8_t *>(path.constData()), path.size(),
+            secret.isEmpty() ? nullptr : reinterpret_cast<const std::uint8_t *>(secret.constData()), secret.size(), &result.outcome, &error);
         if (!raw) { result.error = takeError(error); return result; }
         result.document = std::shared_ptr<LyraReaderDesktopDocument>(raw, lyra_reader_desktop_close);
         if (!lyra_reader_desktop_info(raw, &info, &error)) { result.error = takeError(error); return result; }
@@ -386,7 +390,16 @@ QUrl ReaderController::contentPreviewUrl(int page,const QString &target,const QS
     url.setQuery(query);return url;
 }
 
-void ReaderController::retryPassword(const QString &password) { openFile(m_lastUrl, password); }
+bool ReaderController::retryPassword(const QString &password,qulonglong generation) {
+    if(generation!=m_generation || !m_passwordRequired || m_loading || password.isEmpty())return false;
+    openFile(m_lastUrl,password);return true;
+}
+bool ReaderController::cancelPasswordOpen(qulonglong generation) {
+    if(generation!=m_generation || m_document || (!m_passwordRequired && !m_loading))return false;
+    ++m_generation;m_loading=false;m_passwordRequired=false;m_wrongPassword=false;setError({});
+    emit passwordRequiredChanged();emit loadingChanged();emit documentChanged();
+    emit passwordOpenCancelled();return true;
+}
 
 quint64 ReaderController::submit(const QString &operation, const QVariantMap &arguments) {
     return submitWithId(++m_commandSequence,operation,arguments);

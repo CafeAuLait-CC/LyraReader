@@ -2,7 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 
-inline constexpr std::uint32_t LYRA_READER_DESKTOP_ABI_VERSION = 30;
+inline constexpr std::uint32_t LYRA_READER_DESKTOP_ABI_VERSION = 31;
 
 // Owned Rust allocations: free each Buffer exactly once using buffer_free.
 // Output buffers must be zero initialized; calls do not free previous contents.
@@ -119,6 +119,12 @@ LyraReaderDesktopHistory *lyra_reader_desktop_history_new(LyraReaderBuffer *erro
 void lyra_reader_desktop_history_free(LyraReaderDesktopHistory *history);
 bool lyra_reader_desktop_history_command(const LyraReaderDesktopHistory *history,
     const std::uint8_t *request,std::size_t request_len,LyraReaderBuffer *output,LyraReaderBuffer *error);
+// Typed password states are mapped from the shared Rust FFI error, never from text.
+// Inputs/output buffers follow open's ownership contract; outcome may be null.
+enum class LyraReaderOpenOutcome : std::uint32_t { Opened=0, PasswordRequired=1, WrongPassword=2, Unreadable=3 };
+LyraReaderDesktopDocument *lyra_reader_desktop_open_checked(
+    const std::uint8_t *path,std::size_t path_len,const std::uint8_t *password,std::size_t password_len,
+    LyraReaderOpenOutcome *outcome,LyraReaderBuffer *error);
 LyraReaderDesktopDocument *lyra_reader_desktop_open(const std::uint8_t *path, std::size_t path_len,
     const std::uint8_t *password, std::size_t password_len, LyraReaderBuffer *error);
 void lyra_reader_desktop_close(LyraReaderDesktopDocument *document);

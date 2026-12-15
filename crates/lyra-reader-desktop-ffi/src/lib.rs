@@ -57,7 +57,7 @@ use std::{
 /// Version of the Qt boundary, including the shared wheel/display adapters.
 #[unsafe(no_mangle)]
 pub extern "C" fn lyra_reader_desktop_abi_version() -> u32 {
-    30
+    31
 }
 
 /// Worker-only immutable capture for an independent term popover.
@@ -612,10 +612,69 @@ pub unsafe extern "C" fn lyra_reader_desktop_open(
     password_len: usize,
     error: *mut Buffer,
 ) -> *mut Document {
+    // SAFETY: this entry has the checked entry's identical input/buffer contract.
     unsafe {
+        lyra_reader_desktop_open_checked(
+            path,
+            path_len,
+            password,
+            password_len,
+            ptr::null_mut(),
+            error,
+        )
+    }
+}
+
+/// Stable open outcomes for the native prompt, independent of human-readable messages.
+#[repr(u32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OpenOutcome {
+    Opened = 0,
+    PasswordRequired = 1,
+    WrongPassword = 2,
+    Unreadable = 3,
+}
+
+impl OpenOutcome {
+    fn from_error(error: &lyra_reader_ffi::api::LyraReaderFfiError) -> Self {
+        use lyra_reader_ffi::api::{LyraReaderFfiError, PasswordFailure};
+        match error {
+            LyraReaderFfiError::Password {
+                kind: PasswordFailure::Required,
+                ..
+            } => Self::PasswordRequired,
+            LyraReaderFfiError::Password {
+                kind: PasswordFailure::Wrong,
+                ..
+            } => Self::WrongPassword,
+            _ => Self::Unreadable,
+        }
+    }
+}
+
+/// # Safety
+/// Inputs span their readable byte lengths. Outcome is null or writable/aligned; error is
+/// null or a distinct writable empty Buffer. Free a returned owner once after its last use.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lyra_reader_desktop_open_checked(
+    path: *const u8,
+    path_len: usize,
+    password: *const u8,
+    password_len: usize,
+    outcome: *mut u32,
+    error: *mut Buffer,
+) -> *mut Document {
+    // SAFETY: the host retains the input bytes and supplies distinct aligned output storage.
+    unsafe {
+        if !outcome.is_null() {
+            outcome.write(OpenOutcome::Unreadable as u32);
+        }
         run(error, || {
             let path = std::str::from_utf8(bytes(path, path_len)?).map_err(|e| e.to_string())?;
             let password = if password.is_null() {
+                if password_len != 0 {
+                    return Err("The password buffer is missing.".into());
+                }
                 None
             } else {
                 Some(
@@ -623,11 +682,21 @@ pub unsafe extern "C" fn lyra_reader_desktop_open(
                         .map_err(|e| e.to_string())?,
                 )
             };
-            let document = Document::open(Path::new(path), password)?;
-            Ok(Box::into_raw(Box::new(document)))
+            let document = Document::open_typed(Path::new(path), password).map_err(|failure| {
+                let kind = OpenOutcome::from_error(&failure);
+                if !outcome.is_null() {
+                    outcome.write(kind as u32);
+                }
+                failure.to_string()
+            })?;
+            let owner = Box::into_raw(Box::new(document));
+            if !outcome.is_null() {
+                outcome.write(OpenOutcome::Opened as u32);
+            }
+            Ok(owner)
         })
+        .unwrap_or(ptr::null_mut())
     }
-    .unwrap_or(ptr::null_mut())
 }
 
 /// # Safety
@@ -1016,6 +1085,50 @@ pub unsafe extern "C" fn lyra_reader_desktop_source_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn open_outcomes_use_the_shared_variant_and_never_the_message() {
+        use lyra_reader_ffi::api::{ErrorSeverity, LyraReaderFfiError, PasswordFailure};
+        for (kind, expected) in [
+            (PasswordFailure::Required, OpenOutcome::PasswordRequired),
+            (PasswordFailure::Wrong, OpenOutcome::WrongPassword),
+        ] {
+            let error = LyraReaderFfiError::Password {
+                message: "unrelated localized sentence".into(),
+                kind,
+                severity: ErrorSeverity::Document,
+            };
+            assert_eq!(OpenOutcome::from_error(&error), expected);
+        }
+        let ordinary = LyraReaderFfiError::Document {
+            message: "Encrypted: misleading filename".into(),
+            severity: ErrorSeverity::Document,
+        };
+        assert_eq!(OpenOutcome::from_error(&ordinary), OpenOutcome::Unreadable);
+        let mut status = 99;
+        let mut error = Buffer {
+            data: ptr::null_mut(),
+            len: 0,
+        };
+        // SAFETY: deliberately invalid null/length input is rejected before dereferencing;
+        // distinct aligned output buffers are owned here and retired exactly once.
+        unsafe {
+            assert!(
+                lyra_reader_desktop_open_checked(
+                    ptr::null(),
+                    1,
+                    ptr::null(),
+                    0,
+                    &mut status,
+                    &mut error
+                )
+                .is_null()
+            );
+            assert_eq!(status, OpenOutcome::Unreadable as u32);
+            assert!(error.len > 0);
+            lyra_reader_desktop_buffer_free(error);
+        }
+    }
 
     #[test]
     fn paper_scroll_packet_keeps_gap_offsets_out_of_persistent_reading_state() {
@@ -1628,7 +1741,7 @@ mod tests {
 
     #[test]
     fn image_byte_boundary_rejects_null_handles_and_reports_its_version() {
-        assert_eq!(lyra_reader_desktop_abi_version(), 30);
+        assert_eq!(lyra_reader_desktop_abi_version(), 31);
         assert_eq!(
             lyra_reader_desktop_zoom_preset_inset_pt(),
             lyra_reader_session::ZOOM_PRESET_INSET_PT
