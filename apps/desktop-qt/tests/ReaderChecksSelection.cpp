@@ -37,12 +37,22 @@ void ReaderChecks::documentSelectionsKeepSharedCopyGeometryAndCancelLatestWork()
 
 void ReaderChecks::documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows() {
     QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Cannot assign).*"));
+    for(bool focusCase:{false,true}) {
+    qInfo()<<"Document selection focus/retained-overview case:"<<focusCase;
     ReadingPreferenceGuard preferences;QTemporaryDir scratch;QVERIFY(scratch.isValid());
     const auto path=scratch.filePath("pointer-selection.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
     NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(1000,900);
     window->setProperty("reduceMotion",true);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
     QTRY_VERIFY(reader->pageCount()==3 && !reader->loading() && !reader->pendingCommands());
     QTRY_VERIFY(!window->property("positionRestoring").toBool());
+    if(focusCase) {
+        window->setProperty("overviewVisible",true);
+        QVERIFY(QMetaObject::invokeMethod(window,"setFocusReadingMode",Q_ARG(QVariant,true)));
+        QTRY_VERIFY(window->property("focusReadingMode").toBool());
+        QVERIFY(window->property("overviewVisible").toBool());
+        QVERIFY(!window->property("effectiveOverviewVisible").toBool());
+    }
+    QVERIFY(settleReaderViewport(window));
     window->setProperty("fitting",false);window->setProperty("zoom",.35);
     QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
     reader->requestText(0);reader->requestText(1);QTRY_VERIFY(reader->textPages().contains("0") && reader->textPages().contains("1"));
@@ -72,7 +82,15 @@ void ReaderChecks::documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows
     QTRY_COMPARE(selectionObject(window->property("selection")).value("endPage").toInt(),0);
     QTRY_VERIFY(!reader->documentSelection().value("pending").toBool());
     QCOMPARE(reader->documentSelection().value("selection").toMap().value("text").toString(),forward);
-    QTest::keyClick(window,Qt::Key_Escape);QVERIFY(reader->documentSelection().isEmpty());
+    QTest::keyClick(window,Qt::Key_Escape);
+    if(focusCase) {
+        QVERIFY(!window->property("focusReadingMode").toBool());
+        QVERIFY(!reader->documentSelection().isEmpty());
+        // The retained Overview owns its own Escape after focus mode ends.
+        // Use the window's explicit cancel action to clean up this drag case.
+        QVERIFY(QMetaObject::invokeMethod(window,"cancelReadingInteraction"));
+    }
+    QVERIFY(reader->documentSelection().isEmpty());
     const auto longPath=scratch.filePath("long-selection.pdf");
     QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",longPath));
     reader->openFile(QUrl::fromLocalFile(longPath));QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());
@@ -124,6 +142,7 @@ void ReaderChecks::documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows
         if(reverse)QCOMPARE(value,copied);else copied=value;
     }
 
+    }
 }
 
 void ReaderChecks::documentSelectionMarkupAndReadingRequestsKeepEveryPage() {

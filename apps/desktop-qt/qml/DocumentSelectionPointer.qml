@@ -8,7 +8,7 @@ SelectionGrabber {
     required property var app
     required property var canvas
     anchors.fill: parent
-    enabled: visible && app.currentReader.pageCount>0 && !app.overviewVisible && !app.textViewVisible
+    enabled: visible && app.currentReader.pageCount>0 && !app.effectiveOverviewVisible && !app.textViewVisible
         && !app.regionSelecting && app.secondaryRow!=="edit" && app.secondaryRow!=="fill"
         && (app.annotationTool==="select" || app.isTextMarkup(app.annotationTool))
     focus: false
@@ -98,7 +98,10 @@ SelectionGrabber {
     onPointerReleased: function(position) {lastPoint=position;moved=moved || Math.abs(lastPoint.x-pressPoint.x)+Math.abs(lastPoint.y-pressPoint.y)>3;finish();}
     onPointerCancelled: retire(true)
     onEnabledChanged: if(!enabled && owner)retire(false)
-    Keys.onEscapePressed: {retire(true);app.cancelReadingInteraction();}
+    Keys.onEscapePressed: {
+        if(app.focusReadingMode){app.setFocusReadingMode(false);return;}
+        retire(true);app.cancelReadingInteraction();
+    }
     Keys.onPressed: function(event) {
         if(event.matches(StandardKey.Copy)){app.copySelection();event.accepted=true;}
         else if(event.matches(StandardKey.SelectAll)) {
