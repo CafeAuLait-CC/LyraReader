@@ -16,6 +16,14 @@ private slots:
     void init();
     void initTestCase();
     void nativeHandoffInteractiveSmoke();
+    void documentSplitKeepsReadersNavigationAndCommandsIndependent();
+    void documentSplitQuitCollectsBothRealPanes();
+    void documentSplitFrozenPreviewsAndTransfersKeepTheirOwners();
+    void lyraSplitKeepsTheOriginalAssistantAndNeverSendsDuringRelocation_data();
+    void lyraSplitKeepsTheOriginalAssistantAndNeverSendsDuringRelocation();
+    void documentSplitCloseProtectsDirtyTabsAndSavesOnlyItsOwner_data();
+    void documentSplitCloseProtectsDirtyTabsAndSavesOnlyItsOwner();
+    void documentSplitPasswordAndNativeDialogsKeepTheWindowOwner();
     void securePdfPasswordPromptRetriesTheSharedTypedFailure_data();
     void securePdfPasswordPromptRetriesTheSharedTypedFailure();
     void securePdfPasswordPromptRetiresItsOwnerAndLateResults_data();

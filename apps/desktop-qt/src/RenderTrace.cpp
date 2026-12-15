@@ -138,7 +138,7 @@ struct Window::State {
         QPointer<ReaderController> reader;
         int anchor=-1;
         double zoom=0,offset=0;
-        bool offsetKnown=false,keyboardActive=false,workKnown=false;
+        bool offsetKnown=false,keyboardActive=false,workKnown=false,multipleDocumentPanes=false;
         RasterJobs::LiveCounts work;
         int readerRasters=-1,readerCommands=-1;
         double workTime=0;
@@ -247,7 +247,7 @@ bool Window::eventFilter(QObject *watched,QEvent *event) {
 
 void Window::captureGui() {
     if(!m_window)return;
-    State::Gui gui;gui.keyboardActive=m_window->isActive();const bool preview=m_window->objectName()==QStringLiteral("pdfPreviewWindow");
+    State::Gui gui;gui.keyboardActive=m_window->isActive();gui.multipleDocumentPanes=m_window->property("splitMode").toString()==QStringLiteral("document");const bool preview=m_window->objectName()==QStringLiteral("pdfPreviewWindow");
     gui.role=preview?QStringLiteral("pdf-preview"):m_window->objectName()==QStringLiteral("readerWindow")?QStringLiteral("reader"):QStringLiteral("standalone");
     // QML properties are evaluated only here on the GUI thread, never in render callbacks.
     auto *context=readerContext(m_window);
@@ -313,7 +313,9 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
                 {"revision_fallback",snapshot.revision},{"sharp",sharp},{"paper_rect",rectangle(paper)},{"item_rect",rectangle(itemBounds)},{"quads",quads}});
             allSharp=allSharp && sharp;++paperQuads;
         }
-        const bool contextMatches=!contextMismatch && reader==gui.reader;
+        // One window currently has one trace context. Never label mixed-pane content
+        // as a complete measurement until per-surface attribution is implemented.
+        const bool contextMatches=!gui.multipleDocumentPanes && !contextMismatch && reader==gui.reader;
         const int pageCount=reader?reader->pageCount():0;
         const int anchor=contextMatches && gui.anchor>=0 && gui.anchor<pageCount?gui.anchor:-1;
         const auto generation=reader?reader->documentGeneration():0,revision=reader?reader->editRevision():0;
@@ -345,7 +347,7 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
             }
             event={{"kind","content"},{"time",now()},{"instance",state->instance},{"content_seq",qint64(state->contentSeq)},{"epoch",qint64(state->epoch)},
                 {"document_generation",qint64(generation)},{"edit_revision",qint64(revision)},{"page_count",reader?reader->pageCount():0},{"anchor_page",anchor},{"anchor_source",anchor>=0?sources.value(anchor,QStringLiteral("none")):QStringLiteral("unavailable")},
-                {"context_mismatch",!contextMatches},{"offset_pt",gui.offsetKnown?QJsonValue(gui.offset):QJsonValue(QJsonValue::Null)},{"zoom",gui.zoom>0?QJsonValue(gui.zoom):QJsonValue(QJsonValue::Null)},{"mode",gui.mode},{"work",work},{"window_role",gui.role},{"parent_instance",state->parentInstance},
+                {"context_mismatch",!contextMatches},{"context_reason",gui.multipleDocumentPanes?QStringLiteral("split-document-trace-unavailable"):QString{}},{"offset_pt",gui.offsetKnown?QJsonValue(gui.offset):QJsonValue(QJsonValue::Null)},{"zoom",gui.zoom>0?QJsonValue(gui.zoom):QJsonValue(QJsonValue::Null)},{"mode",gui.mode},{"work",work},{"window_role",gui.role},{"parent_instance",state->parentInstance},
                 {"pages",pages},{"sources",labels},{"content_pages",contentPages},{"page_sources",details},{"sharp",paperQuads>0 && allSharp && contextMatches && !unsupported && !truncated && !duplicate},
                 {"page_quads",pageQuads},{"paper_quads",paperQuads},{"tile_quads",tileQuads},{"anchor_page_quads",anchor>=0?anchorQuads:0},
                 {"geometry_unsupported",unsupported},{"truncated",truncated},{"duplicate_page_items",duplicate},

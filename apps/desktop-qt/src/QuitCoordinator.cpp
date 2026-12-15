@@ -45,7 +45,8 @@ bool QuitCoordinator::eventFilter(QObject *object,QEvent *event) {
         const auto all=WorkspaceController::allWorkspaces();
         WorkspaceController *owner=nullptr;QSet<QWindow *> seen;
         for(auto *window=QGuiApplication::focusWindow();window && !seen.contains(window);window=window->transientParent()) {
-            seen.insert(window);auto *candidate=window->property("session").value<WorkspaceController *>();
+            seen.insert(window);auto *candidate=window->property("activeSession").value<WorkspaceController *>();
+            if(!candidate)candidate=window->property("session").value<WorkspaceController *>();
             if(all.contains(candidate)){owner=candidate;break;}
         }
         if(!all.isEmpty()){request(owner ? owner : all.first());return true;}

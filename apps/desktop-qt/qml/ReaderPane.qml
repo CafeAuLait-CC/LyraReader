@@ -13,12 +13,23 @@ Page {
     objectName: "readerPane"
     required property var nativeWindow
     property bool commandActive: true
+    property bool retiring: false
+    function retireSurface() {
+        retiring=true;contentReset.stop();positionTimer.stop();closeRetry.stop();
+        ++positionRestoreEpoch;canvas.stopPaperZoomSettlement();
+    }
+    Timer {id:contentReset;interval:0;onTriggered:contentController.reset()}
+    property var splitHost: null
+    property bool compactPane: false
+    property bool windowInputBlocked: false
+    readonly property bool passwordPromptVisible: !!passwordDialog && passwordDialog.visible
     readonly property bool active: !!nativeWindow && nativeWindow.active
     readonly property var activeFocusItem: nativeWindow ? nativeWindow.activeFocusItem : null
     readonly property var screen: nativeWindow ? nativeWindow.screen : null
     visible: !!nativeWindow && nativeWindow.visible
+    function closeAfterTabTransfer() {if(splitHost && splitHost.splitMode==="document"){if(root===splitHost.secondaryPane)splitHost.closeSplit();else splitHost.activatePane(splitHost.secondaryPane);}else close();}
     function startSystemMove() {return nativeWindow ? nativeWindow.startSystemMove() : false;}
-    function close() { if(nativeWindow)nativeWindow.close(); }
+    function close() { if(splitHost)splitHost.requestPaneClose(root);else if(nativeWindow)nativeWindow.close(); }
     Component.onCompleted: {
         if(session && !session.attachReaderSurface(root,nativeWindow))
             console.error("The reader surface could not attach to its owning window.");
@@ -93,8 +104,16 @@ Page {
     property string sidebarTab: "thumbnails"
     property string aiPanelMode:"assistant"
     property bool aiPanelVisible: false
+    property bool assistantDetached: false
+    property bool assistantRelocating: false
+    readonly property alias assistantSurface: aiPanelContents
+    readonly property var assistantHome: aiDock.contentItem
+    // A layout close must keep an owned summary/review reachable instead of hiding
+    // the UI whose visibility is part of its existing approval contract.
+    readonly property bool assistantNeedsVisibleUi: !!summaryWorkflow.pending || !!aiContent.reviewTicket
+        || !!aiTaskReview.ticket || (!!aiContent.summaryIntentOwner && !!aiContent.summaryIntentOwner.documentReading.summary_owner)
     // Transient ancestors can stay active; only the focused reader owns its shortcuts.
-    readonly property bool readerKeyboardEnabled: commandActive && ((!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus && (!dialogs.settingsDialog || !dialogs.settingsDialog.visible || !dialogs.settingsDialog.active))
+    readonly property bool readerKeyboardEnabled: commandActive && !windowInputBlocked && ((!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus && (!dialogs.settingsDialog || !dialogs.settingsDialog.visible || !dialogs.settingsDialog.active))
     // Action equivalents keep their menu hints; direct reader keys yield to popup navigation.
     readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !mainFileMenu.visible && !mainViewMenu.visible && !aiContent.taskMenuOpen
     readonly property bool readerPageNavigationEnabled: documentKeysEnabled && !textViewVisible
@@ -204,7 +223,9 @@ Page {
         showAiPanel(true);
         if (aiPanelVisible && aiPanelMode === "assistant") aiContent.openSavedNote(id);
     }
+    function prepareSplitLayout() {saveReadingPosition();canvas.prepareFocusLayout(true);}
     function focusReadingView() {
+        if(!commandActive)return;
         if(currentReader.pageCount>0) {
             const frame=!effectiveOverviewVisible && !textViewVisible ? canvas.pageFrame(currentPage,canvas.placementEpoch) : null;
             const target=effectiveOverviewVisible ? overviewContent.focusTarget : textViewVisible ? accessibleTextView.focusTarget : frame && frame.focusTarget ? frame.focusTarget : pageList;
@@ -221,7 +242,13 @@ Page {
             item=item.parent;
         }
     }
-    onAiPanelVisibleChanged: if (!aiPanelVisible) returnFocusFromAiPanel()
+    onAiPanelVisibleChanged: if (!aiPanelVisible) {
+        if(assistantDetached && !assistantRelocating && splitHost) {
+            splitHost.closeLyraSplit(false);
+            aiContent.handleHidden();savedNotes.reset();
+        }
+        returnFocusFromAiPanel();
+    }
     // Restore and the first fit use settled chrome geometry, independently of
     // animation frames. User-initiated panel toggles animate after restoration.
     readonly property bool immediatePanelLayout: reduceMotion || positionRestoring || windowGeometryChanging
@@ -324,10 +351,10 @@ Page {
             aiPanelMode=panelMode;
         }
         aiPanelVisible = show;
-        if (show && width < 1200) searchVisible = false;
+        if (show && !assistantDetached && !assistantRelocating && width < 1200) searchVisible = false;
     }
-    onSearchVisibleChanged: if (searchVisible && width < 1200) aiPanelVisible = false
-    onWidthChanged: if (width < 1200 && aiPanelVisible && searchVisible) searchVisible = false
+    onSearchVisibleChanged: if (!assistantDetached && searchVisible && width < 1200) aiPanelVisible = false
+    onWidthChanged: if (!assistantDetached && width < 1200 && aiPanelVisible && searchVisible) searchVisible = false
     function resizeAiPanel(value, save) {
         aiPanelWidth = Math.max(280, Math.min(520, value));
         if (save && session) session.setPreference("aiPanelWidth", aiPanelWidth);
@@ -659,6 +686,7 @@ Page {
     onAppearanceChanged: if (session)
         session.setPreference("appearance", appearance)
     onCurrentReaderChanged: {
+        if(retiring)return;
         if(passwordDialog){passwordDialog.dismiss();Qt.callLater(passwordDialog.showForCurrent);}
         if (currentReader && !currentReader.loading && currentReader.pageCount === 0) setFocusReadingMode(false);
         if(externalReload)externalReload.cancel("");
@@ -667,7 +695,7 @@ Page {
         selectedSidebarAnnotationID="";
         pendingLayoutPosition=null;
         cancelRegionSelection();if(aiRegionCard)aiRegionCard.close();
-        Qt.callLater(function(){contentController.reset();});
+        contentReset.restart();
         if (fillTool.length>0) clearFillTool();
         else fillTool="";
         cancelErase();
@@ -705,15 +733,17 @@ Page {
     property bool closeApproved: false
     property int closingTab: -2
     property var pendingCloseReader: null
-    function tabTransferUiBlockReason() {
+    function tabTransferUiBlockReason(allowViewMenu) {
         // Popups added by inspectors must be protected too. The invoking File menu
         // may still be open during Action.triggered; its own panel is harmless.
         const overlay=Overlay.overlay;
         const menuPanel=mainFileMenu.contentItem ? mainFileMenu.contentItem.parent : null;
         const transferPanel=moveWindowMenu.contentItem ? moveWindowMenu.contentItem.parent : null;
+        // Split commands originate in View; only that initiating menu may be ignored.
+        const viewPanel=allowViewMenu===true && mainViewMenu.contentItem ? mainViewMenu.contentItem.parent : null;
         if(overlay)for(let i=0;i<overlay.children.length;++i) {
             const panel=overlay.children[i];
-            if(panel.visible && panel.children.length && panel!==menuPanel && panel!==transferPanel)
+            if(panel.visible && panel.children.length && panel!==menuPanel && panel!==transferPanel && panel!==viewPanel)
                 return qsTr("Close the open dialog or panel before moving this tab. Its input stays here.");
         }
         if (closeApproved || closeOperation || closingTab!==-2 || pendingDocumentSave || printRequested || pendingAiReader || pendingAiPlan)
@@ -1140,7 +1170,7 @@ Page {
     }
     function showSidebar(tab) {
         if (tab === "ai") { showAiPanel(true); return; }
-        if (width < 1100) aiPanelVisible = false;
+        if (!assistantDetached && width < 1100) aiPanelVisible = false;
         sidebarTab = tab;
         sidebarVisible = true;
         overviewVisible = false;
@@ -2686,6 +2716,7 @@ Page {
     readonly property alias mainMenuBar: paneMenuBar
     MenuBar {
         id: paneMenuBar
+        visible:root.commandActive
         background: Rectangle {
             color: theme.titlebarBg
         }
@@ -2741,8 +2772,24 @@ Page {
         }
         Menu {
             id: mainViewMenu
+            objectName: "viewMenu"
             title: qsTr("&View")
             MenuItem { objectName: "focusModeMenuItem"; action: focusModeAction }
+            MenuItem {
+                objectName:"splitDocumentMenuItem";text:qsTr("Split with Another Document")
+                enabled:!!root.session && !!root.splitHost && !root.splitHost.splitOpen && root.currentReader.pageCount>0
+                onTriggered:root.splitHost.chooseSplitDocument()
+            }
+            MenuItem {
+                objectName:"splitLyraMenuItem";text:qsTr("Split with Lyra")
+                enabled:!!root.session && !!root.splitHost && !root.splitHost.splitOpen && root.currentReader.pageCount>0
+                onTriggered:root.splitHost.openSplit("lyra")
+            }
+            MenuItem {
+                objectName:"closeReaderSplitMenuItem";text:qsTr("Close Split")
+                visible:!!root.splitHost && root.splitHost.splitOpen
+                onTriggered:root.splitHost.closeSplit()
+            }
             MenuSeparator {}
             MenuItem {
                 action: readPageTextAction
@@ -2875,7 +2922,7 @@ Page {
                 objectName: "leftSidebarDrawer"
                 leading: true
                 reduceMotion: root.immediatePanelLayout
-                expanded: !root.focusReadingMode && root.sidebarVisible && currentReader.pageCount > 0 && !(root.searchVisible && root.width < 950) && !((root.aiPanelVisible || root.editInspectorVisible || root.fillInspectorVisible) && root.width < 1100)
+                expanded: !root.focusReadingMode && root.sidebarVisible && currentReader.pageCount > 0 && !(root.searchVisible && root.width < 950) && !(((root.aiPanelVisible && !root.assistantDetached) || root.editInspectorVisible || root.fillInspectorVisible) && root.width < 1100)
                 panelWidth: root.width < 850 ? 211 : 251
                 ReaderSidebar {
                     objectName: "readerSidebar"
@@ -2966,8 +3013,8 @@ Page {
             SlidingPanel {
                 id: aiDrawer
                 objectName: "aiSidebarDrawer"
-                reduceMotion: root.immediatePanelLayout
-                expanded: !root.focusReadingMode && root.aiPanelVisible && currentReader.pageCount > 0
+                reduceMotion: root.immediatePanelLayout || root.assistantRelocating
+                expanded: !root.assistantDetached && !root.focusReadingMode && root.aiPanelVisible && currentReader.pageCount > 0
                 panelWidth: Math.min(root.aiPanelWidth, Math.min(520, Math.max(280, root.width - 360)))
                 Pane {
                     id: aiDock
@@ -2977,6 +3024,8 @@ Page {
                     padding: 0
                     background: Rectangle { color: theme.sidebarBg }
                     ColumnLayout {
+                        id: aiPanelContents
+                        objectName: "assistantSurface"
                         anchors.fill: parent
                         spacing: 0
                         RowLayout {

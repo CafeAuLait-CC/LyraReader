@@ -21,6 +21,9 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QWindow>
+#include <QHash>
+#include <QScreen>
+#include <algorithm>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QDesktopServices>
@@ -256,12 +259,52 @@ bool WorkspaceController::attachReaderSurface(QObject *surface,QWindow *window) 
     if(surface!=window && (!item || item->window()!=window))return false;
     m_readerSurface=surface;m_readerWindow=window;return true;
 }
+WorkspaceController *WorkspaceController::createPaneWorkspace() {
+    if(!readerWindow() || quitCoordinator()->busy())return nullptr;
+    auto *pane=new WorkspaceController(this);
+    QQmlEngine::setObjectOwnership(pane,QQmlEngine::CppOwnership);
+    const QPointer<WorkspaceController> alive(pane);
+    emit paneWorkspaceCreated(pane);
+    return alive;
+}
+bool WorkspaceController::releasePaneWorkspace(WorkspaceController *workspace) {
+    if(!workspace || workspace->parent()!=this || workspace->quitCoordinator()->busy() || workspace->tabTransferInProgress())return false;
+    for(const auto &value:workspace->tabs()) {
+        const auto *reader=value.toMap().value(QStringLiteral("reader")).value<ReaderController *>();
+        if(!reader || reader->pendingCommands() || reader->hasUnsavedChanges() || reader->hasUnsavedReadingNotes()
+            || reader->regionPersistencePending() || reader->chatDraftPending() || reader->chatDraftSaving())return false;
+    }
+    // The host retires the visual pane synchronously, before this deferred teardown.
+    // Reader destruction cancels its owned requests through the shared Rust handles.
+    workspace->m_readerSurface.clear();workspace->m_readerWindow.clear();
+    workspace->deleteLater();return true;
+}
+QVariantMap WorkspaceController::splitWindowPlan(const QString &mode)const {
+    auto *window=readerWindow();
+    if(!window || !window->screen() || (mode!=QStringLiteral("document") && mode!=QStringLiteral("lyra")))
+        return {{QStringLiteral("ok"),false}};
+    const double primary=window->width(),available=window->screen()->availableGeometry().width();
+    const double minimum=mode==QStringLiteral("document")?320:360;
+    const double preferred=mode==QStringLiteral("document")?primary:std::clamp(primary*.5,480.,640.);
+    const double second=std::min(preferred,available-primary-22);
+    const bool ok=std::isfinite(primary) && primary>=320 && std::isfinite(second) && second>=minimum
+        && window->visibility()!=QWindow::FullScreen;
+    return {{QStringLiteral("ok"),ok},{QStringLiteral("primaryWidth"),primary},{QStringLiteral("secondaryWidth"),second},
+        {QStringLiteral("totalWidth"),primary+22+second},{QStringLiteral("availableWidth"),available}};
+}
 QVariantList WorkspaceController::tabTransferTargets()const {
-    QVariantList result;int number=0;
+    QVariantList result;QHash<QWindow *,int> windowNumbers;
     for(auto *candidate:workspaces()) {
         auto *window=candidate->readerWindow();
         if(!window || !window->isVisible())continue;
-        ++number;if(candidate==this)continue;
+        if(!windowNumbers.contains(window))windowNumbers.insert(window,windowNumbers.size()+1);
+        const auto number=windowNumbers.value(window);
+        if(window==readerWindow())continue;
+        // A window destination is its currently active document pane. Other panes
+        // remain available through the native tab drag, not fictitious window rows.
+        auto *active=window->property("activeSession").value<WorkspaceController *>();
+        if(active && active!=candidate)continue;
+        if(candidate==this)continue;
         const auto *reader=candidate->activeReader();const QFileInfo file(reader ? reader->fileUrl().toLocalFile() : QString{});
         const auto title=reader && reader->pageCount() ? reader->title() : tr("Empty reader");
         const auto folder=reader && !reader->fileUrl().isEmpty() ? file.dir().dirName() : QString{};

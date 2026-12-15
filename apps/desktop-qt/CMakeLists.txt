@@ -155,7 +155,7 @@ if(BUILD_TESTING)
     add_library(lyrareader_checks_objects OBJECT
         tests/ReaderChecks.cpp tests/ReaderChecks.h
         tests/ReaderChecksFixtures.h tests/ReaderChecksSupport.h tests/ReaderChecksSupport.cpp
-        tests/ReaderChecksWindow.cpp tests/ReaderChecksReading.cpp
+        tests/ReaderChecksWindow.cpp tests/ReaderChecksSplit.cpp tests/ReaderChecksReading.cpp
         tests/ReaderChecksAnnotations.cpp tests/ReaderChecksAi.cpp
         tests/ReaderChecksSummary.cpp tests/ReaderChecksTranslation.cpp
         tests/ReaderChecksNotes.cpp tests/ReaderChecksContent.cpp tests/ReaderChecksDocument.cpp)

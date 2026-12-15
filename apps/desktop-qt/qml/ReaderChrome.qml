@@ -523,6 +523,7 @@ ColumnLayout {
             Item {
                 id: categorySpace
                 objectName: "primaryCategorySpace"
+                visible: !app.compactPane
                 Layout.fillWidth: true
                 Layout.minimumWidth: 5 * 34 + 4 * categoryTools.spacing
                 implicitHeight: 32

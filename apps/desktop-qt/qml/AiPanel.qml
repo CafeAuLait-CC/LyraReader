@@ -7,6 +7,7 @@ Pane {
     objectName: "aiPanel"
     required property var app
     readonly property bool tabTransferDialogVisible: taskMenuOpen || payload.visible || summaryCatalog.popupVisible || selectionSource.visible || translationHistory.visible || readingNotes.visible
+    readonly property bool presentationRelocating: typeof app.assistantRelocating !== "undefined" && app.assistantRelocating
     readonly property var owner: app.currentReader
     readonly property var viewState: owner.aiState
     readonly property var input: viewState.input || ({})
@@ -38,7 +39,7 @@ Pane {
     }
     onPreparedRangeChanged: validateLocateContext()
     onSelectedSourcesChanged: validateLocateContext()
-    readonly property var liveRange: visible && (selectedSummary || (workspace === "translation" && !translateDocument)) && app.selection
+    readonly property var liveRange: (visible || presentationRelocating) && (selectedSummary || (workspace === "translation" && !translateDocument)) && app.selection
                                      ? sortedRange(app.selection) : null
     readonly property var currentExcerpt: liveExcerpt && liveExcerpt.owner === owner
                                           && liveExcerpt.generation === ownerGeneration
@@ -57,7 +58,8 @@ Pane {
         if (!plan && payload && payload.visible) payload.close();
         if (reviewTicket) Qt.callLater(finishUiReview);
     }
-    onVisibleChanged: if (!visible) {
+    onVisibleChanged: if (!visible && !presentationRelocating) handleHidden()
+    function handleHidden() {
         if(summaryIntentOwner){summaryIntentOwner.cancelDocumentSummaryReview();summaryIntentOwner=null;}
         reviewTicket=null;app.cancelAiTaskReview(owner,"assistant");
         if (summaryCatalog) summaryCatalog.close();

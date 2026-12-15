@@ -139,10 +139,10 @@ Item {
     property real observedHeight: 0
     property bool pendingHeightChange: false
     property var focusLayout: null
-    function prepareFocusLayout() {
+    function prepareFocusLayout(surfaceResize) {
         focusLayout = {reader:app.currentReader, epoch:app.positionRestoreEpoch,
             revision:app.currentReader.data.document_revision, interaction:interactionEpoch,
-            windowWidth:app.width, windowHeight:app.height, anchor:viewportAnchor(0)};
+            windowWidth:app.width, windowHeight:app.height, surfaceResize:!!surfaceResize, anchor:viewportAnchor(0)};
         pendingHeightChange = false;
     }
     property var resizeReader: null
@@ -211,7 +211,7 @@ Item {
                 || app.textViewVisible || app.effectiveOverviewVisible) return;
         if(resizeReader!==app.currentReader || resizeEpoch!==app.positionRestoreEpoch)pendingHeightChange=false;
         if(heightChanged && !pendingHeightChange)resizePage=app.currentPage;
-        const focusOnly=focusLayout && focusLayout.windowWidth===app.width && focusLayout.windowHeight===app.height;
+        const focusOnly=focusLayout && (focusLayout.surfaceResize || (focusLayout.windowWidth===app.width && focusLayout.windowHeight===app.height));
         pendingHeightChange=pendingHeightChange || (heightChanged && !focusOnly);
         resizeReader=app.currentReader;resizeEpoch=app.positionRestoreEpoch;
         resizeRevision=app.currentReader.data.document_revision;
@@ -228,7 +228,7 @@ Item {
         if (app.sidePanelMotionActive) return;
         const transition=focusLayout;focusLayout=null;
         // A real window resize can arrive before the chrome's final layout report.
-        const focusOnly=transition && transition.windowWidth===app.width && transition.windowHeight===app.height;
+        const focusOnly=transition && (transition.surfaceResize || (transition.windowWidth===app.width && transition.windowHeight===app.height));
         const changed=pendingHeightChange && !focusOnly;pendingHeightChange=false;
         if(resizeReader!==app.currentReader || resizeEpoch!==app.positionRestoreEpoch || app.positionRestoring
                 || resizeRevision!==app.currentReader.data.document_revision || app.currentReader.loading
