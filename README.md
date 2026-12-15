@@ -42,7 +42,7 @@ development notes. In-place body-text editing and full content editing have sepa
 - **Read** — GPU-composited pages at display resolution, tile pyramid for deep zoom, facing pages,
   page gap, Actual Size / Fit Width / Fit Page, independent windows, four paper-appearance presets
   (Original, Warm Paper, Night Reading with dark or white paper).
-- **Open and split** — encrypted PDFs ask for a password in a native secure panel; cross-page and
+- **Open and split** — encrypted PDFs open with a secure password field in the reader window; cross-page and
   cross-column selection skips repeated running headers/footers; split the same window into a second
   document or a full-height Lyra pane (chat, summary, translation, notes). The window widens instead
   of shrinking the primary document; Focus Reading (⇧⌘F) hides the chrome without moving the page or

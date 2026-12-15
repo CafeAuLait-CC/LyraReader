@@ -374,8 +374,9 @@ extension ReaderChecks {
         let drag = CheckDraggingInfo(pasteboard: CheckPasteboard.files([a, b]))
         require(canvas.draggingEntered(drag) == .copy, "the canvas still accepts a file drag")
         require(canvas.performDragOperation(drag), "the canvas still handles the drop")
-        require(canvasState.tabs.count == 2 && canvasState.document?.url?.path == b.path,
-                "a canvas drop still opens one tab per document in the current window")
+        try await eventually("a canvas drop still opens one tab per document in the current window") {
+            canvasState.tabs.count == 2 && canvasState.document?.url?.path == b.path
+        }
         require(canvasOpener.dropHint == nil && canvasOpener.newWindowDropHint == nil,
                 "the canvas drop leaves no highlight behind")
     }
@@ -398,8 +399,9 @@ extension ReaderChecks {
         require(opener.dropHint?.kind == .acceptable,
                 "the hover hint promises the two documents")
         require(canvas.performDragOperation(twoPDFs), "the two-file drop is handled")
-        require(state.tabs.count == 2 && state.document?.url?.path == b.path,
-                "a dropped file list of two PDFs opens two tabs; the last is on screen")
+        try await eventually("a dropped file list of two PDFs opens two tabs; the last is on screen") {
+            state.tabs.count == 2 && state.document?.url?.path == b.path
+        }
 
         let notes = a.deletingLastPathComponent().appendingPathComponent("drop-notes.txt")
         try Data("Not a PDF.\n".utf8).write(to: notes)

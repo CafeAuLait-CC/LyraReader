@@ -1,6 +1,6 @@
 import Foundation
 
-private let aiReadingResources: Bundle = {
+let readerResources: Bundle = {
     // Packaged macOS resources must live inside Contents/Resources so the app can be signed.
     // SwiftPM's generated accessor only looks at the bundle root and its development path.
     if let url = Bundle.main.resourceURL?.appendingPathComponent("LyraReader_LyraReaderKit.bundle"),
@@ -10,5 +10,5 @@ private let aiReadingResources: Bundle = {
 
 /// Use the signed app's resource bundle, or SwiftPM's bundle in standalone native checks.
 func aiReadingLabel(_ key: String) -> String {
-    NSLocalizedString(key, bundle: aiReadingResources, comment: "Lyra AI reading interface")
+    NSLocalizedString(key, bundle: readerResources, comment: "Lyra AI reading interface")
 }
