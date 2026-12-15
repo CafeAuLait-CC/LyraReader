@@ -58,24 +58,24 @@ void QuitCoordinator::request(WorkspaceController *owner) {
     ++m_epoch;m_owner=owner;m_windows.clear();m_documents.clear();m_completed=0;m_index=0;m_copyIndex=0;m_resolved=false;m_receipt.clear();m_receiptDocument.reset();m_resolutionAborted=false;m_resolutionError.clear();
     m_message=tr("Waiting for pending document changes…");m_phase=QStringLiteral("preparing");
     for(auto *workspace:WorkspaceController::allWorkspaces()) {
-        QWindow *window=nullptr;
-        for(auto *candidate:QGuiApplication::topLevelWindows())if(candidate->objectName()==QStringLiteral("readerWindow") && candidate->property("session").value<WorkspaceController *>()==workspace){window=candidate;break;}
-        if(!window)continue;
+        auto *window=workspace->readerWindow();
+        auto *surface=workspace->readerSurface();
+        if(!window || !surface)continue;
         const auto quick=qobject_cast<QQuickWindow *>(window);
-        m_windows.append({workspace,window,quick ? quick->contentItem()->isEnabled() : true});
+        m_windows.append({workspace,window,surface,quick ? quick->contentItem()->isEnabled() : true});
         QVariant prepared;
-        if(!QMetaObject::invokeMethod(window,"prepareForQuit",Q_RETURN_ARG(QVariant,prepared)) || !prepared.toBool()) {
+        if(!QMetaObject::invokeMethod(surface,"prepareForQuit",Q_RETURN_ARG(QVariant,prepared)) || !prepared.toBool()) {
             abort(tr("Finish the current save or close dialog before quitting."));return;
         }
     }
     if(m_windows.isEmpty()){abort(tr("No reader window is available to confirm quitting."));return;}
-    for(const auto &entry:m_windows)if(entry.window && entry.workspace!=owner)if(auto *quick=qobject_cast<QQuickWindow *>(entry.window.data()))quick->contentItem()->setEnabled(false);
+    for(const auto &entry:m_windows)if(entry.window && entry.window!=owner->readerWindow())if(auto *quick=qobject_cast<QQuickWindow *>(entry.window.data()))quick->contentItem()->setEnabled(false);
     for(const auto &entry:m_windows)if(entry.window && entry.workspace==owner){if(!entry.window->isVisible())entry.window->showNormal();entry.window->raise();entry.window->requestActivate();}
     emit changed();m_timer.start();advance();
 }
 void QuitCoordinator::collect() {
     for(auto &entry:m_windows) {
-        if(!entry.workspace || !entry.window){abort(tr("A reader window changed while preparing to quit. Try again."));return;}
+        if(!entry.workspace || !entry.window || !entry.surface){abort(tr("A reader window changed while preparing to quit. Try again."));return;}
         for(const auto &tab:entry.workspace->tabs()) {
             auto *reader=tab.toMap().value(QStringLiteral("reader")).value<ReaderController *>();
             entry.readers.append(reader);
@@ -164,7 +164,7 @@ void QuitCoordinator::startCommand(Document &document,const QString &operation) 
             if(!owns)continue;
             if(window.workspace->activeReader()==document.reader) {
                 QVariant result;
-                if(!window.window || !QMetaObject::invokeMethod(window.window,"prepareQuitSave",Q_RETURN_ARG(QVariant,result),Q_ARG(QVariant,operation))){abort(tr("The reader could not preserve its position before saving. The quit was cancelled."));return;}
+                if(!window.surface || !QMetaObject::invokeMethod(window.surface,"prepareQuitSave",Q_RETURN_ARG(QVariant,result),Q_ARG(QVariant,operation))){abort(tr("The reader could not preserve its position before saving. The quit was cancelled."));return;}
                 const auto view=result.metaType()==QMetaType::fromType<QJSValue>() ? result.value<QJSValue>().toVariant().toMap() : result.toMap();
                 for(auto it=view.cbegin();it!=view.cend();++it)arguments.insert(it.key(),it.value());
             } else {
@@ -194,7 +194,7 @@ void QuitCoordinator::advance() {
     if(!m_owner){abort(tr("The window confirming the quit was closed."));return;}
     const auto all=WorkspaceController::allWorkspaces();
     if(all.size()!=m_windows.size()){abort(tr("The reader windows changed while quitting. Try again."));return;}
-    for(const auto &window:m_windows)if(!window.workspace || !window.window || !all.contains(window.workspace)){abort(tr("The reader windows changed while quitting. Try again."));return;}
+    for(const auto &window:m_windows)if(!window.workspace || !window.window || !window.surface || !all.contains(window.workspace)){abort(tr("The reader windows changed while quitting. Try again."));return;}
     if(m_phase==QStringLiteral("preparing")) {
         for(const auto &window:m_windows)if(window.workspace)for(const auto &tab:window.workspace->tabs()){auto *reader=tab.toMap().value(QStringLiteral("reader")).value<ReaderController *>();if(reader && (reader->loading() || reader->pendingCommands()>0 || reader->regionPersistencePending() || reader->chatDraftSaving()))return;}
         collect();return;
@@ -269,7 +269,7 @@ void QuitCoordinator::finish() {
     const auto all=WorkspaceController::allWorkspaces();
     if(all.size()!=m_windows.size()){abort(tr("The reader windows changed while resolving the quit. Try again."));return;}
     for(const auto &window:m_windows) {
-        if(!window.window || !window.workspace || !all.contains(window.workspace) || window.workspace->tabs().size()!=window.readers.size()){abort(tr("The reader tabs changed while resolving the quit."));return;}
+        if(!window.window || !window.surface || !window.workspace || !all.contains(window.workspace) || window.workspace->tabs().size()!=window.readers.size()){abort(tr("The reader tabs changed while resolving the quit."));return;}
         for(const auto &tab:window.workspace->tabs())if(!window.readers.contains(tab.toMap().value(QStringLiteral("reader")).value<ReaderController *>())){abort(tr("The reader tabs changed while resolving the quit."));return;}
     }
     for(const auto &document:m_documents)if(!unchanged(document)){abort(tr("New changes remain unsaved. All reader windows stay open."));return;}
@@ -285,10 +285,13 @@ void QuitCoordinator::finish() {
         if(!ok){abort(error);return;}
     }
     // Only an accepted batch may abandon UI drafts. Failed/cancelled batches keep them.
-    for(const auto &window:m_windows)if(window.window)QMetaObject::invokeMethod(window.window,"prepareDiscardForQuit");
+    for(const auto &window:m_windows)if(window.surface)QMetaObject::invokeMethod(window.surface,"prepareDiscardForQuit");
     m_receipt.clear();m_receiptDocument.reset();m_resolved=false;
     m_timer.stop();m_accepting=true;restoreWindows();
-    for(const auto &window:m_windows)if(window.window)window.window->setProperty("closeApproved",true);
-    for(const auto &window:m_windows)if(window.window)window.window->close();
+    for(const auto &window:m_windows)if(window.surface)window.surface->setProperty("closeApproved",true);
+    QSet<QWindow *> closed;
+    for(const auto &window:m_windows)if(window.window && !closed.contains(window.window)) {
+        closed.insert(window.window);window.window->close();
+    }
     ++m_epoch;m_phase=QStringLiteral("idle");m_windows.clear();m_documents.clear();m_command=0;emit changed();emit finished(true,{});emit accepted();
 }

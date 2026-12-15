@@ -737,6 +737,7 @@ private slots:
     void closeReviewAndFailedOrStaleSavesKeepTheDocumentOpen();
     void signedCloseCopyCancellationAndSuccessProtectTheOriginal();
     void quitCollectsEveryWindowBeforeCancelOrDiscard();
+    void quitCollectsIndependentDocumentSurfacesInTheSameWindow();
     void quitSavesInactiveTabsAndCollectsAllCopyDestinationsBeforeWriting();
     void quitDiscardFailureKeepsEveryDocumentDraftAndRecoveryBytes();
     void quitLateDraftCancelsTheExactCommittedBatchAndPreservesRecovery();

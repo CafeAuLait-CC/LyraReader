@@ -12,6 +12,10 @@ ApplicationWindow {
     signal cancelContentGesture()
     objectName: "readerWindow"
     visible: true
+    Component.onCompleted: {
+        if(session && !session.attachReaderSurface(root,root))
+            console.error("The reader surface could not attach to its owning window.");
+    }
     width: 1200
     height: 820
     minimumWidth: 640

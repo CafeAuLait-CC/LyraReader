@@ -21,6 +21,8 @@
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QWindow>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QDesktopServices>
 #include <QCryptographicHash>
 #include <QSaveFile>
@@ -239,9 +241,20 @@ WorkspaceController::~WorkspaceController() {
 }
 QList<WorkspaceController *> WorkspaceController::allWorkspaces(){return workspaces();}
 QWindow *WorkspaceController::readerWindow()const {
+    if(m_readerSurface && m_readerWindow)return m_readerWindow;
     for(auto *window:QGuiApplication::topLevelWindows())
         if(window->objectName()==QStringLiteral("readerWindow") && window->property("session").value<WorkspaceController *>()==this)return window;
     return nullptr;
+}
+QObject *WorkspaceController::readerSurface()const {
+    return m_readerSurface && m_readerWindow ? m_readerSurface.data() : readerWindow();
+}
+bool WorkspaceController::attachReaderSurface(QObject *surface,QWindow *window) {
+    if(!surface || !window || surface->property("session").value<WorkspaceController *>()!=this)return false;
+    if(m_readerSurface && (m_readerSurface!=surface || m_readerWindow!=window))return false;
+    auto *item=qobject_cast<QQuickItem *>(surface);
+    if(surface!=window && (!item || item->window()!=window))return false;
+    m_readerSurface=surface;m_readerWindow=window;return true;
 }
 QVariantList WorkspaceController::tabTransferTargets()const {
     QVariantList result;int number=0;

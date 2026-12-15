@@ -411,6 +411,72 @@ void ReaderChecks::signedCloseCopyCancellationAndSuccessProtectTheOriginal() {
         QVERIFY(source.open(QIODevice::ReadOnly));QCOMPARE(source.readAll(),original);ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(copy));QTRY_VERIFY_WITH_TIMEOUT(reopened.pageCount()>0,10000);QTRY_COMPARE_WITH_TIMEOUT(reopened.pendingCommands(),0,10000);QVERIFY(!reopened.data().value("signature_status").toMap().value("signed").toBool());QVERIFY(!reopened.hasUnsavedChanges());QCOMPARE(reopened.data().value("marks").toMap().value("bookmarks").toList().first().toMap().value("title").toString(),QString("Unsigned copy bookmark"));
     }
 
+void ReaderChecks::quitCollectsIndependentDocumentSurfacesInTheSameWindow() {
+    QTemporaryDir scratch;QVERIFY(scratch.isValid());
+    const auto firstPath=scratch.filePath("primary.pdf"),secondPath=scratch.filePath("secondary.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",firstPath));
+    QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",secondPath));
+    NativeCorpus::Viewer view;QVERIFY(view.window);
+    WorkspaceController secondary;
+    QQmlComponent component(&view.engine);
+    component.setData(R"QML(import QtQuick
+        Item {
+            required property var session
+            property bool closeApproved: false
+            property int preparations: 0
+            property int saves: 0
+            function prepareForQuit() { ++preparations; return true; }
+            function prepareQuitSave(operation) { ++saves; return {current_page: 2}; }
+            function prepareDiscardForQuit() {}
+        }
+    )QML",QUrl("qrc:/test/SecondaryDocumentSurface.qml"));
+    QScopedPointer<QObject> surface(component.createWithInitialProperties({{"session",QVariant::fromValue(&secondary)}}));
+    QVERIFY2(surface,qPrintable(component.errorString()));
+    auto *item=qobject_cast<QQuickItem *>(surface.data());QVERIFY(item);
+    item->setParentItem(view.window->contentItem());
+    QVERIFY(secondary.attachReaderSurface(item,view.window));
+    QCOMPARE(secondary.readerWindow(),view.window);
+    QCOMPARE(secondary.readerSurface(),item);
+    QCOMPARE(view.workspace.readerSurface(),view.window);
+    QVERIFY(!view.workspace.attachReaderSurface(item,view.window));
+    QQuickWindow unrelated;
+    QVERIFY(!secondary.attachReaderSurface(item,&unrelated));
+    view.workspace.openFile(QUrl::fromLocalFile(firstPath));
+    secondary.openFile(QUrl::fromLocalFile(secondPath));
+    auto *first=view.workspace.activeReader(),*second=secondary.activeReader();
+    QTRY_COMPARE_WITH_TIMEOUT(first->pageCount(),1,10000);
+    QTRY_COMPARE_WITH_TIMEOUT(second->pageCount(),3,10000);
+    QTRY_COMPARE_WITH_TIMEOUT(first->pendingCommands()+second->pendingCommands(),0,10000);
+    first->submit("bookmark_create",{{"page",0},{"title","Primary pane mark"},{"yPt",10}});
+    second->submit("bookmark_create",{{"page",2},{"title","Secondary pane mark"},{"yPt",20}});
+    QTRY_COMPARE_WITH_TIMEOUT(first->pendingCommands()+second->pendingCommands(),0,10000);
+    auto *quit=view.workspace.quitCoordinator();QSignalSpy accepted(quit,&QuitCoordinator::accepted);
+    const auto cleanup=qScopeGuard([&]{quit->cancel();});
+    secondary.requestQuit();
+    QTRY_COMPARE_WITH_TIMEOUT(quit->phase(),QString("prompt"),10000);
+    QCOMPARE(quit->documents().size(),2);
+    QVERIFY(view.window->contentItem()->isEnabled());
+    QCOMPARE(surface->property("preparations").toInt(),1);
+    quit->cancel();QVERIFY(!quit->busy());
+    QVERIFY(view.window->isVisible());
+    QVERIFY(first->hasUnsavedChanges() && second->hasUnsavedChanges());
+    secondary.requestQuit();QTRY_COMPARE_WITH_TIMEOUT(quit->phase(),QString("prompt"),10000);
+    quit->decide("save");
+    QTRY_COMPARE_WITH_TIMEOUT(accepted.count(),1,15000);
+    QVERIFY(!view.window->isVisible());
+    QCOMPARE(surface->property("saves").toInt(),1);
+    QVERIFY(surface->property("closeApproved").toBool());
+    QVERIFY(!first->hasUnsavedChanges() && !second->hasUnsavedChanges());
+    ReaderController reopened;
+    reopened.openFile(QUrl::fromLocalFile(secondPath));
+    QTRY_COMPARE_WITH_TIMEOUT(reopened.pageCount(),3,10000);
+    QTRY_COMPARE_WITH_TIMEOUT(reopened.pendingCommands(),0,10000);
+    QCOMPARE(reopened.data().value("marks").toMap().value("bookmarks").toList().first().toMap().value("title").toString(),QString("Secondary pane mark"));
+    item->setParentItem(nullptr);surface.reset();
+    QVERIFY(!secondary.readerWindow());
+    QVERIFY(!secondary.readerSurface());
+}
+
 void ReaderChecks::quitCollectsEveryWindowBeforeCancelOrDiscard() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());
         const auto firstPath=scratch.path()+"/quit-first.pdf",secondPath=scratch.path()+"/quit-second.pdf";
