@@ -146,6 +146,11 @@ and rejecting failures or incomplete shard coverage. XML, coverage, and build di
 are retained as versioned artifacts. These offscreen/loader gates do not prove native
 GPU presentation or desktop integration.
 
+Focused Qt checks also validate native-density texel coverage on isolated Mesa OpenGL
+and Vulkan surfaces at DPR 1 and simulated DPR 1.25. These software-driver checks
+catch sampling regressions without claiming physical GPU/display or desktop-input
+coverage.
+
 Cold Qt builds compile Rust and independent C++ objects concurrently; final links wait
 for the matching Rust library. CI uses Ninja with two C++ compile slots alongside two
 Cargo workers. Qt checks keep one ordered `ReaderChecks` registry, with declarations in
