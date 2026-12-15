@@ -99,7 +99,7 @@ ReaderController::ReaderController(QObject *parent) : QObject(parent),m_cachePre
     summaryHistoryObservers().append(this);
     connect(this,&ReaderController::dataChanged,this,[this]{m_outlineModel.setEntries(m_data.value(QStringLiteral("outline")).toList());});
     connect(this,&ReaderController::documentReset,this,[this]{m_outlineModel.setEntries({});});
-    initAi();initPassages();
+    initAi();initPassages();initDocumentSelection();
     connect(this,&ReaderController::dataChanged,this,&ReaderController::unsavedChangesChanged);
     connect(this,&ReaderController::noteDraftsChanged,this,&ReaderController::unsavedChangesChanged);
     connect(this,&ReaderController::editDraftsChanged,this,&ReaderController::unsavedChangesChanged);
@@ -110,7 +110,7 @@ bool ReaderController::hasUnsavedChanges()const {
     return marks.value(QStringLiteral("page_pending")).toBool() ||
         (!localOnly && marks.value(QStringLiteral("pdf_dirty")).toBool()) || !m_noteDrafts.isEmpty() || hasEditDrafts();
 }
-ReaderController::~ReaderController(){abandonDocumentSummary();summaryHistoryObservers().removeIf([this](const auto &reader){return !reader || reader==this;});abandonTranslations();abandonSummaryBatch();m_indexCancellation->store(true);if(m_aiRegionPaperCancel)m_aiRegionPaperCancel->store(true);RasterJobs::cancel(m_aiRegionJob);clearRasterCache();NativeImageProvider::unregisterSource(m_contentSourceKey);}
+ReaderController::~ReaderController(){if(m_selectionCancellation)m_selectionCancellation->store(true);abandonDocumentSummary();summaryHistoryObservers().removeIf([this](const auto &reader){return !reader || reader==this;});abandonTranslations();abandonSummaryBatch();m_indexCancellation->store(true);if(m_aiRegionPaperCancel)m_aiRegionPaperCancel->store(true);RasterJobs::cancel(m_aiRegionJob);clearRasterCache();NativeImageProvider::unregisterSource(m_contentSourceKey);}
 void ReaderController::abandonDocumentSummary() {
     const auto document=m_document;const auto owner=m_aiSummaryOwner;
     m_aiSummaryOwner.clear();m_aiSummaryCancelId=0;

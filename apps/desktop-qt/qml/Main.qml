@@ -209,7 +209,7 @@ ApplicationWindow {
     }
     readonly property var translationSelectionContext: {
         const reader=currentReader,range=selection;
-        if(!reader || !range)return null;
+        if(!reader || !range || crossPageSelection(range))return null;
         // Published target ranges and cache metadata come from Rust. This binding only
         // resolves the native action and never refreshes a connection or creates a plan.
         const state=reader.translationState,overlays=reader.translationOverlays,text=reader.textPages;
@@ -237,6 +237,11 @@ ApplicationWindow {
         return qsTr("Translate");
     }
     function performTranslationAction(context) {
+        if(crossPageSelection(selection)) {
+            const text=selectedTextResult();if(text.error!==undefined){operationStatus=text.error;return false;}
+            currentReader.setAiInput("inplace",false);currentReader.setAiInput("translationScope","selection");
+            openAiWorkspace("translation");aiContent.prepareFromUi();return true;
+        }
         const live=translationSelectionContext;
         if(!context)context=live;
         if(!context || !live || context.reader!==currentReader || context.generation!==live.generation
@@ -445,6 +450,7 @@ ApplicationWindow {
     property var pendingDrawnSignature: null
     property var pendingDrawnGeneration: null
     onAnnotationToolChanged: {
+        if(deferredSelectionMarkup && deferredSelectionMarkup.kind!==annotationTool)deferredSelectionMarkup=null;
         if (annotationTool !== "eraser")
             cancelErase();
         if (annotationTool !== "stamp")
@@ -457,6 +463,54 @@ ApplicationWindow {
     property string layoutMode: "Continuous"
     property real pageGap: 12
     property var selection: null
+    property var deferredSelectionMarkup: null
+    property var selectionOwner: null
+    property bool selectionPointerPending: false
+    function selectionEndpoints(range) {
+        if(!range)return null;
+        return {anchorPage:range.anchorPage===undefined ? range.page : range.anchorPage,
+            anchorIndex:range.anchorIndex===undefined ? range.start : range.anchorIndex,
+            endPage:range.endPage===undefined ? range.page : range.endPage,
+            endIndex:range.endIndex===undefined ? range.end : range.endIndex};
+    }
+    function selectionKey(range) {return JSON.stringify(selectionEndpoints(range));}
+    function selectionCoverageKey(range) {
+        const e=selectionEndpoints(range);if(!e)return "";
+        return JSON.stringify(e.anchorPage<e.endPage || (e.anchorPage===e.endPage && e.anchorIndex<=e.endIndex)
+            ? [e.anchorPage,e.anchorIndex,e.endPage,e.endIndex] : [e.endPage,e.endIndex,e.anchorPage,e.anchorIndex]);
+    }
+    function crossPageSelection(range) {
+        const endpoints=selectionEndpoints(range);
+        return endpoints && endpoints.anchorPage!==endpoints.endPage;
+    }
+    readonly property var documentSelectionState: currentReader ? currentReader.documentSelection : ({})
+    function resolvedDocumentSelection(range) {
+        const state=documentSelectionState,request=state.request,e=selectionEndpoints(range);
+        return request && e && selectionCoverageKey(range)===selectionCoverageKey({anchorPage:request.anchor_page,
+            anchorIndex:request.anchor_index,endPage:request.end_page,endIndex:request.end_index}) ? state : null;
+    }
+    function selectionFragment(page) {
+        if(!selection)return null;
+        if(!crossPageSelection(selection))return selection.page===page ? selection : null;
+        const state=resolvedDocumentSelection(selection);
+        if(!state || state.pending || state.error)return null;
+        const fragment=(state.selection.fragments || []).find(function(f){return f.page===page;});
+        const geometry=(state.geometry || []).find(function(f){return f.page===page;});
+        return fragment && geometry ? Object.assign({},fragment,{rects:geometry.rects.map(function(r){
+            return {x:r.x_pt,y:r.y_pt,width:r.width_pt,height:r.height_pt};
+        })}) : null;
+    }
+    onSelectionChanged: {
+        if(deferredSelectionMarkup && deferredSelectionMarkup.key!==selectionKey(selection))deferredSelectionMarkup=null;
+        if(selectionOwner && selectionOwner!==currentReader)selectionOwner.clearDocumentSelection();
+        selectionOwner=currentReader;
+        if(!currentReader)return;
+        if(crossPageSelection(selection)) {
+            const e=selectionEndpoints(selection);
+            currentReader.requestDocumentSelection(e.anchorPage,e.anchorIndex,e.endPage,e.endIndex);
+        } else currentReader.clearDocumentSelection();
+    }
+
     property string searchQuery: ""
     property var searchResults: []
     property int searchIndex: -1
@@ -1187,9 +1241,28 @@ ApplicationWindow {
         searchIndex = (searchIndex + delta + searchResults.length) % searchResults.length;
         navigate(activeSearchHit.page);
     }
+    Connections {
+        target: root.currentReader
+        function onDocumentSelectionChanged() {
+            const deferred=root.deferredSelectionMarkup;
+            if(deferred && deferred.key===root.selectionKey(root.selection) && !root.documentSelectionState.pending
+                && root.annotationTool===deferred.kind) {
+                root.deferredSelectionMarkup=null;root.markSelection(deferred.kind);
+            }
+        }
+    }
     function selectedTextResult(range) {
         if (range === undefined) range = selection;
         if (!range)return {text:""};
+        if(selectionPointerPending)return {error:qsTr("The selected text is still loading.")};
+        if(crossPageSelection(range)) {
+            const state=resolvedDocumentSelection(range);
+            if(!state || state.pending)return {error:qsTr("The selected pages are still loading.")};
+            if(state.error)return {error:state.error};
+            if(!state.selection || !state.selection.text_complete || state.selection.missing_pages.length)
+                return {error:qsTr("The selected pages are still loading.")};
+            return {text:state.selection.text,normalized:true};
+        }
         const text=currentReader.textPages[range.page.toString()];
         if(!text)return {error:qsTr("The page text is still loading. Try the selection again.")};
         const cached=currentReader.selectionText(range.page,range.start,range.end);
@@ -1206,7 +1279,7 @@ ApplicationWindow {
         const raw=selectedTextResult();
         if(raw.error!==undefined){operationStatus=raw.error;return;}
         if(!raw.text.length){operationStatus=qsTr("The selection contains no selectable text.");return;}
-        const copied=currentReader.normalizedCopiedText(raw.text);
+        const copied=raw.normalized ? raw : currentReader.normalizedCopiedText(raw.text);
         if(copied.error!==undefined){operationStatus=copied.error;return;}
         session.copyText(copied.text);operationStatus=qsTr("Selection copied.");
     }
@@ -1672,6 +1745,13 @@ ApplicationWindow {
     function markSelectionForRedaction() {
         if (!selection || !canRedact)
             return;
+        if(crossPageSelection(selection)) {
+            const text=selectedTextResult();if(text.error!==undefined){operationStatus=text.error;return;}
+            const state=resolvedDocumentSelection(selection);
+            for(const geometry of state.geometry || [])for(const rect of geometry.rects)
+                addRedaction(geometry.page,{x:rect.x_pt,y:rect.y_pt,width:rect.width_pt,height:rect.height_pt});
+            selection=null;return;
+        }
         const text = currentReader.textPages[selection.page.toString()];
         if (!text)
             return;
@@ -1685,6 +1765,21 @@ ApplicationWindow {
     function markSelection(kind) {
         if (blockXfaWrite()) return;
         if (!selection)return;
+        if(crossPageSelection(selection)) {
+            const state=resolvedDocumentSelection(selection);
+            if(selectionPointerPending || !state || state.pending) {
+                deferredSelectionMarkup={kind:kind,key:selectionKey(selection)};return;
+            }
+            if(state.error){operationStatus=state.error;return;}
+            const e=selectionEndpoints(selection),range=selection;
+            const fragments=(state.selection.fragments || []).map(function(f){return selectionFragment(f.page);});
+            pendingTextMarkup={kind:kind,color:markupColor,range:range,fragments:fragments,
+                generation:currentReader.documentGeneration,
+                request:currentReader.submit("mark_selection",{anchor_page:e.anchorPage,anchor_index:e.anchorIndex,
+                    end_page:e.endPage,end_index:e.endIndex,kind:kind,color:markupColor,fragments:state.selection.fragments,
+                    expected_revision:currentReader.data.document_revision})};
+            deferredSelectionMarkup=null;selection=null;return;
+        }
         const entry={kind:kind,page:selection.page,start:Math.min(selection.start,selection.end),
             end:Math.max(selection.start,selection.end),color:markupColor,note:""};
         pendingTextMarkup = Object.assign({},entry,{
@@ -2564,7 +2659,7 @@ ApplicationWindow {
     }
     Shortcut {
         sequences: [StandardKey.Copy]
-        enabled: root.documentKeysEnabled && (!!root.selection && root.activeFocusItem && root.activeFocusItem.objectName === "pdfPointer")
+        enabled: root.documentKeysEnabled && (!!root.selection && root.activeFocusItem && ["pdfPointer","documentSelectionPointer"].indexOf(root.activeFocusItem.objectName)>=0)
         onActivated: root.copySelection()
     }
     Shortcut {
@@ -3247,7 +3342,7 @@ ApplicationWindow {
             if (textMarkup) {
                 root.pendingTextMarkup=null;
                 if (error.length && !root.selection && root.annotationTool===textMarkup.kind)
-                    root.selection={page:textMarkup.page,start:textMarkup.start,end:textMarkup.end};
+                    root.selection=textMarkup.range || {page:textMarkup.page,start:textMarkup.start,end:textMarkup.end};
             }
             if (op.indexOf("ink_erase_") === 0) {
                 if (id !== root.eraserPending || !root.eraserToken.length)

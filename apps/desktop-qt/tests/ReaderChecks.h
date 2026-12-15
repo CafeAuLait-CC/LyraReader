@@ -15,6 +15,8 @@ private:
 private slots:
     void init();
     void initTestCase();
+    void documentSelectionsKeepSharedCopyGeometryAndCancelLatestWork();
+    void documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows();
     void nativeHandoffInteractiveSmoke();
     void prereadingPoliciesConsumeTheExplicitTaskWithoutSendingItOnCompletion_data();
     void prereadingPoliciesConsumeTheExplicitTaskWithoutSendingItOnCompletion();

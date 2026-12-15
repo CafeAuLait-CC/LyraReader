@@ -1662,6 +1662,27 @@ impl Marks {
         let mut selected_id = None;
         match op {
             "marks" => {}
+            "mark_selection" => {
+                if r["expected_revision"].as_str() != Some(document.path().as_str()) {
+                    return Err("The document revision changed. Select the passage again.".into());
+                }
+                let mut entries = crate::selection::markup_entries(document, r)?;
+                for entry in &mut entries {
+                    entry["id"] = json!(uuid()?);
+                    entry["createdAt"] = json!(now());
+                    if !validate(entry, self.page_count)? {
+                        return Err("Unsupported selection annotation schema".into());
+                    }
+                }
+                selected_id = entries
+                    .first()
+                    .and_then(|entry| entry["id"].as_str())
+                    .map(str::to_owned);
+                self.change(|state| {
+                    state.entries.extend(entries.into_iter().map(Entry::Known));
+                    Ok(())
+                })?;
+            }
             "mark_create" => {
                 let mut entry = r["entry"].clone();
                 entry["id"] = json!(uuid()?);

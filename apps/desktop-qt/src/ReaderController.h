@@ -13,6 +13,7 @@
 #include <QVariantList>
 #include <QVariantMap>
 #include <memory>
+#include <atomic>
 class CommandQueue;
 class NativeRasterSource;
 class ReadingTermController;
@@ -77,6 +78,7 @@ class ReaderController : public QObject {
     Q_PROPERTY(QVariantMap metadataDraft READ metadataDraft WRITE setMetadataDraft NOTIFY metadataDraftChanged)
     Q_PROPERTY(QVariantMap documentPropertiesDraft READ documentPropertiesDraft WRITE setDocumentPropertiesDraft NOTIFY documentPropertiesDraftChanged)
     Q_PROPERTY(QVariantMap annotationPassages READ annotationPassages NOTIFY annotationPassagesChanged)
+    Q_PROPERTY(QVariantMap documentSelection READ documentSelection NOTIFY documentSelectionChanged)
     Q_PROPERTY(QVariantMap textPages READ textPages NOTIFY textPagesChanged)
     Q_PROPERTY(int pendingCommands READ pendingCommands NOTIFY commandsChanged)
     Q_PROPERTY(QString title READ title NOTIFY documentChanged)
@@ -238,6 +240,10 @@ public:
     Q_INVOKABLE void dismissError();
     Q_INVOKABLE bool checkExternalDocument(bool force=false);
     Q_INVOKABLE quint64 submit(const QString &operation, const QVariantMap &arguments = {});
+    QVariantMap documentSelection() const {return m_selectionState;}
+    Q_INVOKABLE quint64 requestDocumentSelection(int anchorPage,int anchorIndex,int endPage,int endIndex);
+    Q_INVOKABLE void clearDocumentSelection();
+    Q_INVOKABLE QVariantMap selectionHit(int page,double x,double y,bool extending=false) const;
     Q_INVOKABLE void requestText(int page);
     Q_INVOKABLE quint64 requestNoteMarkers(int page, const QVariantList &entries);
     Q_INVOKABLE QVariantMap selectionText(int page,int start,int end) const;
@@ -316,10 +322,20 @@ signals:
     void regionNoteDraftChanged();
     void readingNoteAutosaveFinished(const QString &noteId,const QVariantMap &note,const QString &error);
     void readingNotesSynced(const QVariantMap &result,const QString &error);
+    void documentSelectionChanged();
     void textPagesChanged();
     void noteMarkersReady(quint64 request, int page, const QVariantList &markers, const QString &error);
     void commandsChanged();
 private:
+    void initDocumentSelection();
+    void startDocumentSelection();
+    void prepareSelectionMargins();
+    bool m_selectionMarginsRunning=false;
+    std::weak_ptr<NativeRasterSource> m_selectionMarginSource;
+    QVariantMap m_selectionState,m_selectionWanted;
+    quint64 m_selectionSequence=0;
+    bool m_selectionRunning=false;
+    std::shared_ptr<std::atomic_bool> m_selectionCancellation;
     bool m_externalChecking=false;
     void initPassages();
     void cachePassageFrame(int page,QVariantMap frame);

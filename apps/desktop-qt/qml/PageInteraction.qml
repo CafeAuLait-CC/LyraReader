@@ -45,14 +45,19 @@ Item {
         chars: [],
         text: ""
     }
-    readonly property var activeRange: app.selection && app.selection.page === page ? app.selection : null
+    readonly property var activeRange: app.selectionFragment(page)
     readonly property var pendingRange: {
         const pending=app.pendingTextMarkup;
-        return pending && pending.page===page && pending.generation===app.currentReader.documentGeneration ? pending : null;
+        if(!pending || pending.generation!==app.currentReader.documentGeneration)return null;
+        if(pending.fragments) {
+            const fragment=pending.fragments.find(function(f){return f && f.page===page;});
+            return fragment ? Object.assign({},fragment,{kind:pending.kind,color:pending.color}) : null;
+        }
+        return pending.page===page ? pending : null;
     }
     readonly property var displayedRange: activeRange || pendingRange
-    readonly property var selectedRects: displayedRange && textPage.chars.length
-                                         ? app.currentReader.selectionRects(page, displayedRange.start, displayedRange.end) : []
+    readonly property var selectedRects: displayedRange && (displayedRange.rects || textPage.chars.length)
+                                         ? (displayedRange.rects || app.currentReader.selectionRects(page, displayedRange.start, displayedRange.end)) : []
     readonly property bool markupSelection: (!activeRange && pendingRange !== null) || app.isTextMarkup(app.annotationTool)
     readonly property var searchRects: app.activeSearchHit && app.activeSearchHit.page === page ? Logic.quads(textPage.chars, app.activeSearchHit.start, app.activeSearchHit.end - 1) : []
     Component.onCompleted: app.currentReader.requestText(page)
@@ -290,6 +295,12 @@ Item {
                 app.beginErase(page, p);
                 return;
             }
+            // Preserve the page's original double-click word/editor delivery.
+            if(!(mouse.flags & Qt.MouseEventCreatedDoubleClick)
+                && (gestureTool==="select" || app.isTextMarkup(gestureTool))
+                && app.documentCanvas.beginDocumentSelection(pointer,Qt.point(mouse.x,mouse.y))) {
+                gestureTool="documentSelection";return;
+            }
             start = Logic.nearestCharacter(annotationLayer.textPage.chars, p.x, p.y,annotationLayer.textPage.selection_excluded_indices);
             if (gestureTool === "stamp" || gestureTool === "signature") {
                 app.selection = null;
@@ -363,7 +374,7 @@ Item {
                 };
         }
         onReleased: function (mouse) {
-            if (mouse.button !== Qt.LeftButton || gestureTool === "canceled")
+            if (mouse.button !== Qt.LeftButton || gestureTool === "canceled" || gestureTool === "documentSelection")
                 return;
             if(gestureOwner!==app.currentReader || gestureGeneration!==app.currentReader.documentGeneration){gestureTool="canceled";editBase=null;points=[];return;}
             if(gestureTool==="region") {
@@ -413,6 +424,7 @@ Item {
                 app.selectionFinished();
         }
         onCanceled: {
+            if(gestureTool==="documentSelection")return;
             if(gestureOwner!==app.currentReader || gestureGeneration!==app.currentReader.documentGeneration)return;
             app.cancelRegionSelection();
             app.annotationDraft = null;

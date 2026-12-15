@@ -15,7 +15,7 @@ Pane {
     property bool partial: false
     property bool expanded: false
     property string fullText: ""
-    readonly property string rangeIdentity: range ? [range.page, range.start, range.end].join(":") : ""
+    readonly property string rangeIdentity: range ? app.selectionCoverageKey(range) : ""
     readonly property var owner: app.currentReader
     readonly property double ownerGeneration: owner ? owner.documentGeneration : 0
     function resetTextSelection() {
