@@ -3869,3 +3869,120 @@ void ReaderChecks::ordinaryDocumentEdgesUseSharedSpacingAndCanonicalAnchors() {
         const auto directory=qEnvironmentVariable("LYRA_READER_CHECK_SNAPSHOTS");
         if(!directory.isEmpty() && layout=="Continuous" && percent==100)QVERIFY(window->grabWindow().save(directory+"/ordinary-edge-spacing.png"));
     }
+
+void ReaderChecks::focusModePreservesChromeEditorsAndFittedReading_data() {
+    QTest::addColumn<bool>("fitted");QTest::addColumn<QString>("appearance");QTest::addColumn<int>("width");QTest::addColumn<bool>("reducedMotion");
+    QTest::newRow("percentage-light")<<false<<QString("light")<<1300<<true;
+    QTest::newRow("percentage-dark-narrow")<<false<<QString("dark")<<700<<true;
+    QTest::newRow("fitted-page")<<true<<QString("light")<<1300<<true;
+    QTest::newRow("percentage-motion")<<false<<QString("light")<<1300<<false;
+}
+
+void ReaderChecks::focusModePreservesChromeEditorsAndFittedReading() {
+    QFETCH(bool,fitted);QFETCH(QString,appearance);QFETCH(int,width);QFETCH(bool,reducedMotion);
+    ReadingPreferenceGuard preferences;
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property|Cannot assign).*"));
+    QTemporaryDir scratch;QVERIFY(scratch.isValid());
+    const auto path=scratch.filePath("focus.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+    NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(width,700);
+    window->setProperty("appearance",appearance);window->setProperty("reduceMotion",reducedMotion);
+    auto *action=window->findChild<QObject *>("focusModeAction");QVERIFY(action);QVERIFY(!action->property("enabled").toBool());
+    QVERIFY(QMetaObject::invokeMethod(window,"toggleFocusReadingMode"));QVERIFY(!window->property("focusReadingMode").toBool());
+    view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+    QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
+    const auto secondPath=scratch.filePath("second-focus.pdf");QVERIFY(QFile::copy(path,secondPath));
+    view.workspace.openFile(QUrl::fromLocalFile(secondPath));
+    QTRY_VERIFY(view.workspace.activeReader()->pageCount()==3 && !view.workspace.activeReader()->pendingCommands());
+    view.workspace.selectTab(0);QCOMPARE(view.workspace.activeReader(),reader);QVERIFY(settleReaderViewport(window));
+    window->setProperty("sidebarVisible",true);window->setProperty("sidebarTab","outline");
+    window->setProperty("aiPanelVisible",true);window->setProperty("searchQuery","Unsent local query");
+    window->setProperty("secondaryRow","lyra");QVERIFY(settleReaderViewport(window));
+    if(fitted)QVERIFY(QMetaObject::invokeMethod(window,"fitPage"));
+    else QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,1.15),Q_ARG(QVariant,180),Q_ARG(QVariant,160)));
+    QVERIFY(settleReaderViewport(window));
+    QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,1),Q_ARG(QVariant,120)));QVERIFY(settleReaderViewport(window));
+    auto *canvas=visualItem(window->contentItem(),"documentCanvas");QVERIFY(canvas);
+    const auto anchor=[&]{QVariant v;QMetaObject::invokeMethod(canvas,"viewportAnchor",Q_RETURN_ARG(QVariant,v),Q_ARG(QVariant,0));return v.toMap();};
+    const auto before=anchor();const auto zoom=window->property("zoom");const auto fit=reader->fitPresentation();const auto frame=window->geometry();
+    auto *sidebar=visualItem(window->contentItem(),"readerSidebar");auto *dock=visualItem(window->contentItem(),"aiDock");QVERIFY(sidebar && dock);
+    auto *title=visualItem(window->contentItem(),"focusModeTitleBar"),*exit=visualItem(window->contentItem(),"focusModeExit");QVERIFY(title && exit);
+    auto *tab=visualItem(window->contentItem(),"readerTabRow"),*tools=visualItem(window->contentItem(),"primaryTools");QVERIFY(tab && tools);
+    auto *secondary=visualItem(window->contentItem(),"secondaryTools");QVERIFY(secondary);
+    auto enter=[&]{return QMetaObject::invokeMethod(window,"setFocusReadingMode",Q_ARG(QVariant,true));};
+    QVERIFY(enter());QTRY_VERIFY(title->isVisible() && !tab->isVisible() && !tools->isVisible() && !secondary->isVisible());
+    QVERIFY(settleReaderViewport(window));QCOMPARE(window->geometry(),frame);QCOMPARE(window->property("zoom"),zoom);QCOMPARE(reader->fitPresentation(),fit);
+    QCOMPARE(anchor().value("page"),before.value("page"));QVERIFY(std::abs(anchor().value("y").toDouble()-before.value("y").toDouble())<.5);
+    QVERIFY(window->property("sidebarVisible").toBool());QVERIFY(window->property("aiPanelVisible").toBool());
+    QCOMPARE(window->property("sidebarTab").toString(),QString("outline"));QCOMPARE(window->property("secondaryRow").toString(),QString("lyra"));
+    QCOMPARE(window->property("searchQuery").toString(),QString("Unsent local query"));
+    for(const auto &name:{"leftSidebarDrawer","searchSidebarDrawer","editSidebarDrawer","fillSidebarDrawer","aiSidebarDrawer"}) {
+        auto *drawer=visualItem(window->contentItem(),name);QVERIFY(drawer);QVERIFY(!drawer->property("expanded").toBool());
+    }
+    // A live editor retains its text and owns Escape, including edits made in this mode.
+    QQmlComponent component(&view.engine);component.setData("import QtQuick; import QtQuick.Controls; TextArea { width:200; height:60; text: \"Local draft\" }",QUrl());
+    QScopedPointer<QObject> editing(component.create());QVERIFY2(editing,qPrintable(component.errorString()));
+    auto *editor=qobject_cast<QQuickItem *>(editing.data());QVERIFY(editor);editor->setParentItem(window->contentItem());editor->forceActiveFocus();
+    QTRY_VERIFY(editor->hasActiveFocus());QTest::keyClick(window,Qt::Key_Escape);QVERIFY(window->property("focusReadingMode").toBool());
+    QCOMPARE(editor->property("text").toString(),QString("Local draft"));
+    QQmlComponent popup(&view.engine);popup.setData("import QtQuick; import QtQuick.Controls; Dialog { modal:true; standardButtons:Dialog.Cancel }",QUrl());
+    QScopedPointer<QObject> dialog(popup.create());QVERIFY2(dialog,qPrintable(popup.errorString()));
+    dialog->setProperty("parent",QVariant::fromValue(window->contentItem()));QVERIFY(QMetaObject::invokeMethod(dialog.data(),"open"));
+    QSignalSpy dialogClosed(dialog.data(),SIGNAL(closed()));QVERIFY(dialogClosed.isValid());
+    QTRY_VERIFY(dialog->property("visible").toBool());QTest::keyClick(window,Qt::Key_Escape);
+    QTRY_VERIFY(!dialog->property("visible").toBool());QTRY_COMPARE(dialogClosed.count(),1);QVERIFY(window->property("focusReadingMode").toBool());
+    // This temporary Dialog has no application focus-restoration owner. Qt 6.8
+    // can leave focus on its closed content; establish the live-editor precondition
+    // independently before testing that the real exit button preserves it.
+    editor->forceActiveFocus();QTRY_VERIFY(editor->hasActiveFocus());
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,exit->mapToScene(QPointF(exit->width()/2,exit->height()/2)).toPoint());
+    QTRY_VERIFY(!window->property("focusReadingMode").toBool());QVERIFY(editor->hasActiveFocus());
+    QVERIFY(settleReaderViewport(window));QVERIFY(tab->isVisible() && tools->isVisible() && secondary->isVisible());
+    QCOMPARE(visualItem(window->contentItem(),"readerSidebar"),sidebar);QCOMPARE(visualItem(window->contentItem(),"aiDock"),dock);
+    QCOMPARE(window->property("zoom"),zoom);QCOMPARE(reader->fitPresentation(),fit);QCOMPARE(editor->property("text").toString(),QString("Local draft"));
+    QCOMPARE(anchor().value("page"),before.value("page"));QVERIFY(std::abs(anchor().value("y").toDouble()-before.value("y").toDouble())<.5);
+    editing.reset();QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(window,"focusReadingView"));
+    QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    // Qt can retain a header field as activeFocusItem after its chrome is hidden.
+    // That invisible editor must not swallow the mode's Escape or page keys.
+    auto *search=visualItem(window->contentItem(),"searchField");QVERIFY(search);
+    if(search->isVisible()) {
+        search->forceActiveFocus();QTRY_VERIFY(search->hasActiveFocus());
+        QVERIFY(enter());QTRY_VERIFY(!search->isVisible());
+        QTRY_VERIFY(!search->hasActiveFocus());
+        QVERIFY(!window->property("readingTextInputActive").toBool());
+        QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    }
+    // A retained hidden Interleaf scope has its own Escape handler. It must yield
+    // focus on entry instead of swallowing the mode's key before Shortcut dispatch.
+    auto *hiddenCard=visualItem(window->contentItem(),"aiRegionCard");QVERIFY(hiddenCard);QVERIFY(!hiddenCard->isVisible());
+    hiddenCard->forceActiveFocus();QTRY_VERIFY(hiddenCard->hasActiveFocus());
+    QVERIFY(enter());QTRY_VERIFY(!hiddenCard->hasActiveFocus());
+    QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    // A real resize still feeds the existing fit policy after the mode transition.
+    if(fitted) {
+        const auto old=window->property("zoomPercent").toDouble();const auto oldHeight=window->height();
+        window->resize(window->width(),oldHeight+200);QVERIFY(settleReaderViewport(window));
+        if(window->height()>oldHeight)QTRY_VERIFY(window->property("zoomPercent").toDouble()>old);
+        else qInfo()<<"Compositor retained the tiled height; native resize fitting is not measured by this case.";
+    }
+    QVERIFY(enter());view.workspace.newTab();QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    view.workspace.selectTab(0);QTRY_COMPARE(reader,view.workspace.activeReader());QVERIFY(settleReaderViewport(window));
+    QVERIFY(enter());view.workspace.selectTab(1);QTRY_VERIFY(view.workspace.activeReader()!=reader);QVERIFY(settleReaderViewport(window));QVERIFY(window->property("focusReadingMode").toBool());
+    view.workspace.selectTab(0);QTRY_COMPARE(view.workspace.activeReader(),reader);QVERIFY(window->property("focusReadingMode").toBool());
+    QVERIFY(settleReaderViewport(window));
+    auto *cancelKey=window->findChild<QObject *>("readingCancelShortcut");QVERIFY(cancelKey);
+    if(window->property("documentKeysEnabled").toBool())QTest::keyClick(window,Qt::Key_Escape);
+    else {
+        QVERIFY(!cancelKey->property("enabled").toBool());
+        qInfo()<<"Native shortcut focus unavailable after tab activation; exercise the cancellation command. Native keyboard acceptance is separate.";
+        QVERIFY(QMetaObject::invokeMethod(window,"cancelReadingInteraction"));
+    }
+    QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    // Commands that reveal chrome leave the mode instead of focusing hidden controls.
+    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(window,"focusSearch"));QTRY_VERIFY(!window->property("focusReadingMode").toBool());QVERIFY(window->property("searchVisible").toBool());
+    const bool sidebarWasVisible=window->property("sidebarVisible").toBool();
+    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(window,"toggleSidebar"));QVERIFY(!window->property("focusReadingMode").toBool());QCOMPARE(window->property("sidebarVisible").toBool(),!sidebarWasVisible);
+    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(window,"showAiPanel",Q_ARG(QVariant,true)));QVERIFY(!window->property("focusReadingMode").toBool());QVERIFY(window->property("aiPanelVisible").toBool());
+    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(window,"focusPageNumber"));QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    auto *number=visualItem(window->contentItem(),"pageNumber");QVERIFY(number);QTRY_VERIFY(number->hasActiveFocus());
+}

@@ -45,8 +45,8 @@ development notes. In-place body-text editing and full content editing have sepa
 - **Open and split** — encrypted PDFs open with a secure password field in the reader window; cross-page and
   cross-column selection skips repeated running headers/footers; split the same window into a second
   document or a full-height Lyra pane (chat, summary, translation, notes). The window widens instead
-  of shrinking the primary document; Focus Reading (⇧⌘F) hides the chrome without moving the page or
-  changing zoom, and Escape/title-row exits.
+  of shrinking the primary document; Focus Reading (⇧⌘F on macOS, Ctrl+Shift+F on Qt) hides the chrome
+  without moving the page or changing zoom, and Escape/title-row exits.
 - **Navigate** — original-title outline with live highlighting, annotated thumbnails, document search,
   per-window Back/Forward across preview jumps.
 - **Annotate** — four sliding tool rows (Annotate, Edit, Fill & Sign, Export) with a contextual
@@ -145,6 +145,11 @@ skip builds. Master pushes and manual runs always run the full graph. The establ
 and rejecting failures or incomplete shard coverage. XML, coverage, and build diagnostics
 are retained as versioned artifacts. These offscreen/loader gates do not prove native
 GPU presentation or desktop integration.
+
+Focused Qt checks also validate native-density texel coverage on isolated Mesa OpenGL
+and Vulkan surfaces at DPR 1 and simulated DPR 1.25. These software-driver checks
+catch sampling regressions without claiming physical GPU/display or desktop-input
+coverage.
 
 Cold Qt builds compile Rust and independent C++ objects concurrently; final links wait
 for the matching Rust library. CI uses Ninja with two C++ compile slots alongside two

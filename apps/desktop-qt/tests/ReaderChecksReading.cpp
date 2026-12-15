@@ -2591,3 +2591,142 @@ void ReaderChecks::pageSelectionAdapterMatchesTheSharedTransitionMatrix() {
         QCOMPARE(reader->pageSelectionEditAnchor({3,1,1}),qint64(1));
         QCOMPARE(reader->pageSelectionEditAnchor({}),qint64(-1));
     }
+
+void ReaderChecks::concurrentWindowsKeepFrozenIndexesAndRasterConsumersIndependent() {
+    const auto requestedDuration=qEnvironmentVariable("LYRA_READER_CONCURRENCY_DURATION_MS");
+    bool validDuration=true;const int minimumOverlapMs=requestedDuration.isEmpty()?2000:requestedDuration.toInt(&validDuration);
+    QVERIFY2(validDuration && minimumOverlapMs>=2000 && minimumOverlapMs<=120000,"Concurrency duration must be 2000..120000 ms");
+    QTest::failOnWarning(QRegularExpression(QStringLiteral(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign).*")));
+    // These tickets hold index admission, without inventing an extra worker on
+    // the GUI thread when released during real raster activity.
+    struct QueuedInteractiveAdmission {
+        RasterJobs::Handle ticket=RasterJobs::enqueue();
+        QFuture<void> draining;
+        void release() {
+            if(!ticket)return;
+            RasterJobs::cancel(ticket);
+            draining=QtConcurrent::run(RasterJobs::pool(),[owned=std::move(ticket)]{RasterJobs::Run finished(owned);});
+        }
+        ~QueuedInteractiveAdmission(){release();draining.waitForFinished();}
+    };
+    QTemporaryDir scratch;QVERIFY(scratch.isValid());
+    const auto firstPath=scratch.filePath("first-long.pdf"),secondPath=scratch.filePath("second-long.pdf"),replacementPath=scratch.filePath("replacement-long.pdf"),shortPath=scratch.filePath("short.pdf");
+    QMap<QString,QByteArray> originals;
+    for(const auto &path:{firstPath,secondPath,replacementPath,shortPath}) {
+        QVERIFY(QFile::copy(root+"/tests/fixtures/"+(path==shortPath?"multipage.pdf":"index-past-120.pdf"),path));
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));originals.insert(path,QCryptographicHash::hash(file.readAll(),QCryptographicHash::Sha256));
+    }
+    ReaderWindowFactory factory;
+    QPointer<QQuickWindow> first=factory.createWindow(QUrl::fromLocalFile(firstPath));
+    QPointer<QQuickWindow> second=factory.createWindow(QUrl::fromLocalFile(secondPath));QVERIFY(first && second);
+    for(auto *window:{first.data(),second.data()})window->resize(900,680);
+    QPointer<WorkspaceController> workspace=first->property("session").value<WorkspaceController *>();
+    QPointer<WorkspaceController> other=second->property("session").value<WorkspaceController *>();QVERIFY(workspace && other);
+    QPointer<ReaderController> primary=workspace->activeReader(),independent=other->activeReader();
+    QTRY_VERIFY_WITH_TIMEOUT(primary->pageCount()==130 && independent->pageCount()==130 && !primary->pendingCommands() && !independent->pendingCommands(),15000);
+    QVERIFY(settleReaderViewport(first));QVERIFY(settleReaderViewport(second));
+    auto source=primary->renderSource();QVERIFY(source && source!=independent->renderSource());
+    primary->submit("citations",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(primary->pendingCommands(),0,10000);
+    const auto citations=primary->data().value("citations").toList();QVERIFY(!citations.isEmpty());const auto hit=citations.first().toMap();
+    auto *preview=workspace->preview();QList<QPointer<QQuickWindow>> auxiliaries;
+    for(int i=0;i<2;++i) {
+        preview->openAt(primary,0,hit.value("x_pt").toDouble()+hit.value("width_pt").toDouble()/2,
+            hit.value("y_pt").toDouble()+hit.value("height_pt").toDouble()/2,320,200,1);
+        QTRY_VERIFY_WITH_TIMEOUT(preview->visible() && !preview->loading(),10000);preview->openWindow();
+        QQuickWindow *created=nullptr;
+        for(auto *candidate:first->findChildren<QQuickWindow *>("pdfPreviewWindow"))if(!auxiliaries.contains(candidate))created=candidate;
+        QVERIFY(created);auxiliaries.append(created);QTRY_VERIFY(created->isVisible());
+    }
+    QPointer<QQuickWindow> cancelledWindow=auxiliaries[0],survivor=auxiliaries[1];
+    QPointer<ReaderController> cancelledReader=qobject_cast<ReaderController *>(cancelledWindow->property("previewReader").value<QObject *>());
+    QPointer<ReaderController> frozen=qobject_cast<ReaderController *>(survivor->property("previewReader").value<QObject *>());QVERIFY(cancelledReader && frozen);
+    QTRY_VERIFY_WITH_TIMEOUT(cancelledReader->pageCount()==130 && frozen->pageCount()==130 && !cancelledReader->pendingCommands() && !frozen->pendingCommands(),10000);
+    QCOMPARE(frozen->renderSource(),source);QCOMPARE(cancelledReader->renderSource(),source);QVERIFY(frozen->snapshotReadOnly());
+    QCOMPARE(source->indexStatistics().value("figureSteps").toULongLong(),qulonglong(0));
+    const auto cancelledBefore=source->indexStatistics().value("cancelledQueries").toULongLong();
+    QueuedInteractiveAdmission admission;QVERIFY(admission.ticket);
+    primary->submit("figures");cancelledReader->submit("figures");frozen->submit("figures");independent->submit("figures");
+    QTRY_VERIFY(source->indexStatistics().value("rasterDeferrals").toULongLong()>0);
+    // Cancel two clients of one frozen source. The other snapshot and the other
+    // main window must retain their own cancellation tokens and complete indexes.
+    QVERIFY(cancelledWindow->close());workspace->newTab();
+    QTRY_VERIFY_WITH_TIMEOUT(cancelledWindow.isNull() && cancelledReader.isNull(),10000);
+    QTRY_COMPARE_WITH_TIMEOUT(primary->pendingCommands(),0,10000);
+    QVERIFY(!primary->data().contains("figures"));QVERIFY(primary->error().isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(source->indexStatistics().value("cancelledQueries").toULongLong()>=cancelledBefore+2,10000);
+    admission.release();workspace->selectTab(0);QVERIFY(settleReaderViewport(first));
+    first->setProperty("fitting",false);second->setProperty("fitting",false);survivor->setProperty("fitting",false);
+    const auto primaryRasters=primary->completedRasters(),otherRasters=independent->completedRasters(),snapshotRasters=frozen->completedRasters();
+    int ticks=0;bool invoked=true,primaryClosing=false;QTimer traffic;traffic.setInterval(40);
+    const auto cleanup=qScopeGuard([&]{traffic.stop();if(first)first->close();if(second)second->close();});
+    QObject::connect(&traffic,&QTimer::timeout,&factory,[&] {
+        const int turn=++ticks%3;
+        if(turn==0 && !primaryClosing && first && primary) {
+            invoked &= QMetaObject::invokeMethod(first,"navigate",Q_ARG(QVariant,(ticks*3)%primary->pageCount()),Q_ARG(QVariant,double(ticks%4)*25));
+            if(ticks%9==0)invoked &= QMetaObject::invokeMethod(first,"changeZoom",Q_ARG(QVariant,ticks%18?3.1:3.65),Q_ARG(QVariant,200),Q_ARG(QVariant,180));
+        }else if(turn==1 && second && independent && independent->pageCount()) {
+            invoked &= QMetaObject::invokeMethod(second,"navigate",Q_ARG(QVariant,(ticks*7)%independent->pageCount()),Q_ARG(QVariant,double(ticks%5)*20));
+            if(ticks%9==1)invoked &= QMetaObject::invokeMethod(second,"changeZoom",Q_ARG(QVariant,ticks%18==1?3.2:3.7),Q_ARG(QVariant,200),Q_ARG(QVariant,180));
+        }else if(!primaryClosing && survivor && frozen) {
+            invoked &= QMetaObject::invokeMethod(survivor,"navigate",Q_ARG(QVariant,(ticks*5)%130),Q_ARG(QVariant,double(ticks%3)*30));
+            if(ticks%9==2)invoked &= QMetaObject::invokeMethod(survivor,"changeZoom",Q_ARG(QVariant,ticks%18==2?3.15:3.6),Q_ARG(QVariant,200),Q_ARG(QVariant,180));
+        }
+    });
+    QElapsedTimer overlap;overlap.start();traffic.start();
+    QTRY_VERIFY_WITH_TIMEOUT(frozen->data().contains("figures") && independent->data().contains("figures"),20000);
+    for(auto *reader:{frozen.data(),independent.data()}) {
+        const auto figures=reader->data().value("figures").toList();QCOMPARE(figures.size(),2);
+        QSet<int> pages;for(const auto &value:figures)pages.insert(value.toMap().value("page").toInt());
+        QCOMPARE(pages,QSet<int>({120,124}));QVERIFY(reader->error().isEmpty());
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(ticks>=30 && overlap.elapsed()>=minimumOverlapMs && primary->completedRasters()>primaryRasters
+        && independent->completedRasters()>otherRasters && frozen->completedRasters()>snapshotRasters,minimumOverlapMs+15000);
+    const auto scanSteps=source->indexStatistics().value("figureSteps").toULongLong();QVERIFY(scanSteps>1);
+    QVERIFY(!primary->data().contains("figures"));primary->submit("figures");
+    QTRY_VERIFY_WITH_TIMEOUT(primary->data().contains("figures"),10000);
+    QCOMPARE(source->indexStatistics().value("figureSteps").toULongLong(),scanSteps);
+
+    // Replace a different reader during a fresh index. Its discarded result
+    // must not become data for the replacement or alter either frozen preview.
+    independent->openFile(QUrl::fromLocalFile(replacementPath));QTRY_VERIFY_WITH_TIMEOUT(independent->pageCount()==130 && !independent->pendingCommands(),10000);
+    auto replaced=independent->renderSource();QueuedInteractiveAdmission replacementAdmission;QVERIFY(replacementAdmission.ticket);
+    independent->submit("figures");QTRY_VERIFY(replaced->indexStatistics().value("rasterDeferrals").toULongLong()>0);
+    independent->openFile(QUrl::fromLocalFile(shortPath));
+    QTRY_VERIFY_WITH_TIMEOUT(independent->pageCount()==3 && !independent->pendingCommands(),15000);
+    QVERIFY(!independent->data().contains("figures"));QVERIFY(independent->error().isEmpty());
+    QTRY_VERIFY_WITH_TIMEOUT(replaced->indexStatistics().value("cancelledQueries").toULongLong()>0,10000);replacementAdmission.release();
+    QCOMPARE(frozen->renderSource(),source);QCOMPARE(frozen->pageCount(),130);
+    const auto primaryProgress=primary->completedRasters()-primaryRasters,snapshotProgress=frozen->completedRasters()-snapshotRasters;
+    const auto replacementCancellations=replaced->indexStatistics().value("cancelledQueries").toULongLong();
+    const auto sharedCancelled=source->indexStatistics().value("cancelledQueries").toULongLong()-cancelledBefore;
+    const auto finalIndependentRasters=independent->completedRasters();std::weak_ptr<NativeRasterSource> frozenLifetime=source;
+    frozen->requestPage(4,1.2345);QVERIFY(frozen->pendingRasters()>0);
+    // A pending read can reject the first close event while Main.qml schedules
+    // its existing automatic retry. Acceptance means eventual close and release.
+    primaryClosing=true; // Stop sending new commands to the closing owner; the other window keeps reading.
+    const bool firstCloseAccepted=first->close();
+    QTRY_VERIFY_WITH_TIMEOUT(first.isNull() && survivor.isNull() && primary.isNull() && frozen.isNull(),10000);
+    source.reset();QTRY_VERIFY_WITH_TIMEOUT(frozenLifetime.expired(),10000);
+    QTRY_VERIFY_WITH_TIMEOUT(independent->completedRasters()>finalIndependentRasters,10000);QVERIFY(second && second->isVisible());
+    traffic.stop();QVERIFY(invoked);
+    QVERIFY(QMetaObject::invokeMethod(second,"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,0)));
+    QVERIFY(settleReaderViewport(second));QVERIFY(settleRasterWork(independent));
+    auto *lastPage=visualItem(second->contentItem(),"pdfPage2");QVERIFY(lastPage);
+    QTRY_VERIFY_WITH_TIMEOUT(lastPage->property("refined").toBool() && lastPage->property("texturesReady").toBool(),15000);
+    QVERIFY(!second->grabWindow().isNull());QVERIFY(independent->error().isEmpty());
+    const auto statistics=RasterJobs::statistics();
+    QVERIFY(statistics.value("peakRunning").toInt()<=RasterJobs::maximumRunning);
+    QVERIFY(statistics.value("peakQueued").toInt()<=RasterJobs::maximumQueued);
+    const auto evidence=qEnvironmentVariable("LYRA_READER_CONCURRENCY_OUTPUT");
+    if(!evidence.isEmpty()) {
+        QSaveFile file(evidence);QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto data=QJsonDocument::fromVariant(QVariantMap{{"ticks",ticks},{"minimumOverlapMs",minimumOverlapMs},{"overlapMs",overlap.elapsed()},
+            {"primaryRasters",primaryProgress},{"snapshotRasters",snapshotProgress},{"replacementCancellations",replacementCancellations},{"firstCloseAccepted",firstCloseAccepted},
+            {"figureSteps",scanSteps},{"cancelledSharedQueries",sharedCancelled},{"injectedAdmissions",2},
+            {"independentRasters",independent->completedRasters()-otherRasters},{"rasterJobs",statistics}}).toJson();
+        QCOMPARE(file.write(data),qint64(data.size()));QVERIFY(file.commit());
+    }
+    second->close();QTRY_VERIFY_WITH_TIMEOUT(second.isNull(),10000);
+    QTRY_VERIFY_WITH_TIMEOUT(RasterJobs::liveCounts().running==0 && RasterJobs::liveCounts().queued==0,10000);
+    for(auto it=originals.cbegin();it!=originals.cend();++it){QFile file(it.key());QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(QCryptographicHash::hash(file.readAll(),QCryptographicHash::Sha256),it.value());}
+}

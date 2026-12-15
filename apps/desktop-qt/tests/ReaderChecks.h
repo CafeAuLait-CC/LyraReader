@@ -101,6 +101,8 @@ private slots:
     void nativeTabDropDetachesOnlyOnItsExplicitTargetAndRechecksStaleHits();
     void contentDraftAppliesBeforeAnInactiveTabIsReordered();
     void qmlPreferencesPersistAsValuesAcrossAProcessRestart();
+    void focusModePreservesChromeEditorsAndFittedReading_data();
+    void focusModePreservesChromeEditorsAndFittedReading();
     void readingPresetActionsUpdateDocumentsAndEmptyWindows_data();
     void readingPresetActionsUpdateDocumentsAndEmptyWindows();
     void settingsReasoningControlsNameTheirValuesAndRevealKeyboardFocus_data();
@@ -202,6 +204,7 @@ private slots:
     void coldCitationQueriesUseTheCooperativeReferenceGate();
     void indexQueriesCancelOnTabSwitchTabCloseAndGlobalQuit();
     void previewIndexesShareTheFrozenSourceAndKeepIndependentCancellation();
+    void concurrentWindowsKeepFrozenIndexesAndRasterConsumersIndependent();
     void sharedNavigationControllerKeepsFullPayloadAndTheTwentyEntryPolicy();
     void readingBackForwardRestoresSelectionFractionalZoomAndBothLayoutAnchors_data();
     void readingBackForwardRestoresSelectionFractionalZoomAndBothLayoutAnchors();
@@ -675,6 +678,11 @@ private slots:
     void deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop_data();
     void deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop();
     void exactTilesPreserveLcdInkAtFractionalScenePlacement();
+    void screenPixelSamplingKeepsEveryTexelAtFractionalOrigins_data();
+    void screenPixelSamplingKeepsEveryTexelAtFractionalOrigins();
+    void rhiPixelSamplingTracksSplitPaperAndLiveTransforms_data();
+    void rhiPixelSamplingTracksSplitPaperAndLiveTransforms();
+    void screenPixelSamplingRespectsOffscreenLayerCoordinates();
     void sameTierExactTilesKeepPreviousPixelsUntilReplacement();
     void surfacePlansSeparateExactDensityFromQuarterOctaveCacheKeys();
     void surfaceDensityPlansKeepTheResidentBudgetAndReportRejection();
