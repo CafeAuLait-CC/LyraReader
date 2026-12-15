@@ -104,8 +104,19 @@ fn empty_password_encrypted_pdf_opens_without_a_prompt_and_keeps_its_write_refus
 
 #[test]
 fn a_password_protected_pdf_reports_required_wrong_then_opens() {
-    let file = password_fixture();
-    assert!(file.is_file(), "the committed password fixture is missing");
+    check_password_open(password_fixture());
+}
+
+/// Synthetic text-page.pdf encrypted with lopdf's test-only R5 handler and the public
+/// fixture password. The /Encrypt dictionary was moved directly into the trailer before
+/// saving. PDFium accepts this form even though lopdf expects an indirect reference.
+#[test]
+fn inline_aes256_dictionary_uses_pdfium_for_password_validation() {
+    check_password_open(password_fixture().with_file_name("password-inline-aes256.pdf"));
+}
+
+fn check_password_open(file: PathBuf) {
+    let before = fs::read(&file).expect("read the committed password fixture");
     let engine = LyraReaderEngine::new();
     let path = file.to_string_lossy().into_owned();
 
@@ -157,6 +168,14 @@ fn a_password_protected_pdf_reports_required_wrong_then_opens() {
         .expect("probe opens with the correct password");
     assert_eq!(summary.page_count, 1);
     assert!(summary.is_encrypted);
+    let worker = document
+        .reopen()
+        .expect("reopen the authenticated document");
+    let page = worker
+        .rasterize_page(0, 1.0)
+        .expect("render the first page");
+    assert!(!page.pixels.is_empty());
+    assert_eq!(before, fs::read(file).unwrap());
 }
 
 #[test]

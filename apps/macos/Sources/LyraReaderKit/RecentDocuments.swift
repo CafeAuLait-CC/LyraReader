@@ -156,7 +156,7 @@ struct ReaderHomeView: View {
                         for provider in providers {
                             _ = provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
                                 guard let data, let url = URL(dataRepresentation: data, relativeTo: nil) else { return }
-                                Task { @MainActor in _ = opener.openDocuments([url]) }
+                                Task { @MainActor in opener.acceptDrop([url]) }
                             }
                         }
                         return !providers.isEmpty

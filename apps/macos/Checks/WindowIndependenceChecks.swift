@@ -125,8 +125,9 @@ extension ReaderChecks {
                 "a drag hovering one window shows a hint in that window only")
         let rightTabs = right.state.tabs.count
         require(leftCanvas.performDragOperation(drag), "the drop on the first window is handled")
-        require(left.state.tabs.count == 3 && right.state.tabs.count == rightTabs,
-                "a drop on one window's canvas opens a tab in that window alone")
+        try await eventually("a drop on one window's canvas opens a tab in that window alone") {
+            left.state.tabs.count == 3 && right.state.tabs.count == rightTabs
+        }
         require(right.state.document?.url?.path == b.path,
                 "the other window still shows the document it had")
         require(left.opener.dropHint == nil && right.opener.dropHint == nil,

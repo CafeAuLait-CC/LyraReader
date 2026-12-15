@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import LyraReaderBindings
 import LyraReaderKit
+import SwiftUI
 
 /// Deterministic prompt double: each session returns the scripted responses in order, records
 /// whether the shell asked it to show the wrong-password message, and records dismissal.
@@ -51,6 +52,60 @@ private final class ScriptedPasswordPrompter: PDFPasswordPrompting {
     }
 }
 
+/// Runs inside AppKit's modal mode, which also keeps a broken submit action from hanging CI.
+@MainActor
+private final class PasswordWindowDriver: NSObject {
+    let window: NSWindow
+    let wrong: String
+    let correct: String
+    var attempt = 0
+    var field: NSSecureTextField?
+
+    init(window: NSWindow, wrong: String, correct: String) {
+        self.window = window
+        self.wrong = wrong
+        self.correct = correct
+    }
+
+    @objc func step() {
+        guard NSApp.modalWindow === window, let content = window.contentView,
+              let current = content.subviews.reversed().lazy
+                .filter({ $0.frame == content.bounds })
+                .compactMap({ self.secureField(in: $0) }).first,
+              let editor = current.currentEditor() as? NSTextView,
+              window.firstResponder === editor else {
+            ReaderChecks.fail("FAIL: expected a focused, full-window secure prompt in the reader")
+        }
+        if attempt == 1 || attempt == 2 {
+            ReaderChecks.require(field === current, "a retry keeps the same secure editor")
+        }
+        field = current
+        attempt += 1
+        switch attempt {
+        case 1: break
+        case 2: editor.insertText(wrong, replacementRange: editor.selectedRange())
+        case 3:
+            ReaderChecks.require(editor.selectedRange().length == wrong.utf16.count,
+                                 "a rejected password is selected for replacement")
+            editor.insertText(correct, replacementRange: editor.selectedRange())
+        case 4:
+            editor.insertText(wrong, replacementRange: editor.selectedRange())
+            editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+            return
+        default: ReaderChecks.fail("FAIL: the secure prompt did not finish")
+        }
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    }
+
+    private func secureField(in view: NSView) -> NSSecureTextField? {
+        if let field = view as? NSSecureTextField { return field }
+        for subview in view.subviews {
+            if let found = secureField(in: subview) { return found }
+        }
+        return nil
+    }
+}
+
 extension ReaderChecks {
     // MARK: - Encrypted PDF password opening
 
@@ -64,56 +119,52 @@ extension ReaderChecks {
         let wrong = "definitely-not-the-password"
         let fixtureBeforeWrongPasswords = try Data(contentsOf: fixture)
 
-        // ── The native dialog: secure field, Cancel/Open, Enter submits, inline error ──────
-        let panel = PDFPasswordPanel(documentURL: fixture)
-        require(panel.secureField is NSSecureTextField,
-                "the password prompt uses NSSecureTextField")
-        require(panel.openButton.title == "Open" && panel.cancelButton.title == "Cancel",
-                "the prompt offers Cancel and Open")
-        require(panel.openButton.keyEquivalent == "\r",
-                "Return submits the password prompt")
-        require(panel.cancelButton.keyEquivalent == "\u{1b}",
-                "Escape cancels the password prompt")
-        require(panel.secureField.target === panel
-                    && panel.secureField.action == #selector(PDFPasswordPanel.submitPassword),
-                "Return in the secure field reaches the same submit action as Open")
-        require(!panel.isShowingInlineError,
-                "the prompt starts without an error message")
-        require(panel.documentName == fixture.lastPathComponent,
-                "the prompt names the document it will open")
-
-        var submitted: [String] = []
-        var cancelled = false
-        panel.onSubmit = { submitted.append($0) }
-        panel.onCancel = { cancelled = true }
-
-        panel.secureField.stringValue = ""
-        panel.submitPassword()
-        require(submitted.isEmpty && panel.isShowingInlineError,
-                "an empty password is refused inline instead of being sent to the engine")
-
-        panel.secureField.stringValue = "typed-secret"
-        _ = NSApp.sendAction(
-            panel.secureField.action!, to: panel.secureField.target, from: panel.secureField)
-        require(submitted == ["typed-secret"],
-                "the Enter action submits the typed password")
-
-        panel.showWrongPassword()
-        require(panel.isShowingInlineError
-                    && panel.errorLabel.stringValue.localizedCaseInsensitiveContains("try again"),
-                "a wrong password shows an inline retry message")
-        require(!panel.errorLabel.stringValue.contains("typed-secret")
-                    && !panel.errorLabel.stringValue.contains(correct),
-                "the inline error never contains a password")
-        require(panel.secureField.stringValue == "typed-secret",
-                "the same prompt keeps its field for the retry")
-
-        panel.cancelOperation(nil)
-        require(cancelled, "Cancel/Escape is reported as a cancellation")
-        panel.cancelPassword()
-        require(cancelled, "the Cancel action is reported as a cancellation")
-        panel.onSubmit = nil
-        panel.onCancel = nil
+        // A launch delivery may be queued before the first window attaches. Exercise the
+        // real field editor and modal event loop, including Return, retry and Escape.
+        do {
+            _ = NSApplication.shared
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650),
+                                  styleMask: [.titled, .closable, .fullSizeContentView],
+                                  backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let registry = ReaderWindowRegistry()
+            registry.markReady()
+            let state = AppState(engine: try RustEngine())
+            let reader = ReaderSession(state: state, registry: registry)
+            let content = NSHostingView(rootView: ReaderSplitRoot(session: reader))
+            window.contentView = content
+            window.setContentSize(NSSize(width: 900, height: 650))
+            window.makeKeyAndOrderFront(nil)
+            let locked = root.appendingPathComponent("tests/fixtures/password-inline-aes256.pdf")
+            registry.receive([locked])
+            let driver = PasswordWindowDriver(window: window, wrong: wrong, correct: correct)
+            let timer = Timer(timeInterval: 0.15, target: driver,
+                              selector: #selector(PasswordWindowDriver.step), userInfo: nil, repeats: true)
+            RunLoop.main.add(timer, forMode: .modalPanel)
+            defer { timer.invalidate() }
+            reader.attach(window: window)
+            require(driver.attempt == 3 && state.document?.pageCount == 1 && state.tabs.count == 1,
+                    "the launch window unlocks after an empty submission and a wrong password")
+            require(driver.field?.window == nil && driver.field?.stringValue == "",
+                    "the secure field is removed and cleared after opening")
+            let canvas = MetalCanvasView(frame: content.bounds)
+            reader.opener.connect(canvas)
+            let drag = CheckDraggingInfo(pasteboard: CheckPasteboard.files([fixture]))
+            require(canvas.draggingEntered(drag) == .copy && canvas.performDragOperation(drag),
+                    "the reader accepts an encrypted file drop")
+            require(driver.attempt == 3 && NSApp.modalWindow == nil && reader.opener.dropHint == nil,
+                    "AppKit can retire the drag image before password entry begins")
+            canvas.concludeDragOperation(drag)
+            try await eventually("Escape cancels the in-window prompt after drop completion") {
+                state.lastOpenWasCancelled && driver.attempt == 4
+            }
+            require(state.document?.url == locked && state.tabs.count == 1 && state.lastError == nil,
+                    "cancellation leaves the existing tab intact")
+            require(window.contentView === content && driver.field?.window == nil
+                        && driver.field?.stringValue == "",
+                    "cancellation clears the field and restores the same reader")
+        }
 
         // ── Rust classification: required vs wrong vs unreadable, no message-prefix guessing ──
         do {
@@ -272,9 +323,11 @@ extension ReaderChecks {
             let state = AppState(engine: engine, passwordPrompter: prompter)
             state.setViewportSize(CGSize(width: 900, height: 650))
             let opener = DocumentOpenCoordinator(state: state)
-            require(opener.acceptDrop([fixture]), "a dropped encrypted PDF prompts and opens")
-            require(state.document?.url?.standardizedFileURL == fixture.standardizedFileURL,
-                    "the drop path uses the same shell open flow")
+            require(opener.acceptDrop([fixture]) && prompter.createdSessions.isEmpty,
+                    "a drop returns before creating a password prompt")
+            try await eventually("the drop path uses the same shell open flow") {
+                state.document?.url?.standardizedFileURL == fixture.standardizedFileURL
+            }
             require(session.wrongPasswordReports == [false],
                     "the drop path asked once with a clean prompt")
         }
@@ -286,8 +339,8 @@ extension ReaderChecks {
             let state = AppState(engine: engine, passwordPrompter: prompter)
             state.setViewportSize(CGSize(width: 900, height: 650))
             let opener = DocumentOpenCoordinator(state: state)
-            require(!opener.acceptDrop([fixture]),
-                    "a cancelled drop reports that nothing opened")
+            require(opener.acceptDrop([fixture]), "a valid drop is accepted before password entry")
+            try await eventually("the reader can cancel a deferred open") { state.lastOpenWasCancelled }
             require(state.lastError == nil,
                     "a cancelled drop does not become a failed-open alert")
             require(state.tabs.isEmpty && state.document == nil,

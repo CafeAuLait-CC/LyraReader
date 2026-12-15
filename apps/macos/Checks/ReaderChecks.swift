@@ -957,8 +957,8 @@ struct ReaderChecks {
             print("Document-opening checks passed")
             return
         }
-        // Encrypted-PDF password prompt, native dialog and every shell entry point
-        // (`LyraReaderChecks --check-pdf-password .`).
+        // Encrypted-PDF password prompt, reader window and every shell entry point
+        // (`LyraReaderChecks . --check-pdf-password`).
         if CommandLine.arguments.contains("--check-pdf-password") {
             let root = checkRoot(CommandLine.arguments.dropFirst().first)
             try await pdfPasswordChecks(root: root)

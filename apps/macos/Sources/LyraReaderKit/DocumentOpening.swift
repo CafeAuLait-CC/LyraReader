@@ -131,8 +131,7 @@ public enum FileOpenPolicy {
 /// * **An open request can arrive before the window exists.** macOS delivers a launch-with-a-
 ///   document before `applicationDidFinishLaunching`; ``ReaderWindowRegistry`` holds the URLs
 ///   until a window registers, and if that window's session arrives before the app is ready this
-///   coordinator queues them and flushes them at ``markReady()``. Opening a document needs only
-///   the engine and `AppState` — never a window — so nothing is lost.
+///   coordinator queues them and flushes them at ``markReady()``.
 /// * **The drop path needs a hover state.** The canvas asks for a preview while the drag is
 ///   still in the air; that preview lives here so the window can draw it.
 ///
@@ -269,18 +268,22 @@ public final class DocumentOpenCoordinator: ObservableObject {
         dropHint = nil
     }
 
-    /// The reader let go of the drag. Returns whether any document was opened; a refusal has
-    /// already been reported by then, so the reader always sees what happened.
+    /// Accept the URLs now, but let AppKit finish the drag and retire its image before
+    /// opening anything. A password prompt inside performDragOperation would otherwise
+    /// hold the Finder icon at the release point until the reader submits or cancels.
     @discardableResult
     public func acceptDrop(_ urls: [URL]) -> Bool {
         dropHint = nil
         guard !urls.isEmpty else { return false }
-        let opened = openDocuments(urls)
-        if opened == 0, state.lastError == nil, !state.lastOpenWasCancelled {
-            // Defensive: every refusal above reports, but a drop may never be silent.
-            report("Nothing was opened. LyraReader needs a PDF file.")
+        let preview = Self.preview(of: urls)
+        guard preview.kind == .acceptable else {
+            report(preview.message)
+            return false
         }
-        return opened > 0
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { _ = self?.openDocuments(urls) }
+        }
+        return true
     }
 
     // MARK: - Drag and drop on the sidebar (new window)

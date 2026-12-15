@@ -2866,6 +2866,22 @@
         }
       }
     },
+    "Unlock": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解锁"
+          }
+        }
+      }
+    },
     "Password": {
       "localizations": {
         "en": {
@@ -2898,18 +2914,18 @@
         }
       }
     },
-    "That password didn’t open the document. Try again.": {
+    "Invalid password": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "That password didn’t open the document. Try again."
+            "value": "Invalid password"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该密码无法打开此文档，请重试。"
+            "value": "密码错误"
           }
         }
       }

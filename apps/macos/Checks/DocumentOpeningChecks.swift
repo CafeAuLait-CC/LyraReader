@@ -129,9 +129,11 @@ extension ReaderChecks {
         require(canvas.prepareForDragOperation(pdfDrag), "the drop is prepared")
         let dropRequests = dropState.openRequestCount
         require(canvas.performDragOperation(pdfDrag), "dropping a PDF is handled")
-        require(dropState.document?.url?.path == a.path
-                && dropState.openRequestCount == dropRequests + 1,
-                "the drop opens through the same AppState.open(url:) entry point")
+        require(dropState.openRequestCount == dropRequests && opener.dropHint == nil,
+                "the drop returns and clears the hint before any document opens")
+        try await eventually("the drop opens through the same AppState.open(url:) entry point") {
+            dropState.document?.url?.path == a.path && dropState.openRequestCount == dropRequests + 1
+        }
         require(dropState.tabs.count == 1, "a dropped document opens in a tab")
         require(opener.dropHint == nil, "the hover hint clears once the drop lands")
 
@@ -163,10 +165,11 @@ extension ReaderChecks {
 
         // 10. A `.pdf` name that is not a PDF: accepted by the pre-flight (PDFium keeps the last
         //     word), then refused by the engine with a visible error.
-        require(canvas.performDragOperation(dragging([brokenPDF])) == false,
-                "a file named .pdf that is not a PDF is refused")
-        require(dropState.document?.id == openDocumentID && dropState.lastError != nil,
-                "the corrupt PDF is reported and the open document is untouched")
+        require(canvas.performDragOperation(dragging([brokenPDF])),
+                "a file named .pdf is accepted for engine validation")
+        try await eventually("the corrupt PDF is reported and the open document is untouched") {
+            dropState.document?.id == openDocumentID && dropState.lastError != nil
+        }
         require(dropState.tabs.count == 1, "a failed drop adds no tab")
         dropState.lastError = nil
 
@@ -192,12 +195,14 @@ extension ReaderChecks {
         //     the app still works after every refusal above — a rejected drop breaks nothing.
         require(canvas.performDragOperation(dragging([headerOnly])),
                 "a PDF with no .pdf extension is opened by its header")
-        require(dropState.document?.url?.path == headerOnly.path,
-                "the header-recognised PDF is the document on screen")
+        try await eventually("the header-recognised PDF is the document on screen") {
+            dropState.document?.url?.path == headerOnly.path
+        }
         require(canvas.performDragOperation(dragging([a, b])),
                 "a drop carrying several documents opens them")
-        require(dropState.tabs.count == 4 && dropState.document?.url?.path == b.path,
-                "each dropped document gets a tab; the last is on screen")
+        try await eventually("each dropped document gets a tab; the last is on screen") {
+            dropState.tabs.count == 4 && dropState.document?.url?.path == b.path
+        }
         require(dropState.lastError == nil, "a successful drop reports no error")
 
         // 14. A mixed drag opens what it can and says what it skipped.

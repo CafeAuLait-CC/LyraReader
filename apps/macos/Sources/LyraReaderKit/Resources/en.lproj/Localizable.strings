@@ -53,6 +53,7 @@
 "French" = "French";
 "German" = "German";
 "Get the shape of this document" = "Get the shape of this document";
+"Invalid password" = "Invalid password";
 "Japanese" = "Japanese";
 "Keep current note" = "Keep current note";
 "Keep in notes" = "Keep in notes";
@@ -136,7 +137,6 @@
 "TO" = "TO";
 "Task history" = "Task history";
 "Text coverage: %d of %d pages" = "Text coverage: %d of %d pages";
-"That password didn’t open the document. Try again." = "That password didn’t open the document. Try again.";
 "The annotation cache's source stamp could not be written: %@. Later saves retry it." = "The annotation cache's source stamp could not be written: %@. Later saves retry it.";
 "The annotation export omitted the quote or position of %lld annotation(s): the text layer for page(s) %@ could not be read." = "The annotation export omitted the quote or position of %lld annotation(s): the text layer for page(s) %@ could not be read.";
 "The document analysis could not start. Please try again." = "The document analysis could not start. Please try again.";
@@ -160,6 +160,7 @@
 "Translation incomplete" = "Translation incomplete";
 "Translations" = "Translations";
 "Try another search or clear the search field." = "Try another search or clear the search field.";
+"Unlock" = "Unlock";
 "Update from conversation" = "Update from conversation";
 "Updating ideas…" = "Updating ideas…";
 "Use new selection" = "Use new selection";
