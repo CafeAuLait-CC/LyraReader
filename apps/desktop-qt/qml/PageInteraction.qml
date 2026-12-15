@@ -304,6 +304,10 @@ Item {
                 };
         }
         Keys.onEscapePressed: {
+            if (app.focusReadingMode) {
+                app.setFocusReadingMode(false);
+                return;
+            }
             app.cancelRegionSelection();
             app.cancelErase();
             if (app.annotationTool === "stamp" || app.annotationTool === "signature")

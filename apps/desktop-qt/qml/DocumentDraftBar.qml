@@ -5,7 +5,7 @@ import QtQuick.Layouts
 Pane {
     id: bar
     required property var app
-    visible: app.pendingRedactions.length > 0 || app.formToolActive
+    visible: !app.focusReadingMode && (app.pendingRedactions.length > 0 || app.formToolActive)
     padding: 6
     background: Rectangle {
         color: app.colors.panelBg
