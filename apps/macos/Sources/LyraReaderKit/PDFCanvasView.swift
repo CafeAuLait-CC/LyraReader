@@ -457,7 +457,7 @@ public final class MetalCanvasView: NSView {
     /// (`DocumentOpenCoordinator`), so a drop and the Dock icon end up at the same entry point.
     ///
     /// While a drag is over the view, `onFileDragEntered`/`onFileDragExited` drive the hover
-    /// highlight; `onFileDrop` runs when the reader lets go and reports whether anything opened.
+    /// highlight; `onFileDrop` runs when the reader lets go and reports whether the drop was accepted.
     /// With no `onFileDrop` the view is not a drop target at all.
     public var onFileDragEntered: (([URL]) -> FileDropPreview?)?
     public var onFileDragExited: (() -> Void)?
@@ -1024,8 +1024,8 @@ public final class MetalCanvasView: NSView {
         dragCarriesFiles
     }
 
-    /// The reader let go: hand the URLs to the shell, which opens what it can and reports what it
-    /// cannot. Returning `false` means nothing was opened; the shell has already said so.
+    /// Copy URLs off the pasteboard before returning. The shell opens accepted files
+    /// after AppKit finishes the drag.
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let urls = Self.fileURLs(from: sender.draggingPasteboard)
         dragCarriesFiles = false

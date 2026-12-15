@@ -876,16 +876,11 @@ fn probe_document_impl(
     password: Option<String>,
 ) -> lyra_reader_core::Result<DocumentSummary> {
     let source = std::path::Path::new(&path);
-    let prepared = match lyra_reader_xfa::prepare(source, password.as_deref()) {
-        Ok(prepared) => prepared,
-        Err(lyra_reader_xfa::XfaError::PasswordRequired) => {
-            return Err(lyra_reader_core::LyraReaderError::new(
-                ErrorCode::Encrypted,
-                "the document is password protected",
-            ));
-        }
-        Err(_) => None,
-    };
+    // The structural reader can reject an encryption dictionary PDFium understands.
+    // As in open_document_impl, only the renderer decides if the password was rejected.
+    let prepared = lyra_reader_xfa::prepare(source, password.as_deref())
+        .ok()
+        .flatten();
     let backend = match prepared.as_ref() {
         Some(prepared) => match &prepared.pdf {
             Some(bytes) => PdfiumBackend::open_bytes(bytes.clone(), source)?,
@@ -10109,13 +10104,10 @@ fn open_document_impl(
                 }
             }
         }
-        Err(lyra_reader_xfa::XfaError::PasswordRequired) => {
-            return Err(lyra_reader_core::LyraReaderError::new(
-                ErrorCode::Encrypted,
-                "the document is password protected",
-            )
-            .with_detail(format!("path: {}", source.display())));
-        }
+        // lopdf expects an indirect /Encrypt reference. With an inline dictionary it
+        // can reject even a valid password. Let PDFium authenticate the original bytes
+        // before classifying the failure, just as for other structural read failures.
+        Err(lyra_reader_xfa::XfaError::PasswordRequired) => None,
         Err(error) => {
             // A structural parse failure on an otherwise openable PDF: signature detection
             // below keeps its old fallback (PDFium's signature count), and PDFium decides

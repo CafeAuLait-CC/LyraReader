@@ -295,6 +295,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
         var secondaryPanels: ReferencePreviewPanelController?
         if let validatedDocument {
             let newState = AppState()
+            newState.passwordWindow = window
             // A split pane is a reading surface, not another full editor: start lean so the
             // document gets the width the geometry plan reserved for it.
             newState.sidebarVisible = false
@@ -443,7 +444,6 @@ public final class ReaderSession: ObservableObject, Identifiable {
     /// window (measured: three times per window), so anything that counted appearances would
     /// create three sessions — three engines — per window.
     public func attach(window: NSWindow?) {
-        register()
         guard let window else {
             // The view left its window. That is *not* a close: SwiftUI rebuilds a window's view
             // hierarchy (the same measurement: three passes for one window), so treating a nil
@@ -491,6 +491,10 @@ public final class ReaderSession: ObservableObject, Identifiable {
                 MainActor.assumeIsolated { self?.close() }
             })
         }
+        // Registration can immediately drain a Finder delivery, including a locked PDF.
+        state.passwordWindow = window
+        state.openLaunchDocumentIfNeeded()
+        register()
         if window.isKeyWindow { noteFocused() }
         // The window a held delivery is waiting for has just been identified — this is what turns
         // "a document arrived while a window was being made" into "that window has the document".
@@ -587,7 +591,6 @@ public struct ReaderWindowRoot: View {
             .focusedSceneObject(session.commandState)
             .background(ReaderWindowAttachment { session.attach(window: $0) })
             .onAppear {
-                session.register()
                 // `openWindow(id:)` is what makes a second, independent `ReaderSession` (and so a
                 // second window in the registry). Every window installs the same action; it is
                 // idempotent and always refers to this scene's WindowGroup.

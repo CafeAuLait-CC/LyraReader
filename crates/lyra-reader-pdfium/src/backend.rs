@@ -382,11 +382,12 @@ impl PdfiumBackend {
 
         match document {
             Ok(document) => {
-                let encrypted = document
-                    .permissions()
-                    .security_handler_revision()
-                    .map(|revision| revision != PdfSecurityHandlerRevision::Unprotected)
-                    .unwrap_or(false);
+                // pdfium-render only names revisions 2–4. PDFium also opens AES-256
+                // (revisions 5 and 6), which the wrapper reports as unknown.
+                let encrypted = !matches!(
+                    document.permissions().security_handler_revision(),
+                    Ok(PdfSecurityHandlerRevision::Unprotected)
+                );
                 // `FPDF_GetPageCount` returns -1 on failure. Clamping that to zero would turn
                 // a broken document into an empty one, so the sentinel stays an error.
                 let page_count = PageCount::from_pdfium(document.pages().len())

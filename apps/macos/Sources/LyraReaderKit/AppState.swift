@@ -3606,9 +3606,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     public let engine: PDFEngine
 
-    /// Presents the secure prompt for encrypted opens. The app uses the native AppKit panel;
-    /// checks inject a scripted session so no window or modal loop is needed.
-    private let passwordPrompter: PDFPasswordPrompting
+    /// A document split shares its reader window, even before the new pane is mounted.
+    weak var passwordWindow: NSWindow?
+    private let passwordPrompter: PDFPasswordPrompting?
 
     /// Domain the right panel's width/visibility are remembered in. The app uses `.standard`; a
     /// check can pass an isolated suite so "remembered across launches" is proved without
@@ -3636,7 +3636,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 passwordPrompter: PDFPasswordPrompting? = nil,
                 rustEngineFactory: () throws -> PDFEngine = { try RustEngine() }) {
         self.panelDefaults = panelDefaults
-        self.passwordPrompter = passwordPrompter ?? AppKitPDFPasswordPrompter()
+        self.passwordPrompter = passwordPrompter
         let positionDefaults = Self.readingPositionDefaults
         self.positionDefaults = positionDefaults
         self.preferFullPageRasters = preferFullPageRasters
@@ -3711,7 +3711,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 MainActor.assumeIsolated { self?.adoptStoredReadingLayoutPreferences() }
             }
         }
+    }
 
+    /// Wait for the reader window before delivering a launch URL that might need a password.
+    func openLaunchDocumentIfNeeded() {
         // Developer/test affordance: open a document at launch
         // (`LYRA_READER_OPEN=/path/to.pdf LyraReader`), which also lets a headless run
         // exercise the whole Swift → UniFFI → PDFium path.
@@ -4354,7 +4357,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         do {
             return try engine.openDocument(at: url)
         } catch let error as LyraReaderFfiError where error.pdfOpenFailure == .passwordRequired {
-            let session = passwordPrompter.makeSession(for: url)
+            let prompter = passwordPrompter ?? AppKitPDFPasswordPrompter(window: passwordWindow)
+            let session = prompter.makeSession(for: url)
             defer { session.dismiss() }
             var previousPasswordWasWrong = false
             while true {
