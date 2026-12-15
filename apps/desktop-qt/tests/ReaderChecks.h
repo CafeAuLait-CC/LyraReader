@@ -99,6 +99,8 @@ private slots:
     void nativeTabDropDetachesOnlyOnItsExplicitTargetAndRechecksStaleHits();
     void contentDraftAppliesBeforeAnInactiveTabIsReordered();
     void qmlPreferencesPersistAsValuesAcrossAProcessRestart();
+    void focusModePreservesChromeEditorsAndFittedReading_data();
+    void focusModePreservesChromeEditorsAndFittedReading();
     void readingPresetActionsUpdateDocumentsAndEmptyWindows_data();
     void readingPresetActionsUpdateDocumentsAndEmptyWindows();
     void settingsReasoningControlsNameTheirValuesAndRevealKeyboardFocus_data();
