@@ -34,6 +34,31 @@ ApplicationWindow {
     NavigationController {id:navigationController;objectName:"navigationController";window:root}
     function clearNavigation(){if(navigationController)navigationController.clear();}
     readonly property var currentReader: session ? session.activeReader : reader
+    // Presentation only: preserve drawer contents, tool state and document drafts.
+    property bool focusReadingMode: false
+    readonly property bool readingTextInputActive: !!activeFocusItem
+        && typeof activeFocusItem.selectedText !== "undefined"
+        && (!focusReadingMode || (activeFocusItem.visible && activeFocusItem.enabled))
+    readonly property bool effectiveOverviewVisible: overviewVisible && !focusReadingMode
+    function setFocusReadingMode(enabled) {
+        if ((enabled && currentReader.pageCount === 0) || focusReadingMode === enabled) return;
+        if (canvas) canvas.prepareFocusLayout();
+        focusReadingMode = enabled;
+        // Retained hidden focus scopes can consume Escape before window shortcuts.
+        // Visible editors keep ownership; only hidden/disabled chrome yields focus.
+        Qt.callLater(function() {
+            if (root.focusReadingMode !== enabled) return;
+            const item=root.activeFocusItem;
+            if (item && (!item.visible || !item.enabled)) root.focusReadingView();
+        });
+    }
+    function toggleFocusReadingMode() { setFocusReadingMode(!focusReadingMode); }
+    function toggleSidebar() { setFocusReadingMode(false); sidebarVisible=!sidebarVisible; }
+    function focusPageNumber() {
+        if (!currentReader.pageCount) return;
+        setFocusReadingMode(false);
+        Qt.callLater(function() {pageNumber.forceActiveFocus();pageNumber.selectAll();});
+    }
     readonly property var signatureStatus: currentReader.data.signature_status || {}
     readonly property bool originalReadOnly: !!signatureStatus.signed
     readonly property bool xfaReadOnly: !!(currentReader.data.xfa_status || {}).is_xfa
@@ -66,11 +91,11 @@ ApplicationWindow {
     property string aiPanelMode:"assistant"
     property bool aiPanelVisible: false
     // Transient ancestors can stay active; only the focused reader owns its shortcuts.
-    readonly property bool readerKeyboardEnabled: navigationController.keyboardFocus && (!dialogs.settingsDialog || !dialogs.settingsDialog.visible || !dialogs.settingsDialog.active)
+    readonly property bool readerKeyboardEnabled: (!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus && (!dialogs.settingsDialog || !dialogs.settingsDialog.visible || !dialogs.settingsDialog.active)
     // Action equivalents keep their menu hints; direct reader keys yield to popup navigation.
     readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !mainFileMenu.visible && !mainViewMenu.visible && !aiContent.taskMenuOpen
     readonly property bool readerPageNavigationEnabled: documentKeysEnabled && !textViewVisible
-        && !(activeFocusItem && typeof activeFocusItem.selectedText !== "undefined")
+        && !readingTextInputActive
     property bool regionSelecting: false
     property var regionDraft: null
     readonly property string regionSelectionHint: qsTr("Drag an area of the page to ask about it. Escape cancels.")
@@ -178,8 +203,8 @@ ApplicationWindow {
     }
     function focusReadingView() {
         if(currentReader.pageCount>0) {
-            const frame=!overviewVisible && !textViewVisible ? canvas.pageFrame(currentPage,canvas.placementEpoch) : null;
-            const target=overviewVisible ? overviewContent.focusTarget : textViewVisible ? accessibleTextView.focusTarget : frame && frame.focusTarget ? frame.focusTarget : pageList;
+            const frame=!effectiveOverviewVisible && !textViewVisible ? canvas.pageFrame(currentPage,canvas.placementEpoch) : null;
+            const target=effectiveOverviewVisible ? overviewContent.focusTarget : textViewVisible ? accessibleTextView.focusTarget : frame && frame.focusTarget ? frame.focusTarget : pageList;
             if(target)target.forceActiveFocus();
         } else contentItem.forceActiveFocus();
     }
@@ -290,6 +315,7 @@ ApplicationWindow {
         if (show && secondaryRow==="edit" && contentController.deferAction({kind:"assistant",value:true,mode:panelMode})) return;
         finishReadingNoteInput();
         if (show) {
+            setFocusReadingMode(false);
             if (secondaryRow==="edit" || secondaryRow==="fill") setSecondaryRow("",true);
             overviewVisible=false;
             aiPanelMode=panelMode;
@@ -343,7 +369,7 @@ ApplicationWindow {
         if (secondaryRow==="edit") {overviewVisible=false;textViewVisible=false;contentController.reload();}
         else if (secondaryRow==="fill") currentReader.submit("forms");
     }
-    function toggleSecondaryRow(value) {setSecondaryRow(secondaryRow===value && !overviewVisible ? "" : value);}
+    function toggleSecondaryRow(value) {setFocusReadingMode(false);setSecondaryRow(secondaryRow===value && !overviewVisible ? "" : value);}
     function setSecondaryRow(value,force) {
         if(placedTextController.waitingForCreation)placedTextController.suppressPendingEditor();
         if (placedTextController.deferAction(function(){root.setSecondaryRow(value,force);})) return;
@@ -630,6 +656,8 @@ ApplicationWindow {
     onAppearanceChanged: if (session)
         session.setPreference("appearance", appearance)
     onCurrentReaderChanged: {
+        if(passwordDialog){passwordDialog.dismiss();Qt.callLater(passwordDialog.showForCurrent);}
+        if (currentReader && !currentReader.loading && currentReader.pageCount === 0) setFocusReadingMode(false);
         if(externalReload)externalReload.cancel("");
         abandonStaleSummaryCredential();
         noteMarkerLayouts=({});
@@ -1100,7 +1128,7 @@ ApplicationWindow {
     function fitPage() { applyFit("page"); }
     function refit() { applyFit(fitPreset); }
     function updateCurrentPage() {
-        if (currentReader.pageCount > 0 && !textViewVisible && !overviewVisible && !canvas.positioning)
+        if (currentReader.pageCount > 0 && !textViewVisible && !effectiveOverviewVisible && !canvas.positioning)
             root.currentPage = canvas.pageAtOffset();
     }
 
@@ -2474,6 +2502,14 @@ ApplicationWindow {
             root.close()
     }
     Action {
+        id: focusModeAction
+        objectName: "focusModeAction"
+        text: root.focusReadingMode ? qsTr("Exit Focus Mode") : qsTr("Enter Focus Mode")
+        shortcut: root.readerKeyboardEnabled ? "Ctrl+Shift+F" : ""
+        enabled: root.currentReader.pageCount > 0
+        onTriggered: root.toggleFocusReadingMode()
+    }
+    Action {
         id: settingsAction
         objectName: "settingsAction"
         text: qsTr("Settings…")
@@ -2551,15 +2587,12 @@ ApplicationWindow {
     Shortcut {
         enabled: root.documentKeysEnabled
         sequence: "Ctrl+L"
-        onActivated: {
-            pageNumber.forceActiveFocus();
-            pageNumber.selectAll();
-        }
+        onActivated: root.focusPageNumber()
     }
     Shortcut {
         enabled: root.documentKeysEnabled
         sequence: "Ctrl+B"
-        onActivated: root.sidebarVisible = !root.sidebarVisible
+        onActivated: root.toggleSidebar()
     }
     Shortcut {
         enabled: root.documentKeysEnabled
@@ -2595,6 +2628,7 @@ ApplicationWindow {
     }
     function focusSearch() {
         if (secondaryRow==="edit" && contentController.deferAction({kind:"search"})) return;
+        setFocusReadingMode(false);
         if (editInspectorVisible || fillInspectorVisible) setSecondaryRow("",true);
         searchVisible=true;
         Qt.callLater(function(){const field=findSearchField();if(field)field.forceActiveFocus();});
@@ -2606,15 +2640,21 @@ ApplicationWindow {
 
     Shortcut {
         sequences: [StandardKey.Undo]
-        enabled: root.documentKeysEnabled && (!(root.activeFocusItem && typeof root.activeFocusItem.selectedText !== "undefined"))
+        enabled: root.documentKeysEnabled && (!root.readingTextInputActive)
         onActivated: root.undo()
     }
     Shortcut {
         sequences: [StandardKey.Redo]
-        enabled: root.documentKeysEnabled && (!(root.activeFocusItem && typeof root.activeFocusItem.selectedText !== "undefined"))
+        enabled: root.documentKeysEnabled && (!root.readingTextInputActive)
         onActivated: root.redo()
     }
     function cancelReadingInteraction() {
+        if (focusReadingMode) {
+            // Text editors own Escape; leaving the mode must not clear tools or selection.
+            if (readingTextInputActive) return;
+            setFocusReadingMode(false);
+            return;
+        }
         if(documentCanvas.dragPreview.active || secondaryRow==="edit"){documentCanvas.dragPreview.cancel();cancelContentGesture();}
         if(placedTextController.waitingForCreation)placedTextController.cancelPendingCreation();
         if(placedTextController.current){placedTextController.finish(true);return;}
@@ -2634,7 +2674,9 @@ ApplicationWindow {
         root.overviewVisible = false;
     }
     Shortcut {
-        enabled: root.documentKeysEnabled
+        objectName: "readingCancelShortcut"
+        enabled: root.documentKeysEnabled && (!root.focusReadingMode
+            || !root.readingTextInputActive)
         sequence: "Escape"
         onActivated: root.cancelReadingInteraction()
     }
@@ -2695,6 +2737,8 @@ ApplicationWindow {
         Menu {
             id: mainViewMenu
             title: qsTr("&View")
+            MenuItem { objectName: "focusModeMenuItem"; action: focusModeAction }
+            MenuSeparator {}
             MenuItem {
                 action: readPageTextAction
             }
@@ -2715,7 +2759,7 @@ ApplicationWindow {
                 text: qsTr("Pages Sidebar")
                 checkable: true
                 checked: root.sidebarVisible
-                onTriggered: root.sidebarVisible = !root.sidebarVisible
+                onTriggered: root.toggleSidebar()
             }
             MenuSeparator {}
             Menu {
@@ -2826,7 +2870,7 @@ ApplicationWindow {
                 objectName: "leftSidebarDrawer"
                 leading: true
                 reduceMotion: root.immediatePanelLayout
-                expanded: root.sidebarVisible && currentReader.pageCount > 0 && !(root.searchVisible && root.width < 950) && !((root.aiPanelVisible || root.editInspectorVisible || root.fillInspectorVisible) && root.width < 1100)
+                expanded: !root.focusReadingMode && root.sidebarVisible && currentReader.pageCount > 0 && !(root.searchVisible && root.width < 950) && !((root.aiPanelVisible || root.editInspectorVisible || root.fillInspectorVisible) && root.width < 1100)
                 panelWidth: root.width < 850 ? 211 : 251
                 ReaderSidebar {
                     objectName: "readerSidebar"
@@ -2849,7 +2893,7 @@ ApplicationWindow {
                     id: canvas
                     anchors.fill: parent
                     app: root
-                    visible: !root.overviewVisible && !root.textViewVisible
+                    visible: !root.effectiveOverviewVisible && !root.textViewVisible
                 }
                 PageTextView {
                     id: accessibleTextView
@@ -2862,7 +2906,7 @@ ApplicationWindow {
                     id: overviewContent
                     anchors.fill: parent
                     app: root
-                    visible: root.overviewVisible && currentReader.pageCount > 0
+                    visible: root.effectiveOverviewVisible && currentReader.pageCount > 0
                 }
                 WelcomeView {
                     anchors.fill: parent
@@ -2884,6 +2928,7 @@ ApplicationWindow {
                 SecondaryTools {
                     id:secondaryTools
                     objectName:"secondaryTools"
+                    visible: !root.focusReadingMode
                     app:root
                     anchors.top:parent.top
                     width:parent.width
@@ -2893,7 +2938,7 @@ ApplicationWindow {
                 id: editDrawer
                 objectName: "editSidebarDrawer"
                 reduceMotion: root.immediatePanelLayout
-                expanded: root.editInspectorVisible
+                expanded: !root.focusReadingMode && root.editInspectorVisible
                 panelWidth: Math.min(310, root.width * .4)
                 ContentInspector { objectName: "contentInspector"; app: root; anchors.fill: parent }
             }
@@ -2901,7 +2946,7 @@ ApplicationWindow {
                 id: fillDrawer
                 objectName: "fillSidebarDrawer"
                 reduceMotion: root.immediatePanelLayout
-                expanded: root.fillInspectorVisible
+                expanded: !root.focusReadingMode && root.fillInspectorVisible
                 panelWidth: Math.min(310, root.width * .4)
                 FillSignInspector { objectName: "fillSignInspector"; app: root; anchors.fill: parent }
             }
@@ -2909,7 +2954,7 @@ ApplicationWindow {
                 id: searchDrawer
                 objectName: "searchSidebarDrawer"
                 reduceMotion: root.immediatePanelLayout
-                expanded: root.searchVisible && currentReader.pageCount > 0 && !root.editInspectorVisible && !root.fillInspectorVisible
+                expanded: !root.focusReadingMode && root.searchVisible && currentReader.pageCount > 0 && !root.editInspectorVisible && !root.fillInspectorVisible
                 panelWidth: Math.min(280, root.width / 3)
                 SearchPanel { id: searchPane; objectName: "searchPanel"; app: root; anchors.fill: parent }
             }
@@ -2917,7 +2962,7 @@ ApplicationWindow {
                 id: aiDrawer
                 objectName: "aiSidebarDrawer"
                 reduceMotion: root.immediatePanelLayout
-                expanded: root.aiPanelVisible && currentReader.pageCount > 0
+                expanded: !root.focusReadingMode && root.aiPanelVisible && currentReader.pageCount > 0
                 panelWidth: Math.min(root.aiPanelWidth, Math.min(520, Math.max(280, root.width - 360)))
                 Pane {
                     id: aiDock
@@ -3022,7 +3067,8 @@ ApplicationWindow {
         }
     }
     footer: ToolBar {
-        visible: currentReader.pageCount > 0
+        objectName: "readerStatusBar"
+        visible: currentReader.pageCount > 0 && !root.focusReadingMode
         padding: 5
         background: Rectangle {
             color: theme.statusbarBg
@@ -3112,30 +3158,9 @@ ApplicationWindow {
                 currentReader.openFile(selectedFiles[0]);
         }
     }
-    Dialog {
+    PDFPasswordScreen {
         id: passwordDialog
-        anchors.centerIn: parent
-        title: qsTr("Password required")
-        modal: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        ColumnLayout {
-            Label {
-                textFormat: Text.PlainText
-                text: qsTr("Enter the password for this PDF.")
-            }
-            TextField {
-                id: passwordField
-                echoMode: TextInput.Password
-                Accessible.name: qsTr("PDF password")
-                onAccepted: passwordDialog.accept()
-            }
-        }
-        onOpened: passwordField.forceActiveFocus()
-        onAccepted: {
-            currentReader.retryPassword(passwordField.text);
-            passwordField.clear();
-        }
-        onRejected: passwordField.clear()
+        app: root
     }
     ReaderDialogs {
         id: dialogs
@@ -3213,6 +3238,12 @@ ApplicationWindow {
     }
     Connections {
         target: root.currentReader
+        function onDocumentChanged() {
+            if (!root.currentReader.loading && root.currentReader.pageCount === 0) root.setFocusReadingMode(false);
+        }
+        function onLoadingChanged() {
+            if (!root.currentReader.loading && root.currentReader.pageCount === 0) root.setFocusReadingMode(false);
+        }
         function onTranslationsChanged() {
             const warning=root.currentReader.translationState.cache_warning;
             if(warning)root.operationStatus=String(warning);
@@ -3420,7 +3451,7 @@ ApplicationWindow {
         }
         function onPasswordRequiredChanged() {
             if (currentReader.passwordRequired)
-                passwordDialog.open();
+                passwordDialog.showForCurrent();
         }
     }
 }

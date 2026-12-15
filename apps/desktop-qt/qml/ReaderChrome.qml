@@ -12,7 +12,7 @@ ColumnLayout {
     property string nativeTabToken: ""
     spacing: 0
     property int tabDragCancelEpoch:0
-    implicitHeight: 90
+    implicitHeight: app.focusReadingMode ? 44 : 90
     function startNativeTabDrag(reader) {
         nativeTabToken = app.session.prepareNativeTabDrag(reader);
         if (nativeTabToken.length)
@@ -71,8 +71,40 @@ ColumnLayout {
         }
     }
     Rectangle {
+        objectName: "focusModeTitleBar"
+        visible: app.focusReadingMode
         Layout.fillWidth: true
         Layout.preferredHeight: 44
+        color: app.colors.tabbarBg
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 12; anchors.rightMargin: 12
+            Item {
+                Layout.fillWidth: true; Layout.fillHeight: true
+                MouseArea {
+                    anchors.fill: parent
+                    acceptedButtons: Qt.LeftButton
+                    onPressed: app.startSystemMove()
+                }
+            }
+            LyraToolButton {
+                objectName: "focusModeExit"
+                focusPolicy: Qt.TabFocus
+                symbol: "focus-exit"
+                display: AbstractButton.TextBesideIcon
+                text: qsTr("Exit Focus") + "   esc"
+                font.pixelSize: 11; font.weight: Font.Medium
+                Accessible.name: qsTr("Exit focus mode")
+                ToolTip.text: qsTr("Exit focus mode (Esc)")
+                onClicked: app.setFocusReadingMode(false)
+            }
+        }
+    }
+    Rectangle {
+        Layout.fillWidth: true
+        Layout.preferredHeight: 44
+        objectName: "readerTabRow"
+        visible: !app.focusReadingMode
         color: app.colors.tabbarBg
         RowLayout {
             anchors.fill: parent
@@ -321,6 +353,8 @@ ColumnLayout {
     }
     ToolBar {
         id: primaryTools
+        objectName: "primaryTools"
+        visible: !app.focusReadingMode
         padding: 0
         Layout.fillWidth: true
         Layout.preferredHeight: 46
