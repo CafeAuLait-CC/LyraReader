@@ -626,6 +626,7 @@ ApplicationWindow {
     onAppearanceChanged: if (session)
         session.setPreference("appearance", appearance)
     onCurrentReaderChanged: {
+        if(passwordDialog){passwordDialog.dismiss();Qt.callLater(passwordDialog.showForCurrent);}
         if(externalReload)externalReload.cancel("");
         abandonStaleSummaryCredential();
         noteMarkerLayouts=({});
@@ -3108,30 +3109,9 @@ ApplicationWindow {
                 currentReader.openFile(selectedFiles[0]);
         }
     }
-    Dialog {
+    PDFPasswordDialog {
         id: passwordDialog
-        anchors.centerIn: parent
-        title: qsTr("Password required")
-        modal: true
-        standardButtons: Dialog.Ok | Dialog.Cancel
-        ColumnLayout {
-            Label {
-                textFormat: Text.PlainText
-                text: qsTr("Enter the password for this PDF.")
-            }
-            TextField {
-                id: passwordField
-                echoMode: TextInput.Password
-                Accessible.name: qsTr("PDF password")
-                onAccepted: passwordDialog.accept()
-            }
-        }
-        onOpened: passwordField.forceActiveFocus()
-        onAccepted: {
-            currentReader.retryPassword(passwordField.text);
-            passwordField.clear();
-        }
-        onRejected: passwordField.clear()
+        app: root
     }
     ReaderDialogs {
         id: dialogs
@@ -3416,7 +3396,7 @@ ApplicationWindow {
         }
         function onPasswordRequiredChanged() {
             if (currentReader.passwordRequired)
-                passwordDialog.open();
+                passwordDialog.showForCurrent();
         }
     }
 }

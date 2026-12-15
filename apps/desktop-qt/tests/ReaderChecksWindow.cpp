@@ -1,6 +1,95 @@
 #include "ReaderChecks.h"
 #include "ReaderChecksSupport.h"
 
+void ReaderChecks::securePdfPasswordPromptRetriesTheSharedTypedFailure_data() {
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("light")<<false;QTest::newRow("dark-narrow")<<true;
+}
+void ReaderChecks::securePdfPasswordPromptRetriesTheSharedTypedFailure() {
+    QFETCH(bool,dark);
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Cannot assign).*"));
+    ReadingPreferenceGuard preferences;QTemporaryDir scratch;QVERIFY(scratch.isValid());
+    const auto path=scratch.filePath("synthetic-password.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/password-protected.pdf",path));
+    QFile source(path);QVERIFY(source.open(QIODevice::ReadOnly));const auto original=source.readAll();source.close();
+    NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;
+    window->setProperty("reduceMotion",true);window->setProperty("appearance",dark?"dark":"light");
+    if(dark)window->resize(640,520);
+    view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));
+    auto *prior=view.workspace.activeReader();QTRY_VERIFY(prior->pageCount()==3 && !prior->pendingCommands());
+    view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+    QTRY_VERIFY(reader->passwordRequired() && !reader->loading());QVERIFY(!reader->wrongPassword());
+    auto *prompt=window->findChild<QObject *>("pdfPasswordDialog");
+    auto *field=window->findChild<QQuickItem *>("pdfPasswordField");
+    auto *error=window->findChild<QObject *>("pdfPasswordInlineError");QVERIFY(prompt && field && error);
+    QTRY_VERIFY(prompt->property("visible").toBool());QCOMPARE(field->property("echoMode").toInt(),2);
+    auto *cancel=window->findChild<QQuickItem *>("pdfPasswordCancel");QVERIFY(cancel);
+    QVERIFY(cancel->isVisible() && cancel->isEnabled());
+    QSignalSpy opened(prompt,SIGNAL(opened()));QVERIFY(opened.isValid());
+    const auto generation=reader->documentGeneration();
+    QVERIFY(QMetaObject::invokeMethod(prompt,"submitPassword"));
+    QTRY_VERIFY(error->property("visible").toBool());QCOMPARE(reader->documentGeneration(),generation);
+    field->setProperty("text","synthetic-wrong");QVERIFY(QMetaObject::invokeMethod(prompt,"submitPassword"));
+    QTRY_VERIFY(reader->wrongPassword() && !reader->loading());
+    QVERIFY(reader->passwordRequired());QCOMPARE(reader->pageCount(),0);
+    QVERIFY(prompt->property("visible").toBool());QCOMPARE(opened.count(),0);
+    QTRY_VERIFY(error->property("visible").toBool());
+    QVERIFY(prompt->property("inlineError").toString().contains("Try again"));
+    QVERIFY(field->property("text").toString().isEmpty());QCOMPARE(view.workspace.tabs().size(),2);
+    // Public committed synthetic fixture value; never a user or provider credential.
+    field->setProperty("text","lyra-reader-test-password");
+    QVERIFY(QMetaObject::invokeMethod(prompt,"submitPassword"));
+    QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
+    QTRY_VERIFY(!prompt->property("visible").toBool());QVERIFY(!reader->passwordRequired());
+    QVERIFY(field->property("text").toString().isEmpty());QCOMPARE(prior->pageCount(),3);
+    QVERIFY(source.open(QIODevice::ReadOnly));QCOMPARE(source.readAll(),original);
+    QSettings settings;QFile saved(settings.fileName());
+    if(saved.open(QIODevice::ReadOnly))QVERIFY(!saved.readAll().contains("lyra-reader-test-password"));
+}
+void ReaderChecks::securePdfPasswordPromptRetiresItsOwnerAndLateResults_data() {
+    QTest::addColumn<QString>("action");
+    for(const auto *action:{"cancel","retry-cancel","tab","replace","close"})QTest::newRow(action)<<QString(action);
+}
+void ReaderChecks::securePdfPasswordPromptRetiresItsOwnerAndLateResults() {
+    QFETCH(QString,action);
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Cannot assign).*"));
+    ReadingPreferenceGuard preferences;QTemporaryDir scratch;QVERIFY(scratch.isValid());
+    const auto path=scratch.filePath("synthetic-password.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/password-protected.pdf",path));
+    NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->setProperty("reduceMotion",true);
+    view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));auto *prior=view.workspace.activeReader();
+    QTRY_VERIFY(prior->pageCount()==3 && !prior->pendingCommands());
+    view.workspace.openFile(QUrl::fromLocalFile(path));QPointer<ReaderController> reader=view.workspace.activeReader();
+    QTRY_VERIFY(reader->passwordRequired() && !reader->loading());const auto generation=reader->documentGeneration();
+    auto *prompt=window->findChild<QObject *>("pdfPasswordDialog");auto *field=window->findChild<QQuickItem *>("pdfPasswordField");
+    QVERIFY(prompt && field);QTRY_VERIFY(prompt->property("visible").toBool());field->setProperty("text","synthetic-unsent");
+    if(action=="tab") {
+        view.workspace.selectTab(0);QTRY_VERIFY(!prompt->property("visible").toBool());
+        QVERIFY(field->property("text").toString().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(prompt,"submitPassword"));QCOMPARE(reader->documentGeneration(),generation);
+        view.workspace.selectTab(1);QTRY_VERIFY(prompt->property("visible").toBool());
+        QVERIFY(field->property("text").toString().isEmpty());
+    } else if(action=="replace") {
+        reader->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));
+        QTRY_VERIFY(reader->pageCount()==3 && !reader->loading());
+        QVERIFY(!reader->retryPassword("synthetic-stale",generation));
+        QTRY_VERIFY(!prompt->property("visible").toBool());QVERIFY(field->property("text").toString().isEmpty());
+        QCOMPARE(view.workspace.activeReader(),reader.data());return;
+    } else if(action=="close") {
+        window->close();QTRY_VERIFY(!window->isVisible());
+        QTRY_VERIFY(field->property("text").toString().isEmpty());return;
+    } else if(action=="retry-cancel") {
+        field->setProperty("text","lyra-reader-test-password");QVERIFY(QMetaObject::invokeMethod(prompt,"submitPassword"));
+        QVERIFY(reader->loading());
+    }
+    auto *cancel=window->findChild<QQuickItem *>("pdfPasswordCancel");QVERIFY(cancel);
+    QVERIFY(cancel->isVisible() && cancel->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(cancel,"clicked"));
+    QTRY_COMPARE(view.workspace.tabs().size(),1);QCOMPARE(view.workspace.activeReader(),prior);
+    QTRY_VERIFY(reader.isNull());QVERIFY(!prompt->property("visible").toBool());
+    QVERIFY(field->property("text").toString().isEmpty());
+    QTest::qWait(50);QCOMPARE(view.workspace.tabs().size(),1);QCOMPARE(prior->pageCount(),3);
+}
+
 void ReaderChecks::nativeHandoffInteractiveSmoke() {
         if(!interactiveHandoff)QSKIP("Opt-in native interactive handoff; use --interactive-handoff and close its isolated fixture window when finished.");
         QVERIFY(QGuiApplication::platformName()=="wayland" || QGuiApplication::platformName()=="xcb");

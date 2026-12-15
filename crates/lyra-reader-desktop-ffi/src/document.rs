@@ -563,12 +563,41 @@ impl DesktopDocument {
         password: Option<&str>,
         cache_root: Option<&Path>,
     ) -> Result<Self, String> {
-        let engine = LyraReaderEngine::new()
-            .open_document(
-                path.to_string_lossy().into_owned(),
-                password.map(str::to_owned),
-            )
-            .map_err(|e| e.to_string())?;
+        Self::open_typed_with_cache_root(path, password, cache_root)
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn open_typed(
+        path: &Path,
+        password: Option<&str>,
+    ) -> Result<Self, LyraReaderFfiError> {
+        Self::open_typed_with_cache_root(path, password, None)
+    }
+
+    fn open_typed_with_cache_root(
+        path: &Path,
+        password: Option<&str>,
+        cache_root: Option<&Path>,
+    ) -> Result<Self, LyraReaderFfiError> {
+        // Keep the same typed password classification consumed by the macOS shell.
+        let engine = LyraReaderEngine::new().open_document(
+            path.to_string_lossy().into_owned(),
+            password.map(str::to_owned),
+        )?;
+        Self::from_opened(path, password, cache_root, engine).map_err(|message| {
+            LyraReaderFfiError::Document {
+                message,
+                severity: ErrorSeverity::Document,
+            }
+        })
+    }
+
+    fn from_opened(
+        path: &Path,
+        password: Option<&str>,
+        cache_root: Option<&Path>,
+        engine: Arc<LyraReaderDocument>,
+    ) -> Result<Self, String> {
         if engine.page_count() == 0 {
             return Err("PDF contains no pages".into());
         }
@@ -1943,6 +1972,57 @@ impl DesktopDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_open_keeps_required_wrong_and_unreadable_distinct() {
+        let fixture = Fixture::new("password-protected.pdf");
+        if !lyra_reader_pdfium::is_available() {
+            assert_ne!(
+                std::env::var("LYRA_READER_REQUIRE_PDFIUM").as_deref(),
+                Ok("1"),
+                "PDFium is required for the typed open fixture"
+            );
+            eprintln!("notice: typed open fixture not run because PDFium is unavailable");
+            return;
+        }
+        let cache = fixture.directory.join("cache");
+        for password in [None, Some("")] {
+            let result =
+                DesktopDocument::open_typed_with_cache_root(&fixture.path, password, Some(&cache));
+            assert!(matches!(
+                result,
+                Err(LyraReaderFfiError::Password {
+                    kind: PasswordFailure::Required,
+                    ..
+                })
+            ));
+        }
+        let wrong = DesktopDocument::open_typed_with_cache_root(
+            &fixture.path,
+            Some("synthetic-wrong"),
+            Some(&cache),
+        );
+        assert!(matches!(
+            wrong,
+            Err(LyraReaderFfiError::Password {
+                kind: PasswordFailure::Wrong,
+                ..
+            })
+        ));
+        assert!(!cache.exists());
+        // Public synthetic fixture value, not an account or user-document credential.
+        let opened = DesktopDocument::open_typed_with_cache_root(
+            &fixture.path,
+            Some("lyra-reader-test-password"),
+            Some(&cache),
+        )
+        .unwrap();
+        assert_eq!(opened.active().unwrap().page_count(), 1);
+        let invalid = fixture.directory.join("not-a-pdf.pdf");
+        fs::write(&invalid, b"unreadable synthetic input").unwrap();
+        let result = DesktopDocument::open_typed_with_cache_root(&invalid, None, Some(&cache));
+        assert!(matches!(result, Err(LyraReaderFfiError::Document { .. })));
+    }
 
     #[test]
     fn citation_heading_decorates_only_the_preview_response() {
