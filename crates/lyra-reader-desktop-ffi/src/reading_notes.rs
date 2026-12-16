@@ -418,7 +418,12 @@ impl DesktopDocument {
                 .into());
             }
             let record = workspace.put(summary)?;
-            if selected && workspace.task_selection(&record.id)?.is_none() {
+            // Multi-page tasks intentionally cannot replay a single saved range. The
+            // shared scope key keeps their history separate; replay asks for re-selection.
+            if selected
+                && !record.source_id.starts_with("selection-multi:")
+                && workspace.task_selection(&record.id)?.is_none()
+            {
                 return Err("The selected summary is missing its passage.".into());
             }
             Ok(record.id)

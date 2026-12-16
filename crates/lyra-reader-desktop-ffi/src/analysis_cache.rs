@@ -77,6 +77,17 @@ impl SummaryCapture {
         })
     }
 
+    pub(super) fn with_selection_fragments(
+        mut self,
+        fragments: Vec<lyra_reader_ffi::api::AiSelectionFragmentRecord>,
+    ) -> Self {
+        if fragments.len() > 1 {
+            self.record.source_id =
+                lyra_reader_ffi::ai_workspace::ai_reading_scope_key_fragments(fragments);
+        }
+        self
+    }
+
     pub(super) fn ready(mut self, model: String, answer: String) -> Result<ReadingRecord, String> {
         self.record.model = model;
         self.record.content = answer;

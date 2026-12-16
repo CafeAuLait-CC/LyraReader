@@ -219,6 +219,10 @@ impl RenderSource {
             "layout" => crate::document::layout_value(&self.layout, &request),
             "outline" => value(self.engine.outline()),
             "text" => value(self.engine.text_page(page()?)),
+            "document_selection" => crate::selection::document_query(&self.engine, &request),
+            "selection_hit" => crate::selection::hit_query(&self.engine, &request),
+            "selection_margins" => value(self.engine.prepare_selection_margins()),
+            "selection_margin_summary" => value(Ok(self.engine.selection_margin_summary())),
             "ai_reading_source" => {
                 let text = request["text"].as_str().ok_or("Missing source text")?;
                 if text.len() > lyra_reader_ai::chat::MAX_READING_SOURCE_BYTES {

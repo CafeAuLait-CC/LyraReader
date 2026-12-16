@@ -3,6 +3,170 @@ use crate::{Buffer, bytes, document::DesktopDocument, run, tile_plan::Rect};
 
 const MAX_COPY_BYTES: usize = 16 * 1024 * 1024;
 
+#[derive(serde::Deserialize)]
+struct DocumentRange {
+    anchor_page: u32,
+    anchor_index: u32,
+    end_page: u32,
+    end_index: u32,
+    #[serde(default)]
+    include_text: bool,
+}
+
+/// Extraction-free control query shared by live readers and frozen preview sources.
+/// Missing pages remain explicit; the host prepares them on its worker and retries.
+pub(super) fn document_query(
+    document: &lyra_reader_ffi::api::LyraReaderDocument,
+    request: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let range: DocumentRange = serde_json::from_value(request.clone())
+        .map_err(|error| format!("Invalid document selection: {error}"))?;
+    let selection = document
+        .document_selection(
+            range.anchor_page,
+            range.anchor_index,
+            range.end_page,
+            range.end_index,
+            range.include_text,
+        )
+        .map_err(|error| error.to_string())?;
+    let mut geometry = Vec::with_capacity(selection.fragments.len());
+    for fragment in &selection.fragments {
+        let Some(rects) = document
+            .text_selection_rects(
+                fragment.page,
+                fragment.start,
+                fragment.end,
+                fragment.excluded.clone(),
+            )
+            .map_err(|error| error.to_string())?
+        else {
+            // Another reader may evict a prepared page between the two cache queries.
+            // Never publish geometry or text for only part of the selected span.
+            return Ok(serde_json::json!({"selection":{
+                "anchor_page":range.anchor_page,"anchor_index":range.anchor_index,
+                "end_page":range.end_page,"end_index":range.end_index,
+                "fragments":[],"text":"","text_complete":false,
+                "missing_pages":[fragment.page],"margin_evidence":selection.margin_evidence
+            },"geometry":[]}));
+        };
+        geometry.push(serde_json::json!({"page":fragment.page,"rects":rects}));
+    }
+    Ok(serde_json::json!({"selection":selection,"geometry":geometry}))
+}
+
+/// Freeze each shared text run as a normal annotation record. The native cache owns
+/// persistence and groups these entries in one change; no selection rules live in Qt.
+pub(super) fn markup_entries(
+    document: &lyra_reader_ffi::api::LyraReaderDocument,
+    request: &serde_json::Value,
+) -> Result<Vec<serde_json::Value>, String> {
+    use lyra_reader_core::PageIndex;
+    use lyra_reader_text::{ExcludedRange, SelectionFragment};
+    let range: DocumentRange = serde_json::from_value(request.clone())
+        .map_err(|error| format!("Invalid document selection: {error}"))?;
+    let selection = document
+        .document_selection(
+            range.anchor_page,
+            range.anchor_index,
+            range.end_page,
+            range.end_index,
+            false,
+        )
+        .map_err(|error| error.to_string())?;
+    if !selection.missing_pages.is_empty() {
+        return Err(
+            "The selected pages are still loading. Try marking the selection again.".into(),
+        );
+    }
+    if let Some(value) = request.get("fragments") {
+        if value
+            .as_array()
+            .is_none_or(|rows| rows.len() > lyra_reader_text::MAX_SELECTION_PAGES as usize)
+        {
+            return Err("The displayed selection exceeds its supported page count".into());
+        }
+        let displayed: Vec<lyra_reader_ffi::api::SelectionFragmentRecord> =
+            serde_json::from_value(value.clone()).map_err(|error| error.to_string())?;
+        if displayed != selection.fragments {
+            return Err("The selection changed. Review the passage and try again.".into());
+        }
+    }
+    let kind = request["kind"]
+        .as_str()
+        .filter(|kind| ["highlight", "underline", "strikeout"].contains(kind))
+        .ok_or("Invalid selection annotation kind")?;
+    let color = request["color"]
+        .as_str()
+        .ok_or("Missing selection annotation color")?;
+    let mut entries = Vec::new();
+    for fragment in selection.fragments {
+        let fragment = SelectionFragment {
+            page: PageIndex(fragment.page),
+            start: fragment.start,
+            end: fragment.end,
+            excluded: fragment
+                .excluded
+                .into_iter()
+                .map(|range| ExcludedRange {
+                    start: range.start,
+                    end: range.end,
+                })
+                .collect(),
+        };
+        for (start, end) in fragment.text_runs() {
+            let quads = document
+                .text_selection_rects(fragment.page.0, start, end, Vec::new())
+                .map_err(|error| error.to_string())?
+                .ok_or("The selected page text is no longer prepared")?;
+            if quads.is_empty() {
+                continue;
+            }
+            entries.push(
+                serde_json::json!({"kind":kind,"page":fragment.page.0,"start":start,"end":end,
+                "color":color,"note":"","quads":quads.into_iter().map(|r|serde_json::json!({
+                    "x":r.x_pt,"y":r.y_pt,"width":r.width_pt,"height":r.height_pt
+                })).collect::<Vec<_>>() }),
+            );
+        }
+    }
+    if entries.is_empty() {
+        return Err("The selection contains no selectable text.".into());
+    }
+    Ok(entries)
+}
+
+pub(super) fn hit_query(
+    document: &lyra_reader_ffi::api::LyraReaderDocument,
+    request: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    #[derive(serde::Deserialize)]
+    struct Hit {
+        page: u32,
+        x: f64,
+        y: f64,
+        extending: bool,
+    }
+    let hit: Hit = serde_json::from_value(request.clone())
+        .map_err(|error| format!("Invalid selection point: {error}"))?;
+    if !hit.x.is_finite() || !hit.y.is_finite() {
+        return Err("The selection point is not finite".into());
+    }
+    let ready = document
+        .prepared_selection_text_page(hit.page)
+        .map_err(|error| error.to_string())?
+        .is_some();
+    let mut index = document
+        .text_character_index(hit.page, hit.x, hit.y, hit.extending)
+        .map_err(|error| error.to_string())?;
+    if index.is_none() && hit.extending {
+        index = document
+            .text_character_index_clamped(hit.page, hit.x, hit.y)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(serde_json::json!({"ready":ready,"index":index}))
+}
+
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CacheStatus {
@@ -187,6 +351,212 @@ mod tests {
             crate::lyra_reader_desktop_buffer_free(buffer);
             value
         }
+    }
+
+    #[test]
+    fn document_query_preserves_shared_fragments_missing_pages_and_frozen_sources() {
+        let directory = std::env::temp_dir().join(format!(
+            "lyra-multipage-selection-{}",
+            crate::marks::uuid().unwrap()
+        ));
+        fs::create_dir(&directory).unwrap();
+        let source = directory.join("selection.pdf");
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/multipage.pdf"),
+            &source,
+        )
+        .unwrap();
+        let original = fs::read(&source).unwrap();
+        let doc =
+            DesktopDocument::open_with_cache_root(&source, None, Some(&directory.join("cache")))
+                .unwrap();
+        let frozen = crate::render_source::RenderSource::new(&doc, false).unwrap();
+        let engine = doc.active().unwrap();
+        let forward = serde_json::json!({"op":"document_selection","anchor_page":0,"anchor_index":0,"end_page":2,"end_index":10u32,"include_text":true});
+        let missing = doc.command(forward.clone()).unwrap();
+        assert_eq!(
+            missing["selection"]["missing_pages"],
+            serde_json::json!([0, 1, 2])
+        );
+        assert_eq!(missing["selection"]["text_complete"], false);
+        assert_eq!(missing["selection"]["fragments"], serde_json::json!([]));
+        assert_eq!(missing["geometry"], serde_json::json!([]));
+        assert_eq!(engine.text_page_cache_stats().loads, 0);
+        doc.command(serde_json::json!({"op":"text","page":0}))
+            .unwrap();
+        assert_eq!(
+            frozen.query(forward.clone()).unwrap()["selection"]["missing_pages"],
+            serde_json::json!([1, 2])
+        );
+        for page in [1, 2] {
+            doc.command(serde_json::json!({"op":"text","page":page}))
+                .unwrap();
+        }
+        let complete = doc.command(forward.clone()).unwrap();
+        let expected = engine.document_selection(0, 0, 2, 10u32, true).unwrap();
+        assert_eq!(
+            complete["selection"],
+            serde_json::to_value(&expected).unwrap()
+        );
+        assert!(expected.text_complete && !expected.text.is_empty());
+        assert_eq!(complete["geometry"].as_array().unwrap().len(), 3);
+        for (fragment, geometry) in expected
+            .fragments
+            .iter()
+            .zip(complete["geometry"].as_array().unwrap())
+        {
+            let rects = engine
+                .text_selection_rects(
+                    fragment.page,
+                    fragment.start,
+                    fragment.end,
+                    fragment.excluded.clone(),
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(geometry["rects"], serde_json::to_value(rects).unwrap());
+        }
+        assert_eq!(frozen.query(forward.clone()).unwrap(), complete);
+        let mut reverse = forward.clone();
+        reverse["anchor_page"] = serde_json::json!(2);
+        reverse["anchor_index"] = serde_json::json!(10u32);
+        reverse["end_page"] = serde_json::json!(0);
+        reverse["end_index"] = serde_json::json!(0);
+        let backward = doc.command(reverse).unwrap();
+        assert_eq!(
+            backward["selection"]["fragments"],
+            complete["selection"]["fragments"]
+        );
+        assert_eq!(backward["selection"]["text"], complete["selection"]["text"]);
+        assert_eq!(backward["geometry"], complete["geometry"]);
+        for (key, value) in [
+            ("end_page", serde_json::json!(3)),
+            ("anchor_index", serde_json::json!(-1)),
+            ("end_index", serde_json::json!(u64::MAX)),
+            ("include_text", serde_json::json!("yes")),
+        ] {
+            let mut invalid = forward.clone();
+            invalid[key] = value;
+            assert!(doc.command(invalid.clone()).is_err());
+            assert!(frozen.query(invalid).is_err());
+        }
+        assert_eq!(engine.text_page_cache_stats().loads, 3);
+        let mut mark = forward.clone();
+        mark["op"] = serde_json::json!("mark_selection");
+        mark["kind"] = serde_json::json!("highlight");
+        mark["color"] = serde_json::json!("#E8BC5552");
+        mark["expected_revision"] = serde_json::json!(engine.path());
+        let created = doc.command(mark.clone()).unwrap();
+        let entries = created["annotations"].as_array().unwrap();
+        assert!(entries.len() >= 3);
+        assert!(
+            entries
+                .iter()
+                .all(|entry| !entry["quads"].as_array().unwrap().is_empty())
+        );
+        let count = entries.len();
+        assert_eq!(
+            doc.command(serde_json::json!({"op":"marks_undo"})).unwrap()["annotations"],
+            serde_json::json!([])
+        );
+        assert_eq!(
+            doc.command(serde_json::json!({"op":"marks_redo"})).unwrap()["annotations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            count
+        );
+        mark["expected_revision"] = serde_json::json!("stale-revision");
+        assert!(doc.command(mark).is_err());
+        assert_eq!(
+            doc.command(serde_json::json!({"op":"marks"})).unwrap()["annotations"]
+                .as_array()
+                .unwrap()
+                .len(),
+            count
+        );
+        let fragments = complete["selection"]["fragments"].clone();
+        let first = &fragments[0];
+        let input = serde_json::json!({"action":"SummarizeSelection","document_knowledge":false,"current_page":0,
+            "selection":{"page":first["page"],"start":first["start"],"end":first["end"]},
+            "selection_fragments":fragments,"question":null,"language":null,"history":[],"region":null,
+            "base_url":"http://127.0.0.1:9/v1","model":"synthetic-selection","temperature":null,"max_tokens":null,
+            "reasoning_mode":"default","reasoning_encoding":"none","document_knowledge_text":null,"document_knowledge_pages":[]});
+        let request: lyra_reader_ffi::api::AiPlanRequestRecord =
+            serde_json::from_value(input.clone()).unwrap();
+        let native=doc.command(serde_json::json!({"op":"ai_preview","request":input,"reading":{"kind":"summary","detail":"Standard"}})).unwrap();
+        let normalized: lyra_reader_ffi::api::AiPlanRecord =
+            serde_json::from_value(native.clone()).unwrap();
+        let expected_plan = engine
+            .prepare_ai_reading_task(
+                request.clone(),
+                lyra_reader_ffi::api::AiReadingOptionsRecord {
+                    kind: "summary".into(),
+                    detail: "Standard".into(),
+                },
+            )
+            .unwrap();
+        let expected_plan = lyra_reader_ffi::api::render_ai_plan(
+            expected_plan,
+            lyra_reader_ffi::api::AiWireTransport::ChatCompletions,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::to_string(&normalized).unwrap(),
+            serde_json::to_string(&expected_plan).unwrap()
+        );
+        assert_eq!(normalized.source_pages, vec![1, 2, 3]);
+        assert_eq!(native["reading_scope"]["selection_fragments"], fragments);
+        let scope = lyra_reader_ffi::ai_workspace::ai_reading_scope_key_fragments(
+            request.selection_fragments.clone(),
+        );
+        let summary = crate::analysis_cache::SummaryCapture::new(
+            &normalized,
+            engine.document_identity().sha256,
+            String::new(),
+            "Standard".into(),
+            None,
+        )
+        .unwrap()
+        .with_selection_fragments(request.selection_fragments)
+        .ready(
+            "synthetic-selection".into(),
+            "A synthetic local result.".into(),
+        )
+        .unwrap();
+        assert_eq!(summary.source_id, scope);
+        let id = doc.archive_summary_task(&engine, summary).unwrap();
+        let history = doc
+            .command(
+                serde_json::json!({"op":"ai_reading_tasks","kind":"summary","source_id":scope}),
+            )
+            .unwrap();
+        assert_eq!(history.as_array().unwrap().len(), 1);
+        assert_eq!(history[0]["id"], id);
+        assert!(
+            doc.read_workspace(&engine, false, |workspace| workspace.task_selection(&id))
+                .is_err()
+        );
+        let saved = directory.join("saved-selection.pdf");
+        doc.command(serde_json::json!({"op":"save_document_copy","destination":saved}))
+            .unwrap();
+        let reopened = DesktopDocument::open_with_cache_root(
+            &saved,
+            None,
+            Some(&directory.join("saved-cache")),
+        )
+        .unwrap();
+        assert_eq!(
+            reopened.active().unwrap().annotations().unwrap().len(),
+            count
+        );
+        assert_eq!(reopened.active().unwrap().page_count(), 3);
+        drop(reopened);
+        assert_eq!(fs::read(&source).unwrap(), original);
+        drop(frozen);
+        drop(engine);
+        drop(doc);
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

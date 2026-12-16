@@ -1,3 +1,4 @@
+#include "SelectionGrabber.h"
 #include "ReaderChecksSupport.h"
 
 
@@ -28,6 +29,7 @@ void registerReaderTypes() {
     qmlRegisterType<AuxiliaryWindowOwner>("LyraReader",1,0,"AuxiliaryWindowOwner");
     qmlRegisterType<PageItem>("LyraReader",1,0,"PdfPage");
     qmlRegisterType<CropItem>("LyraReader",1,0,"PdfCrop");
+    qmlRegisterType<SelectionGrabber>("LyraReader",1,0,"SelectionGrabber");
     qmlRegisterType<ContentDragItem>("LyraReader",1,0,"ContentDragPreview");
     qmlRegisterType<AnnotationOverlay>("LyraReader",1,0,"PdfAnnotations");
 }

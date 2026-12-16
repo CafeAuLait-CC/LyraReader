@@ -640,6 +640,8 @@ Item {
             }
         }
     }
+    DocumentSelectionPointer {id:documentSelection;app:canvas.app;canvas:canvas;z:.5}
+    function beginDocumentSelection(source,point){return documentSelection.begin(source,point);}
     PlacedTextLayer {
         app: canvas.app
         page: canvas.app.placedTextEditor && canvas.app.placedTextEditor.entry ? canvas.app.placedTextEditor.entry.page : -1
