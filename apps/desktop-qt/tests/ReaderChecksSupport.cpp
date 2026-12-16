@@ -1,3 +1,4 @@
+#include "SelectionGrabber.h"
 #include "ReaderChecksSupport.h"
 
 
@@ -34,6 +35,7 @@ void registerReaderTypes() {
     qmlRegisterType<AuxiliaryWindowOwner>("LyraReader",1,0,"AuxiliaryWindowOwner");
     qmlRegisterType<PageItem>("LyraReader",1,0,"PdfPage");
     qmlRegisterType<CropItem>("LyraReader",1,0,"PdfCrop");
+    qmlRegisterType<SelectionGrabber>("LyraReader",1,0,"SelectionGrabber");
     qmlRegisterType<ContentDragItem>("LyraReader",1,0,"ContentDragPreview");
     qmlRegisterType<AnnotationOverlay>("LyraReader",1,0,"PdfAnnotations");
 }
@@ -133,13 +135,15 @@ QStringList qmlBindingLoops(const QSignalSpy &warnings) {
 
 // A native compositor can acknowledge a different initial size after engine data
 // is ready. Drain that configuration and the viewport's queued fit before input.
-bool settleReaderViewport(QQuickWindow *window) {
+bool settleReaderViewport(QQuickWindow *window,QObject *surface) {
+    if(!surface)surface=readerSurfaceForTest(window);
+    auto *item=qobject_cast<QQuickItem *>(surface);
     QElapsedTimer timer;timer.start();QVariantList previous;int stable=0;
     while(timer.elapsed()<5000) {
-        QTest::qWait(40);auto *list=visualItem(window->contentItem(),"pageList");if(!list)return false;
-        const QVariantList current{window->width(),window->height(),window->effectiveDevicePixelRatio(),readerSurfaceForTest(window)->property("calibrationFactor"),readerSurfaceForTest(window)->property("zoom"),list->width(),list->height(),list->property("contentWidth"),list->property("contentHeight"),list->property("contentX"),list->property("contentY")};
-        if(current==previous && !readerSurfaceForTest(window)->property("positionRestoring").toBool()
-                && !readerSurfaceForTest(window)->property("sidePanelMotionActive").toBool())++stable;else stable=0;
+        QTest::qWait(40);auto *list=visualItem(item ? item:window->contentItem(),"pageList");if(!list)return false;
+        const QVariantList current{window->width(),window->height(),window->effectiveDevicePixelRatio(),surface->property("calibrationFactor"),surface->property("zoom"),list->width(),list->height(),list->property("contentWidth"),list->property("contentHeight"),list->property("contentX"),list->property("contentY")};
+        if(current==previous && !surface->property("positionRestoring").toBool()
+                && !surface->property("sidePanelMotionActive").toBool())++stable;else stable=0;
         if(stable>=3)return true;previous=current;
     }
     return false;

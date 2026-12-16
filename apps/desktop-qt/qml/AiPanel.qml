@@ -28,7 +28,7 @@ Pane {
     readonly property bool payloadOpen: payload.visible || (!!app.aiTaskReviewTicket
         && app.aiTaskReviewTicket.reader===owner && app.aiTaskReviewTicket.purpose==="assistant")
     readonly property bool translateDocument: workspace === "translation" && (input.translationScope === "document" || (input.translationScope === undefined && !input.inplace))
-    readonly property bool translateInPlace: workspace === "translation" && !translateDocument && !!input.inplace
+    readonly property bool translateInPlace: workspace === "translation" && !translateDocument && !!input.inplace && !app.crossPageSelection(app.selection)
     readonly property string summaryDetail: input.summaryDetail || "Standard"
     readonly property var preparedRange: plan && (selectedSummary || plan.kind === "reading_translation")
                                          ? viewState.previewSelection || null : null
@@ -233,10 +233,10 @@ Pane {
     function openSavedNote(id) { readingNotes.browse("", id); }
     function finishReadingNoteInput() { readingNotes.finishInput(); }
     function sortedRange(range) {
-        return {page: range.page, start: Math.min(range.start, range.end), end: Math.max(range.start, range.end)};
+        return app.crossPageSelection(range) ? range : {page: range.page, start: Math.min(range.start, range.end), end: Math.max(range.start, range.end)};
     }
     function sameRange(a, b) {
-        return !!a && !!b && a.page === b.page && a.start === b.start && a.end === b.end;
+        return !!a && !!b && app.selectionCoverageKey(a)===app.selectionCoverageKey(b);
     }
     function resetSourceView() {
         if(summaryIntentOwner){summaryIntentOwner.cancelDocumentSummaryReview();summaryIntentOwner=null;}
@@ -259,10 +259,15 @@ Pane {
             if (!range) return;
             // A drag may cover a whole dense page. Keep the live excerpt bounded
             // and leave the complete request to the explicit preview builder.
+            const multi=app.crossPageSelection(range);
             const end = Math.min(range.end, range.start + 2047);
-            const excerpt = app.selectedTextResult({page: range.page, start: range.start, end: end});
+            const excerpt = app.selectedTextResult(multi ? range : {page: range.page, start: range.start, end: end});
+            if(multi && excerpt.error===undefined && excerpt.text.length>2048) {
+                aiPanel.liveExcerpt={owner:aiPanel.owner,generation:aiPanel.ownerGeneration,range:range,
+                    text:excerpt.text.slice(0,2048),partial:true};return;
+            }
             aiPanel.liveExcerpt = excerpt.error === undefined ? {owner: aiPanel.owner,
-                generation: aiPanel.ownerGeneration, range: range, text: excerpt.text, partial: end < range.end} : null;
+                generation: aiPanel.ownerGeneration, range: range, text: excerpt.text, partial: !multi && end < range.end} : null;
         }
     }
     function locate(range, prepared) {
@@ -274,6 +279,10 @@ Pane {
             if (full.error !== undefined) { app.operationStatus = full.error; return; }
             text = full.text;
         }
+        if(app.crossPageSelection(range)) {
+            app.selection=range;const e=app.selectionEndpoints(range);
+            app.navigate(Math.min(e.anchorPage,e.endPage));return;
+        }
         if (text) {
             locateContext = {range: range, prepared: prepared, text: text};
             if (!app.locateReadingSource(range.page, text)) locateContext = null;
@@ -284,15 +293,22 @@ Pane {
         function onTextPagesChanged() {
             if (aiPanel.liveRange && !aiPanel.currentExcerpt) refreshSelection.restart();
         }
+        function onDocumentSelectionChanged() {if(aiPanel.liveRange)refreshSelection.restart();}
     }
 
     function baseRequest(requestAction) {
         const settings = app.aiSettings;
+        const multi=app.crossPageSelection(app.selection) && ["AskSelection","TranslateSelection","SummarizeSelection"].indexOf(requestAction)>=0;
+        const state=multi ? app.resolvedDocumentSelection(app.selection) : null;
+        const fragments=state && !state.pending && !state.error && state.selection ? state.selection.fragments : [];
+        const first=fragments.length ? fragments[0] : null;
         return {
             action: requestAction,
             document_knowledge: false, document_knowledge_text: null, document_knowledge_pages: [],
             history: [], region: null, current_page: app.currentPage,
-            selection: app.selection ? {page: app.selection.page, start: Math.min(app.selection.start, app.selection.end), end: Math.max(app.selection.start, app.selection.end)} : null,
+            selection: multi ? (first ? {page:first.page,start:first.start,end:first.end} : null)
+                : app.selection ? {page: app.selection.page, start: Math.min(app.selection.start, app.selection.end), end: Math.max(app.selection.start, app.selection.end)} : null,
+            selection_fragments: multi ? fragments : [],
             question: (requestAction === "AskSelection" || requestAction === "DocumentChat") ? input.question || null : null,
             language: requestAction === "TranslateSelection" ? (input.language === undefined ? "English" : input.language) : null,
             base_url: settings.baseUrl || "http://localhost:11434/v1", model: settings.model || "",
@@ -331,6 +347,9 @@ Pane {
     }
     function prepare() {prepareTask(false);}
     function prepareTask(ownedSummary) {
+        if((selectedSummary || (workspace==="translation" && !translateDocument)) && app.crossPageSelection(app.selection)) {
+            const passage=app.selectedTextResult();if(passage.error!==undefined){app.operationStatus=passage.error;return;}
+        }
         if (batchMode) { prepareBatch(batchState.layer, batchState.offset); return; }
         if (unitMode) { prepareUnit(summaryUnit.id); return; }
         const modes = ["SummarizePage", "SummarizeDocument", "AskSelection", "TranslateSelection", "DocumentChat", "SummarizeSelection"];

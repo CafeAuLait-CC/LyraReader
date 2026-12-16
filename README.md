@@ -47,7 +47,7 @@ development notes. In-place body-text editing and full content editing have sepa
   document or a full-height Lyra pane (chat, summary, translation, notes). The window requests room
   beside the primary document. If a Qt tiling compositor declines the resize, an explicit choice
   offers splitting inside the current window at the same zoom. Document panes retain independent
-  tabs, positions and frozen previews; swap only changes placement. Closing the second pane uses
+  tabs, positions, selections and frozen previews; swap only changes placement. Closing the second pane uses
   its Save/Discard/Cancel flow. Lyra reuses its existing model, and an owned Summary/review stays
   reachable in the drawer when only the split layout closes. Focus Reading (⇧⌘F on macOS, Ctrl+Shift+F on Qt) hides the chrome
   without moving the page or changing zoom, and Escape/title-row exits.

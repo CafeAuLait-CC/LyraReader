@@ -1,5 +1,6 @@
 #include "ReaderChecks.h"
 #include "ReaderChecksSupport.h"
+#include "SelectionGrabber.h"
 
 namespace {
 QObject *secondarySurface(QQuickWindow *window) {
@@ -266,4 +267,94 @@ void ReaderChecks::lyraSplitKeepsTheOriginalAssistantAndNeverSendsDuringRelocati
         QTRY_VERIFY(!reader->aiState().value("running").toBool());QCOMPARE(server.requests.size(),sent);
     }
     window->close();QTRY_VERIFY_WITH_TIMEOUT(window.isNull(),15000);
+}
+
+
+void ReaderChecks::splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheirPane() {
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|invalid context|Cannot assign|Unable to assign|Mouse event.*outside target window).*"));
+    ReadingPreferenceGuard preferences;QTemporaryDir scratch;QVERIFY(scratch.isValid());
+    const auto left=scratch.filePath("primary-selection.pdf"),right=scratch.filePath("secondary-selection.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",left));
+    QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",right));
+    ReaderWindowFactory windows;QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);
+    window->resize(1201,821);auto *primary=readerSurfaceForTest(window);auto *first=paneSession(primary);
+    first->openFile(QUrl::fromLocalFile(left));auto *a=first->activeReader();
+    QTRY_VERIFY(a->pageCount()==3 && !a->loading() && !a->pendingCommands());QVERIFY(settleReaderViewport(window));
+    QVERIFY(currentWindowSplit(window));auto *secondary=secondarySurface(window);auto *second=paneSession(secondary);
+    second->openFile(QUrl::fromLocalFile(right));QPointer<ReaderController> b(second->activeReader());
+    QTRY_VERIFY(b->pageCount()==9 && !b->loading() && !b->pendingCommands());
+    for(auto *pane:{primary,secondary}) {
+        auto *reader=paneSession(pane)->activeReader();pane->setProperty("reduceMotion",true);
+        QVERIFY(settleReaderViewport(window,pane));pane->setProperty("fitting",false);pane->setProperty("zoom",.24);
+        QVERIFY(QMetaObject::invokeMethod(pane,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        reader->requestText(0);reader->requestText(1);QTRY_VERIFY(reader->textPages().contains("0") && reader->textPages().contains("1"));
+        QVERIFY(settleReaderViewport(window,pane));QVERIFY(QMetaObject::invokeMethod(pane,"saveReadingPosition"));
+    }
+    const auto point=[&](QObject *pane,int page) {
+        auto *reader=paneSession(pane)->activeReader();auto *sheet=visualItem(qobject_cast<QQuickItem *>(pane),"pdfPage"+QString::number(page));
+        if(!sheet)return QPoint(-1,-1);
+        for(const auto &value:reader->textPages().value(QString::number(page)).toMap().value("chars").toList()) {
+            const auto c=value.toMap();const auto w=c.value("width_pt").toDouble(),h=c.value("height_pt").toDouble();
+            if(w>1 && h>1)return sheet->mapToScene(QPointF(c.value("x_pt").toDouble()+w/2,c.value("y_pt").toDouble()+h/2)*pane->property("zoom").toDouble()).toPoint();
+        }
+        return QPoint(-1,-1);
+    };
+    window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window.data());QStringList copied;
+    for(auto *pane:{primary,secondary}) {
+        auto *reader=paneSession(pane)->activeReader();auto *other=pane==primary ? b.data():a;
+        auto *grab=pane->findChild<SelectionGrabber *>("documentSelectionPointer");QVERIFY(grab);
+        QTRY_VERIFY(point(pane,0).x()>0 && point(pane,1).y()>point(pane,0).y());
+        QVERIFY(settleReaderViewport(window,pane));
+        auto *area=visualItem(qobject_cast<QQuickItem *>(pane),"readingArea");QVERIFY(area);
+        const auto clip=area->mapRectToScene(area->boundingRect()).intersected(QRectF(QPointF(),QSizeF(window->size())));
+        QVERIFY(clip.contains(point(pane,0)) && clip.contains(point(pane,1)));
+        const auto pressedZoom=pane->property("zoom").toDouble();
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(pane,0));QTRY_VERIFY(grab->pressed());
+        QCOMPARE(pane->property("zoom").toDouble(),pressedZoom);
+        QCOMPARE(window->property("activeSession").value<WorkspaceController *>(),paneSession(pane));
+        QTest::mouseMove(window,point(pane,1),20);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,point(pane,1));
+        QTRY_VERIFY(!grab->pressed() && !reader->documentSelection().value("pending").toBool());
+        // Optional shared margin evidence may refresh the first multi-page result.
+        // Let that publication settle; do not repeat Copy or another user action.
+        QTest::qWait(80);QTRY_VERIFY(!reader->documentSelection().value("pending").toBool());
+        const auto selection=reader->documentSelection().value("selection").toMap();
+        QCOMPARE(selection.value("fragments").toList().size(),2);const auto expected=selection.value("text").toString();QVERIFY(!expected.isEmpty());
+        QTest::keyClick(window,Qt::Key_C,Qt::ControlModifier);QCOMPARE(QGuiApplication::clipboard()->text(),expected);copied.append(expected);
+        QVERIFY(QMetaObject::invokeMethod(pane,"markSelection",Q_ARG(QVariant,"highlight")));
+        QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        const auto marks=reader->data().value("marks").toMap().value("annotations").toList();QSet<int> pages;
+        for(const auto &mark:marks)pages.insert(mark.toMap().value("page").toInt());QCOMPARE(pages,QSet<int>({0,1}));
+        QVERIFY(other->data().value("marks").toMap().value("annotations").toList().isEmpty());
+        reader->submit("marks_undo");QTRY_COMPARE(reader->pendingCommands(),0);
+        QVERIFY(reader->data().value("marks").toMap().value("annotations").toList().isEmpty());
+        QTRY_VERIFY(!reader->hasUnsavedChanges());QVERIFY(settleReaderViewport(window,pane));
+        // The other pane's passage survives a mark/undo in this one.
+        if(pane==secondary)QCOMPARE(a->documentSelection().value("selection").toMap().value("text").toString(),copied.first());
+        if(pane==primary) {
+            const QVariantMap range{{"page",0},{"start",0},{"end",0},{"anchorPage",0},{"anchorIndex",0},{"endPage",1},{"endIndex",0}};
+            pane->setProperty("selection",range);QTRY_VERIFY(!reader->documentSelection().value("pending").toBool());
+            copied[0]=reader->documentSelection().value("selection").toMap().value("text").toString();
+        }
+    }
+    QVERIFY(copied[0]!=copied[1]);
+    // A hidden PDF canvas cannot retain a relocation guard for a later real resize.
+    secondary->setProperty("textViewVisible",true);
+    QVERIFY(QMetaObject::invokeMethod(window,"activatePane",Q_ARG(QVariant,QVariant::fromValue(primary))));
+    QVERIFY(QMetaObject::invokeMethod(window,"activatePane",Q_ARG(QVariant,QVariant::fromValue(secondary))));
+    auto *canvas=secondary->property("documentCanvas").value<QObject *>();QVERIFY(canvas);
+    QVERIFY(canvas->property("focusLayout").isNull() || canvas->property("focusLayout").value<QJSValue>().isNull());
+    secondary->setProperty("textViewVisible",false);
+    QPointer<SelectionGrabber> retiring=secondary->findChild<SelectionGrabber *>("documentSelectionPointer");QVERIFY(retiring);
+    QVERIFY(QMetaObject::invokeMethod(secondary,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+    QVERIFY(settleReaderViewport(window,secondary));
+    const auto press=point(secondary,0);QVERIFY(QRect(QPoint(),window->size()).contains(press));
+    QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,press);QTRY_VERIFY(retiring->pressed());
+    b->requestDocumentSelection(0,0,8,5);
+    QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_VERIFY(!secondarySurface(window) && b.isNull() && retiring.isNull());
+    QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,QPoint(2,2));QTest::qWait(80);
+    QVERIFY(window->isVisible());QCOMPARE(first->activeReader(),a);
+    QVERIFY(QMetaObject::invokeMethod(primary,"copySelection"));QCOMPARE(QGuiApplication::clipboard()->text(),copied.first());
+    QVERIFY(a->data().value("marks").toMap().value("annotations").toList().isEmpty());
+    QVERIFY(window->close());QTRY_VERIFY(window.isNull());
 }

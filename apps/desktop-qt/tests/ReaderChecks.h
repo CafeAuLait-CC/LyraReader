@@ -15,8 +15,12 @@ private:
 private slots:
     void init();
     void initTestCase();
+    void documentSelectionsKeepSharedCopyGeometryAndCancelLatestWork();
+    void documentSelectionMarkupAndReadingRequestsKeepEveryPage();
+    void documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows();
     void nativeHandoffInteractiveSmoke();
     void documentSplitKeepsReadersNavigationAndCommandsIndependent();
+    void splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheirPane();
     void documentSplitQuitCollectsBothRealPanes();
     void documentSplitFrozenPreviewsAndTransfersKeepTheirOwners();
     void lyraSplitKeepsTheOriginalAssistantAndNeverSendsDuringRelocation_data();

@@ -76,6 +76,8 @@ impl ChatArchive {
 #[derive(Deserialize, Serialize)]
 pub(super) struct ReadingScope {
     pub selection: Option<AiSelectionRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selection_fragments: Vec<lyra_reader_ffi::api::AiSelectionFragmentRecord>,
     pub language: String,
     pub detail: String,
 }
@@ -86,6 +88,16 @@ pub(super) struct PendingTranslation {
 }
 
 impl ReadingScope {
+    pub(super) fn decode(value: &Value) -> Result<Self, String> {
+        if value.get("selection_fragments").is_some_and(|rows| {
+            rows.as_array()
+                .is_none_or(|rows| rows.len() > lyra_reader_text::MAX_SELECTION_PAGES as usize)
+        }) {
+            return Err("The reading selection exceeds its supported page count.".into());
+        }
+        serde_json::from_value(value.clone())
+            .map_err(|error| format!("Invalid reading selection scope: {error}"))
+    }
     pub fn capture_translation(
         self,
         plan: &AiPlanRecord,
@@ -99,7 +111,13 @@ impl ReadingScope {
         let record = ReadingRecord {
             id: crate::marks::uuid()?,
             kind: "translation".into(),
-            source_id: reading_scope_key(selection),
+            source_id: if self.selection_fragments.len() > 1 {
+                lyra_reader_ffi::ai_workspace::ai_reading_scope_key_fragments(
+                    self.selection_fragments,
+                )
+            } else {
+                reading_scope_key(selection)
+            },
             title: plan.document_title.clone(),
             pages: plan.source_pages.clone(),
             excerpt: plan.sources.first().map_or_else(String::new, |source| {
@@ -601,14 +619,12 @@ impl DesktopDocument {
 }
 
 fn translation_entry_value(
-    workspace: &ReadingWorkspace,
+    _workspace: &ReadingWorkspace,
     record: &ReadingRecord,
     fingerprint: &str,
     page_count: u32,
 ) -> Result<Value, String> {
-    let selection = workspace
-        .task_selection(&record.id)
-        .is_ok_and(|range| range.is_some());
+    let selection = record.source_id != reading_scope_key(None);
     let verified = record.source_hash == fingerprint;
     let source_pages: Vec<_> = record
         .pages
@@ -616,7 +632,9 @@ fn translation_entry_value(
         .copied()
         .filter(|page| verified && *page > 0 && *page <= page_count)
         .collect();
-    let can_replay = !record.source_hash.is_empty() && record.status != "sourceChanged";
+    let can_replay = !record.source_hash.is_empty()
+        && record.status != "sourceChanged"
+        && !record.source_id.starts_with("selection-multi:");
     let terms = translation_terms(&record.originals);
     if record.status == "partial" || record.originals.is_empty() {
         return Ok(

@@ -125,7 +125,7 @@ QStringList qmlBindingLoops(const QSignalSpy &warnings);
 
 // A native compositor can acknowledge a different initial size after engine data
 // is ready. Drain that configuration and the viewport's queued fit before input.
-bool settleReaderViewport(QQuickWindow *window);
+bool settleReaderViewport(QQuickWindow *window,QObject *surface=nullptr);
 
 // Wait for the native layout and its clipping bounds before injecting a pointer.
 // A fully enabled control can still lie outside an unfolding or newly resized card.

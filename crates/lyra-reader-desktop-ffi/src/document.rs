@@ -1021,6 +1021,7 @@ impl DesktopDocument {
             op,
             "marks"
                 | "mark_create"
+                | "mark_selection"
                 | "mark_text_begin"
                 | "mark_text_update"
                 | "mark_text_end"
@@ -1188,6 +1189,10 @@ impl DesktopDocument {
             }
             "links" => value(d.links(arg(&r, "page")?)),
             "text" => value(d.text_page(arg(&r, "page")?)),
+            "document_selection" => crate::selection::document_query(&d, &r),
+            "selection_hit" => crate::selection::hit_query(&d, &r),
+            "selection_margins" => value(d.prepare_selection_margins()),
+            "selection_margin_summary" => value(Ok(d.selection_margin_summary())),
             "search" => value(
                 d.search(
                     text(&r, "pattern")?,
@@ -1387,6 +1392,7 @@ impl DesktopDocument {
                     }
                     let scope = (!whole_summary).then(|| crate::reading_history::ReadingScope {
                         selection: request.selection,
+                        selection_fragments: request.selection_fragments.clone(),
                         language: request.language.as_deref().unwrap_or("").to_owned(),
                         detail: options.detail.clone(),
                     });
@@ -1680,14 +1686,27 @@ impl DesktopDocument {
                         }
                     }
                     (Some("reading_summary_selection"), AiActionRecord::SummarizeSelection) => {
-                        let scope: crate::reading_history::ReadingScope = arg(&r["plan"], "reading_scope")?;
+                        let scope = crate::reading_history::ReadingScope::decode(&r["plan"]["reading_scope"])?;
                         let selection = scope.selection.filter(|range| range.page < d.page_count() && range.start <= range.end)
                             .ok_or("The summary no longer has a valid source passage.")?;
-                        if plan.parts.len() != 1 || plan.source_pages != [selection.page + 1] {
+                        let pages=if scope.selection_fragments.len()>1 {
+                            let first=scope.selection_fragments.first().ok_or("The selected summary has no source")?;
+                            let last=scope.selection_fragments.last().ok_or("The selected summary has no source")?;
+                            let expected=d.document_selection(first.page,first.start,last.page,last.end,false).map_err(|error|error.to_string())?;
+                            let supplied=scope.selection_fragments.iter().map(|fragment|SelectionFragmentRecord {
+                                page:fragment.page,start:fragment.start,end:fragment.end,excluded:fragment.excluded.clone()
+                            }).collect::<Vec<_>>();
+                            if !expected.missing_pages.is_empty() || expected.fragments!=supplied {
+                                return Err("The selected summary passage changed. Select it again before sending.".into());
+                            }
+                            supplied.iter().map(|fragment|fragment.page+1).collect::<Vec<_>>()
+                        } else {vec![selection.page+1]};
+                        if plan.parts.len() != 1 || plan.source_pages != pages {
                             return Err("The selected summary does not match its reviewed source.".into());
                         }
                         let capture = Arc::new(SummaryCapture::new(&plan,d.document_identity().sha256,scope.language,scope.detail,
-                            Some(lyra_reader_ai::SelectionRange {page: selection.page, start: selection.start, end: selection.end}))?);
+                            Some(lyra_reader_ai::SelectionRange {page: selection.page, start: selection.start, end: selection.end}))?
+                            .with_selection_fragments(scope.selection_fragments));
                         Some(ReadingOutput::Summary { capture, model: plan.model.clone() })
                     }
                     (Some(kind @ ("reading_note_suggestion" | "region_knowledge_note")), AiActionRecord::SummarizeDocument) => {

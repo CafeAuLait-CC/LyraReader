@@ -42,8 +42,18 @@ ApplicationWindow {
     menuBar: activePane.mainMenuBar
 
     function activatePane(pane) {
-        if(pane===primary)activeSecondary=false;
-        else if(pane===secondaryPane)activeSecondary=true;
+        if(pane!==primary && pane!==secondaryPane)return;
+        const second=pane===secondaryPane;
+        if(second===activeSecondary)return;
+        // Reparenting the active menu bar may transiently change content height.
+        // Treat that as chrome relocation, preserving both panes' zoom and anchor.
+        const canvases=[primary.documentCanvas];
+        if(secondaryPane)canvases.push(secondaryPane.documentCanvas);
+        for(const canvas of canvases)canvas.prepareFocusLayout(true);
+        activeSecondary=second;
+        // Settle even when this platform keeps the menu height unchanged, so the
+        // relocation guard cannot mask a later real window resize.
+        for(const canvas of canvases)canvas.viewportChanged();
     }
     function inputOwner(item) {
         while(item) {

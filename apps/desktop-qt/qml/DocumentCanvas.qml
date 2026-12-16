@@ -208,7 +208,11 @@ Item {
         const heightChanged=observedHeight>0 && Math.abs(pageList.height-observedHeight)>.5;
         observedHeight=pageList.height;
         if(!app || app.positionRestoring || !app.currentReader || app.currentReader.loading || !rows.length
-                || app.textViewVisible || app.effectiveOverviewVisible) return;
+                || app.textViewVisible || app.effectiveOverviewVisible) {
+            // No settle callback will consume a chrome relocation in this mode.
+            focusLayout=null;
+            return;
+        }
         if(resizeReader!==app.currentReader || resizeEpoch!==app.positionRestoreEpoch)pendingHeightChange=false;
         if(heightChanged && !pendingHeightChange)resizePage=app.currentPage;
         const focusOnly=focusLayout && (focusLayout.surfaceResize || (focusLayout.windowWidth===app.width && focusLayout.windowHeight===app.height));
@@ -640,6 +644,8 @@ Item {
             }
         }
     }
+    DocumentSelectionPointer {id:documentSelection;app:canvas.app;canvas:canvas;z:.5}
+    function beginDocumentSelection(source,point){return documentSelection.begin(source,point);}
     PlacedTextLayer {
         app: canvas.app
         page: canvas.app.placedTextEditor && canvas.app.placedTextEditor.entry ? canvas.app.placedTextEditor.entry.page : -1

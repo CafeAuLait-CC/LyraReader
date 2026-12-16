@@ -15,6 +15,15 @@
 #include <utility>
 
 namespace {
+QVariant previewSelection(const QVariantMap &request) {
+    const auto fragments=request.value(QStringLiteral("selection_fragments")).toList();
+    if(fragments.size()<2)return request.value(QStringLiteral("selection"));
+    const auto first=fragments.first().toMap(),last=fragments.last().toMap();
+    return QVariantMap{{QStringLiteral("page"),first.value(QStringLiteral("page"))},
+        {QStringLiteral("start"),first.value(QStringLiteral("start"))},{QStringLiteral("end"),last.value(QStringLiteral("end"))},
+        {QStringLiteral("anchorPage"),first.value(QStringLiteral("page"))},{QStringLiteral("anchorIndex"),first.value(QStringLiteral("start"))},
+        {QStringLiteral("endPage"),last.value(QStringLiteral("page"))},{QStringLiteral("endIndex"),last.value(QStringLiteral("end"))}};
+}
 QString aiView(const QString &action) {
     if(action==QStringLiteral("RegionQuestion"))return QStringLiteral("region");
     if(action==QStringLiteral("TranslateSelection"))return QStringLiteral("translation");
@@ -684,7 +693,7 @@ void ReaderController::prepareAiImpl(const QVariantMap &request,const QVariantMa
         input.insert(QStringLiteral("history"),history);
     }
     m_aiState.insert(QStringLiteral("previewQuestion"),unit.isEmpty()?input.value(QStringLiteral("question")):QVariant{});
-    m_aiState.insert(QStringLiteral("previewSelection"),reading.isEmpty()?QVariant{}:input.value(QStringLiteral("selection")));
+    m_aiState.insert(QStringLiteral("previewSelection"),reading.isEmpty()?QVariant{}:previewSelection(input));
     m_aiState.insert(QStringLiteral("planSent"),false);
     m_aiState.insert(QStringLiteral("previewView"),previewView);
     m_aiPreviewNoteId=readingKind==QStringLiteral("note")?reading.value(QStringLiteral("id")).toString():QString{};
@@ -1139,7 +1148,7 @@ void ReaderController::handleAiCommand(quint64 id,const QString &operation,const
             m_aiState.insert(QStringLiteral("plan"),prepared);
             if(plan.contains(QStringLiteral("cache_warning")))m_aiState.insert(QStringLiteral("cacheWarning"),plan.value(QStringLiteral("cache_warning")));
             if(plan.value(QStringLiteral("kind"))==QStringLiteral("reading_translation"))
-                m_aiState.insert(QStringLiteral("previewSelection"),plan.value(QStringLiteral("reading_scope")).toMap().value(QStringLiteral("selection")));
+                m_aiState.insert(QStringLiteral("previewSelection"),previewSelection(plan.value(QStringLiteral("reading_scope")).toMap()));
         }
         m_aiState.insert(QStringLiteral("status"),failure.isEmpty()?tr("Request ready. Nothing sent yet."):failure);QPointer<ReaderController> alive(this);emit aiStateChanged();if(alive && owned)emit documentReadingChanged();return;
     }
