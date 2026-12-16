@@ -2731,7 +2731,9 @@ Page {
     }
     Shortcut {
         sequences: [StandardKey.Copy]
-        enabled: root.documentKeysEnabled && (!!root.selection && root.activeFocusItem && ["pdfPointer","documentSelectionPointer"].indexOf(root.activeFocusItem.objectName)>=0)
+        // A pane tab keeps keyboard focus for tab navigation without losing Copy.
+        enabled: root.documentKeysEnabled && (!!root.selection && root.activeFocusItem
+            && ["pdfPointer","documentSelectionPointer","tabSurface"+(root.session ? root.session.activeIndex : 0)].indexOf(root.activeFocusItem.objectName)>=0)
         onActivated: root.copySelection()
     }
     Shortcut {

@@ -331,13 +331,28 @@ void ReaderChecks::splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheir
         QTRY_VERIFY(!reader->hasUnsavedChanges());QVERIFY(settleReaderViewport(window,pane));
         // The other pane's passage survives a mark/undo in this one.
         if(pane==secondary)QCOMPARE(a->documentSelection().value("selection").toMap().value("text").toString(),copied.first());
-        if(pane==primary) {
+        {
             const QVariantMap range{{"page",0},{"start",0},{"end",0},{"anchorPage",0},{"anchorIndex",0},{"endPage",1},{"endIndex",0}};
             pane->setProperty("selection",range);QTRY_VERIFY(!reader->documentSelection().value("pending").toBool());
-            copied[0]=reader->documentSelection().value("selection").toMap().value("text").toString();
+            copied[pane==primary?0:1]=reader->documentSelection().value("selection").toMap().value("text").toString();
         }
     }
     QVERIFY(copied[0]!=copied[1]);
+    // Changing the command owner from a tab keeps tab keyboard navigation,
+    // while Copy must use the passage belonging to that pane.
+    for(auto *pane:{primary,secondary}) {
+        auto *tab=visualItem(qobject_cast<QQuickItem *>(pane),"tabSurface0");QVERIFY(tab);
+        const auto at=tab->mapToScene(QPointF(tab->width()/2,tab->height()/2)).toPoint();
+        QVERIFY(QRect(QPoint(),window->size()).contains(at));
+        const auto zoom=pane->property("zoom").toDouble();
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,at);
+        QTRY_COMPARE(window->property("activeSession").value<WorkspaceController *>(),paneSession(pane));
+        QCOMPARE(pane->property("zoom").toDouble(),zoom);
+        QGuiApplication::clipboard()->setText("Copy did not reach the active pane");
+        QTest::keyClick(window,Qt::Key_C,Qt::ControlModifier);
+        QCOMPARE(QGuiApplication::clipboard()->text(),pane==primary ? copied[0]:copied[1]);
+        QCOMPARE(window->activeFocusItem(),tab);
+    }
     // A hidden PDF canvas cannot retain a relocation guard for a later real resize.
     secondary->setProperty("textViewVisible",true);
     QVERIFY(QMetaObject::invokeMethod(window,"activatePane",Q_ARG(QVariant,QVariant::fromValue(primary))));
