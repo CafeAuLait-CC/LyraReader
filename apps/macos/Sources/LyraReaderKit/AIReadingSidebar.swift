@@ -7,8 +7,9 @@ struct AIReadingSidebar: View {
     @ObservedObject var navigation: AIAssistantModel
     @ObservedObject var reading: AIReadingModel
     @ObservedObject private var knowledge: AIDocumentKnowledge
-    @State private var history = false
-    @State private var showingTaskHistory = false
+    @State private var overlayVisible = false
+    @State private var chatPinned = true
+    @State private var summaryPinned = false
     @State private var selectedTaskID: String?
     @State private var search = ""
     @State private var recent = false
@@ -38,26 +39,24 @@ struct AIReadingSidebar: View {
     }
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider().overlay(LyraReaderTheme.separator)
+            if !hostedActive {
+                header
+                Divider().overlay(LyraReaderTheme.separator)
+            }
             if state.document == nil { ContentUnavailableView(aiReadingLabel("Open a document"), systemImage: "doc") }
             else if reading.store.isLoading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             else {
                 if knowledge.isBlocking { readiness }
                 if let error = reading.store.error { Text(error).font(.caption).foregroundStyle(LyraReaderTheme.errorFg).padding(12) }
                 Group {
-                    if navigation.selectedTab == .chat {
-                        if history { conversationHistory }
-                        AIDocumentChatView(state: state, model: reading.chat,
-                            onKeep: { reading.keepChat($0) }, onAsk: { reading.askChat(state: state) },
-                            onLocate: { reading.locate(page: UInt32($0.page), excerpt: $0.snippet, state: state) })
-                            .disabled(knowledge.isBlocking)
-                    } else if navigation.selectedTab == .regions { notes }
-                    else if navigation.selectedTab == .translation {
-                        AITranslationView(state: state, reading: reading, isActive: isActive && (state.aiToolsVisible || hostedActive)).background(AIReadingSidebarMarker())
+                    switch navigation.selectedTab {
+                    case .regions: notes
+                    case .translation:
+                        AITranslationView(state: state, reading: reading,
+                            isActive: isActive && (state.aiToolsVisible || hostedActive))
+                            .background(AIReadingSidebarMarker())
+                    case .chat, .summary: workspace
                     }
-                    else if showingTaskHistory { taskHistory("summary") }
-                    else { summaryTask.background(AIReadingSidebarMarker()) }
                     if let notice = reading.notice {
                         HStack { Image(systemName: "info.circle"); Text(aiReadingLabel(notice)); Spacer(); Button { reading.notice = nil } label: { Image(systemName: "xmark") } }
                             .font(.caption).padding(10).background(LyraReaderTheme.noteBg)
@@ -87,6 +86,11 @@ struct AIReadingSidebar: View {
             reading.notice = "Reading note saved"
         }
         .onChange(of: state.regionHistory) { _, _ in reading.importInterleaf(state) }
+        .onChange(of: navigation.selectedTab) { _, _ in overlayVisible = false }
+        .onChange(of: state.document?.id) { _, _ in
+            overlayVisible = false
+            selectedTaskID = nil
+        }
         .onDisappear { reading.cancelPresentation() }
     }
 
@@ -95,19 +99,6 @@ struct AIReadingSidebar: View {
             Image(systemName: navigation.selectedTab.icon).foregroundStyle(LyraReaderTheme.accent)
             Text(aiReadingLabel(navigation.selectedTab.title)).font(.system(size: 14, weight: .semibold))
             Spacer()
-            if navigation.selectedTab == .chat {
-                Button { history.toggle() } label: { Image(systemName: "clock.arrow.circlepath") }.help(aiReadingLabel("Conversation history"))
-                Button { reading.newSession(pageCount: state.document?.pageCount ?? 0); history = false } label: { Image(systemName: "square.and.pencil") }
-                    .help(aiReadingLabel("New conversation")).disabled(reading.chat.isSending)
-            }
-            if navigation.selectedTab == .summary {
-                Button { showingTaskHistory.toggle(); selectedTaskID = nil } label: { Image(systemName: "clock.arrow.circlepath") }.help(aiReadingLabel("Task history"))
-            }
-            if navigation.selectedTab == .regions {
-                Button { copy(reading.store.notes(query: search, recent: recent).map { "# \($0.title)\n\n\($0.content)\n\n\($0.thoughts)" }.joined(separator: "\n\n---\n\n")) }
-                    label: { Image(systemName: "doc.on.doc") }.help(aiReadingLabel("Copy reading notes"))
-            }
-            SettingsLink { Image(systemName: "gearshape") }.help(aiReadingLabel("Lyra AI settings"))
             if showsCloseButton {
                 Button { state.toggleRightPanel() } label: { Image(systemName: "xmark") }.accessibilityLabel(aiReadingLabel("Close AI assistant"))
             }
@@ -141,7 +132,9 @@ struct AIReadingSidebar: View {
                         reading.locateSelection(kind, state: state)
                     }.id(reading.excerpt(kind))
                 } else {
-                    Label(String(format: aiReadingLabel("All %d pages"), state.document?.pageCount ?? 0), systemImage: "doc.text").font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
+                    let pages = state.document?.pageCount ?? 0
+                    Label(pages == 1 ? aiReadingLabel("1 page") : String(format: aiReadingLabel("All %d pages"), pages),
+                          systemImage: "doc.text").font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
                 }
                 HStack {
                     Text(aiReadingLabel("Detail")).font(.caption)
@@ -188,7 +181,7 @@ struct AIReadingSidebar: View {
                         Button { copy(result.content) } label: { Label(aiReadingLabel("Copy"), systemImage: "doc.on.doc") }
                         Button { reading.keep(result) } label: { Label(aiReadingLabel("Keep in notes"), systemImage: "note.text.badge.plus") }
                     }.controlSize(.small)
-                    if storeVersions(result).count > 1 {
+                    if !hostedActive && storeVersions(result).count > 1 {
                         DisclosureGroup(aiReadingLabel("Previous results")) {
                             ForEach(Array(storeVersions(result).dropFirst().enumerated()), id: \.offset) { _, old in
                                 answer(old.content, pages: old.pages).padding(.vertical, 8)
@@ -197,8 +190,7 @@ struct AIReadingSidebar: View {
                     }
                 } else if !busy {
                     VStack(alignment: .leading, spacing: 8) {
-                        Image(systemName: "text.alignleft").font(.system(size: 28, weight: .light)).foregroundStyle(LyraReaderTheme.accent)
-                        Text(aiReadingLabel("Get the shape of this document")).font(.headline)
+                        Text(aiReadingLabel("Get the shape of this document")).font(.system(size: 18, weight: .semibold))
                         Text(aiReadingLabel("An overview, key ideas and links back to the source."))
                             .font(.callout).foregroundStyle(LyraReaderTheme.textSecondary)
                     }.padding(.vertical, 12)
@@ -227,40 +219,173 @@ struct AIReadingSidebar: View {
     }
     private var summarySelectionObservation: AIReadingSelectionObservation {
         let enabled = isActive && (state.aiToolsVisible || hostedActive) && navigation.selectedTab == .summary
-            && reading.summarySelection && !reading.store.isLoading && !showingTaskHistory
+            && reading.summarySelection && !reading.store.isLoading && selectedTaskID == nil
         return AIReadingSelectionObservation(document: state.document?.id,
             selection: enabled ? state.selection : nil, enabled: enabled)
     }
-    private func taskHistory(_ kind: String) -> some View {
+    /// Keep the detail view mounted while the sidebar opens or changes from a
+    /// column to an overlay. This preserves the text editor, draft and scroll.
+    private var workspace: some View {
+        GeometryReader { proxy in
+            let chat = navigation.selectedTab == .chat
+            let canPin = hostedActive && proxy.size.width >= 570
+            let expanded = canPin ? (chat ? chatPinned : summaryPinned) : overlayVisible
+            let column: CGFloat = canPin ? 190 : min(256, proxy.size.width * 0.8)
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Button {
+                        if !canPin { overlayVisible.toggle() }
+                        else if chat { chatPinned.toggle() }
+                        else { summaryPinned.toggle() }
+                    } label: {
+                        Image(systemName: "sidebar.left")
+                            .foregroundStyle(expanded ? LyraReaderTheme.accent : LyraReaderTheme.iconSecondary)
+                            .frame(width: 26, height: 28).contentShape(Rectangle())
+                    }
+                    .help(aiReadingLabel(chat ? "Conversation sidebar" : "Summary sidebar"))
+                    .accessibilityLabel(aiReadingLabel(chat ? "Conversation sidebar" : "Summary sidebar"))
+                    .accessibilityAddTraits(expanded ? .isSelected : [])
+                    .background(AITranslationControlProbe(id: "sidebar-toggle"))
+                    Text(state.document?.title ?? "")
+                        .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
+                        .foregroundStyle(LyraReaderTheme.textSecondary)
+                    Spacer(minLength: 0)
+                    if chat {
+                        Button {
+                            reading.newSession(pageCount: state.document?.pageCount ?? 0)
+                            overlayVisible = false
+                        } label: {
+                            Image(systemName: "square.and.pencil")
+                                .frame(width: 26, height: 28).contentShape(Rectangle())
+                        }
+                        .help(aiReadingLabel("New conversation"))
+                        .accessibilityLabel(aiReadingLabel("New conversation"))
+                        .disabled(reading.chat.isSending || reading.chat.isPreparing ||
+                                  (reading.chat.chatTurns.isEmpty && reading.chat.chatQuestion.isEmpty))
+                    }
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 12).frame(height: 42)
+                ZStack(alignment: .leading) {
+                    workspaceDetail
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .padding(.leading, canPin && expanded ? column : 0)
+                        .accessibilityHidden(!canPin && expanded)
+                    if !canPin && expanded {
+                        Color.black.opacity(0.10)
+                            .onTapGesture { overlayVisible = false }
+                            .accessibilityHidden(true)
+                    }
+                    if expanded {
+                        historyList(chat: chat)
+                            .frame(width: column)
+                            .background(AITranslationControlProbe(id: "history-list"))
+                            .background(LyraReaderTheme.sidebarBg)
+                            .overlay(alignment: .trailing) { LyraReaderTheme.separator.frame(width: 1) }
+                            .transition(.move(edge: .leading))
+                    }
+                }
+                .clipped()
+                .animation(.easeInOut(duration: 0.16), value: expanded)
+            }
+            .onChange(of: canPin) { _, _ in overlayVisible = false }
+        }
+    }
+
+    @ViewBuilder private var workspaceDetail: some View {
+        if navigation.selectedTab == .chat {
+            AIDocumentChatView(state: state, model: reading.chat,
+                onKeep: { reading.keepChat($0) }, onAsk: { reading.askChat(state: state) },
+                onLocate: { reading.locate(page: UInt32($0.page), excerpt: $0.snippet, state: state) })
+                .id(reading.sessionID)
+                .disabled(knowledge.isBlocking)
+        } else if let selectedTaskID,
+                  let result = reading.store.taskHistory("summary").first(where: { $0.id == selectedTaskID }) {
+            savedSummary(result).id(selectedTaskID)
+        } else {
+            summaryTask.background(AIReadingSidebarMarker())
+        }
+    }
+
+    private func historyList(chat: Bool) -> some View {
+        let records = chat ? reading.sessions : reading.store.taskHistory("summary")
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                Text(aiReadingLabel(chat ? "Conversations" : "Summaries"))
+                    .font(.caption.weight(.semibold)).foregroundStyle(LyraReaderTheme.textSecondary)
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                if !chat {
+                    Button { selectedTaskID = nil; overlayVisible = false } label: {
+                        Label(aiReadingLabel("Current task"), systemImage: "doc.text")
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                            .background(selectedTaskID == nil ? LyraReaderTheme.accentSoft : Color.clear,
+                                        in: RoundedRectangle(cornerRadius: 7))
+                    }
+                    if records.isEmpty {
+                        Text(aiReadingLabel("No saved task results")).font(.caption)
+                            .foregroundStyle(LyraReaderTheme.textSecondary).padding(8)
+                    }
+                }
+                ForEach(records, id: \.id) { record in
+                    let active = chat ? record.id == reading.sessionID : record.id == selectedTaskID
+                    Button {
+                        if chat {
+                            if !active { reading.openSession(record.id, pageCount: state.document?.pageCount ?? 0) }
+                        } else { selectedTaskID = record.id }
+                        overlayVisible = false
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(historyTitle(record))
+                                .font(.callout.weight(active ? .medium : .regular)).lineLimit(2)
+                            if !chat {
+                                Text(record.content).lineLimit(2).font(.caption)
+                                    .foregroundStyle(LyraReaderTheme.textSecondary)
+                            }
+                            Text(Date(timeIntervalSince1970: Double(record.modified) / 1000),
+                                 format: .dateTime.month().day().hour().minute())
+                                .font(.caption2).foregroundStyle(LyraReaderTheme.textSecondary)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                        .background(active ? LyraReaderTheme.accentSoft : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                    }
+                    .disabled(chat && !active && (reading.chat.isSending || reading.chat.isPreparing))
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .background(AITranslationControlProbe(id: record.id))
+                }
+            }.buttonStyle(.plain).padding(8)
+        }
+    }
+
+    private func historyTitle(_ record: AiReadingRecord) -> String {
+        guard record.kind == "conversation" else { return aiReadingLabel(record.title) }
+        guard record.title == "New conversation" else { return record.title }
+        return record.question.isEmpty ? aiReadingLabel("New conversation") : record.question
+    }
+
+    private func savedSummary(_ selected: AiReadingRecord) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Button { showingTaskHistory = false; selectedTaskID = nil } label: { Label(aiReadingLabel("Current task"), systemImage: "chevron.left") }
-                let records = reading.store.taskHistory(kind)
-                if let selected = records.first(where: { $0.id == selectedTaskID }) {
-                    Button(aiReadingLabel("All task results")) { selectedTaskID = nil }
-                    Text(selected.title).font(.headline)
-                    Text("\(selected.language.isEmpty ? "Document language" : selected.language) · \(selected.detail) · \(selected.model)")
+                Button { selectedTaskID = nil } label: {
+                    Label(aiReadingLabel("Current task"), systemImage: "chevron.left")
+                }
+                Text(aiReadingLabel(selected.title)).font(.headline)
+                Text([selected.language.isEmpty ? aiReadingLabel("Document language") : selected.language,
+                      aiReadingLabel(selected.detail), selected.model].joined(separator: " · "))
+                    .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
+                if selected.status == "sourceChanged" {
+                    Text(aiReadingLabel("The source document has changed. This result retains its original source snapshot."))
                         .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
-                    if selected.status == "sourceChanged" { Text(aiReadingLabel("The source document has changed. This result retains its original source snapshot.")).font(.caption) }
-                    Group {
-                        AIReadingSummaryContent(text: selected.content, pageCount: state.document?.pageCount ?? 0, pages: selected.pages, onJump: { state.gotoPage($0 - 1) })
-                        Button(aiReadingLabel("Keep in notes")) { reading.keep(selected) }
-                    }
+                }
+                AIReadingSummaryContent(text: selected.content, pageCount: state.document?.pageCount ?? 0,
+                                        pages: selected.pages, onJump: { state.gotoPage($0 - 1) })
+                HStack {
+                    Button(aiReadingLabel("Keep in notes")) { reading.keep(selected) }
                     Button(aiReadingLabel("Copy result")) { copy(selected.content) }
-                    DisclosureGroup(aiReadingLabel("Saved source")) { Text(selected.excerpt).font(.caption).lineLimit(12).textSelection(.enabled) }
-                } else if records.isEmpty {
-                    ContentUnavailableView(aiReadingLabel("No saved task results"), systemImage: "clock")
-                } else {
-                    ForEach(records, id: \.id) { record in
-                        Button { selectedTaskID = record.id } label: {
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(record.title).font(.headline)
-                                Text("\(record.language.isEmpty ? "Document language" : record.language) · \(record.detail)").font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
-                                Text(record.content).font(.caption).lineLimit(3).foregroundStyle(LyraReaderTheme.textSecondary)
-                            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
-                        }.buttonStyle(.plain)
-                        Divider()
-                    }
+                }
+                DisclosureGroup(aiReadingLabel("Saved source")) {
+                    Text(selected.excerpt).font(.caption).lineLimit(12).textSelection(.enabled)
                 }
             }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -273,18 +398,6 @@ struct AIReadingSidebar: View {
         AIAnswerView(text: text, pageCount: state.document?.pageCount ?? 0,
                      verifiedPages: Set(pages.map(Int.init)), onJump: { state.gotoPage($0 - 1) })
     }
-    private var conversationHistory: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(reading.sessions, id: \.id) { session in
-                    Button { reading.openSession(session.id, pageCount: state.document?.pageCount ?? 0); history = false } label: {
-                        Label(session.title, systemImage: "bubble.left").lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-                    }.buttonStyle(.plain).padding(8)
-                }
-            }.padding(8)
-        }.frame(maxHeight: 180).background(LyraReaderTheme.fieldBg)
-    }
-
     private var notes: some View {
         Group {
             if let id = reading.selectedNoteID, let note = reading.store.records.first(where: { $0.id == id }) {
@@ -292,7 +405,12 @@ struct AIReadingSidebar: View {
             } else {
                 VStack(spacing: 12) {
                     VStack(spacing: 12) {
-                        TextField(aiReadingLabel("Search reading notes"), text: $search)
+                        HStack {
+                            TextField(aiReadingLabel("Search reading notes"), text: $search)
+                            Button { copy(reading.store.notes(query: search, recent: recent).map { "# \($0.title)\n\n\($0.content)\n\n\($0.thoughts)" }.joined(separator: "\n\n---\n\n")) }
+                                label: { Image(systemName: "doc.on.doc") }.help(aiReadingLabel("Copy reading notes"))
+                                .accessibilityLabel(aiReadingLabel("Copy reading notes"))
+                        }
                         LyraReadingSegmentedPicker(title: "Sort", selection: $recent, first: "Page order", second: "Recent", firstIcon: "list.number", secondIcon: "clock")
                     }.padding(.trailing, AIReadingScrollMetrics.gutterWidth)
                         .padding(.horizontal, AIReadingScrollMetrics.horizontalInset)

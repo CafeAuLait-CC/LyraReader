@@ -19,6 +19,14 @@ struct HorizontalDocumentViewport<Content: View>: NSViewRepresentable {
         view.needsLayout = true
     }
 
+    // Switching between single and split readers replaces the viewport. A
+    // queued size report from the outgoing scroll view must not overwrite the
+    // new pane's dimensions while the old sidebar finishes animating.
+    static func dismantleNSView(_ view: Viewport, coordinator: ()) {
+        view.onViewport = nil
+        view.onHorizontalScroll = nil
+    }
+
     final class Viewport: NSScrollView {
         let host: NSHostingView<Content>
         // An inspector clips the existing drawing surface instead of recentering its paper.
