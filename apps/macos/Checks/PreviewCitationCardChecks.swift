@@ -144,31 +144,46 @@ extension ReaderChecks {
         let start = state.scrollYPt
         let entry = AppState.CitationEntry(label: "[1]", text: "A. Author, “A title,” 2024.", page: 2)
         func openCard() {
-            state.openReferencePreview(page: 2, title: "[1]", from: "page 1",
+            state.openReferencePreview(page: 2, title: "[1]", from: 0,
                                        kind: .reference, entries: [entry])
         }
         openCard()
-        state.togglePreviewNavigation()
-        require(state.currentPage == 3 && state.previewCanReturn, "Go to page becomes Back")
-        state.jumpFromPreview(to: 2)
-        require(state.backHistory.count == 1, "a duplicate jump cannot add another return step")
+        state.navigatePreview(to: 2)
+        require(state.currentPage == 3 && state.previewCanReturn, "the destination page link jumps")
+        state.navigatePreview(to: 2)
+        require(state.currentPage == 3 && state.backHistory.count == 1,
+                "clicking the current page again leaves the jump intact")
         openCard()
         require(state.previewCanReturn, "re-fitting the same card keeps the return destination")
-        state.togglePreviewNavigation()
+        state.navigatePreview(to: 0)
+        state.navigatePreview(to: 0)
         require(state.scrollYPt == start && !state.canGoBack && !state.previewCanReturn,
-                "one Back restores the exact reading position")
-        state.togglePreviewNavigation()
-        state.togglePreviewNavigation()
-        require(state.scrollYPt == start && !state.canGoBack, "rapid paired clicks leave no extra history")
-        state.togglePreviewNavigation()
+                "the source page restores the exact reading position only once")
+        state.navigatePreview(to: 2)
         require(state.goBack() && !state.previewCanReturn && state.goForward() && state.previewCanReturn,
                 "keyboard Back and Forward update the current card")
         state.closeReferencePreview()
         openCard()
         require(state.canGoBack && !state.previewCanReturn, "a reopened card ignores older history")
-        state.togglePreviewNavigation()
-        state.openReferencePreview(page: 1, title: "Page 2", from: "page 3", kind: .page)
-        require(!state.previewCanReturn, "a different preview starts with Go to page")
+        state.navigatePreview(to: 0)
+        require(state.currentPage == 1 && state.backHistory.count == 1,
+                "a new card never consumes an unrelated Back entry")
+        state.clearNavigationHistory()
+        for kind in [AppState.ReferencePreviewKind.reference, .figure, .section, .page] {
+            state.openReferencePreview(page: 2, title: "Preview", from: 0, kind: kind)
+            state.navigatePreview(to: 1)
+            require(state.currentPage == 1 && !state.canGoBack, "ignore unrelated page numbers")
+            state.navigatePreview(to: 2)
+            state.gotoPage(1)
+            state.navigatePreview(to: 2)
+            require(state.currentPage == 3 && state.backHistory.count == 1,
+                    "revisiting the destination after scrolling keeps one return step")
+            state.navigatePreview(to: 0)
+            require(state.currentPage == 1 && !state.canGoBack, "source restores the reading page")
+        }
+        state.openReferencePreview(page: 0, title: "Same page", from: 0, kind: .figure)
+        state.navigatePreview(to: 0)
+        require(!state.canGoBack, "a same-page reference does not record a navigation step")
         state.closeReferencePreview()
         require(state.referencePreview == nil, "Close dismisses the preview")
     }

@@ -86,7 +86,7 @@ extension ReaderChecks {
                 sample()
             }
         case "floating-preview":
-            _ = state.openReferencePreview(page: 3, title: "bench", from: "bench", kind: .page)
+            _ = state.openReferencePreview(page: 3, title: "bench", from: 0, kind: .page)
             try await Task.sleep(for: .milliseconds(500))
             for _ in 0..<20 {
                 state.scroll(byScreenPoints: stepScreenPoints)

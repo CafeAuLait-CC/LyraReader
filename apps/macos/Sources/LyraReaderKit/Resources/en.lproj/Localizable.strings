@@ -77,7 +77,7 @@
 "Find…" = "Find…";
 "Finish & Make Note" = "Finish & Make Note";
 "French" = "French";
-"From %@ · page %d" = "From %@ · page %d";
+"From" = "From";
 "German" = "German";
 "Get the shape of this document" = "Get the shape of this document";
 "Go to page" = "Go to page";
@@ -250,3 +250,4 @@
 "Whole document" = "Whole document";
 "Window" = "Window";
 "p. %d" = "p. %d";
+"page %d" = "page %d";

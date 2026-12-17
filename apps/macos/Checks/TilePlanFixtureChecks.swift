@@ -192,7 +192,7 @@ extension ReaderChecks {
         case .floatingPreview:
             steps = [
                 ("open-reference-preview", { state in
-                    _ = state.openReferencePreview(page: 2, title: "fixture", from: "fixture",
+                    _ = state.openReferencePreview(page: 2, title: "fixture", from: 0,
                                                    kind: .page)
                     try await Task.sleep(for: .milliseconds(150))
                 }),

@@ -77,7 +77,7 @@
 "Find…" = "查找…";
 "Finish & Make Note" = "结束并生成笔记";
 "French" = "法语";
-"From %@ · page %d" = "来自 %@ · 第 %d 页";
+"From" = "来自";
 "German" = "德语";
 "Get the shape of this document" = "了解这篇文档";
 "Go to page" = "前往该页";
@@ -250,3 +250,4 @@
 "Whole document" = "全文";
 "Window" = "窗口";
 "p. %d" = "第 %d 页";
+"page %d" = "第 %d 页";

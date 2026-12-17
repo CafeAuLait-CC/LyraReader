@@ -2121,8 +2121,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public struct ReferencePreview: Equatable, Sendable {
         public let page: Int
         public let title: String
-        /// Where the link was found, shown in the panel for context.
-        public let source: String
+        /// Zero-based page containing the link, independent of the display language.
+        public let sourcePage: Int
         /// What the preview is for; decides between the entry text and the page image.
         public let kind: ReferencePreviewKind
         /// The clicked rectangle — the citation, the `Figure 3` mention, the link box — in the
@@ -2199,7 +2199,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         referencePreviewWidthPt = size.width
         referencePreviewHeightPt = size.height
         if widthChanged, let preview = referencePreview {
-            openReferencePreview(page: preview.page, title: preview.title, from: preview.source,
+            openReferencePreview(page: preview.page, title: preview.title, from: preview.sourcePage,
                                  kind: preview.kind, anchor: preview.anchor,
                                  region: preview.region, entries: preview.entries,
                                  sectionTitle: preview.sectionTitle,
@@ -2222,7 +2222,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     public func selectPreviewEntry(_ entry: CitationEntry) {
         guard let preview = referencePreview, let page = entry.page else { return }
-        openReferencePreview(page: page, title: entry.label, from: preview.source,
+        openReferencePreview(page: page, title: entry.label, from: preview.sourcePage,
                              kind: preview.kind, anchor: preview.anchor,
                              region: entry.region, entries: preview.entries,
                              sectionTitle: preview.sectionTitle,
@@ -2246,7 +2246,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public func openReferencePreview(
         page: Int,
         title: String,
-        from source: String,
+        from sourcePage: Int,
         kind: ReferencePreviewKind,
         anchor: CGRect? = nil,
         region: CGRect? = nil,
@@ -2254,7 +2254,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         sectionTitle: String? = nil,
         sectionReference: String? = nil
     ) -> Bool {
-        guard let document, page >= 0, page < document.pageCount else { return false }
+        guard let document, (0..<document.pageCount).contains(sourcePage),
+              (0..<document.pageCount).contains(page) else { return false }
         if let region {
             guard region.minX.isFinite, region.minY.isFinite, region.width.isFinite,
                   region.height.isFinite, region.width > 0, region.height > 0 else { return false }
@@ -2262,7 +2263,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         let requested = ReferencePreview(
             page: page,
             title: title,
-            source: source,
+            sourcePage: sourcePage,
             kind: kind,
             anchor: anchor,
             region: region,
@@ -2378,10 +2379,21 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return backHistory.count == previewReturnDepth && canGoBack
     }
 
-    public func togglePreviewNavigation() {
-        guard let preview = referencePreview else { return }
-        if previewCanReturn { goBack() }
-        else { jumpFromPreview(to: preview.page) }
+    /// Page links are directional. A second click on the same label cannot
+    /// reverse the jump or add a duplicate history entry.
+    public func navigatePreview(to page: Int) {
+        guard let preview = referencePreview, page != currentPage - 1 else { return }
+        if page == preview.sourcePage {
+            if previewCanReturn, backHistory.last?.page == page {
+                goBack()
+            } else {
+                // The reader may have scrolled independently of the panel.
+                gotoPage(page)
+            }
+        } else if page == preview.page {
+            if previewCanReturn { gotoPage(page) }
+            else { jumpFromPreview(to: page) }
+        }
     }
 
     /// Copies one bibliography entry's text. The panel already lets the reader select the text;
@@ -3842,7 +3854,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 openReferencePreview(
                     page: page - 1,
                     title: region == nil ? "Page \(page)" : "Figure on page \(page)",
-                    from: "LYRA_READER_PREVIEW",
+                    from: currentPage - 1,
                     kind: region == nil ? .page : .figure,
                     region: region
                 )
@@ -14639,7 +14651,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 // The panel names the citation as it appears in the text, so a group
                 // is recognisable at a glance.
                 title: written,
-                from: "page \(placement.index + 1)",
+                from: placement.index,
                 kind: .reference,
                 anchor: anchor,
                 region: CGRect(
@@ -14774,7 +14786,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         guard openReferencePreview(
             page: figure.page,
             title: title,
-            from: "page \(page + 1)",
+            from: page,
             kind: .figure,
             anchor: mentionAnchor,
             region: CGRect(
@@ -14980,7 +14992,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 title: link.region == nil
                     ? "Page \(page + 1)"
                     : "Figure on page \(page + 1)",
-                from: "page \(placement.index + 1)",
+                from: placement.index,
                 kind: link.region == nil ? .page : .figure,
                 anchor: viewRect(local: box, on: placement),
                 region: link.region
@@ -15061,7 +15073,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         let opened = openReferencePreview(
             page: page,
             title: title ?? reference.printed,
-            from: "page \(sourcePage + 1)",
+            from: sourcePage,
             kind: .section,
             anchor: anchor,
             entries: [],

@@ -35,7 +35,7 @@ extension ReaderChecks {
         let entry = AppState.CitationEntry(label: "[1]",
                                            text: "Lovelace, A. Embedded Metadata. 2024.",
                                            page: 0)
-        state.openReferencePreview(page: 0, title: "[1]", from: "page 1",
+        state.openReferencePreview(page: 0, title: "[1]", from: 0,
                                    kind: .reference, entries: [entry])
         state.copyMetadataBibtex()
         require(pasteboard.string(forType: .string) == state.metadataBibtex,
@@ -50,7 +50,7 @@ extension ReaderChecks {
             state.openReferencePreview(
                 page: 0,
                 title: "\(kind)",
-                from: "page 1",
+                from: 0,
                 kind: kind,
                 region: kind == .figure
                     ? CGRect(x: 0, y: 0, width: 120, height: 80) : nil,
@@ -66,7 +66,7 @@ extension ReaderChecks {
         }
 
         let empty = AppState.CitationEntry(label: "[2]", text: "", page: 0)
-        state.openReferencePreview(page: 0, title: "[2]", from: "page 1",
+        state.openReferencePreview(page: 0, title: "[2]", from: 0,
                                    kind: .reference, entries: [empty])
         require(!state.copyPreviewEntryText(empty) && pasteboard.string(forType: .string) == "untouched",
                 "an empty citation leaves the clipboard alone")

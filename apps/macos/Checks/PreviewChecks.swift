@@ -55,9 +55,9 @@ extension ReaderChecks {
                 "edge tile crops rows without stretching or painting outside page")
         let state = AppState(engine: PreviewEngine())
         state.open(url: url)
-        state.openReferencePreview(page: 0, title: "slow", from: "test", kind: .page)
+        state.openReferencePreview(page: 0, title: "slow", from: 0, kind: .page)
         try await Task.sleep(for: .milliseconds(25))
-        state.openReferencePreview(page: 1, title: "latest", from: "test", kind: .page)
+        state.openReferencePreview(page: 1, title: "latest", from: 0, kind: .page)
         try await Task.sleep(for: .milliseconds(220))
         require(state.referencePreview?.title == "latest"
                 && state.referencePreviewPages.first?.image.generation == 11,
@@ -68,7 +68,7 @@ extension ReaderChecks {
         state.scrollReferencePreview(by: -10000)
         require(state.referencePreviewScrollYPt == 0, "preview scrolling clamps at top")
         let entry = AppState.CitationEntry(label: "second work", text: "Complete reference text", page: 0)
-        state.openReferencePreview(page: 1, title: "group", from: "test", kind: .page, entries: [entry])
+        state.openReferencePreview(page: 1, title: "group", from: 0, kind: .page, entries: [entry])
         state.selectPreviewEntry(entry)
         require(state.referencePreview?.page == 0 && state.referencePreview?.entries.count == 1,
                 "grouped entry selects its own page and keeps group")
@@ -76,10 +76,10 @@ extension ReaderChecks {
         try await Task.sleep(for: .milliseconds(220))
         require(state.referencePreview == nil && state.referencePreviewPages.isEmpty,
                 "closing preview rejects in-flight raster")
-        state.openReferencePreview(page: 2, title: "failure", from: "test", kind: .page)
+        state.openReferencePreview(page: 2, title: "failure", from: 0, kind: .page)
         try await eventually("render failure is visible", { state.referencePreviewError != nil && !state.referencePreviewLoading })
         require(state.referencePreviewPages.isEmpty, "failed preview does not retain previous image")
-        state.openReferencePreview(page: 0, title: "before switch", from: "test", kind: .page)
+        state.openReferencePreview(page: 0, title: "before switch", from: 0, kind: .page)
         state.open(url: url)
         try await Task.sleep(for: .milliseconds(220))
         require(state.referencePreview == nil && state.referencePreviewPages.isEmpty,
@@ -145,7 +145,7 @@ extension ReaderChecks {
 
         let target = min(2, (state.document?.pageCount ?? 1) - 1)
         state.openReferencePreview(page: target, title: "Page \(target + 1)",
-                                   from: "page \(startPage)", kind: .page)
+                                   from: startPage - 1, kind: .page)
         require(state.referencePreview != nil, "a page preview opens before the jump")
         require(state.backHistory.isEmpty && !state.canGoBack,
                 "opening a preview records no history")
@@ -443,7 +443,7 @@ extension ReaderChecks {
         let engine = SuspendedPreviewEngine()
         let state = AppState(engine: engine)
         require(state.open(url: url), "controlled preview fixture opens")
-        state.openReferencePreview(page: 0, title: "Figure", from: "page 1", kind: .figure,
+        state.openReferencePreview(page: 0, title: "Figure", from: 0, kind: .figure,
                                    region: CGRect(x: 0, y: 0, width: 300, height: 200))
         try await eventually("first raster is suspended", { engine.requests.count == 1 })
         state.setReferencePreviewViewport(CGSize(width: 540, height: 200))

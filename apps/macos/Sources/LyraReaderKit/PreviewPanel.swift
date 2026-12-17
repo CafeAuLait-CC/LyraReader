@@ -854,40 +854,46 @@ struct ReferencePreviewPanelContent: View {
         }
     }
 
-    @State private var hoveringNavigation = false
     @State private var hoveringClose = false
 
+    @ViewBuilder
+    private func pageLink(_ page: Int, in preview: AppState.ReferencePreview) -> some View {
+        let label = String(format: aiReadingLabel("page %d"), page + 1)
+        if state.currentPage == page + 1 {
+            Text(label)
+                .font(.system(size: 11, weight: .bold))
+                .underline()
+                .foregroundStyle(LyraReaderTheme.textPrimary)
+                .accessibilityValue(aiReadingLabel("Current page"))
+                .accessibilityAddTraits(.isSelected)
+        } else {
+            Button { state.navigatePreview(to: page) } label: {
+                Text(label)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(LyraReaderTheme.accent)
+                    .frame(height: 22)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(aiReadingLabel(page == preview.sourcePage ? "Back" : "Go to page"))
+        }
+    }
+
     private func header(_ preview: AppState.ReferencePreview) -> some View {
-        let returning = state.previewCanReturn
-        return VStack(spacing: 8) {
+        VStack(spacing: 8) {
             HStack(spacing: 8) {
                 let title = Text(preview.title).font(.headline).lineLimit(1)
-                let details = HStack(spacing: 6) {
-                    Text(String(format: aiReadingLabel("From %@ · page %d"), preview.source, preview.page + 1))
-                        .font(.system(size: 11))
-                        .foregroundStyle(LyraReaderTheme.textSecondary)
-                        .lineLimit(1)
-                    Button { state.togglePreviewNavigation() } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: returning ? "arrow.uturn.backward" : "arrow.up.right")
-                                .font(.system(size: 10, weight: .medium))
-                            Text(aiReadingLabel(returning ? "Back" : "Go to page"))
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .foregroundStyle(hoveringNavigation ? LyraReaderTheme.accentHover : LyraReaderTheme.accent)
-                        .padding(.horizontal, 5)
-                        .frame(height: 22)
-                        .background(hoveringNavigation ? LyraReaderTheme.accentSoft : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 5))
-                        // Reserve the same hit area so the shorter Back label never
-                        // moves navigation to another row in a narrow preview.
-                        .frame(minWidth: 84, alignment: .leading)
-                        .contentShape(Rectangle())
+                let details = HStack(spacing: 5) {
+                    if preview.sourcePage != preview.page {
+                        Text(aiReadingLabel("From"))
+                        pageLink(preview.sourcePage, in: preview)
+                        Text("·")
                     }
-                    .buttonStyle(.plain)
-                    .fixedSize()
-                    .onHover { hoveringNavigation = $0 }
+                    pageLink(preview.page, in: preview)
                 }
+                .font(.system(size: 11))
+                .foregroundStyle(LyraReaderTheme.textSecondary)
+                .fixedSize()
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 12) {
                         title
