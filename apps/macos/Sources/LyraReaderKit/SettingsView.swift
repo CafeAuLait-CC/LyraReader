@@ -55,17 +55,28 @@ public struct SettingsView: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                LyraAIIcon().frame(width: 24, height: 24).foregroundStyle(LyraReaderTheme.accent)
-                    .accessibilityHidden(true)
+                Button { chrome.window?.performClose(nil) } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(closeHovered ? LyraReaderTheme.accentHover : LyraReaderTheme.iconPrimary)
+                        .frame(width: 30, height: 30)
+                        .background(closeHovered ? LyraReaderTheme.accentSoft : .clear, in: Circle())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { closeHovered = $0 }
+                .accessibilityLabel(aiReadingLabel("Close settings"))
+                .help(aiReadingLabel("Close settings"))
+                .accessibilityIdentifier("settings.close")
                 Text(aiReadingLabel("Settings")).font(.system(size: 18, weight: .semibold))
             }
-            .padding(.leading, 10)
+            .padding(.leading, 5)
             .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
             .background(ReaderWindowDragArea())
             navigationItem(.reading, icon: "book")
             navigationItem(.performance, icon: "speedometer")
             Text("Lyra AI")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(LyraReaderTheme.textSecondary)
                 .padding(.leading, 12).padding(.top, 20).padding(.bottom, 4)
             navigationItem(.ai, icon: "cable.connector")
@@ -74,7 +85,7 @@ public struct SettingsView: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
-        .frame(width: 202)
+        .frame(width: 210)
         .background(LyraReaderTheme.sidebarBg)
         .onMoveCommand { direction in
             let items: [AISettingsRoute.Tab] = [.reading, .performance, .ai, .workflow, .requests]
@@ -94,13 +105,13 @@ public struct SettingsView: View {
         let ink = inactive ? LyraReaderTheme.inactiveSelectionFg : LyraReaderTheme.selectedFg
         return Button { route.selectedTab = item } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 15)).frame(width: 19)
+                Image(systemName: icon).font(.system(size: 16)).frame(width: 20)
                     .foregroundStyle(selected ? ink : LyraReaderTheme.iconPrimary)
-                Text(item.title).font(.system(size: 13, weight: selected ? .semibold : .regular))
+                Text(item.title).font(.system(size: 15, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
             }
             .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .foregroundStyle(selected ? ink : LyraReaderTheme.textPrimary)
             .background(selected ? fill : hovered == item ? LyraReaderTheme.hoverBg : .clear,
                         in: RoundedRectangle(cornerRadius: 8))
@@ -119,19 +130,6 @@ public struct SettingsView: View {
                 .font(.system(size: 22, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             Spacer()
-            Button { chrome.window?.performClose(nil) } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(closeHovered ? LyraReaderTheme.textPrimary : LyraReaderTheme.iconPrimary)
-                    .frame(width: 30, height: 30)
-                    .background(closeHovered ? LyraReaderTheme.hoverBg : .clear, in: Circle())
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { closeHovered = $0 }
-            .accessibilityLabel(aiReadingLabel("Close settings"))
-            .help(aiReadingLabel("Close settings"))
-            .accessibilityIdentifier("settings.close")
         }
         .padding(.leading, 30).padding(.trailing, 18)
         .frame(height: 68)
