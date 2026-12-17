@@ -236,21 +236,22 @@ public struct AIConnectionTestButton: NSViewRepresentable {
 
     public func makeNSView(context: Context) -> NSButton {
         let button = NSButton(
-            title: "Test Connection",
+            title: aiReadingLabel("Test Connection"),
             target: context.coordinator,
             action: #selector(Coordinator.performTestConnection)
         )
-        button.bezelStyle = .rounded
+        button.isBordered = false
+        button.contentTintColor = LyraReaderTheme.textPrimaryColor
         button.setButtonType(.momentaryPushIn)
         button.toolTip = "Sends one fixed ping to this endpoint and model. No document text is sent."
-        button.setAccessibilityLabel("Test Connection")
+        button.setAccessibilityLabel(button.title)
         button.isEnabled = !isRunning
         return button
     }
 
     public func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.action = action
-        button.title = "Test Connection"
+        button.title = aiReadingLabel("Test Connection")
         button.isEnabled = !isRunning
     }
 

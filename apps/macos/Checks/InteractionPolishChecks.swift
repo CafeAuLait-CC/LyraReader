@@ -319,7 +319,7 @@ extension ReaderChecks {
         // height, so the anchor is at screen y = 400 + (600 - 312) = 688.
         let canvas = CGRect(x: 100, y: 400, width: 900, height: 600)
         let click = CGRect(x: 200, y: 300, width: 40, height: 12)
-        state.openReferencePreview(page: 0, title: "[7,8]", from: "page 1", kind: .reference,
+        state.openReferencePreview(page: 0, title: "[7,8]", from: 0, kind: .reference,
                                    anchor: click, entries: entries)
         require(!state.referencePreviewLoading && state.referencePreviewPages.isEmpty,
                 "a reference preview renders no page image at all")
@@ -352,7 +352,7 @@ extension ReaderChecks {
         require(controller.rememberedFrame == nil && !controller.userAdjustedFrame,
                 "closing forgets the manual size so the next preview fits its own content")
 
-        state.openReferencePreview(page: 1, title: "[8]", from: "page 2", kind: .reference,
+        state.openReferencePreview(page: 1, title: "[8]", from: 1, kind: .reference,
                                    entries: [entries[1]])
         controller.sync(state: state, canvasOnScreen: canvas, canvasHeightPt: canvas.height,
                         screen: screen)
@@ -367,12 +367,12 @@ extension ReaderChecks {
         for _ in 0..<3 { controller.sync(state: state, screen: screen) }
         require(controller.panel!.frame == manual && controller.userAdjustedFrame,
                 "ordinary state synchronization preserves the user's manual citation size")
-        state.openReferencePreview(page: 0, title: "[1,2,3]", from: "page 1", kind: .reference,
+        state.openReferencePreview(page: 0, title: "[1,2,3]", from: 0, kind: .reference,
             entries: (1...3).map { .init(label: "\($0)", text: "Author. A useful synthetic title. 2026.") })
         controller.sync(state: state, screen: screen)
         require(controller.panel!.frame.height > shortFrame.height,
                 "three citations grow the card beyond a single short entry")
-        state.openReferencePreview(page: 0, title: "long", from: "page 1", kind: .reference,
+        state.openReferencePreview(page: 0, title: "long", from: 0, kind: .reference,
             entries: [.init(label: "1", text: String(repeating: "Long wrapped citation body. ", count: 600))])
         controller.sync(state: state, screen: screen)
         require(controller.panel!.frame.height == PreviewPanelGeometry.maximumSize(onScreen: screen).height,
@@ -385,7 +385,7 @@ extension ReaderChecks {
 
         // A figure preview keeps its image: the reference path is the only one that shows text.
         controller.close()
-        state.openReferencePreview(page: 0, title: "Figure 1", from: "page 1", kind: .figure,
+        state.openReferencePreview(page: 0, title: "Figure 1", from: 0, kind: .figure,
                                    region: CGRect(x: 0, y: 0, width: 300, height: 200),
                                    entries: [AppState.CitationEntry(label: "Figure 1",
                                                                     text: "A caption.")])

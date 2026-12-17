@@ -379,6 +379,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// it closed, so the content keeps its geometry and an answer is not thrown away by a toggle.
     @Published public var rightPanelVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != rightPanelVisible { dismissals.set(.assistant, visible: rightPanelVisible) }
+            }
             if oldValue != rightPanelVisible, document != nil {
                 // Protect covered columns before SwiftUI reports the new viewport. Tile
                 // completions can rebuild the band between this write and onChange/layout.
@@ -405,6 +408,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// and only one right-hand drawer can be open at a time.
     @Published public private(set) var performancePanelVisible = false {
         didSet {
+            defer {
+                if oldValue != performancePanelVisible { dismissals.set(.performance, visible: performancePanelVisible) }
+            }
             guard oldValue != performancePanelVisible else { return }
             // Opening starts the 4 Hz sampling task; closing cancels it. The controller also
             // clears the snapshot, so closed means no timer and no retained sample.
@@ -421,7 +427,11 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// steps it so a "partly open" frame is a deterministic layout, not a race with the display
     /// link on a loaded runner.
     @Published public var transitionProgressOverride: ReaderTransitionProgress?
-    @Published public var searchSidebarVisible = false
+    var dismissals = ReaderDismissals()
+    @Published var searchFocusRequested = false
+    @Published public var searchSidebarVisible = false {
+        didSet { dismissals.set(.search, visible: searchSidebarVisible) }
+    }
     @Published public var showDocumentInformation = false
     // ── Form filling and document properties ───────────────────────────────────
     /// The AcroForm fields and facts read from the open document.
@@ -453,6 +463,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     @Published public private(set) var propertiesSaveInProgress = false
     @Published public var pageOverviewVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != pageOverviewVisible { dismissals.set(.overview, visible: pageOverviewVisible) }
+            }
             if pageOverviewVisible {
                 blurFormField()
                 cancelRegionSelection(reason: "Region selection cancelled: page overview opened.")
@@ -468,6 +481,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// layout row above it, so this is the value its show/hide transition animates.
     @Published public var annotationToolsVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != annotationToolsVisible { dismissals.set(.row(.annotations), visible: annotationToolsVisible) }
+            }
             if annotationToolsVisible {
                 closeOtherSecondaryRows(except: .annotations)
             } else {
@@ -482,6 +498,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// annotation, Edit and Export rows, so only one of them can be open.
     @Published public var fillAndSignVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != fillAndSignVisible { dismissals.set(.row(.fillAndSign), visible: fillAndSignVisible) }
+            }
             if fillAndSignVisible {
                 closeOtherSecondaryRows(except: .fillAndSign)
             } else {
@@ -495,6 +514,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// its own toolbar button's selected state.
     @Published public var exportVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != exportVisible { dismissals.set(.row(.export), visible: exportVisible) }
+            }
             if exportVisible { closeOtherSecondaryRows(except: .export) }
         }
     }
@@ -513,6 +535,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     @Published public var fillSignImageSize: FillSignImageSize = .medium
     @Published public var aiToolsVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != aiToolsVisible { dismissals.set(.row(.lyra), visible: aiToolsVisible) }
+            }
             if aiToolsVisible { closeOtherSecondaryRows(except: .lyra) }
             else {
                 cancelRegionSelection()
@@ -586,6 +611,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
 
     @Published public var contentEditEnabled = false {
         didSet {
+            defer {
+                if oldValue != contentEditEnabled { dismissals.set(.row(.contentEdit), visible: contentEditEnabled) }
+            }
             if contentEditEnabled, isXfaDocument {
                 contentEditEnabled = false
                 lastError = readOnlyReason
@@ -2089,8 +2117,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public struct ReferencePreview: Equatable, Sendable {
         public let page: Int
         public let title: String
-        /// Where the link was found, shown in the panel for context.
-        public let source: String
+        /// Zero-based page containing the link, independent of the display language.
+        public let sourcePage: Int
         /// What the preview is for; decides between the entry text and the page image.
         public let kind: ReferencePreviewKind
         /// The clicked rectangle — the citation, the `Figure 3` mention, the link box — in the
@@ -2167,7 +2195,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         referencePreviewWidthPt = size.width
         referencePreviewHeightPt = size.height
         if widthChanged, let preview = referencePreview {
-            openReferencePreview(page: preview.page, title: preview.title, from: preview.source,
+            openReferencePreview(page: preview.page, title: preview.title, from: preview.sourcePage,
                                  kind: preview.kind, anchor: preview.anchor,
                                  region: preview.region, entries: preview.entries,
                                  sectionTitle: preview.sectionTitle,
@@ -2190,7 +2218,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     public func selectPreviewEntry(_ entry: CitationEntry) {
         guard let preview = referencePreview, let page = entry.page else { return }
-        openReferencePreview(page: page, title: entry.label, from: preview.source,
+        openReferencePreview(page: page, title: entry.label, from: preview.sourcePage,
                              kind: preview.kind, anchor: preview.anchor,
                              region: entry.region, entries: preview.entries,
                              sectionTitle: preview.sectionTitle,
@@ -2214,7 +2242,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public func openReferencePreview(
         page: Int,
         title: String,
-        from source: String,
+        from sourcePage: Int,
         kind: ReferencePreviewKind,
         anchor: CGRect? = nil,
         region: CGRect? = nil,
@@ -2222,7 +2250,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         sectionTitle: String? = nil,
         sectionReference: String? = nil
     ) -> Bool {
-        guard let document, page >= 0, page < document.pageCount else { return false }
+        guard let document, (0..<document.pageCount).contains(sourcePage),
+              (0..<document.pageCount).contains(page) else { return false }
         if let region {
             guard region.minX.isFinite, region.minY.isFinite, region.width.isFinite,
                   region.height.isFinite, region.width > 0, region.height > 0 else { return false }
@@ -2230,7 +2259,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         let requested = ReferencePreview(
             page: page,
             title: title,
-            source: source,
+            sourcePage: sourcePage,
             kind: kind,
             anchor: anchor,
             region: region,
@@ -2238,7 +2267,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             sectionTitle: sectionTitle,
             sectionReference: sectionReference
         )
-        if requested != referencePreview { previewLookupEpoch &+= 1 }
+        if requested != referencePreview {
+            previewLookupEpoch &+= 1
+            previewReturnDepth = nil
+        }
         previewEpoch &+= 1
         let request = previewEpoch
         referencePreviewPages = []
@@ -2328,40 +2360,36 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         referencePreviewLoading = false
         referencePreviewError = nil
         referencePreviewScrollYPt = 0
+        previewReturnDepth = nil
         referencePreview = nil
         referencePreviewPages = []
     }
 
     // MARK: - Preview actions (T4.8)
 
-    /// Whether a citation preview can copy a BibTeX entry.
-    ///
-    /// Only a `.reference` preview has bibliography entries, and the only BibTeX the app can
-    /// generate is the open document's (the same string Document Information shows). A printed
-    /// bibliography entry is unstructured text, not recognised metadata, so there is nothing
-    /// honest to synthesise for the cited work when the document itself has no metadata.
-    public var canCopyPreviewBibtex: Bool {
-        referencePreview?.kind == .reference && canCopyMetadataBibtex
+    // Track the history entry belonging to this card only. Back/Forward can
+    // cross this point via keyboard shortcuts while the card stays open.
+    private var previewReturnDepth: Int?
+    public var previewCanReturn: Bool {
+        guard let previewReturnDepth else { return false }
+        return backHistory.count == previewReturnDepth && canGoBack
     }
 
-    /// Copies the open document's generated BibTeX from a citation preview: the **same** payload
-    /// `copyMetadataBibtex` puts on the clipboard. Returns `false` — and leaves the clipboard
-    /// alone — when this is not a citation preview or no metadata (and therefore no entry) is
-    /// available; the status line says which.
-    @discardableResult
-    public func copyPreviewBibtex() -> Bool {
-        guard referencePreview?.kind == .reference else {
-            statusMessage = "BibTeX is available only from a citation preview"
-            return false
+    /// Page links are directional. A second click on the same label cannot
+    /// reverse the jump or add a duplicate history entry.
+    public func navigatePreview(to page: Int) {
+        guard let preview = referencePreview, page != currentPage - 1 else { return }
+        if page == preview.sourcePage {
+            if previewCanReturn, backHistory.last?.page == page {
+                goBack()
+            } else {
+                // The reader may have scrolled independently of the panel.
+                gotoPage(page)
+            }
+        } else if page == preview.page {
+            if previewCanReturn { gotoPage(page) }
+            else { jumpFromPreview(to: page) }
         }
-        guard canCopyMetadataBibtex else {
-            statusMessage = "No BibTeX is available for this document"
-            return false
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(metadataBibtex, forType: .string)
-        statusMessage = "Copied \(metadataBibtex.count) characters of BibTeX"
-        return true
     }
 
     /// Copies one bibliography entry's text. The panel already lets the reader select the text;
@@ -2377,7 +2405,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return false
         }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(entry.text, forType: .string)
+        guard NSPasteboard.general.setString(entry.text, forType: .string) else { return false }
         statusMessage = "Copied \(entry.text.count) characters of entry text"
         return true
     }
@@ -2433,7 +2461,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// scroll restoration out of the stack.
     public func jumpFromPreview(to page: Int) {
         guard let document, page >= 0, page < document.pageCount else { return }
+        let targetsCard = referencePreview?.page == page
+        guard !targetsCard || !previewCanReturn else { return }
         recordReaderLocation()
+        previewReturnDepth = targetsCard ? backHistory.count : nil
         gotoPage(page)
     }
 
@@ -2464,6 +2495,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // Keep the pre-change no-op when there is no history, so closing a document that never
         // recorded a jump does not publish an empty-array change.
         guard !backHistory.isEmpty || !forwardHistory.isEmpty else { return }
+        previewReturnDepth = nil
         navigationHistory.clear()
         refreshNavigationHistoryMirrors()
     }
@@ -3399,7 +3431,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     /// Search state. A hit is shown by selecting its character range, so highlighting and
     /// scrolling come for free.
-    @Published public var searchQuery: String = ""
+    @Published public var searchQuery: String = "" {
+        didSet {
+            if oldValue != searchQuery {
+                dismissals.set(.search, visible: searchSidebarVisible || !searchQuery.isEmpty)
+            }
+        }
+    }
     @Published public private(set) var searchHits: [SearchHit] = []
     @Published public private(set) var currentHitIndex: Int?
     @Published public private(set) var isSearching = false
@@ -3812,7 +3850,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 openReferencePreview(
                     page: page - 1,
                     title: region == nil ? "Page \(page)" : "Figure on page \(page)",
-                    from: "LYRA_READER_PREVIEW",
+                    from: currentPage - 1,
                     kind: region == nil ? .page : .figure,
                     region: region
                 )
@@ -5540,6 +5578,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     /// Clearing invalidates in-flight work as well as the visible result list.
     public func clearSearch() {
+        searchFocusRequested = false
         let hadSearchSelection = currentHitIndex != nil
         searchQuery = ""
         runSearch()
@@ -14618,7 +14657,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 // The panel names the citation as it appears in the text, so a group
                 // is recognisable at a glance.
                 title: written,
-                from: "page \(placement.index + 1)",
+                from: placement.index,
                 kind: .reference,
                 anchor: anchor,
                 region: CGRect(
@@ -14753,7 +14792,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         guard openReferencePreview(
             page: figure.page,
             title: title,
-            from: "page \(page + 1)",
+            from: page,
             kind: .figure,
             anchor: mentionAnchor,
             region: CGRect(
@@ -14959,7 +14998,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 title: link.region == nil
                     ? "Page \(page + 1)"
                     : "Figure on page \(page + 1)",
-                from: "page \(placement.index + 1)",
+                from: placement.index,
                 kind: link.region == nil ? .page : .figure,
                 anchor: viewRect(local: box, on: placement),
                 region: link.region
@@ -15040,7 +15079,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         let opened = openReferencePreview(
             page: page,
             title: title ?? reference.printed,
-            from: "page \(sourcePage + 1)",
+            from: sourcePage,
             kind: .section,
             anchor: anchor,
             entries: [],

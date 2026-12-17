@@ -32,7 +32,7 @@ extension ReaderChecks {
         let region = CGRect(x: 72, y: 100, width: 430, height: 200)
         func open(_ title: String, kind: AppState.ReferencePreviewKind = .figure,
                   entries: [AppState.CitationEntry] = []) {
-            state.openReferencePreview(page: 0, title: title, from: "page 1", kind: kind,
+            state.openReferencePreview(page: 0, title: title, from: 0, kind: kind,
                                        region: region, entries: entries)
         }
         func ready() async throws -> MetalCanvasView {
@@ -142,7 +142,7 @@ extension ReaderChecks {
             application.appearance = NSAppearance(named: theme)
             for mode in PaperAppearance.allCases {
                 appearance.mode = mode
-                state.openReferencePreview(page: 0, title: "Original scientific tones", from: "page 1",
+                state.openReferencePreview(page: 0, title: "Original scientific tones", from: 0,
                     kind: .figure, region: CGRect(x: 0, y: 0, width: 595, height: 400))
                 try await eventually("transparent raster reaches the real figure canvas", {
                     host.layoutSubtreeIfNeeded()
@@ -194,7 +194,7 @@ extension ReaderChecks {
             }
         }
         appearance.mode = .original
-        state.openReferencePreview(page: 0, title: "Live theme switch", from: "page 1",
+        state.openReferencePreview(page: 0, title: "Live theme switch", from: 0,
             kind: .figure, region: CGRect(x: 0, y: 0, width: 595, height: 400))
         try await eventually("theme-switch crop is ready", {
             !state.referencePreviewLoading && !state.referencePreviewPages.isEmpty

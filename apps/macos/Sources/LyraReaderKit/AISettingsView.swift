@@ -1,238 +1,205 @@
 import SwiftUI
+import LyraReaderBindings
 
-/// Settings > AI. The read/write rules are in `AISettingsStore`; this view is only the form.
+/// One draft per Settings window. Navigating between sections should not
+/// discard edits, and closing the window must forget an unsubmitted key.
+@MainActor final class AIConnectionDraft: ObservableObject {
+    @Published var baseURL = ""
+    @Published var model = ""
+    @Published var temperature = AISettingsStore.defaultTemperature
+    @Published var maxTokens = AISettingsStore.defaultMaxTokens
+    @Published var reasoningMode = AISettingsStore.defaultReasoningMode
+    @Published var reasoningEncoding = AISettingsStore.defaultReasoningEncoding
+    @Published var modelAcceptsImages = AISettingsStore.defaultModelAcceptsImages
+    @Published var keyDraft = ""
+    private var loaded = false
+
+    func load(_ store: AISettingsStore) {
+        guard !loaded else { return }
+        baseURL = store.baseURL
+        model = store.model
+        temperature = store.temperature
+        maxTokens = store.maxTokens
+        reasoningMode = store.reasoningMode
+        reasoningEncoding = store.reasoningEncoding
+        modelAcceptsImages = store.modelAcceptsImages
+        loaded = true
+    }
+
+    func reset() {
+        keyDraft = ""
+        loaded = false
+    }
+}
+
 public struct AISettingsView: View {
     @ObservedObject private var store: AISettingsStore
-    @ObservedObject private var audit = AIAuditTrail.shared
     @ObservedObject private var route = AISettingsRoute.shared
+    @StateObject private var draft: AIConnectionDraft
     @StateObject private var connectionTest: AIConnectionTestModel
     @FocusState private var baseURLFocused: Bool
-    @State private var baseURL = ""
-    @State private var model = ""
-    @State private var temperature = AISettingsStore.defaultTemperature
-    @State private var maxTokens = AISettingsStore.defaultMaxTokens
-    @State private var reasoningMode = AISettingsStore.defaultReasoningMode
-    @State private var reasoningEncoding = AISettingsStore.defaultReasoningEncoding
-    @State private var modelAcceptsImages = AISettingsStore.defaultModelAcceptsImages
-    @State private var keyDraft = ""
     @State private var savedMessage: String?
+    @State private var advanced = false
 
     public init(store: AISettingsStore, connectionTest: AIConnectionTestModel? = nil) {
-        _store = ObservedObject(wrappedValue: store)
+        self.init(store: store, draft: AIConnectionDraft(), connectionTest: connectionTest)
+    }
+
+    init(store: AISettingsStore, draft: AIConnectionDraft, connectionTest: AIConnectionTestModel? = nil) {
+        self.store = store
+        _draft = StateObject(wrappedValue: draft)
         _connectionTest = StateObject(wrappedValue: connectionTest ?? AIConnectionTestModel())
     }
 
     public var body: some View {
-        Form {
-            Section(aiReadingLabel("Reading workflow")) {
-                Toggle(aiReadingLabel("Review before sending"), isOn: $store.reviewBeforeSending)
-                Text(aiReadingLabel("Review sidebar tasks and Interleaf questions in a separate window before sending.")).font(.caption)
-                Picker(aiReadingLabel("Document prereading"), selection: $store.prereadingPolicy) {
-                    Text(aiReadingLabel("Ask for each document")).tag("ask")
-                    Text(aiReadingLabel("Preread before using AI")).tag("always")
-                    Text(aiReadingLabel("Do not preread")).tag("never")
-                }
-                Text(aiReadingLabel("During prereading, other AI requests wait. A ready status appears when you can continue.")).font(.caption)
-                TextField(aiReadingLabel("Output language (blank uses document language)"), text: $store.outputLanguage)
-            }
-
-            Section(aiReadingLabel("Request history")) {
-                DisclosureGroup(aiReadingLabel("Recent AI requests")) {
-                    ForEach(Array(audit.records.prefix(20).enumerated()), id: \.offset) { _, record in
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("\(record.at.formatted()) · \(record.action.label)")
-                            Text("\(record.host) · \(record.model) · \(record.outcome.label)").foregroundStyle(LyraReaderTheme.textSecondary)
-                        }.font(.caption).textSelection(.enabled)
-                    }
-                    if audit.records.isEmpty { Text(aiReadingLabel("No requests recorded.")).font(.caption) }
-                }
-            }
-            Section("Connection") {
-                Picker("Use AI with", selection: $store.connectionMode) {
-                    ForEach(AIConnectionMode.allCases) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented)
-            }
-            if store.connectionMode == .chatGPT {
-                ChatGPTConnectionView(accounts: store.chatGPT)
-            } else {
-            Section {
-                TextField("Base URL", text: $baseURL)
-                    .textFieldStyle(.roundedBorder)
-                    .focused($baseURLFocused)
-                TextField("Model", text: $model)
-                    .textFieldStyle(.roundedBorder)
-                HStack(spacing: 8) {
-                    AIConnectionTestButton(isRunning: connectionTest.isRunning) {
-                        testConnection()
-                    }
-                    .fixedSize()
-                    if connectionTest.isRunning {
-                        ProgressView()
-                            .controlSize(.small)
-                        Button("Cancel") { connectionTest.cancel() }
-                            .help("Stops the connection test and closes the request")
-                    }
-                    Spacer()
-                }
-                if let text = connectionTest.statusText {
-                    Text(text)
-                        .font(.caption)
-                        .foregroundStyle(connectionTestStatusColor)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-                Text("Examples: https://api.openai.com/v1, https://api.deepseek.com/v1, or http://localhost:11434/v1 for Ollama. LyraReader appends /chat/completions; do not include it here.")
-                    .font(.caption)
-                    .foregroundStyle(LyraReaderTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let endpoint = store.endpointInfo {
-                    Label(
-                        endpoint.isLocal
-                            ? "Local endpoint: page text stays on this Mac."
-                            : "Remote endpoint: page text leaves this Mac when you send a request.",
-                        systemImage: endpoint.isLocal ? "desktopcomputer" : "network"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(endpoint.isLocal ? LyraReaderTheme.successFg : LyraReaderTheme.warningFg)
-                }
-            } header: {
-                Text("Provider (OpenAI-compatible)")
-            } footer: {
-                Text("Only the OpenAI-compatible chat-completions schema is implemented. No vendor SDK is used.")
-            }
-
-            Section {
-                HStack(spacing: 6) {
-                    Image(systemName: store.hasKey ? "key.fill" : "key")
-                        .foregroundStyle(store.hasKey ? LyraReaderTheme.successFg : Color.secondary)
-                    Text(store.hasKey ? "A key is configured in the Keychain." : "No key is configured.")
-                        .font(.callout)
-                }
-                SecureField(store.hasKey ? "New API key (leave blank to keep the current key)" : "API key", text: $keyDraft)
-                    .textFieldStyle(.roundedBorder)
-                HStack {
-                    Button("Clear Key") {
-                        if store.clearKey() {
-                            keyDraft = ""
-                            savedMessage = "The API key was removed from the Keychain."
-                        } else {
-                            savedMessage = store.invalidSettingsMessage
-                        }
-                    }
-                    .disabled(!store.hasKey)
-                    Spacer()
-                    Button("Save") { save() }
-                        .keyboardShortcut(.defaultAction)
-                }
-            } header: {
-                Text("API key")
-            } footer: {
-                Text("The key is stored only in the macOS Keychain. It is never written to UserDefaults, a file, the request preview, or a log. LyraReader reads it only when you press Send in the AI panel.")
-                    .font(.caption)
-                    .foregroundStyle(LyraReaderTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Section {
-                Toggle("Model accepts image input (vision)", isOn: $modelAcceptsImages)
-                Text(modelAcceptsImages
-                     ? "Region questions send the selected rectangle as a PNG, plus its extracted text. The preview names the pixel size before you send."
-                     : "Text-only configuration: region questions send the extracted text only. The picture is captured for the preview and the knowledge export, but it is not sent to the model.")
-                    .font(.caption)
-                    .foregroundStyle(LyraReaderTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } header: {
-                Text("Region pictures")
-            } footer: {
-                Text("LyraReader never guesses from the model name. Leave this off for a text-only model; turn it on only when the provider documents image input for the model above.")
-                    .font(.caption)
-                    .foregroundStyle(LyraReaderTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Section {
-                Picker("Reasoning", selection: $reasoningMode) {
-                    ForEach(AIReasoningMode.allCases) { mode in
-                        Text(mode.title).tag(mode)
+        VStack(spacing: 0) {
+            SettingsPage {
+                LyraReadingSegmentedPicker(title: "Connection", selection: Binding(
+                    get: { store.connectionMode == .chatGPT },
+                    set: { store.connectionMode = $0 ? .chatGPT : .apiKey }
+                ), first: "API key", second: "ChatGPT plan", firstIcon: "key", secondIcon: "person.crop.circle")
+                if store.connectionMode == .chatGPT {
+                    ChatGPTConnectionView(accounts: store.chatGPT)
+                } else {
+                    provider
+                    SettingsRule()
+                    DisclosureGroup(isExpanded: $advanced) {
+                        advancedOptions.padding(.top, 14)
+                    } label: {
+                        Text(aiReadingLabel("Model options")).font(.system(size: 14, weight: .semibold))
                     }
                 }
-                Picker("Encoding", selection: $reasoningEncoding) {
-                    ForEach(AIReasoningEncoding.allCases) { encoding in
-                        Text(encoding.title).tag(encoding)
-                    }
-                }
-                Text(previewSettings.reasoningSummary)
-                    .font(.caption)
-                    .foregroundStyle(LyraReaderTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(previewSettings.reasoningFieldDescription)
-                    .font(.caption)
-                    .foregroundStyle(LyraReaderTheme.textSecondary)
-                if let message = AISettingsStore.reasoningValidationMessage(
-                    mode: reasoningMode,
-                    encoding: reasoningEncoding
-                ) {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(LyraReaderTheme.errorFg)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } header: {
-                Text("Reasoning control")
-            } footer: {
-                Text("Plain OpenAI compatibility has no standard reasoning switch. This provider documents several encodings, so LyraReader sends exactly the one selected here and nothing else. The default is off via thinking, because it changes cost and latency. A strict provider may reject an encoding; the error will name the parameter and point back to this setting.")
-                    .font(.caption)
-                    .foregroundStyle(LyraReaderTheme.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
-
-            Section {
-                HStack {
-                    Text("Temperature")
-                    Slider(value: $temperature, in: 0...2, step: 0.1)
-                    Text(String(format: "%.1f", temperature))
-                        .monospacedDigit()
-                        .foregroundStyle(LyraReaderTheme.textSecondary)
-                        .frame(width: 30, alignment: .trailing)
-                }
-                Stepper("Max tokens: \(maxTokens)", value: $maxTokens, in: 64...8192, step: 64)
-                Text("These are sent as temperature and max_tokens. A provider may ignore or cap them.")
-                    .font(.caption)
-                    .foregroundStyle(LyraReaderTheme.textSecondary)
-            } header: {
-                Text("Generation")
-
-            }
-
-            }
-            if store.connectionMode == .apiKey, let message = savedMessage ?? store.invalidSettingsMessage {
-                Section {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(message == "Saved." || message.hasPrefix("The API key was removed")
-                                         ? Color.secondary : LyraReaderTheme.errorFg)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+            if store.connectionMode == .apiKey { actions }
         }
-        .formStyle(.grouped)
         .onAppear {
-            load()
+            draft.load(store)
             focusBaseURLIfRequested()
         }
         .onChange(of: route.pendingBaseURLFocus) { _, pending in
             if pending { focusBaseURLIfRequested() }
         }
         .onChange(of: store.connectionMode) { _, mode in
-            // A test for the previous connection mode must not keep running under another form.
             if mode != .apiKey { connectionTest.cancel() }
         }
-        .onDisappear {
-            // Closing Settings (or leaving the AI tab) cancels the worker and drops its handle.
-            connectionTest.cancel()
-        }
+        .onDisappear { connectionTest.cancel() }
         .task(id: store.connectionMode) {
             if store.connectionMode == .chatGPT { await store.chatGPT.loadModels() }
+        }
+    }
+
+    private var provider: some View {
+        SettingsGroup("OpenAI-compatible provider") {
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 12) {
+                GridRow {
+                    Text(aiReadingLabel("Base URL"))
+                    TextField("https://api.openai.com/v1", text: $draft.baseURL)
+                        .focused($baseURLFocused).accessibilityLabel(aiReadingLabel("Base URL"))
+                }
+                GridRow {
+                    Text(aiReadingLabel("Model"))
+                    TextField(aiReadingLabel("Model name"), text: $draft.model)
+                }
+                GridRow {
+                    Text(aiReadingLabel("API key"))
+                    SecureField(aiReadingLabel(store.hasKey ? "Leave blank to keep the saved key" : "API key"),
+                                text: $draft.keyDraft)
+                }
+            }
+            HStack {
+                Label(aiReadingLabel(store.hasKey ? "Key saved in macOS Keychain" : "No saved key"),
+                      systemImage: store.hasKey ? "key.fill" : "key")
+                    .foregroundStyle(store.hasKey ? LyraReaderTheme.successFg : LyraReaderTheme.textSecondary)
+                Spacer()
+                if store.hasKey {
+                    Button(aiReadingLabel("Clear Key")) {
+                        if store.clearKey() {
+                            draft.keyDraft = ""
+                            savedMessage = aiReadingLabel("Key removed from Keychain.")
+                        } else { savedMessage = store.invalidSettingsMessage }
+                    }.buttonStyle(.plain).foregroundStyle(LyraReaderTheme.errorFg)
+                }
+            }.font(.system(size: 12))
+            SettingsHint("Enter the provider URL without /chat/completions. API keys are stored only in macOS Keychain.")
+            if let endpoint = try? inspectAiBaseUrl(baseUrl: draft.baseURL) {
+                Label(aiReadingLabel(endpoint.isLocal
+                    ? "Page text stays on this Mac."
+                    : "Page text leaves this Mac when you send a request."),
+                      systemImage: endpoint.isLocal ? "desktopcomputer" : "network")
+                    .font(.system(size: 12))
+                    .foregroundStyle(endpoint.isLocal ? LyraReaderTheme.successFg : LyraReaderTheme.warningFg)
+            }
+        }
+    }
+
+    private var actions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SettingsRule()
+            if let text = connectionTest.statusText {
+                Text(text).font(.caption).foregroundStyle(connectionTestStatusColor)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                    .padding(.horizontal, 30)
+            }
+            if let message = savedMessage ?? store.invalidSettingsMessage {
+                Text(message).font(.caption)
+                    .foregroundStyle(message == aiReadingLabel("Saved.") || message == aiReadingLabel("Key removed from Keychain.")
+                                     ? LyraReaderTheme.successFg : LyraReaderTheme.errorFg)
+                    .fixedSize(horizontal: false, vertical: true).padding(.horizontal, 30)
+            }
+            HStack(spacing: 10) {
+                AIConnectionTestButton(isRunning: connectionTest.isRunning) { testConnection() }
+                    .fixedSize().padding(.horizontal, 12).frame(height: 32)
+                    .background(LyraReaderTheme.fieldBg, in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(LyraReaderTheme.controlBorder))
+                if connectionTest.isRunning {
+                    ProgressView().controlSize(.small)
+                    Button(aiReadingLabel("Cancel")) { connectionTest.cancel() }.buttonStyle(.plain)
+                }
+                Spacer()
+                Button(aiReadingLabel("Save")) { save() }
+                    .buttonStyle(ReaderPanelButtonStyle(prominent: true)).frame(width: 92)
+                    .keyboardShortcut(.defaultAction)
+            }.padding(.horizontal, 30)
+        }
+        .padding(.bottom, 14).background(LyraReaderTheme.toolbarBg)
+    }
+
+    private var advancedOptions: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(aiReadingLabel("Model accepts image input (vision)"), isOn: $draft.modelAcceptsImages)
+                .toggleStyle(.switch).controlSize(.small)
+            SettingsHint(draft.modelAcceptsImages
+                ? "Region questions include the selected image and extracted text."
+                : "Region questions send extracted text only. Enable images only for models that support them.")
+            SettingsRule()
+            Picker(aiReadingLabel("Reasoning"), selection: $draft.reasoningMode) {
+                ForEach(AIReasoningMode.allCases) { Text(aiReadingLabel($0.title)).tag($0) }
+            }
+            Picker(aiReadingLabel("Encoding"), selection: $draft.reasoningEncoding) {
+                ForEach(AIReasoningEncoding.allCases) { Text(aiReadingLabel($0.title)).tag($0) }
+            }
+            Text(previewSettings.reasoningSummary).font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
+            Text(previewSettings.reasoningFieldDescription).font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
+            if let message = AISettingsStore.reasoningValidationMessage(
+                mode: draft.reasoningMode, encoding: draft.reasoningEncoding
+            ) {
+                Text(message).font(.caption).foregroundStyle(LyraReaderTheme.errorFg)
+            }
+            SettingsRule()
+            HStack {
+                Text(aiReadingLabel("Temperature"))
+                Slider(value: $draft.temperature, in: 0...2, step: 0.1)
+                    .accessibilityLabel(aiReadingLabel("Temperature"))
+                Text(String(format: "%.1f", draft.temperature)).monospacedDigit().frame(width: 34)
+            }
+            HStack {
+                Text(aiReadingLabel("Max tokens"))
+                Spacer()
+                Text("\(draft.maxTokens)").monospacedDigit()
+                Stepper(aiReadingLabel("Max tokens"), value: $draft.maxTokens, in: 64...8192, step: 64)
+                    .labelsHidden().accessibilityValue("\(draft.maxTokens)")
+            }
+            SettingsHint("Providers may ignore or limit temperature and max_tokens.")
         }
     }
 
@@ -256,34 +223,23 @@ public struct AISettingsView: View {
         }
     }
 
-    private func load() {
-        baseURL = store.baseURL
-        model = store.model
-        temperature = store.temperature
-        maxTokens = store.maxTokens
-        reasoningMode = store.reasoningMode
-        reasoningEncoding = store.reasoningEncoding
-        modelAcceptsImages = store.modelAcceptsImages
-        keyDraft = ""
-        savedMessage = nil
-    }
-
     private var previewSettings: AIProviderSettings {
         AIProviderSettings(
-            baseURL: baseURL,
-            model: model,
-            temperature: temperature,
-            maxTokens: maxTokens,
-            reasoningMode: reasoningMode,
-            reasoningEncoding: reasoningEncoding,
-            vision: modelAcceptsImages
+            baseURL: draft.baseURL,
+            model: draft.model,
+            temperature: draft.temperature,
+            maxTokens: draft.maxTokens,
+            reasoningMode: draft.reasoningMode,
+            reasoningEncoding: draft.reasoningEncoding,
+            vision: draft.modelAcceptsImages
         )
     }
 
     /// Test the endpoint/model currently in the form, with a key typed here or the stored key.
     /// The key is read only for this call; neither the model nor this view retains it.
     private func testConnection() {
-        let typedKey = keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        savedMessage = nil
+        let typedKey = draft.keyDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         let key: String
         if typedKey.isEmpty {
             do {
@@ -300,20 +256,78 @@ public struct AISettingsView: View {
 
     private func save() {
         let succeeded = store.save(
-            baseURL: baseURL,
-            model: model,
-            temperature: temperature,
-            maxTokens: maxTokens,
-            apiKey: keyDraft,
-            reasoningMode: reasoningMode,
-            reasoningEncoding: reasoningEncoding,
-            modelAcceptsImages: modelAcceptsImages
+            baseURL: draft.baseURL,
+            model: draft.model,
+            temperature: draft.temperature,
+            maxTokens: draft.maxTokens,
+            apiKey: draft.keyDraft,
+            reasoningMode: draft.reasoningMode,
+            reasoningEncoding: draft.reasoningEncoding,
+            modelAcceptsImages: draft.modelAcceptsImages
         )
         if succeeded {
-            keyDraft = ""
-            savedMessage = "Saved."
+            draft.reset()
+            draft.load(store)
+            savedMessage = aiReadingLabel("Saved.")
         } else {
             savedMessage = store.invalidSettingsMessage
+        }
+    }
+}
+
+struct AIWorkflowSettings: View {
+    @ObservedObject var store: AISettingsStore
+
+    var body: some View {
+        SettingsPage {
+            SettingsGroup("Request review") {
+                Toggle(aiReadingLabel("Review before sending"), isOn: $store.reviewBeforeSending)
+                    .toggleStyle(.switch).controlSize(.small)
+                SettingsHint("Review sidebar tasks and Interleaf questions in a separate window before sending.")
+            }
+            SettingsRule()
+            SettingsGroup("Document prereading") {
+                Picker(aiReadingLabel("Document prereading"), selection: $store.prereadingPolicy) {
+                    Text(aiReadingLabel("Ask for each document")).tag("ask")
+                    Text(aiReadingLabel("Preread before using AI")).tag("always")
+                    Text(aiReadingLabel("Do not preread")).tag("never")
+                }.labelsHidden().pickerStyle(.radioGroup)
+                SettingsHint("During prereading, other AI requests wait. A ready status appears when you can continue.")
+            }
+            SettingsRule()
+            SettingsGroup("Output language") {
+                TextField(aiReadingLabel("Document language"), text: $store.outputLanguage)
+                    .accessibilityLabel(aiReadingLabel("Output language"))
+                SettingsHint("Leave blank to use the document language.")
+            }
+        }
+    }
+}
+
+struct AIRequestSettings: View {
+    @ObservedObject private var audit = AIAuditTrail.shared
+    var body: some View {
+        if audit.records.isEmpty {
+            VStack(spacing: 12) {
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 30, weight: .light)).foregroundStyle(LyraReaderTheme.iconSecondary)
+                Text(aiReadingLabel("No requests recorded.")).foregroundStyle(LyraReaderTheme.textSecondary)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            SettingsPage {
+                ForEach(Array(audit.records.prefix(20).enumerated()), id: \.offset) { index, record in
+                    if index > 0 { SettingsRule() }
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(record.action.label).fontWeight(.medium)
+                            Spacer()
+                            Text(record.at.formatted()).font(.caption)
+                        }
+                        Text("\(record.host) · \(record.model) · \(record.outcome.label)")
+                            .foregroundStyle(LyraReaderTheme.textSecondary)
+                    }.textSelection(.enabled)
+                }
+            }
         }
     }
 }

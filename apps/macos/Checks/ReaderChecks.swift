@@ -641,6 +641,10 @@ struct ReaderChecks {
             try await rightPanelChecks(root: root)
             return
         }
+        if CommandLine.arguments.contains("--check-reader-keyboard") {
+            try await readerKeyboardChecks(root: fastRoot)
+            return
+        }
         // Same-window split reading on its own
         // (`LyraReaderChecks --check-split-reading .`).
         if CommandLine.arguments.contains("--check-split-reading") {
@@ -1389,6 +1393,7 @@ struct ReaderChecks {
             ("right-panel", {
                 try await rightPanelChecks(root: root)
             }),
+            ("reader-keyboard", { try await readerKeyboardChecks(root: root) }),
             ("split-reading", {
                 // Two resizable reading columns or a document with its Lyra workspace.
                 try await splitReadingChecks(root: root)

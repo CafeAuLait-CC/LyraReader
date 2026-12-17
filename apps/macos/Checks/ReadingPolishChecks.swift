@@ -83,7 +83,7 @@ extension ReaderChecks {
         let parent = NSWindow(contentRect: CGRect(x: 80, y: 80, width: 900, height: 700),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         defer { controller.close(); parent.orderOut(nil) }
-        state.openReferencePreview(page: 0, title: "Lipman et al., 2023", from: "page 1", kind: .reference,
+        state.openReferencePreview(page: 0, title: "Lipman et al., 2023", from: 0, kind: .reference,
                                    entries: [.init(label: "Lipman 2023", text: citation)])
         controller.sync(state: state, parentWindow: parent)
         guard let panel = controller.panel else { fatalError("FAIL: child preview opens") }
@@ -95,7 +95,7 @@ extension ReaderChecks {
         require(controller.model.entries.first?.heading == "Flow Matching for Generative Modeling.",
                 "reference model preserves the clicked header and uses a title heading")
         panel.applyUserFrame(CGRect(x: 100, y: 100, width: 700, height: 600))
-        state.openReferencePreview(page: 1, title: "[2]", from: "page 2", kind: .reference,
+        state.openReferencePreview(page: 1, title: "[2]", from: 1, kind: .reference,
                                    entries: [.init(label: "2", text: "A short citation.")])
         controller.sync(state: state, parentWindow: parent)
         require(panel.frame.width == PreviewPanelGeometry.defaultSize.width

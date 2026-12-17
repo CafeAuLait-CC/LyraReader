@@ -96,11 +96,13 @@ public final class AISettingsRoute: ObservableObject {
         case performance
         case reading
         case ai
+        case workflow
+        case requests
     }
 
     public static let shared = AISettingsRoute()
 
-    @Published public var selectedTab: Tab = .performance
+    @Published public var selectedTab: Tab = .reading
     /// Set when a control asked for the base-URL field. The AI settings view consumes it once,
     /// so switching tabs later does not steal focus again.
     @Published public private(set) var pendingBaseURLFocus = false

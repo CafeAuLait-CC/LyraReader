@@ -124,7 +124,11 @@ fn sentence_boundaries(text: &str) -> Vec<usize> {
             .split(|character: char| is_swift_whitespace_or_newline(character))
             .next_back()
             .unwrap_or("");
-        if is_sentence_continuation_token(token) {
+        // IEEE given names can have hyphenated initials (S.-E. Wei). Keep this
+        // citation-specific rule out of the general sentence segmentation API.
+        if is_sentence_continuation_token(token)
+            || (token.contains(".-") && token.split(".-").all(is_initials))
+        {
             continue;
         }
         boundaries.push(offset);
@@ -364,6 +368,16 @@ mod tests {
     fn an_empty_quote_is_not_a_title() {
         assert_eq!(citation_title("[1] A. Author, “ , ” Journal, 2024."), None);
         assert_eq!(citation_title("[1] A. Author, \"\" Journal, 2024."), None);
+    }
+
+    #[test]
+    fn ieee_hyphenated_initials_do_not_hide_the_quoted_title() {
+        let entry = "[2] Z. Cao, G. Hidalgo, T. Simon, S.-E. Wei, and Y. Sheikh, “OpenPose: Realtime Multi-Person 2D Pose Estimation Using Part Affinity Fields,” IEEE Transactions on Pattern Analysis & Machine Intelligence, vol. 43, no. 01, pp. 172–186, 2021.";
+        let expected =
+            "OpenPose: Realtime Multi-Person 2D Pose Estimation Using Part Affinity Fields";
+        assert_eq!(citation_title(entry).as_deref(), Some(expected));
+        let straight = entry.replace(['“', '”'], "\"");
+        assert_eq!(citation_title(&straight).as_deref(), Some(expected));
     }
 
     #[test]
