@@ -39,7 +39,12 @@ ApplicationWindow {
     title: activePane.title
     color: colors.windowBg
     palette: activePane.palette
-    menuBar: activePane.mainMenuBar
+    readonly property bool hasFocusPane: primary.focusReadingMode || (!!secondaryPane && secondaryPane.focusReadingMode)
+    menuBar: hasFocusPane ? null : activePane.mainMenuBar
+    function prepareChromeLayout() {
+        primary.documentCanvas.prepareFocusLayout(true);
+        if(secondaryPane)secondaryPane.documentCanvas.prepareFocusLayout(true);
+    }
 
     function activatePane(pane) {
         if(pane!==primary && pane!==secondaryPane)return;

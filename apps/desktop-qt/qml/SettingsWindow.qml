@@ -12,6 +12,7 @@ ApplicationWindow {
     property string initialRegionStyle: ""
     property bool regionStyleEdited: false
     property bool initialReduceMotion: false
+    property bool initialFocusBorder: true
     property int initialGap: 0
     property var initialAiDraft: ({})
     property var initialReasoningMode: "default"
@@ -92,6 +93,7 @@ ApplicationWindow {
         regionStyle.currentIndex=app.regionConversationStyleIndex(initialRegionStyle);
         appearance.currentIndex=["light","dark","system"].indexOf(app.appearance);
         reduceMotion.checked=app.reduceMotion;
+        initialFocusBorder=app.showFocusModeBorder;focusBorder.checked=initialFocusBorder;
         paper.currentIndex=app.readingPresetIndex(app.paperAppearance);
         gap.value=app.pageGap;baseUrl.text=app.aiSettings.baseUrl || "http://localhost:11434/v1";
         modelName.text=app.aiSettings.model || "";
@@ -202,6 +204,9 @@ ApplicationWindow {
         if(selectedRegionStyle && (regionStyleEdited || selectedRegionStyle.id!==initialRegionStyle)
                 && !app.applyRegionConversationStyle(selectedRegionStyle.id))return;
         if(reduceMotion.checked!==initialReduceMotion)app.reduceMotion=reduceMotion.checked;
+        if(focusBorder.checked!==initialFocusBorder && !app.setFocusModeBorder(focusBorder.checked)) {
+            connectionError=qsTr("The Focus Mode border setting could not be saved.");return;
+        }
         if(gap.value!==initialGap && gap.value!==app.pageGap) {
             app.pageGap=gap.value;
             app.setPageLayout(app.layoutMode);
@@ -311,6 +316,12 @@ ApplicationWindow {
                     colors:settings.colors
                     id:reduceMotion;objectName:"settingsReduceMotion"
                     text:qsTr("Reduce motion");Layout.fillWidth:true
+                }
+                LyraCheckBox {
+                    id: focusBorder; objectName: "settingsFocusModeBorder"
+                    colors:settings.colors; Layout.fillWidth:true
+                    text:qsTr("Show Focus Mode Border")
+                    Accessible.description:qsTr("Keep a small frame around the document in Focus Mode.")
                 }
                 ComboBox {
                     id: paper

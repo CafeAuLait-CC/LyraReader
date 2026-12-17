@@ -35,7 +35,25 @@ Page {
             console.error("The reader surface could not attach to its owning window.");
     }
     title: currentReader.title === "LyraReader" ? "LyraReader" : currentReader.title + " — LyraReader"
-    background: Rectangle { color: theme.windowBg }
+    background: Rectangle { color: root.focusReadingMode ? theme.titlebarBg : theme.windowBg }
+    padding: focusReadingMode && showFocusModeBorder ? 6 : 0
+    readonly property bool showFocusModeBorder: session ? session.focusModeBorder : true
+    onShowFocusModeBorderChanged: if(canvas && focusReadingMode) {
+        canvas.prepareFocusLayout(true);canvas.viewportChanged();
+    }
+    function setFocusModeBorder(value) {
+        if(splitHost)splitHost.prepareChromeLayout();
+        else canvas.prepareFocusLayout(true);
+        if(!session || !session.applyFocusModeBorder(value)) {
+            operationStatus=qsTr("The Focus Mode border setting could not be saved.");return false;
+        }
+        return true;
+    }
+    function focusModeExitControl() {
+        if(!focusReadingMode)return false;
+        focusOverlay.focusExit();return true;
+    }
+    FocusModeOverlay {id:focusOverlay;parent:root;anchors.fill:parent;app:root}
     // Palette specification defaults to light; the user can opt into dark or system.
     required property var session
     readonly property var previewController: session ? session.preview : null
@@ -56,7 +74,8 @@ Page {
     readonly property bool effectiveOverviewVisible: overviewVisible && !focusReadingMode
     function setFocusReadingMode(enabled) {
         if ((enabled && currentReader.pageCount === 0) || focusReadingMode === enabled) return;
-        if (canvas) canvas.prepareFocusLayout();
+        if (splitHost) splitHost.prepareChromeLayout();
+        else if (canvas) canvas.prepareFocusLayout();
         focusReadingMode = enabled;
         // Retained hidden focus scopes can consume Escape before window shortcuts.
         // Visible editors keep ownership; only hidden/disabled chrome yields focus.
@@ -2640,6 +2659,14 @@ Page {
         onTriggered: root.toggleFocusReadingMode()
     }
     Action {
+        id: focusModeBorderAction
+        objectName: "focusModeBorderAction"
+        text: qsTr("Show Focus Mode Border")
+        checkable: true
+        checked: root.showFocusModeBorder
+        onTriggered: root.setFocusModeBorder(checked)
+    }
+    Action {
         id: settingsAction
         objectName: "settingsAction"
         text: qsTr("Settings…")
@@ -2874,6 +2901,7 @@ Page {
             objectName: "viewMenu"
             title: qsTr("&View")
             MenuItem { objectName: "focusModeMenuItem"; action: focusModeAction }
+            MenuItem { action: focusModeBorderAction }
             MenuItem {
                 objectName:"splitDocumentMenuItem";text:qsTr("Split with Another Document")
                 enabled:!!root.session && !!root.splitHost && !root.splitHost.splitOpen && root.currentReader.pageCount>0

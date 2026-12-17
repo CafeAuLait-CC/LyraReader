@@ -43,6 +43,7 @@ namespace {
 QList<WorkspaceController *> &workspaces() {static QList<WorkspaceController *> all;return all;}
 QVariantMap &readingPresetState() {static QVariantMap state;return state;}
 qulonglong &readingPresetRevision() {static qulonglong revision=0;return revision;}
+qulonglong &focusBorderRevision() {static qulonglong revision=0;return revision;}
 qulonglong &regionStyleRevision() {static qulonglong revision=0;return revision;}
 // UI-owned retry state: a failed settings flush must not turn a later same-value
 // Save into a no-op before the native readers have received the durable value.
@@ -1003,6 +1004,29 @@ void WorkspaceController::setPreference(const QString &key,const QVariant &value
     QSettings settings;
     const auto plain=value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
     settings.setValue(QStringLiteral("reader/preferences/")+key,plain);
+}
+bool WorkspaceController::focusModeBorder() const {
+    const auto value=preference(QStringLiteral("showFocusModeBorder"),true);
+    if(value.metaType()==QMetaType::fromType<bool>())return value.toBool();
+    // Native QSettings INI round trips booleans as canonical strings in a fresh process.
+    if(value.metaType()==QMetaType::fromType<QString>() && (value.toString()==QStringLiteral("true") || value.toString()==QStringLiteral("false")))
+        return value.toString()==QStringLiteral("true");
+    qWarning("lyra-reader-preferences: invalid Focus Mode border value retained; using the visible-frame default");
+    return true;
+}
+bool WorkspaceController::applyFocusModeBorder(bool enabled) {
+    QSettings settings;
+    settings.setValue(QStringLiteral("reader/preferences/showFocusModeBorder"),enabled);
+    settings.sync();
+    if(settings.status()!=QSettings::NoError)return false;
+    const auto revision=++focusBorderRevision();
+    QList<QPointer<WorkspaceController>> recipients;
+    for(auto *workspace:workspaces())recipients.append(workspace);
+    for(const auto &workspace:recipients) {
+        if(revision!=focusBorderRevision())break;
+        if(workspace)emit workspace->focusModeBorderChanged();
+    }
+    return true;
 }
 QString WorkspaceController::writeTextFile(const QUrl &url,const QString &text) {
     if (!url.isLocalFile()) return tr("Choose a local destination.");
