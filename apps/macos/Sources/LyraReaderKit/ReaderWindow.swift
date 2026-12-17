@@ -133,16 +133,20 @@ public struct ReaderWindow: View {
             readerContent
                 .modifier(FocusModeFrame(active: state.focusReadingMode, bordered: showsFocusBorder))
         }
+        .overlay(alignment: .bottom) {
+            if state.focusReadingMode { FocusModeExitHint() }
+        }
         .overlay(alignment: .topLeading) {
             if state.focusReadingMode {
                 ZStack(alignment: .topLeading) {
                     ReaderWindowDragArea()
                         .frame(maxWidth: .infinity)
                         .frame(height: FocusModeChrome.dragHeight)
-                    if integratesTitlebar {
-                        FocusModeHoverArea()
-                            .frame(width: FocusModeChrome.hoverWidth, height: TabRowLayout.height)
+                    FocusModeHoverArea(integratesTitlebar: integratesTitlebar) {
+                        state.exitFocusReadingMode()
                     }
+                    .frame(width: FocusModeChrome.hoverWidth(integratesTitlebar: integratesTitlebar),
+                           height: TabRowLayout.height)
                 }
             }
         }

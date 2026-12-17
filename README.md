@@ -50,8 +50,9 @@ development notes. In-place body-text editing and full content editing have sepa
   tabs, positions, selections and frozen previews; swap only changes placement. Closing the second pane uses
   its Save/Discard/Cancel flow. Lyra reuses its existing model, and an owned Summary/review stays
   reachable in the drawer when only the split layout closes. Focus Reading (⇧⌘F on macOS, Ctrl+Shift+F on Qt) hides the chrome
-  without moving the page or changing zoom. On macOS it fills the reader with an optional 6 pt frame and
-  reveals native window controls at the top-left; Escape or View > Exit Focus Mode leaves it.
+  without moving the page or changing zoom. On macOS it fills the reader with an optional 6 pt frame.
+  A brief reminder shows how to exit with Esc. Hover at the top left to reveal the exit button beside
+  the window controls, or choose View > Exit Focus Mode.
 - **Navigate** — original-title outline with live highlighting, annotated thumbnails, document search,
   per-window Back/Forward across preview jumps.
 - **Annotate** — four sliding tool rows (Annotate, Edit, Fill & Sign, Export) with a contextual

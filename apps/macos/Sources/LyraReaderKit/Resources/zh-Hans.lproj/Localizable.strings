@@ -156,6 +156,7 @@
 "Prereading document… AI will be ready shortly." = "正在预读文档…完成后即可使用 AI。";
 "Prereading in progress…" = "正在预读…";
 "Prereading progress" = "预读进度";
+"Press Esc to exit Focus Mode" = "按 Esc 退出专注阅读";
 "Previous results" = "历史结果";
 "Printing failed: the highlighted page text could not be read" = "打印失败：无法读取带高亮页面的文本层";
 "Provider default (send nothing)" = "服务默认（不发送参数）";
@@ -254,6 +255,8 @@
 "Translation incomplete" = "翻译尚未完成";
 "Translations" = "译文";
 "Try another search or clear the search field." = "换个关键词，或清空搜索。";
+"Turn off Focus Mode" = "退出专注阅读";
+"Turn off Focus Mode (Esc)" = "退出专注阅读（Esc）";
 "Unlock" = "解锁";
 "Update from conversation" = "根据新对话更新";
 "Updating ideas…" = "正在更新知识点…";

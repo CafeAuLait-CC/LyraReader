@@ -24,8 +24,9 @@ public enum FocusModeChrome {
     public static let borderPreference = "showFocusModeBorder"
     static let inset: CGFloat = 6
     static let dragHeight: CGFloat = 24
-    static var hoverWidth: CGFloat {
-        TabRowLayout.trafficLightsTrailingEdge + TabRowLayout.trafficLightsLeadingInset
+    static let exitSize: CGFloat = 26
+    static func hoverWidth(integratesTitlebar: Bool) -> CGFloat {
+        (integratesTitlebar ? TabRowLayout.trafficLightsTrailingEdge : 0) + exitSize + 16
     }
 }
 
@@ -156,34 +157,108 @@ struct FocusModeFrame: ViewModifier {
     }
 }
 
+/// Lives only for the current presentation. Leaving Focus Mode cancels the timer
+/// so a quick re-entry always gets the full three seconds.
+struct FocusModeExitHint: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = true
+
+    var body: some View {
+        ZStack {
+            if visible {
+                Text(aiReadingLabel("Press Esc to exit Focus Mode"))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(LyraReaderTheme.textPrimary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(LyraReaderTheme.raisedBg, in: Capsule())
+                    .overlay(Capsule().strokeBorder(LyraReaderTheme.border))
+                    .background(ReaderChromeMarkerHost(kind: .focusExitHint))
+                    .transition(.opacity)
+            }
+        }
+        .padding(.bottom, 24)
+        .allowsHitTesting(false)
+        .task {
+            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { visible = false }
+        }
+    }
+}
+
 /// Only the pane at the window's leading edge owns AppKit's titlebar buttons.
-/// Full-screen transitions hand those buttons back to the system.
+/// Every focused pane has its own exit action alongside the draggable edge.
 struct FocusModeHoverArea: NSViewRepresentable {
+    let integratesTitlebar: Bool
+    let onExit: () -> Void
+
     func makeNSView(context: Context) -> TrackingView { TrackingView() }
-    func updateNSView(_ view: TrackingView, context: Context) {}
+    func updateNSView(_ view: TrackingView, context: Context) {
+        view.onExit = onExit
+        view.integratesTitlebar = integratesTitlebar
+    }
 
     static func dismantleNSView(_ view: TrackingView, coordinator: ()) {
+        view.onExit = nil
         view.detach()
     }
 
     final class TrackingView: NSView {
         private var buttons: [(button: NSButton, wasHidden: Bool)] = []
         private var hovering = false
+        let exitButton = ReaderPointingButton()
+        var onExit: (() -> Void)?
+        var integratesTitlebar = false {
+            didSet {
+                guard oldValue != integratesTitlebar else { return }
+                if integratesTitlebar { activate() } else { restore() }
+                needsLayout = true
+            }
+        }
 
         override init(frame: NSRect) {
             super.init(frame: frame)
+            let label = aiReadingLabel("Turn off Focus Mode")
+            exitButton.isBordered = false
+            exitButton.title = ""
+            exitButton.image = NSImage(systemSymbolName: "arrow.down.right.and.arrow.up.left",
+                                       accessibilityDescription: label)
+            exitButton.symbolConfiguration = .init(pointSize: 14, weight: .semibold)
+            exitButton.imagePosition = .imageOnly
+            exitButton.contentTintColor = LyraReaderTheme.accentColor
+            exitButton.toolTip = aiReadingLabel("Turn off Focus Mode (Esc)")
+            exitButton.setAccessibilityLabel(label)
+            exitButton.target = self
+            exitButton.action = #selector(exitFocus)
+            exitButton.isHidden = true
+            addSubview(exitButton)
             addTrackingArea(NSTrackingArea(rect: .zero,
                 options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
                 owner: self, userInfo: nil))
         }
 
         @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        @objc private func exitFocus() { onExit?() }
+
+        override func layout() {
+            super.layout()
+            let size = FocusModeChrome.exitSize
+            exitButton.frame = CGRect(x: bounds.maxX - size - 8, y: bounds.midY - size / 2,
+                                      width: size, height: size)
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            // Leave the rest of the corner to the native buttons, drag strip and document.
+            let hit = super.hitTest(point)
+            return hit === self ? nil : hit
+        }
+
         override func mouseEntered(with event: NSEvent) { setHover(true) }
         override func mouseExited(with event: NSEvent) { setHover(false) }
 
         func setHover(_ inside: Bool) {
             hovering = inside
+            exitButton.isHidden = !inside
             updateButtons()
         }
 
@@ -210,7 +285,7 @@ struct FocusModeHoverArea: NSViewRepresentable {
         }
 
         @objc private func activate() {
-            guard let window, !window.styleMask.contains(.fullScreen) else { return }
+            guard integratesTitlebar, let window, !window.styleMask.contains(.fullScreen) else { return }
             if buttons.isEmpty {
                 buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
                     .compactMap { window.standardWindowButton($0) }
@@ -226,6 +301,7 @@ struct FocusModeHoverArea: NSViewRepresentable {
 
         func detach() {
             NotificationCenter.default.removeObserver(self)
+            setHover(false)
             restore()
         }
     }
