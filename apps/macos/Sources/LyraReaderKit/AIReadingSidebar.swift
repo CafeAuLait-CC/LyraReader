@@ -272,7 +272,7 @@ struct AIReadingSidebar: View {
                         .padding(.leading, canPin && expanded ? column : 0)
                         .accessibilityHidden(!canPin && expanded)
                     if !canPin && expanded {
-                        Color.black.opacity(0.10)
+                        LyraReaderTheme.historyScrim
                             .onTapGesture { overlayVisible = false }
                             .accessibilityHidden(true)
                     }

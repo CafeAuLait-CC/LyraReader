@@ -228,6 +228,8 @@ struct FocusModeHoverArea: NSViewRepresentable {
             exitButton.contentTintColor = LyraReaderTheme.accentColor
             exitButton.toolTip = aiReadingLabel("Turn off Focus Mode (Esc)")
             exitButton.setAccessibilityLabel(label)
+            exitButton.setAccessibilityHelp(aiReadingLabel("Turn off Focus Mode (Esc)"))
+            exitButton.setAccessibilityIdentifier("focusMode.exit")
             exitButton.target = self
             exitButton.action = #selector(exitFocus)
             exitButton.isHidden = true
@@ -256,14 +258,22 @@ struct FocusModeHoverArea: NSViewRepresentable {
         override func mouseEntered(with event: NSEvent) { setHover(true) }
         override func mouseExited(with event: NSEvent) { setHover(false) }
 
+        private var controlsVisible: Bool {
+            hovering || NSWorkspace.shared.isVoiceOverEnabled
+        }
+
         func setHover(_ inside: Bool) {
             hovering = inside
-            exitButton.isHidden = !inside
+            updateExitVisibility()
             updateButtons()
         }
 
+        private func updateExitVisibility() {
+            exitButton.isHidden = !controlsVisible
+        }
+
         private func updateButtons() {
-            for (button, wasHidden) in buttons { button.isHidden = wasHidden || !hovering }
+            for (button, wasHidden) in buttons { button.isHidden = wasHidden || !controlsVisible }
         }
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
@@ -281,10 +291,19 @@ struct FocusModeHoverArea: NSViewRepresentable {
             for name in [NSWindow.willEnterFullScreenNotification, NSWindow.willCloseNotification] {
                 center.addObserver(self, selector: #selector(restore), name: name, object: window)
             }
+            NSWorkspace.shared.notificationCenter.addObserver(
+                self, selector: #selector(accessibilityOptionsChanged),
+                name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
             activate()
         }
 
+        @objc private func accessibilityOptionsChanged() {
+            updateExitVisibility()
+            updateButtons()
+        }
+
         @objc private func activate() {
+            updateExitVisibility()
             guard integratesTitlebar, let window, !window.styleMask.contains(.fullScreen) else { return }
             if buttons.isEmpty {
                 buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
@@ -301,6 +320,7 @@ struct FocusModeHoverArea: NSViewRepresentable {
 
         func detach() {
             NotificationCenter.default.removeObserver(self)
+            NSWorkspace.shared.notificationCenter.removeObserver(self)
             setHover(false)
             restore()
         }
