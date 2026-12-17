@@ -212,6 +212,11 @@ public struct ReaderWindow: View {
             let documentId = DocumentEditCache.documentIdentity(for: url)
                 ?? state.document?.documentId.nonEmpty
             RecentDocumentStore.shared.record(url, documentId: documentId)
+            // A restored reading position can ask the thumbnail queue for a later page
+            // and no sidebar is needed to keep page zero cold. Request it explicitly:
+            // the generation observer below saves it as the recent cover, so opening a
+            // long document does not leave the Recents card on the generic icon.
+            if state.thumbnails[0] == nil { state.loadThumbnails(page: 0) }
             if let cover = state.thumbnails[0] {
                 RecentDocumentStore.shared.saveCover(cover, for: url, documentId: documentId)
             }
