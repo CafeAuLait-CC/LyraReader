@@ -1509,6 +1509,21 @@ Page {
             }
         }
     }
+    property int previewReturnDepth: -1
+    readonly property bool previewCanReturn: previewReturnDepth >= 0 && navigationHistory.length === previewReturnDepth && canGoBack
+    function navigatePreviewPage(page, y) {
+        if (!previewController || !previewController.visible || page === currentPage || currentReader.loading || positionRestoring
+                || !Number.isInteger(page) || page < 0 || page >= currentReader.pageCount) return false;
+        const model = previewController.model;
+        if (page === model.from_page) {
+            if (previewCanReturn && navigationHistory[navigationHistory.length - 1].page === page) return goBack();
+            selection = null; navigate(page, 0); return true;
+        }
+        if (page !== model.page) return false;
+        if (previewCanReturn) { navigate(page, y); return true; }
+        if (!jumpFromPreview(page, y)) return false;
+        previewReturnDepth = navigationHistory.length; return true;
+    }
     function jumpFromPreview(page, y) {
         if(currentReader.loading || positionRestoring || !Number.isInteger(page) || page<0 || page>=currentReader.pageCount
                 || (y!==undefined && !Number.isFinite(y)))return false;
@@ -1565,12 +1580,14 @@ Page {
         target: root.previewController
         function onChanged() {
             root.previewStatus = "";
+            if (!root.previewController.visible) root.previewReturnDepth = -1;
         }
         function onStatusMessage(message) {
             root.previewStatus = message;
         }
         function onNavigateRequested(page, y) {
-            root.jumpFromPreview(page, y);
+            if (root.previewController.visible) root.navigatePreviewPage(page, y);
+            else root.jumpFromPreview(page, y);
         }
     }
     function showMergeDialog() {

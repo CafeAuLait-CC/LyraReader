@@ -129,27 +129,58 @@ Popup {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 8
-                    Button {
-                        objectName: "previewBack"
-                        text: qsTr("Back")
-                        icon.source: "qrc:/icons/back.svg"
-                        icon.width: 12
-                        icon.height: 12
-                        font.pixelSize: 12
-                        implicitHeight: 26
-                        implicitWidth: implicitContentWidth + 12
-                        enabled: app.canGoBack
-                        onClicked: app.goBack()
-                    }
-                    Label {
-                        textFormat: Text.PlainText
-                        text: panel.preview.title || ""
+                    GridLayout {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
-                        elide: Text.ElideRight
-                        color: app.colors.textPrimary
-                        font.pixelSize: 14
-                        font.weight: Font.DemiBold
+                        columns: width >= previewTitle.implicitWidth + pageDetails.implicitWidth + 12 ? 2 : 1
+                        columnSpacing: 12
+                        rowSpacing: 1
+                        Label {
+                            id: previewTitle
+                            objectName: "previewTitle"
+                            textFormat: Text.PlainText
+                            text: panel.preview.title || ""
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            elide: Text.ElideRight
+                            color: app.colors.textPrimary
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                        }
+                        RowLayout {
+                            id: pageDetails
+                            spacing: 5
+                            readonly property int sourcePage: Number.isInteger(panel.preview.from_page) ? panel.preview.from_page : panel.preview.page || 0
+                            readonly property bool distinctPages: sourcePage !== panel.preview.page
+                            Label {
+                                visible: pageDetails.distinctPages
+                                text: qsTr("From")
+                                textFormat: Text.PlainText
+                                font.pixelSize: 11
+                                color: app.colors.textSecondary
+                            }
+                            PreviewPageLink {
+                                objectName: "previewSourcePageLink"
+                                app: panel.app
+                                page: pageDetails.sourcePage
+                                visible: pageDetails.distinctPages
+                                helpText: qsTr("Back")
+                                onActivated: controller.navigatePage(page)
+                            }
+                            Label {
+                                visible: pageDetails.distinctPages
+                                text: "·"
+                                font.pixelSize: 11
+                                color: app.colors.textSecondary
+                            }
+                            PreviewPageLink {
+                                objectName: "previewPageLink"
+                                app: panel.app
+                                page: panel.preview.page || 0
+                                helpText: qsTr("Go to page")
+                                onActivated: controller.navigatePage(page)
+                            }
+                        }
                     }
                     LyraToolButton {
                         objectName: "previewClose"
@@ -161,46 +192,8 @@ Popup {
                         onClicked: controller.close()
                     }
                 }
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 4
-                    Label {
-                        textFormat: Text.PlainText
-                        text: qsTr("From page %1 ·").arg((panel.preview.from_page || 0) + 1)
-                        font.pixelSize: 11
-                        color: app.colors.textSecondary
-                    }
-                    Button {
-                        objectName: "previewPageLink"
-                        text: qsTr("page %1").arg((panel.preview.page || 0) + 1)
-                        flat: true
-                        font.pixelSize: 11
-                        implicitHeight: 24
-                        implicitWidth: implicitContentWidth + 4
-                        padding: 0
-                        palette.buttonText: app.colors.accent
-                        onClicked: controller.jump()
-                    }
-                    Item { Layout.fillWidth: true }
-                    Button {
-                        objectName: "previewBibtex"
-                        text: qsTr("BibTeX")
-                        font.pixelSize: 11
-                        implicitHeight: 24
-                        implicitWidth: implicitContentWidth + 12
-                        visible: panel.preview.kind === "reference"
-                        enabled: !!app.bibtex
-                        onClicked: if (app.session) app.session.copyText(app.bibtex)
-                    }
-                    Button {
-                        objectName: "previewGoToPage"
-                        text: qsTr("Go to page")
-                        font.pixelSize: 11
-                        implicitHeight: 24
-                        implicitWidth: implicitContentWidth + 12
-                        onClicked: controller.jump()
-                    }
-                }
+                Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: app.colors.separator }
+
             }
         }
         ScrollView {
@@ -347,31 +340,28 @@ Popup {
                         LyraToolButton {
                             id: entryCopy
                             objectName: "referenceEntryCopy" + referenceEntry.index
+                            property bool confirmed: false
                             Layout.alignment: Qt.AlignTop
+                            Layout.preferredWidth: 46
+                            Layout.preferredHeight: 22
                             theme: app.colors
-                            symbol: "copy"
-                            implicitWidth: 26
-                            implicitHeight: 26
-                            icon.width: 14
-                            icon.height: 14
-                            padding: 6
-                            text: qsTr("Copy reference")
-                            onClicked: copyMenu.openBelow(entryCopy)
-                            LyraMenu {
-                                id: copyMenu
-                                theme: app.colors
-                                objectName: "referenceEntryCopyMenu" + referenceEntry.index
-                                LyraMenuItem {
-                                    objectName: "referenceCopyText" + referenceEntry.index
-                                    text: qsTr("Copy Entry Text")
-                                    onTriggered: if (app.session) app.session.copyText(referenceEntry.modelData.text)
-                                }
-                                LyraMenuItem {
-                                    objectName: "referenceCopyBibtex" + referenceEntry.index
-                                    text: qsTr("Copy BibTeX")
-                                    enabled: !!app.bibtex
-                                    onTriggered: if (app.session) app.session.copyText(app.bibtex)
-                                }
+                            symbol: confirmed ? "" : "copy"
+                            display: confirmed ? AbstractButton.TextOnly : AbstractButton.IconOnly
+                            implicitWidth: 46; implicitHeight: 22
+                            icon.width: 13; icon.height: 13; icon.color: app.colors.accent
+                            font.pixelSize: 11; font.weight: Font.Medium
+                            palette.buttonText: app.colors.accent
+                            padding: 0
+                            text: confirmed ? qsTr("Copied") : qsTr("Copy citation entry")
+                            onClicked: {
+                                if (!app.session || !controller.visible || !referenceEntry.modelData.text) return;
+                                app.session.copyText(referenceEntry.modelData.text);
+                                confirmed = true; copyConfirmation.restart();
+                            }
+                            Timer { id: copyConfirmation; interval: 2000; onTriggered: entryCopy.confirmed = false }
+                            Connections {
+                                target: referenceEntry
+                                function onModelDataChanged() { copyConfirmation.stop(); entryCopy.confirmed = false; }
                             }
                         }
                     }

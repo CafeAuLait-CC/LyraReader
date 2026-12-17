@@ -200,7 +200,7 @@ void ReaderChecks::referencePreviewTypographyFollowsTheCitationCard() {
                 signal changed()
                 function imageSegments(width,dpr,paper) { return []; }
                 function showEntry(index) { selectedEntry = index; }
-                function jump() { ++jumps; }
+                function navigatePage(page) { ++jumps; }
                 function close() { visible = false; changed(); }
             })",QUrl());
         auto *controller=component.create();QVERIFY2(controller,qPrintable(component.errorString()));controller->setParent(&view.engine);
@@ -220,23 +220,28 @@ void ReaderChecks::referencePreviewTypographyFollowsTheCitationCard() {
         QTRY_VERIFY(qAbs(body->mapToScene(QPointF()).x()-heading->mapToScene(QPointF()).x())<.5);
         QTRY_VERIFY(qAbs(body->width()-heading->width())<.5);
         auto *copy=visualItem(window->contentItem(),"referenceEntryCopy0");QVERIFY(copy);QVERIFY(copy->mapToScene(QPointF()).x()>=heading->mapToScene(QPointF(heading->width(),0)).x());
-        auto *back=visualItem(window->contentItem(),"previewBack"),*close=visualItem(window->contentItem(),"previewClose"),*page=visualItem(window->contentItem(),"previewPageLink"),*bibtex=visualItem(window->contentItem(),"previewBibtex"),*jump=visualItem(window->contentItem(),"previewGoToPage");
-        QVERIFY(back && close && page && bibtex && jump);QVERIFY(bibtex->isVisible());
-        QVERIFY(back->mapToScene(QPointF()).y()<page->mapToScene(QPointF()).y());QVERIFY(bibtex->mapToScene(QPointF()).x()<jump->mapToScene(QPointF()).x());
+        auto *close=visualItem(window->contentItem(),"previewClose"),*page=visualItem(window->contentItem(),"previewPageLink"),*source=visualItem(window->contentItem(),"previewSourcePageLink");
+        QVERIFY(close && page && source);
+        QVERIFY(!visualItem(window->contentItem(),"previewBack"));QVERIFY(!visualItem(window->contentItem(),"previewBibtex"));QVERIFY(!visualItem(window->contentItem(),"previewGoToPage"));
+        auto *targetButton=visualItem(window->contentItem(),"previewPageLinkButton"),*sourceButton=visualItem(window->contentItem(),"previewSourcePageLinkButton");QVERIFY(targetButton && sourceButton);
+        QVERIFY(targetButton->isVisible());QVERIFY(!sourceButton->isVisible());QVERIFY(source->property("current").toBool());
+        readerSurfaceForTest(window)->setProperty("currentPage",2);QTRY_VERIFY(!targetButton->isVisible());QVERIFY(sourceButton->isVisible());
+        readerSurfaceForTest(window)->setProperty("currentPage",0);QTRY_VERIFY(targetButton->isVisible());QVERIFY(!sourceButton->isVisible());
+        QCOMPARE(copy->width(),46.0);QCOMPARE(copy->height(),22.0);
         const auto *popup=panel->property("contentItem").value<QQuickItem *>();QVERIFY(popup);
         const auto contained=[&](QQuickItem *control) {
             const auto popupBounds=popup->mapRectToScene(QRectF(0,0,popup->width(),popup->height()));
             return popupBounds.adjusted(-.5,-.5,.5,.5).contains(control->mapRectToScene(QRectF(0,0,control->width(),control->height())));
         };
-        for(auto *control:{back,close,page,bibtex,jump,copy}) {
+        for(auto *control:{close,page,source,copy}) {
             QTRY_VERIFY2(contained(control),qPrintable(control->objectName()+" extends beyond the citation card"));
         }
         QVERIFY(QMetaObject::invokeMethod(heading->parentItem(),"clicked"));QCOMPARE(controller->property("selectedEntry").toInt(),0);
-        QVERIFY(QMetaObject::invokeMethod(page,"clicked"));QCOMPARE(controller->property("jumps").toInt(),1);
+        QVERIFY(QMetaObject::invokeMethod(targetButton,"clicked"));QCOMPARE(controller->property("jumps").toInt(),1);
         QVERIFY(QMetaObject::invokeMethod(copy,"clicked"));
-        auto *copyMenu=copy->findChild<QObject *>("referenceEntryCopyMenu0");QVERIFY(copyMenu);QTRY_VERIFY(copyMenu->property("opened").toBool());
-        auto *copyText=copy->findChild<QObject *>("referenceCopyText0"),*copyBibtex=copy->findChild<QObject *>("referenceCopyBibtex0");QVERIFY(copyText && copyBibtex);QVERIFY(!copyBibtex->property("enabled").toBool());
-        QVERIFY(QMetaObject::invokeMethod(copyText,"triggered"));QCOMPARE(QGuiApplication::clipboard()->text(),citation);QVERIFY(QMetaObject::invokeMethod(copyMenu,"close"));
+        QCOMPARE(QGuiApplication::clipboard()->text(),citation);QVERIFY(copy->property("confirmed").toBool());QCOMPARE(copy->property("text").toString(),QString("Copied"));
+        QTRY_VERIFY_WITH_TIMEOUT(!copy->property("confirmed").toBool(),3000);QCOMPARE(copy->width(),46.0);QCOMPARE(copy->height(),22.0);
+        QVERIFY(!copy->findChild<QObject *>("referenceEntryCopyMenu0"));
         auto *controls=visualItem(window->contentItem(),"previewControls");QVERIFY(controls);controls->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(controls->hasActiveFocus());
         QTest::keyClick(window,Qt::Key_F10,Qt::ShiftModifier);
         auto *additional=panel->findChild<QObject *>("previewAdditionalActions");QVERIFY(additional);QTRY_VERIFY(additional->property("opened").toBool());

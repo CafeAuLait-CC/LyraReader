@@ -191,7 +191,13 @@ QVariantList PreviewController::imageSegments(double width,double deviceScale,co
 QUrl PreviewController::imageUrl(double width,double deviceScale,const QString &paper) const {
     const auto segments=imageSegments(width,deviceScale,paper);return segments.isEmpty()?QUrl{}:segments.first().toMap().value(QStringLiteral("url")).toUrl();
 }
-void PreviewController::jump() {if(visible())emit navigateRequested(m_model.value(QStringLiteral("page")).toInt(),box(m_model.value(QStringLiteral("region")).toMap()).y());}
+void PreviewController::jump() {navigatePage(m_model.value(QStringLiteral("page")).toInt());}
+void PreviewController::navigatePage(int page) {
+    if(!visible() || !m_source || page<0 || page>=m_sizes.size())return;
+    const int target=m_model.value(QStringLiteral("page")).toInt();
+    if(page!=target && page!=m_model.value(QStringLiteral("from_page")).toInt())return;
+    emit navigateRequested(page,page==target ? box(m_model.value(QStringLiteral("region")).toMap()).y() : 0);
+}
 void PreviewController::openWindow() {if(visible() && m_source)emit windowRequested();}
 ReaderController *PreviewController::createWindowReader(QObject *owner) {
     if(!owner || !visible() || !m_source)return nullptr;
