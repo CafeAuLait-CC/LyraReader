@@ -861,29 +861,44 @@ struct ReferencePreviewPanelContent: View {
         let returning = state.previewCanReturn
         return VStack(spacing: 8) {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(preview.title).font(.headline).lineLimit(1)
+                let title = Text(preview.title).font(.headline).lineLimit(1)
+                let details = HStack(spacing: 6) {
                     Text(String(format: aiReadingLabel("From %@ · page %d"), preview.source, preview.page + 1))
                         .font(.system(size: 11))
                         .foregroundStyle(LyraReaderTheme.textSecondary)
                         .lineLimit(1)
+                    Button { state.togglePreviewNavigation() } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: returning ? "arrow.uturn.backward" : "arrow.up.right")
+                                .font(.system(size: 10, weight: .medium))
+                            Text(aiReadingLabel(returning ? "Back" : "Go to page"))
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(hoveringNavigation ? LyraReaderTheme.accentHover : LyraReaderTheme.accent)
+                        .padding(.horizontal, 5)
+                        .frame(height: 22)
+                        .background(hoveringNavigation ? LyraReaderTheme.accentSoft : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 5))
+                        // Reserve the same hit area so the shorter Back label never
+                        // moves navigation to another row in a narrow preview.
+                        .frame(minWidth: 84, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    .onHover { hoveringNavigation = $0 }
+                }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        title
+                        details
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        title
+                        details
+                    }
                 }
                 Spacer(minLength: 0)
-                Button { state.togglePreviewNavigation() } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: returning ? "arrow.uturn.backward" : "arrow.right")
-                        Text(aiReadingLabel(returning ? "Back" : "Go to page"))
-                    }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(hoveringNavigation ? LyraReaderTheme.accentHover : LyraReaderTheme.accent)
-                    .frame(width: 102, height: 28)
-                    .background(LyraReaderTheme.accentSoft, in: RoundedRectangle(cornerRadius: 7))
-                    .overlay(RoundedRectangle(cornerRadius: 7)
-                        .stroke(LyraReaderTheme.accentBorder.opacity(hoveringNavigation ? 0.5 : 0.12)))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hoveringNavigation = $0 }
                 Button { state.closeReferencePreview() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .medium))
