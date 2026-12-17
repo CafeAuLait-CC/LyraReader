@@ -90,8 +90,14 @@ public struct ReaderSplitRoot: View {
             let swapped = session.splitPanesSwapped
             let left = swapped ? total - first - split.plan.dividerWidth : first
             VStack(spacing: 0) {
+                // The shared document header belongs to both panes. If either
+                // document is in Focus Mode, its tab strip and toolbar must
+                // disappear with that document's other chrome; otherwise Focus
+                // Mode would keep a 44 pt tab row and its toolbar above the page.
                 if let second = split.secondaryState {
-                    documentHeader(left: left, second: second)
+                    SplitDocumentHeader(primary: session.state, secondary: second) {
+                        documentHeader(left: left, second: second)
+                    }
                 }
                 HStack(spacing: 0) {
                     if swapped {
@@ -163,6 +169,7 @@ public struct ReaderSplitRoot: View {
             SplitToolbar(state: session.commandState)
                 .id(session.activeSplitPane)
         }
+        .background(ReaderChromeMarkerHost(kind: .tabStrip))
     }
 
     private func tabs(_ state: AppState, pane: ReaderSplitPane) -> some View {
@@ -201,6 +208,18 @@ public struct ReaderSplitRoot: View {
                              onClose: { session.closeSplit() })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ReaderSplitPaneMarker(label: "Lyra split pane", value: nil, onActivate: nil))
+    }
+}
+
+/// Observes both documents so Focus Mode collapses the shared tab/toolbar
+/// row even though `ReaderSplitRoot` itself must not re-render on every scroll.
+private struct SplitDocumentHeader<Content: View>: View {
+    @ObservedObject var primary: AppState
+    @ObservedObject var secondary: AppState
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if !primary.focusReadingMode && !secondary.focusReadingMode { content() }
     }
 }
 
