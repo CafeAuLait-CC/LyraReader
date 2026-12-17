@@ -89,6 +89,46 @@ public final class ReaderSession: ObservableObject, Identifiable {
     /// pane is active when a split opens and after one closes.
     @Published public private(set) var activeSplitPane: ReaderSplitPane = .primary
 
+    /// Fraction belongs to the primary document, even when it moves to the right.
+    @Published public private(set) var splitFraction: CGFloat = 0.5
+    private var restoreSidebar = false
+    private struct ColumnZoom {
+        let documentID: UUID
+        let original: Int
+        var applied: Int
+    }
+    private var columnZooms: [ReaderSplitPane: ColumnZoom] = [:]
+
+    /// Only follow the divider while the reader has not chosen another zoom.
+    func fitSplitColumns(restoring: Bool = false) {
+        guard let split else { return }
+        for pane in [ReaderSplitPane.primary, .secondary] {
+            guard let reader = pane == .primary ? state : split.secondaryState,
+                  let id = reader.document?.id else { continue }
+            var zoom = columnZooms[pane]
+            if zoom?.documentID != id {
+                guard !restoring else { continue }
+                zoom = ColumnZoom(documentID: id, original: reader.zoomPercent, applied: reader.zoomPercent)
+            }
+            guard var zoom, zoom.applied == reader.zoomPercent else { continue }
+            reader.fitSplitColumn(originalZoom: zoom.original, restoring: restoring)
+            zoom.applied = reader.zoomPercent
+            columnZooms[pane] = zoom
+        }
+        if restoring { columnZooms.removeAll() }
+    }
+
+    public func resetSplitRatio() {
+        if let plan = split?.plan { splitFraction = plan.initialFraction }
+    }
+
+    public func resizeSplit(primaryWidth: CGFloat, windowWidth: CGFloat) {
+        guard let plan = split?.plan, windowWidth >= plan.minimumContentWidth else { return }
+        let usable = windowWidth - plan.dividerWidth
+        let width = plan.primaryWidth(in: windowWidth, fraction: primaryWidth / usable)
+        if splitFraction != width / usable { splitFraction = width / usable }
+    }
+
     /// A sentence explaining a screen-clamped split, cleared when the split closes. The status
     /// line also carries it; this property is what the hosted checks assert without parsing UI
     /// copy.
@@ -184,8 +224,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
         guard canSplitWithDocument else { return }
         let panel = NSOpenPanel()
         panel.title = "Split with Document"
-        panel.message = "Choose a PDF to read beside this document. The window widens so this "
-            + "document keeps its current width."
+        panel.message = "Choose a PDF to read alongside this document. Drag the divider to resize the panes."
         panel.allowedContentTypes = [.pdf]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -326,12 +365,14 @@ public final class ReaderSession: ObservableObject, Identifiable {
             secondaryOpener: secondaryOpener,
             secondaryPreviewPanels: secondaryPanels
         )
+        splitFraction = plan.initialFraction
+        restoreSidebar = state.sidebarVisible
+        if restoreSidebar { setOutlineForSplit(false) }
         split = splitState
         splitPanesSwapped = false
         activeSplitPane = .primary
         splitNotice = plan.wasClamped
-            ? "The second pane is narrower than requested because this screen has no room for "
-                + "two full-width panes. This document kept its width."
+            ? "Both panes fit this screen. Drag the divider to adjust their widths."
             : nil
         applySplitWindowGeometry(plan, to: window)
         if let splitNotice {
@@ -345,17 +386,28 @@ public final class ReaderSession: ObservableObject, Identifiable {
         return true
     }
 
+    /// The outgoing reader must not animate its drawer while the replacement
+    /// reader is measuring the same document in a different viewport.
+    private func setOutlineForSplit(_ visible: Bool) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { state.sidebarVisible = visible }
+    }
+
     private func finishClosingSplit() {
         guard let split else { return }
         // Land the second pane's pending position and annotation drafts before its state (and
         // engine) goes away. Dirty tabs were already resolved through `prepareWindowClose`.
+        fitSplitColumns(restoring: true)
         split.secondaryState?.flushPendingWrites()
         split.secondaryPreviewPanels?.close()
         self.split = nil
         splitPanesSwapped = false
         activeSplitPane = .primary
         splitNotice = nil
-        restoreSplitWindowGeometry(primaryWidth: split.plan.primaryWidth)
+        if restoreSidebar { setOutlineForSplit(true) }
+        restoreSidebar = false
+        restoreSplitWindowGeometry(primaryWidth: split.plan.originalWidth)
         state.statusMessage = "Split closed"
         FileHandle.standardError.write(Data("lyra-reader-split: closed\n".utf8))
     }
@@ -364,6 +416,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
     /// delegate's `windowShouldClose` already offered both panes' drafts).
     private func discardSplitForWindowClose() {
         guard let split else { return }
+        fitSplitColumns(restoring: true)
         split.secondaryState?.flushPendingWrites()
         split.secondaryPreviewPanels?.close()
         self.split = nil
@@ -384,12 +437,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
         return max(0, visible.width - chrome)
     }
 
-    /// Grows the window by the second pane and divider, then keeps it inside the screen
-    /// horizontally. The primary pane is pinned separately by the layout.
-    ///
-    /// The window's minimum width needs no assignment here: both panes carry their own minimum
-    /// (the primary is pinned, the second pane has `mode.minimumPaneWidth`), so the hosting view
-    /// reports that sum to AppKit and the reader cannot drag the split below it.
+    /// Grow up to the visible screen width. The split root enforces the minimum.
     private func applySplitWindowGeometry(_ plan: ReaderSplitGeometry.Plan, to window: NSWindow) {
         let contentHeight = window.contentView?.bounds.height ?? window.frame.height
         window.setContentSize(NSSize(width: plan.totalContentWidth, height: contentHeight))
@@ -404,8 +452,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
     }
 
     /// Keeps the window fully inside the screen horizontally after a programmatic resize. The
-    /// window grows to the right; if its right edge would leave the screen it shifts left, never
-    /// narrower than the primary pane's pinned width.
+    /// window grows to the right; if its right edge would leave the screen it shifts left.
     private func clampSplitWindowOrigin(_ window: NSWindow) {
         let visible = splitScreenFrameOverride
             ?? window.screen?.visibleFrame

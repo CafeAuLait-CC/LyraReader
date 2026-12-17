@@ -2,6 +2,7 @@
 "%d saved translations" = "%d 条已保存翻译";
 "%lld cached input (of prompt)" = "%lld 个缓存输入 token（包含在输入量中）";
 "%lld rows are ready. See the local cache warning." = "%lld 行已就绪。请查看本地缓存警告。";
+"1 page" = "1 页";
 "A continuous translation with the original source close at hand." = "连续阅读译文，随时对照原文。";
 "A larger cache keeps more nearby pages ready for scrolling. Visible pages stay in memory even if they exceed the budget." = "增大缓存可预留更多相邻页面，让滚动更流畅。即使超出容量，当前可见的页面也会保留在内存中。";
 "A long summary may need a final synthesis of these results. It uses the same provider and source scope." = "长文总结可能需要进一步综合这些结果，使用同一服务和已确认的来源范围。";
@@ -15,12 +16,15 @@
 "All translated text" = "全部已翻译内容";
 "An overview, key ideas and links back to the source." = "获取概览、核心观点和原文链接。";
 "Another window is saving this reader state. Try again after it finishes." = "另一个窗口正在保存此阅读状态。请在其完成后重试。";
+"Answers link back to passages in this document." = "从回答中的引用可以跳回原文。";
 "Appearance" = "外观";
 "Apply suggestion" = "应用建议";
+"Ask about this document" = "围绕这份文档提问";
 "Ask about this document…" = "询问当前文档…";
 "Ask for each document" = "每篇文档询问";
 "Back" = "返回";
 "Base URL" = "基础网址";
+"Borderless" = "无边框";
 "Brief" = "简短";
 "Cache budget" = "缓存容量";
 "Cancel" = "取消";
@@ -34,6 +38,7 @@
 "Close Window" = "关闭窗口";
 "Close preview" = "关闭预览";
 "Close settings" = "关闭设置";
+"Close split" = "关闭分屏";
 "Close term explanation" = "关闭术语解释";
 "Collapsed" = "已收起";
 "Connect an AI provider in Settings to continue." = "请先在设置中连接 AI 服务。";
@@ -42,7 +47,9 @@
 "Continue conversation" = "继续对话";
 "Continuous" = "连续";
 "Conversation history" = "对话历史";
+"Conversation sidebar" = "对话侧栏";
 "Conversation updated · review new ideas" = "对话已更新 · 查看新的知识点建议";
+"Conversations" = "对话列表";
 "Copied" = "已复制";
 "Copy" = "复制";
 "Copy citation entry" = "复制引用条目";
@@ -76,6 +83,7 @@
 "Facing pages show the first page alone, then pages 2 and 3 together." = "双页模式下首页单独显示，从第 2、3 页开始并排显示。";
 "Find…" = "查找…";
 "Finish & Make Note" = "结束并生成笔记";
+"Focus Mode" = "专注阅读";
 "French" = "法语";
 "From" = "来自";
 "German" = "德语";
@@ -108,6 +116,7 @@
 "Model options" = "模型选项";
 "More" = "更多";
 "My thoughts" = "个人心得";
+"Narrow Border" = "窄边框";
 "New Tab" = "新标签页";
 "New conversation" = "新建对话";
 "New ideas are ready to review" = "新的知识点建议已就绪";
@@ -168,6 +177,7 @@
 "Rendering engine" = "渲染引擎";
 "Request history" = "请求记录";
 "Request review" = "请求审核";
+"Resize split" = "调整分屏宽度";
 "Retry" = "重试";
 "Retry loading the outline" = "重试加载大纲";
 "Return to send · Shift+Return for a new line" = "Return 发送 · Shift+Return 换行";
@@ -201,11 +211,14 @@
 "Standard" = "标准";
 "Stop" = "停止";
 "Stop Reading" = "停止预读";
+"Summaries" = "总结记录";
 "Summarize document" = "总结全文";
 "Summarize selection" = "总结选区";
 "Summarizing…" = "正在总结…";
 "Summary" = "总结";
+"Summary sidebar" = "总结侧栏";
 "Summary · Whole document" = "总结 · 全文";
+"Swap split panes" = "交换分屏位置";
 "TO" = "译为";
 "Task history" = "任务历史";
 "Temperature" = "温度";

@@ -98,7 +98,7 @@ struct LyraReaderApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
-        .defaultSize(width: 816, height: 584)
+        .defaultSize(width: 816, height: 608)
     }
 }
 
@@ -120,6 +120,7 @@ struct ReaderCommands: Commands {
         return registry.sessions.first { $0.window === window }
     }
 
+    @AppStorage(FocusModeChrome.borderPreference) private var showsFocusBorder = true
     @ObservedObject private var readingAppearance = ReadingAppearanceStore.shared
     @FocusedValue(\.readerSession) private var session
     @FocusedObject private var focusedState: AppState?
@@ -207,6 +208,7 @@ struct ReaderCommands: Commands {
             .keyboardShortcut(FocusModeShortcut.key,
                               modifiers: FocusModeShortcut.modifiers)
             .disabled(focusedState?.canToggleFocusReadingMode != true)
+            Toggle("Show Focus Mode Border", isOn: $showsFocusBorder)
             Picker("Paper Appearance", selection: $readingAppearance.mode) {
                 ForEach(PaperAppearance.allCases) { mode in Text(mode.title).tag(mode) }
             }

@@ -7,6 +7,7 @@ ApplicationWindow {
     id: preview
     objectName:"pdfPreviewWindow"
     required property var app
+    readonly property var ownerWindow: typeof app.nativeWindow === "undefined" ? app : app.nativeWindow
     property var previewReader:null
     readonly property var colors:app.colors
     property int requestedPage:0
@@ -22,7 +23,7 @@ ApplicationWindow {
     readonly property var pageSize:previewReader && page<previewReader.pages.length ? previewReader.pages[page] : null
     visible:false
     flags:Qt.Dialog
-    transientParent:app
+    transientParent:ownerWindow
     color:app.colors.windowBg
     palette:app.palette
     title:qsTr("PDF Preview — %1").arg(previewReader ? previewReader.title : "LyraReader")
@@ -30,7 +31,7 @@ ApplicationWindow {
     DisplayCalibration {id:calibration;window:preview}
     function open() {
         const saved=app.session ? app.session.preference("auxiliaryPdfGeometry",{}) : ({});
-        if(!policy.prepare(preview,app,saved,760,700))return false;
+        if(!policy.prepare(preview,ownerWindow,saved,760,700))return false;
         pendingPoint={page:requestedPage,x:targetRegion.x_pt || 0,y:targetRegion.y_pt || 0};
         policy.present(app.auxiliaryWindowOwner);placePending();return true;
     }

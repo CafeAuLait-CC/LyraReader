@@ -72,6 +72,7 @@ private struct ReaderConfirmationModifier: ViewModifier {
 public struct ReaderWindow: View {
     @ObservedObject private var state: AppState
     @ObservedObject private var documentKnowledge: AIDocumentKnowledge
+    @AppStorage(FocusModeChrome.borderPreference) private var showsFocusBorder = true
     @ObservedObject private var appearance = ReadingAppearanceStore.shared
     /// Documents arriving at *this* window: its own coordinator, so a drop on its canvas becomes a
     /// tab here and nowhere else. Files dropped on the canvas also drive its hover hint.
@@ -82,8 +83,7 @@ public struct ReaderWindow: View {
     private let previewPanels: ReferencePreviewPanelController
     private let integratesTitlebar: Bool
     /// The narrowest width this pane accepts. The app's own window uses 900 (the design's
-    /// minimum); the split root pins the primary pane explicitly and lets a second pane be
-    /// narrower, so it passes 0 there.
+    /// minimum). In a split the root sets the minimum for both panes together.
     private let minimumContentWidth: CGFloat
     /// The primary pane's assistant drawer in a Lyra split. The same assistant is rendered at
     /// full height beside it, so drawing the drawer too would duplicate the content (and its
@@ -93,8 +93,7 @@ public struct ReaderWindow: View {
     /// Whether this pane should report `isDocumentEdited` to the window. In a document split the
     /// split root combines both panes instead, so a clean pane cannot hide the other's drafts.
     private let reportsWindowEdited: Bool
-    /// Whether this pane draws the full main toolbar. A narrow second document pane uses
-    /// ``ReaderCompactPaneHeader`` instead, which cannot overflow at its minimum width.
+    /// A document split owns one shared toolbar and both tab strips at its root.
     private let showsMainToolbar: Bool
     /// Tracked so a toggle made while the window edge is being dragged changes layout at once
     /// instead of animating against the pointer (see ``WindowLiveResizeReporter``).
@@ -130,13 +129,24 @@ public struct ReaderWindow: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Split out of `body` on purpose: the tab strip, toolbar, focus title row, drawers,
-            // labels and transition hosts together were one expression past the Swift type
-            // checker's budget. Same views, same order, smaller groups to check.
-            readerTopChrome
+            if showsMainToolbar { readerTopChrome }
             readerContent
+                .modifier(FocusModeFrame(active: state.focusReadingMode, bordered: showsFocusBorder))
         }
-        .frame(minWidth: minimumContentWidth, minHeight: 600)
+        .overlay(alignment: .topLeading) {
+            if state.focusReadingMode {
+                ZStack(alignment: .topLeading) {
+                    ReaderWindowDragArea()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: FocusModeChrome.dragHeight)
+                    if integratesTitlebar {
+                        FocusModeHoverArea()
+                            .frame(width: FocusModeChrome.hoverWidth, height: TabRowLayout.height)
+                    }
+                }
+            }
+        }
+        .frame(minWidth: minimumContentWidth, minHeight: showsMainToolbar ? 600 : 0)
         .background(LyraReaderTheme.windowBg)
         .background(WindowLiveResizeReporter { isLiveResizing = $0 })
         .background {
@@ -144,8 +154,7 @@ public struct ReaderWindow: View {
                 DocumentEditedReporter(isEdited: state.tabs.indices.contains { state.tabHasUnsavedChanges($0) })
             }
         }
-        // Escape is the discoverable second exit. The monitor is active only while Focus Mode
-        // is on and leaves text editors, sheets and other windows to their own Escape handling.
+        // Text editors, sheets and other windows keep their own Escape handling.
         .background(FocusModeEscapeHandler(isActive: state.focusReadingMode) {
             state.exitFocusReadingMode()
         })
@@ -173,7 +182,7 @@ public struct ReaderWindow: View {
         }
         // A window that is closing while focused leaves no window-level mode behind, and the
         // Escape monitor above is dismantled with this view. Clearing the flag also makes a
-        // reattached view start from the ordinary chrome instead of a title-row-only window.
+        // reattached view start from the ordinary chrome instead of an empty frame.
         .onDisappear { state.exitFocusReadingMode() }
         .onChange(of: state.document?.url) { _, _ in documentKnowledge.invalidate() }
         .onChange(of: aiAssistant.targetLanguage) { _, language in
@@ -277,9 +286,7 @@ public struct ReaderWindow: View {
         ReaderSidePanel(
             isVisible: assistantDrawerVisible,
             contentWidth: state.rightPanelWidthPt,
-            // A pinned transition progress is a measurement seam for the drawer being drawn;
-            // when the Lyra split owns the assistant there is no drawer to reveal.
-            progressOverride: suppressesAssistantDrawer ? nil : state.transitionProgressOverride?.panel,
+            progressOverride: state.transitionProgressOverride?.panel,
             accessibilityLabel: "AI assistant panel",
             onResizeBegan: { state.beginRightPanelResize() },
             onResize: { state.resizeRightPanel(to: $0) },
@@ -288,11 +295,7 @@ public struct ReaderWindow: View {
             AIAssistantRightPanelContent(
                 state: state,
                 model: aiAssistant,
-                // Master keeps the hidden drawer's assistant active in Focus Mode; the one
-                // addition here is that a Lyra split must not run a second hidden copy of the
-                // assistant beside its full-height pane.
-                isActive: !suppressesAssistantDrawer
-                    && state.rightPanelVisible && state.document != nil
+                isActive: state.rightPanelVisible && state.document != nil
             )
         }
         .animation(panelAnimation, value: state.rightPanelVisible)
@@ -326,28 +329,15 @@ public struct ReaderWindow: View {
         }
     }
 
-    /// The window's top chrome: the tab strip and primary toolbar, or the minimal title row
-    /// Focus Mode leaves in their place. Traffic lights and the native window frame are AppKit's
-    /// in either case; this view owns only the SwiftUI content row beneath them.
     @ViewBuilder
     private var readerTopChrome: some View {
-        if state.focusReadingMode {
-            // Removing the tab strip and toolbar from the hierarchy removes them from the
-            // accessibility tree as well, and the canvas starts where the toolbar used to end.
-            FocusModeTitleBar(state: state)
-        } else {
+        if !state.focusReadingMode {
             TabStrip(state: state)
                 .padding(.leading, integratesTitlebar ? TabRowLayout.tabStripLeadingInset : 0)
                 .background(LyraReaderTheme.tabbarBg)
                 .background(ReaderChromeMarkerHost(kind: .tabStrip))
-            if showsMainToolbar {
-                ReaderToolbar(state: state)
-                    .background(ReaderChromeMarkerHost(kind: .toolbar))
-            } else {
-                // A split pane can be narrower than the compact main toolbar; this keeps the
-                // same 46 pt height so both panes' canvases start on one line.
-                ReaderCompactPaneHeader(state: state)
-            }
+            ReaderToolbar(state: state)
+                .background(ReaderChromeMarkerHost(kind: .toolbar))
         }
     }
 
@@ -399,7 +389,7 @@ public struct ReaderWindow: View {
                 preservesHorizontalAnchor: state.effectiveContentEditInspectorVisible
                     || state.effectiveFillSignInspectorVisible,
                 onViewport: { size, canvasWidth in
-                    state.setViewportSize(size, canvasWidth: canvasWidth)
+                    state.setViewportSize(size, canvasWidth: canvasWidth, focusBorder: showsFocusBorder)
                 },
                 onHorizontalScroll: { state.setHorizontalViewportOrigin($0) }
             ) { canvas }
@@ -416,7 +406,7 @@ public struct ReaderWindow: View {
                 SearchResultSidebar(state: state).frame(width: ReaderChrome.sidebarTotalWidthPt)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
-            assistantDrawer
+            if !suppressesAssistantDrawer { assistantDrawer }
             if state.performancePanelVisible { performanceDrawer }
             // The two inspectors share the right-hand slot, so they also share the
             // test seam that pins the panel's progress. The override applies only to

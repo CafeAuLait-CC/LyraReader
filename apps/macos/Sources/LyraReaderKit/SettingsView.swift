@@ -17,6 +17,7 @@ public struct SettingsView: View {
     @AppStorage(AppState.cacheBudgetSettingKey) private var cacheBudgetMB = AppState.defaultTileCacheBudgetMB
     @AppStorage(ReadingLayoutPreferences.layoutKey) private var layoutRaw = ReaderLayoutMode.continuous.rawValue
     @AppStorage(ReadingLayoutPreferences.gapKey) private var pageGapPt = Double(ReadingLayoutPreferences.defaultGapPt)
+    @AppStorage(FocusModeChrome.borderPreference) private var showsFocusBorder = true
     @AppStorage(RegionConversationStyle.preferenceKey) private var regionStyle = RegionConversationStyle.parchment.rawValue
 
     public init(registry: ReaderWindowRegistry) {
@@ -30,7 +31,7 @@ public struct SettingsView: View {
             VStack(spacing: 0) {
                 header
                 switch route.selectedTab {
-                case .reading: SettingsPage { reading }
+                case .reading: SettingsPage(spacing: 15) { reading }
                 case .performance: SettingsPage { performance }
                 case .ai: AISettingsView(store: .shared, draft: draft)
                 case .workflow: AIWorkflowSettings(store: .shared)
@@ -40,7 +41,7 @@ public struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(LyraReaderTheme.panelBg)
         }
-        .frame(minWidth: 736, idealWidth: 816, maxWidth: 1080, minHeight: 480, idealHeight: 584, maxHeight: 900)
+        .frame(minWidth: 736, idealWidth: 816, maxWidth: 1080, minHeight: 480, idealHeight: 608, maxHeight: 900)
         .background(SettingsWindowProbe(chrome: chrome))
         .ignoresSafeArea()
         .foregroundStyle(LyraReaderTheme.textPrimary)
@@ -163,6 +164,15 @@ public struct SettingsView: View {
                     .frame(width: 44, alignment: .trailing)
             }
             SettingsHint("Facing pages show the first page alone, then pages 2 and 3 together.")
+            HStack(spacing: 18) {
+                Text(aiReadingLabel("Focus Mode"))
+                Spacer()
+                LyraReadingSegmentedPicker(title: "Focus Mode", selection: Binding(
+                    get: { !showsFocusBorder },
+                    set: { showsFocusBorder = !$0 }
+                ), first: "Narrow Border", second: "Borderless")
+                .frame(maxWidth: 280)
+            }
         }
         SettingsRule()
         SettingsGroup("Region conversations") {
@@ -334,10 +344,11 @@ private struct SettingsPreviewChoice<Preview: View>: View {
 }
 
 struct SettingsPage<Content: View>: View {
+    var spacing: CGFloat = 20
     @ViewBuilder var content: Content
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) { content }
+            VStack(alignment: .leading, spacing: spacing) { content }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 30).padding(.top, 6).padding(.bottom, 28)
         }

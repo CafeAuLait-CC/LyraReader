@@ -78,7 +78,7 @@ Item {
     // Track two queued scene frames, with a bounded event-loop fallback for hidden
     // surfaces. No document query, raster or animation is created by this correction.
     Timer {id:paperZoomDeadline;interval:100;onTriggered:{canvas.settlePaperZoom(false);canvas.stopPaperZoomSettlement();}}
-    Connections {target:app;enabled:!!canvas.settlingPaperZoom;function onFrameSwapped(){canvas.settlePaperZoom(true);}}
+    Connections {target:typeof app.nativeWindow === "undefined" ? app : app.nativeWindow;enabled:!!canvas.settlingPaperZoom;function onFrameSwapped(){canvas.settlePaperZoom(true);}}
 
     // A fixed-pixel conversation keeps the fitted blank below it when a pointer
     // zoom removes document fitting. This bounded view-only tail is not a PDF gap
@@ -139,10 +139,10 @@ Item {
     property real observedHeight: 0
     property bool pendingHeightChange: false
     property var focusLayout: null
-    function prepareFocusLayout() {
+    function prepareFocusLayout(surfaceResize) {
         focusLayout = {reader:app.currentReader, epoch:app.positionRestoreEpoch,
             revision:app.currentReader.data.document_revision, interaction:interactionEpoch,
-            windowWidth:app.width, windowHeight:app.height, anchor:viewportAnchor(0)};
+            windowWidth:app.width, windowHeight:app.height, surfaceResize:!!surfaceResize, anchor:viewportAnchor(0)};
         pendingHeightChange = false;
     }
     property var resizeReader: null
@@ -208,10 +208,14 @@ Item {
         const heightChanged=observedHeight>0 && Math.abs(pageList.height-observedHeight)>.5;
         observedHeight=pageList.height;
         if(!app || app.positionRestoring || !app.currentReader || app.currentReader.loading || !rows.length
-                || app.textViewVisible || app.effectiveOverviewVisible) return;
+                || app.textViewVisible || app.effectiveOverviewVisible) {
+            // No settle callback will consume a chrome relocation in this mode.
+            focusLayout=null;
+            return;
+        }
         if(resizeReader!==app.currentReader || resizeEpoch!==app.positionRestoreEpoch)pendingHeightChange=false;
         if(heightChanged && !pendingHeightChange)resizePage=app.currentPage;
-        const focusOnly=focusLayout && focusLayout.windowWidth===app.width && focusLayout.windowHeight===app.height;
+        const focusOnly=focusLayout && (focusLayout.surfaceResize || (focusLayout.windowWidth===app.width && focusLayout.windowHeight===app.height));
         pendingHeightChange=pendingHeightChange || (heightChanged && !focusOnly);
         resizeReader=app.currentReader;resizeEpoch=app.positionRestoreEpoch;
         resizeRevision=app.currentReader.data.document_revision;
@@ -228,7 +232,7 @@ Item {
         if (app.sidePanelMotionActive) return;
         const transition=focusLayout;focusLayout=null;
         // A real window resize can arrive before the chrome's final layout report.
-        const focusOnly=transition && transition.windowWidth===app.width && transition.windowHeight===app.height;
+        const focusOnly=transition && (transition.surfaceResize || (transition.windowWidth===app.width && transition.windowHeight===app.height));
         const changed=pendingHeightChange && !focusOnly;pendingHeightChange=false;
         if(resizeReader!==app.currentReader || resizeEpoch!==app.positionRestoreEpoch || app.positionRestoring
                 || resizeRevision!==app.currentReader.data.document_revision || app.currentReader.loading

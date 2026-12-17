@@ -13,6 +13,7 @@ AiReadingNotesContent {
         if (visible && currentOwner.pageCount > 0) browse("");
     }
     onVisibleChanged: {
+        if(typeof app.assistantRelocating !== "undefined" && app.assistantRelocating)return;
         if (visible) Qt.callLater(activate);
         else reset();
     }

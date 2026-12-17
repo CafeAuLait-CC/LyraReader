@@ -7,6 +7,7 @@ ApplicationWindow {
     id: review
     objectName: "aiTaskReviewWindow"
     required property var app
+    readonly property var ownerWindow: typeof app.nativeWindow === "undefined" ? app : app.nativeWindow
     property var ticket: null
     signal cancelled(var abandoned)
     property bool bodyExpanded: false
@@ -21,7 +22,7 @@ ApplicationWindow {
     onCurrentChanged: if (ticket && !current) Qt.callLater(validate)
     visible: false
     flags: Qt.Dialog
-    transientParent: app
+    transientParent: ownerWindow
     title: qsTr("Review AI task · LyraReader")
     color: app.colors.panelBg
     palette: app.palette
@@ -41,7 +42,7 @@ ApplicationWindow {
             app.operationStatus = qsTr("The task has no readable request preview. Prepare it again.");
             return false;
         }
-        if (!policy.prepare(review, app, {}, 540, 480)) {
+        if (!policy.prepare(review, ownerWindow, {}, 540, 480)) {
             ticket = null;
             app.operationStatus = qsTr("The task review could not find an available display.");
             return false;

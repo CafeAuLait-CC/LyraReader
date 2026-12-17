@@ -8,33 +8,33 @@ void ReaderChecks::thumbnailActivationMovesThePageSelectionBorder_data() {
 
 void ReaderChecks::thumbnailActivationMovesThePageSelectionBorder() {
         QFETCH(QString,appearance);
-        NativeCorpus::Viewer view;QVERIFY(view.window);view.window->setProperty("appearance",appearance);
+        NativeCorpus::Viewer view;QVERIFY(view.window);readerSurfaceForTest(view.window)->setProperty("appearance",appearance);
         view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));
         auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->loading() && !reader->pendingCommands());
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSidebar",Q_ARG(QVariant,"thumbnails")));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSidebar",Q_ARG(QVariant,"thumbnails")));
         QVERIFY(settleReaderViewport(view.window));
         QQuickItem *first=nullptr,*second=nullptr,*third=nullptr;
         QTRY_VERIFY((first=visualItem(view.window->contentItem(),"thumbnailSelection0"))
             && (second=visualItem(view.window->contentItem(),"thumbnailSelection1"))
             && (third=visualItem(view.window->contentItem(),"thumbnailSelection2")));
-        view.window->setProperty("selectedPages",QVariantList{0,2});
+        readerSurfaceForTest(view.window)->setProperty("selectedPages",QVariantList{0,2});
         const auto center=second->mapToScene(QPointF(second->width()/2,second->height()/2)).toPoint();
         QTest::mouseClick(view.window,Qt::LeftButton,Qt::NoModifier,center);
-        QTRY_COMPARE(view.window->property("currentPage").toInt(),1);
-        QCOMPARE(view.window->property("selectedPages").toList(),QVariantList{1});
+        QTRY_COMPARE(readerSurfaceForTest(view.window)->property("currentPage").toInt(),1);
+        QCOMPARE(readerSurfaceForTest(view.window)->property("selectedPages").toList(),QVariantList{1});
         QCOMPARE(QQmlProperty::read(first, "border.width").toInt(),0);
         QCOMPARE(QQmlProperty::read(second, "border.width").toInt(),2);
         QCOMPARE(QQmlProperty::read(third, "border.width").toInt(),0);
         auto *thirdButton=third->parentItem();QVERIFY(thirdButton);thirdButton->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(view.window,Qt::Key_Space);
-        QTRY_COMPARE(view.window->property("currentPage").toInt(),2);
-        QCOMPARE(view.window->property("selectedPages").toList(),QVariantList{2});
+        QTRY_COMPARE(readerSurfaceForTest(view.window)->property("currentPage").toInt(),2);
+        QCOMPARE(readerSurfaceForTest(view.window)->property("selectedPages").toList(),QVariantList{2});
         QCOMPARE(QQmlProperty::read(second, "border.width").toInt(),0);
         QCOMPARE(QQmlProperty::read(third, "border.width").toInt(),2);
         // Reading navigation alone keeps the explicit page-operation selection,
         // like the Mac; it must not accidentally move a user's multi-page target.
-        QVERIFY(QMetaObject::invokeMethod(view.window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
-        QCOMPARE(view.window->property("selectedPages").toList(),QVariantList{2});
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        QCOMPARE(readerSurfaceForTest(view.window)->property("selectedPages").toList(),QVariantList{2});
     }
 
 void ReaderChecks::sidePanelsUseDocumentWheelUnits_data() {
@@ -55,9 +55,9 @@ void ReaderChecks::sidePanelsUseDocumentWheelUnits() {
         view.workspace.openFile(QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf"));
         auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());
-        QVERIFY(settleReaderViewport(view.window));view.window->setProperty("fitting",false);
-        if(panel=="search")view.window->setProperty("searchVisible",true);
-        else QVERIFY(QMetaObject::invokeMethod(view.window,"showSidebar",Q_ARG(QVariant,panel)));
+        QVERIFY(settleReaderViewport(view.window));readerSurfaceForTest(view.window)->setProperty("fitting",false);
+        if(panel=="search")readerSurfaceForTest(view.window)->setProperty("searchVisible",true);
+        else QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSidebar",Q_ARG(QVariant,panel)));
         const QString name=panel=="thumbnails"?"pagesSidebar":panel=="outline"?"outlineSidebar":
                            panel=="bookmarks"?"bookmarksSidebar":"searchResultList";
         QQuickItem *viewport=nullptr;
@@ -77,7 +77,7 @@ void ReaderChecks::sidePanelsUseDocumentWheelUnits() {
         QVERIFY(settleReaderViewport(view.window));
         const auto position=[&]{return viewport->property("contentY").toDouble()-viewport->property("originY").toDouble();};
         auto *document=visualItem(view.window->contentItem(),"pageList");QVERIFY(document);
-        const auto documentY=document->property("contentY"),zoom=view.window->property("zoom");
+        const auto documentY=document->property("contentY"),zoom=readerSurfaceForTest(view.window)->property("zoom");
         const auto point=viewport->mapToScene(QPointF(viewport->width()/2,viewport->height()/2));
         QVERIFY(drawer->contains(drawer->mapFromScene(point)));
         const auto wheel=[&](QPoint pixel,QPoint angle) {
@@ -91,7 +91,7 @@ void ReaderChecks::sidePanelsUseDocumentWheelUnits() {
         QTRY_VERIFY(qAbs(position()-before-17)<1.01);
         const auto stopped=position();QTest::qWait(100);
         QVERIFY(qAbs(position()-stopped)<1.01);QVERIFY(!viewport->property("moving").toBool());
-        QCOMPARE(view.window->property("zoom"),zoom);
+        QCOMPARE(readerSurfaceForTest(view.window)->property("zoom"),zoom);
         QVERIFY(qAbs(document->property("contentY").toDouble()-documentY.toDouble())<1.01);
         wheel({},QPoint(0,12000));
         QTRY_VERIFY(qAbs(position()+viewport->property("topMargin").toDouble())<1.01);
@@ -156,7 +156,7 @@ void ReaderChecks::wholeWindowSurvivesTextureReplacementAndPageJump() {
         QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
         QTest::qWait(100); // Finish the initial asynchronous layout before testing anchored zoom.
         const auto before = reader.completedRasters();
-        QVERIFY(QMetaObject::invokeMethod(window, "zoomBy", Q_ARG(QVariant, 1.2)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window), "zoomBy", Q_ARG(QVariant, 1.2)));
         QTRY_VERIFY_WITH_TIMEOUT(reader.completedRasters() > before, 10000);
         QTRY_VERIFY_WITH_TIMEOUT(visualItem(window->contentItem(),"pdfPage0") && visualItem(window->contentItem(),"pdfPage0")->property("refined").toBool(),10000);
         QTRY_COMPARE_WITH_TIMEOUT(reader.pendingRasters(),0,10000);
@@ -184,7 +184,7 @@ void ReaderChecks::wholeWindowSurvivesTextureReplacementAndPageJump() {
         QVERIFY(theme);
         QVERIFY(!theme->property("dark").toBool());
         const auto rastersBeforeAppearance = reader.completedRasters();
-        QVERIFY(window->setProperty("appearance", "dark"));
+        QVERIFY(readerSurfaceForTest(window)->setProperty("appearance", "dark"));
         QTRY_VERIFY(theme->property("dark").toBool());
         QTest::qWait(150);
         const auto darkFrame = window->grabWindow();
@@ -213,7 +213,7 @@ void ReaderChecks::wholeWindowSurvivesTextureReplacementAndPageJump() {
         QVERIFY2(px>=0,"The visible PDF crop must contain paper for the display conversion check");
         const auto source=sampleFrame.pixelColor(px,py);
         for(const auto &mode: {QString("warm"),QString("night")}) {
-            QVERIFY(window->setProperty("paperAppearance",mode));
+            QVERIFY(readerSurfaceForTest(window)->setProperty("paperAppearance",mode));
             QTest::qWait(100);
             const auto paperFrame=window->grabWindow();
             const auto expected=PaperAppearance::displayColor(source,PaperAppearance::mode(mode));
@@ -221,15 +221,15 @@ void ReaderChecks::wholeWindowSurvivesTextureReplacementAndPageJump() {
             QVERIFY2(qAbs(actual.red()-expected.red())<=2 && qAbs(actual.green()-expected.green())<=2 && qAbs(actual.blue()-expected.blue())<=2,qPrintable(mode+": "+actual.name()+" expected "+expected.name()));
             QCOMPARE(reader.completedRasters(),rastersBeforeAppearance);
         }
-        window->setProperty("paperAppearance","original");
+        readerSurfaceForTest(window)->setProperty("paperAppearance","original");
         const auto snapshots = qEnvironmentVariable("LYRA_READER_CHECK_SNAPSHOTS");
         if (!snapshots.isEmpty()) {
             QVERIFY(frame.save(snapshots + "/lyrareader-light.png"));
             QVERIFY(darkFrame.save(snapshots + "/lyrareader-dark.png"));
         }
-        window->setProperty("appearance", "light");
-        QVERIFY(QMetaObject::invokeMethod(window, "navigate", Q_ARG(QVariant, reader.pageCount() - 1), Q_ARG(QVariant, 0)));
-        QTRY_COMPARE(window->property("currentPage").toInt(), reader.pageCount() - 1);
+        readerSurfaceForTest(window)->setProperty("appearance", "light");
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window), "navigate", Q_ARG(QVariant, reader.pageCount() - 1), Q_ARG(QVariant, 0)));
+        QTRY_COMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(), reader.pageCount() - 1);
         QTest::qWait(200);
         window->resize(720, 600);
         QVERIFY(!window->grabWindow().isNull());
@@ -319,8 +319,8 @@ void ReaderChecks::liveTextSelectionPreservesInkAndMarkupUsesTheSameContinuousLi
         NativeCorpus::Viewer view;
         auto *window=view.window;
         QVERIFY(window);
-        window->setProperty("appearance","light");
-        window->setProperty("paperAppearance","original");
+        readerSurfaceForTest(window)->setProperty("appearance","light");
+        readerSurfaceForTest(window)->setProperty("paperAppearance","original");
         view.workspace.openFile(QUrl::fromLocalFile(path));
         auto *reader=view.workspace.activeReader();
         QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);
@@ -346,7 +346,7 @@ void ReaderChecks::liveTextSelectionPreservesInkAndMarkupUsesTheSameContinuousLi
         const auto selectedRange=QVariantMap{{"page",0},{"start",end},{"end",start}};
         const auto plain=window->grabWindow();
         QVERIFY(!plain.isNull());
-        const auto zoom=window->property("zoom").toDouble();
+        const auto zoom=readerSurfaceForTest(window)->property("zoom").toDouble();
         const auto glyphCenter=[&](int index) {
             const auto glyph=chars.at(index).toMap();
             return page->mapToScene(QPointF((glyph.value("x_pt").toDouble()+glyph.value("width_pt").toDouble()/2)*zoom,
@@ -356,8 +356,8 @@ void ReaderChecks::liveTextSelectionPreservesInkAndMarkupUsesTheSameContinuousLi
         QTest::mouseMove(window,glyphCenter(start),20);
         QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,glyphCenter(start));
         QTRY_VERIFY(paint->isVisible());
-        QCOMPARE(map(window->property("selection")),selectedRange);
-        const auto selection=paint->property("annotations").toList().first().toMap();
+        QCOMPARE(map(readerSurfaceForTest(window)->property("selection")),selectedRange);
+        const auto selection=readerSurfaceForTest(paint)->property("annotations").toList().first().toMap();
         const auto quadList=selection.value("quads").toList();
         QCOMPARE(quadList.size(),1);
         const auto bounds=quadList.first().toMap();
@@ -394,35 +394,35 @@ void ReaderChecks::liveTextSelectionPreservesInkAndMarkupUsesTheSameContinuousLi
             qInfo()<<"Selection sample in pixels"<<pixels<<"rgba"<<selection.value("color")<<"paint"<<paint->mapRectToScene(paint->boundingRect());
         }
         QTRY_VERIFY(readPixels(plain,window->grabWindow(),false));
-        window->setProperty("selection",QVariant());
-        window->setProperty("paperAppearance","night");
+        readerSurfaceForTest(window)->setProperty("selection",QVariant());
+        readerSurfaceForTest(window)->setProperty("paperAppearance","night");
         QImage dark;
         QTRY_VERIFY(!(dark=window->grabWindow()).isNull() && qGray(dark.pixel(whitePixel))<60);
-        window->setProperty("selection",selectedRange);
+        readerSurfaceForTest(window)->setProperty("selection",selectedRange);
         QTRY_VERIFY(readPixels(dark,window->grabWindow(),true));
-        window->setProperty("selection",QVariant());
-        window->setProperty("paperAppearance","original");
-        QVERIFY(QMetaObject::invokeMethod(window,"setSecondaryRow",Q_ARG(QVariant,"annotate"),Q_ARG(QVariant,false)));
-        QVERIFY(QMetaObject::invokeMethod(window,"setAnnotationTool",Q_ARG(QVariant,"highlight")));
-        window->setProperty("selection",selectedRange);
-        const auto live=paint->property("annotations").toList().first().toMap();
+        readerSurfaceForTest(window)->setProperty("selection",QVariant());
+        readerSurfaceForTest(window)->setProperty("paperAppearance","original");
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setSecondaryRow",Q_ARG(QVariant,"annotate"),Q_ARG(QVariant,false)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setAnnotationTool",Q_ARG(QVariant,"highlight")));
+        readerSurfaceForTest(window)->setProperty("selection",selectedRange);
+        const auto live=readerSurfaceForTest(paint)->property("annotations").toList().first().toMap();
         QCOMPARE(live.value("kind").toString(),QString("highlight"));
-        QCOMPARE(live.value("color").toString(),window->property("markupColor").toString());
+        QCOMPARE(live.value("color").toString(),readerSurfaceForTest(window)->property("markupColor").toString());
         QCOMPARE(live.value("quads").toList(),quadList);
-        QVERIFY(QMetaObject::invokeMethod(window,"selectionFinished"));
-        QCOMPARE(paint->property("annotations").toList().first().toMap(),live);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"selectionFinished"));
+        QCOMPARE(readerSurfaceForTest(paint)->property("annotations").toList().first().toMap(),live);
         QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));
         const auto marks=reader->data().value("marks").toMap().value("annotations").toList();
         QCOMPARE(marks.size(),1);
         QCOMPARE(marks.first().toMap().value("quads").toList().size(),1);
         QVERIFY(!paint->isVisible());
-        QVERIFY(map(window->property("selectedAnnotation")).isEmpty());
+        QVERIFY(map(readerSurfaceForTest(window)->property("selectedAnnotation")).isEmpty());
         auto *rows=visualItem(window->contentItem(),"secondaryTools");
         QVERIFY(rows);
         QTRY_COMPARE(rows->height(),46.0);
         if(!capture.isEmpty())QVERIFY(window->grabWindow().save(capture+"/continuous-highlight.png"));
-        QVERIFY(QMetaObject::invokeMethod(window,"saveDocument",Q_ARG(QVariant,false)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveDocument",Q_ARG(QVariant,false)));
         QTRY_VERIFY_WITH_TIMEOUT(!reader->pendingCommands() && !reader->hasUnsavedChanges(),15000);
         ReaderController reopened;
         reopened.openFile(QUrl::fromLocalFile(path));
@@ -486,27 +486,27 @@ void ReaderChecks::typedSignaturesUseInstalledFontsAndOnlyPlaceAfterConfirmation
         const auto artwork=renderer.typedSignatureImage("Dana Example",fonts.first());QVERIFY2(!artwork.contains("error"),qPrintable(artwork.value("error").toString()));
         QImage expected;QVERIFY(expected.loadFromData(QByteArray::fromBase64(artwork.value("image").toByteArray())));QVERIFY(expected.width()<=2048 && expected.height()<=512);int ink=0,clear=0;for(int y=0;y<expected.height();++y)for(int x=0;x<expected.width();++x){const auto c=expected.pixelColor(x,y);if(c.alpha()==0)++clear;else if(c.red()<80 && c.green()<80 && c.blue()<80)++ink;}QVERIFY(ink>10 && clear>10);
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/typed-signature.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
-        WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);if(qEnvironmentVariableIsSet("LYRA_READER_TYPED_SIGNATURE_DARK"))window->setProperty("appearance","dark");workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        QVERIFY(QMetaObject::invokeMethod(window,"setFillTool",Q_ARG(QVariant,"signature")));auto *typeButton=visualItem(window->contentItem(),"typeSignatureButton");QVERIFY(typeButton);QTRY_VERIFY(typeButton->isVisible());QVERIFY(QMetaObject::invokeMethod(typeButton,"clicked"));auto *dialog=window->findChild<QObject *>("typedSignatureDialog");QVERIFY(dialog);QTRY_VERIFY(dialog->property("opened").toBool());auto *name=window->findChild<QObject *>("typedSignatureName");auto *place=visualItem(window->contentItem(),"placeTypedSignature");QVERIFY(name && place);QVERIFY(!place->isEnabled());name->setProperty("text","Dana Example");QTRY_VERIFY(dialog->property("canPlace").toBool());name->setProperty("text","Dana Changed");QVERIFY(!dialog->property("canPlace").toBool());QVERIFY(!place->isEnabled());name->setProperty("text","Dana Example");auto *fontChoice=window->findChild<QObject *>("typedSignatureFont");QVERIFY(fontChoice);if(fonts.size()>1){fontChoice->setProperty("currentIndex",1);QVERIFY(!dialog->property("canPlace").toBool());fontChoice->setProperty("currentIndex",0);}QTRY_VERIFY(dialog->property("canPlace").toBool());QVERIFY(!reader->hasUnsavedChanges());
+        WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);if(qEnvironmentVariableIsSet("LYRA_READER_TYPED_SIGNATURE_DARK"))readerSurfaceForTest(window)->setProperty("appearance","dark");workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setFillTool",Q_ARG(QVariant,"signature")));auto *typeButton=visualItem(window->contentItem(),"typeSignatureButton");QVERIFY(typeButton);QTRY_VERIFY(typeButton->isVisible());QVERIFY(QMetaObject::invokeMethod(typeButton,"clicked"));auto *dialog=window->findChild<QObject *>("typedSignatureDialog");QVERIFY(dialog);QTRY_VERIFY(dialog->property("opened").toBool());auto *name=window->findChild<QObject *>("typedSignatureName");auto *place=visualItem(window->contentItem(),"placeTypedSignature");QVERIFY(name && place);QVERIFY(!place->isEnabled());name->setProperty("text","Dana Example");QTRY_VERIFY(dialog->property("canPlace").toBool());name->setProperty("text","Dana Changed");QVERIFY(!dialog->property("canPlace").toBool());QVERIFY(!place->isEnabled());name->setProperty("text","Dana Example");auto *fontChoice=window->findChild<QObject *>("typedSignatureFont");QVERIFY(fontChoice);if(fonts.size()>1){fontChoice->setProperty("currentIndex",1);QVERIFY(!dialog->property("canPlace").toBool());fontChoice->setProperty("currentIndex",0);}QTRY_VERIFY(dialog->property("canPlace").toBool());QVERIFY(!reader->hasUnsavedChanges());
         const auto evidence=qEnvironmentVariable("LYRA_READER_TYPED_SIGNATURE_SNAPSHOT");if(!evidence.isEmpty()){QTest::qWait(100);QVERIFY(window->grabWindow().save(evidence));}
-        QVERIFY(QMetaObject::invokeMethod(place,"clicked"));QTRY_VERIFY(!dialog->property("visible").toBool());QTRY_COMPARE(window->property("annotationTool").toString(),QString("signature"));
-        const auto map=[](const QVariant &v){return v.metaType()==QMetaType::fromType<QJSValue>() ? v.value<QJSValue>().toVariant().toMap() : v.toMap();};const auto pending=map(window->property("pendingSignatureImage"));QCOMPARE(pending.value("image"),artwork.value("image"));QVERIFY(!reader->hasUnsavedChanges());
+        QVERIFY(QMetaObject::invokeMethod(place,"clicked"));QTRY_VERIFY(!dialog->property("visible").toBool());QTRY_COMPARE(readerSurfaceForTest(window)->property("annotationTool").toString(),QString("signature"));
+        const auto map=[](const QVariant &v){return v.metaType()==QMetaType::fromType<QJSValue>() ? v.value<QJSValue>().toVariant().toMap() : v.toMap();};const auto pending=map(readerSurfaceForTest(window)->property("pendingSignatureImage"));QCOMPARE(pending.value("image"),artwork.value("image"));QVERIFY(!reader->hasUnsavedChanges());
         // Cancelling a later chooser keeps the signature that was already armed.
-        QVERIFY(QMetaObject::invokeMethod(typeButton,"clicked"));QTRY_VERIFY(dialog->property("opened").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));QTRY_VERIFY(!dialog->property("visible").toBool());QCOMPARE(map(window->property("pendingSignatureImage")).value("image"),pending.value("image"));
-        QVERIFY(QMetaObject::invokeMethod(window,"pageClicked",Q_ARG(QVariant,0),Q_ARG(QVariant,200),Q_ARG(QVariant,450),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);const auto entries=[&]{return reader->data().value("marks").toMap().value("annotations").toList();};QTRY_COMPARE(entries().size(),1);QCOMPARE(entries().first().toMap().value("kind").toString(),QString("signature"));QVERIFY(QMetaObject::invokeMethod(window,"undo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_COMPARE(entries().size(),0);QVERIFY(QMetaObject::invokeMethod(window,"redo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_COMPARE(entries().size(),1);
-        QVERIFY(QMetaObject::invokeMethod(window,"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QTRY_VERIFY_WITH_TIMEOUT(!reader->hasUnsavedChanges(),15000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reopened.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reopened.pendingCommands(),0,10000);const auto saved=reopened.data().value("annotations").toList();QCOMPARE(saved.size(),1);QCOMPARE(saved.first().toMap().value("kind").toString(),QString("stamp"));QImage recovered;QVERIFY(recovered.loadFromData(QByteArray::fromBase64(saved.first().toMap().value("stamp").toMap().value("image").toByteArray())));QCOMPARE(recovered.convertToFormat(QImage::Format_RGBA8888),expected.convertToFormat(QImage::Format_RGBA8888));
+        QVERIFY(QMetaObject::invokeMethod(typeButton,"clicked"));QTRY_VERIFY(dialog->property("opened").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));QTRY_VERIFY(!dialog->property("visible").toBool());QCOMPARE(map(readerSurfaceForTest(window)->property("pendingSignatureImage")).value("image"),pending.value("image"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"pageClicked",Q_ARG(QVariant,0),Q_ARG(QVariant,200),Q_ARG(QVariant,450),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);const auto entries=[&]{return reader->data().value("marks").toMap().value("annotations").toList();};QTRY_COMPARE(entries().size(),1);QCOMPARE(entries().first().toMap().value("kind").toString(),QString("signature"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"undo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_COMPARE(entries().size(),0);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"redo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_COMPARE(entries().size(),1);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QTRY_VERIFY_WITH_TIMEOUT(!reader->hasUnsavedChanges(),15000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reopened.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reopened.pendingCommands(),0,10000);const auto saved=reopened.data().value("annotations").toList();QCOMPARE(saved.size(),1);QCOMPARE(saved.first().toMap().value("kind").toString(),QString("stamp"));QImage recovered;QVERIFY(recovered.loadFromData(QByteArray::fromBase64(saved.first().toMap().value("stamp").toMap().value("image").toByteArray())));QCOMPARE(recovered.convertToFormat(QImage::Format_RGBA8888),expected.convertToFormat(QImage::Format_RGBA8888));
         // A late confirmation cannot place the name into a new document reusing this reader.
-        QVERIFY(QMetaObject::invokeMethod(window,"clearFillTool"));QVERIFY(QMetaObject::invokeMethod(window,"setFillTool",Q_ARG(QVariant,"signature")));QVERIFY(QMetaObject::invokeMethod(typeButton,"clicked"));QTRY_VERIFY(dialog->property("opened").toBool());name->setProperty("text","Dana Example");QTRY_VERIFY(dialog->property("canPlace").toBool());reader->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),3,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY(!dialog->property("canPlace").toBool());QVERIFY(!place->isEnabled());QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));QTRY_VERIFY(!dialog->property("visible").toBool());QVERIFY(window->property("annotationTool").toString()!="signature");QVERIFY(!reader->hasUnsavedChanges());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"clearFillTool"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setFillTool",Q_ARG(QVariant,"signature")));QVERIFY(QMetaObject::invokeMethod(typeButton,"clicked"));QTRY_VERIFY(dialog->property("opened").toBool());name->setProperty("text","Dana Example");QTRY_VERIFY(dialog->property("canPlace").toBool());reader->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),3,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY(!dialog->property("canPlace").toBool());QVERIFY(!place->isEnabled());QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));QTRY_VERIFY(!dialog->property("visible").toBool());QVERIFY(readerSurfaceForTest(window)->property("annotationTool").toString()!="signature");QVERIFY(!reader->hasUnsavedChanges());
     }
 
 void ReaderChecks::drawnSignaturesKeepMultipleVectorPathsInOneUndoAndSavedInk() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/drawn.pdf";
         QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         NativeCorpus::Viewer view;QVERIFY(view.window);
-        if(qEnvironmentVariableIsSet("LYRA_READER_DRAWN_DARK_NARROW")){view.window->setProperty("appearance","dark");view.window->resize(700,600);}
+        if(qEnvironmentVariableIsSet("LYRA_READER_DRAWN_DARK_NARROW")){readerSurfaceForTest(view.window)->setProperty("appearance","dark");view.window->resize(700,600);}
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        QVERIFY(QMetaObject::invokeMethod(view.window,"setFillTool",Q_ARG(QVariant,"signature")));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"setFillTool",Q_ARG(QVariant,"signature")));
         auto *draw=visualItem(view.window->contentItem(),"drawSignatureButton");QVERIFY(draw);QVERIFY(QMetaObject::invokeMethod(draw,"clicked"));
         auto *dialog=view.window->findChild<QObject *>("drawnSignatureDialog");auto *pad=visualItem(view.window->contentItem(),"signaturePad");auto *pointer=visualItem(view.window->contentItem(),"signaturePadPointer");
         QVERIFY(dialog && pad && pointer);QTRY_VERIFY(dialog->property("opened").toBool());
@@ -518,7 +518,7 @@ void ReaderChecks::drawnSignaturesKeepMultipleVectorPathsInOneUndoAndSavedInk() 
         QTRY_VERIFY(dialog->property("canPlace").toBool());
         if(!qEnvironmentVariableIsEmpty("LYRA_READER_DRAWN_SNAPSHOT")){QTest::qWait(50);QVERIFY(view.window->grabWindow().save(qEnvironmentVariable("LYRA_READER_DRAWN_SNAPSHOT")));}
         QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));QTRY_VERIFY(!dialog->property("visible").toBool());
-        QVERIFY(QMetaObject::invokeMethod(view.window,"pageClicked",Q_ARG(QVariant,0),Q_ARG(QVariant,200),Q_ARG(QVariant,400),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"pageClicked",Q_ARG(QVariant,0),Q_ARG(QVariant,200),Q_ARG(QVariant,400),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
         QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         const auto entries=[&]{return reader->data().value("marks").toMap().value("annotations").toList();};
         QTRY_COMPARE(entries().size(),1);const auto ink=entries().first().toMap();const auto paths=ink.value("paths").toList();
@@ -526,9 +526,9 @@ void ReaderChecks::drawnSignaturesKeepMultipleVectorPathsInOneUndoAndSavedInk() 
         const auto rules=reader->data().value("annotation_rules").toMap();QCOMPARE(ink.value("strokeWidth").toDouble(),rules.value("default_stroke_width_pt").toDouble());
         const auto rect=ink.value("rect").toMap();QCOMPARE(rect.value("height").toDouble(),rules.value("default_signature_height_pt").toDouble());
         QVERIFY(paths[0].toList()[1].toMap().value("y").toDouble()>paths[0].toList()[0].toMap().value("y").toDouble());
-        QVERIFY(QMetaObject::invokeMethod(view.window,"undo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(entries().size(),0);
-        QVERIFY(QMetaObject::invokeMethod(view.window,"redo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(entries().size(),1);QCOMPARE(entries().first().toMap().value("paths"),ink.value("paths"));
-        QVERIFY(QMetaObject::invokeMethod(view.window,"saveDocument",Q_ARG(QVariant,false)));QTRY_VERIFY_WITH_TIMEOUT(!reader->hasUnsavedChanges() && reader->pendingCommands()==0,15000);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"undo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(entries().size(),0);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"redo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(entries().size(),1);QCOMPARE(entries().first().toMap().value("paths"),ink.value("paths"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"saveDocument",Q_ARG(QVariant,false)));QTRY_VERIFY_WITH_TIMEOUT(!reader->hasUnsavedChanges() && reader->pendingCommands()==0,15000);
         ReaderController saved;saved.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(saved.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(saved.pendingCommands(),0,10000);
         const auto annotations=saved.data().value("annotations").toList();QCOMPARE(annotations.size(),1);const auto fileInk=annotations.first().toMap();QCOMPARE(fileInk.value("kind").toString(),QString("ink"));QCOMPARE(fileInk.value("ink_paths").toList().size(),2);
     }
@@ -536,40 +536,40 @@ void ReaderChecks::drawnSignaturesKeepMultipleVectorPathsInOneUndoAndSavedInk() 
 void ReaderChecks::drawnSignatureCancelClearAndSameUrlReopenCannotPlaceOldStrokes() {
         NativeCorpus::Viewer view;QVERIFY(view.window);const auto url=QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf");view.workspace.openFile(url);auto *reader=view.workspace.activeReader();
         QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        QVERIFY(QMetaObject::invokeMethod(view.window,"setFillTool",Q_ARG(QVariant,"signature")));auto *draw=visualItem(view.window->contentItem(),"drawSignatureButton");QVERIFY(draw);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"setFillTool",Q_ARG(QVariant,"signature")));auto *draw=visualItem(view.window->contentItem(),"drawSignatureButton");QVERIFY(draw);
         QVERIFY(QMetaObject::invokeMethod(draw,"clicked"));auto *dialog=view.window->findChild<QObject *>("drawnSignatureDialog");auto *pointer=visualItem(view.window->contentItem(),"signaturePadPointer");auto *clear=visualItem(view.window->contentItem(),"clearDrawnSignature");QVERIFY(dialog && pointer && clear);QTRY_VERIFY(dialog->property("opened").toBool());
         const auto stroke=[&]{QTest::mousePress(view.window,Qt::LeftButton,Qt::NoModifier,pointer->mapToScene(QPointF(20,50)).toPoint());QTest::mouseMove(view.window,pointer->mapToScene(QPointF(100,50)).toPoint(),20);QTest::mouseRelease(view.window,Qt::LeftButton,Qt::NoModifier,pointer->mapToScene(QPointF(100,50)).toPoint(),20);};
         auto *pad=visualItem(view.window->contentItem(),"signaturePad");QVERIFY(pad);const auto rules=reader->data().value("annotation_rules").toMap();auto limited=rules;limited["max_ink_points"]=2;limited["max_ink_paths"]=1;QVERIFY(QQmlProperty(pad,"rules").write(limited));QCOMPARE(pad->property("pointLimit").toInt(),2);QCOMPARE(pad->property("pathLimit").toInt(),1);
         stroke();QCOMPARE(pad->property("pointCount").toInt(),2);QCOMPARE(pad->property("pointLimit").toInt(),2);stroke();QVERIFY(pad->property("limitReached").toBool());QCOMPARE(pad->property("pointCount").toInt(),2);QVERIFY(QMetaObject::invokeMethod(clear,"clicked"));
         QTest::mousePress(view.window,Qt::LeftButton,Qt::NoModifier,pointer->mapToScene(QPointF(20,50)).toPoint());QTest::mouseMove(view.window,pointer->mapToScene(QPointF(60,50)).toPoint(),20);QTest::mouseMove(view.window,pointer->mapToScene(QPointF(100,50)).toPoint(),20);QTest::mouseRelease(view.window,Qt::LeftButton,Qt::NoModifier,pointer->mapToScene(QPointF(100,50)).toPoint(),20);QVERIFY(pad->property("limitReached").toBool());QCOMPARE(pad->property("pointCount").toInt(),2);QVERIFY(QMetaObject::invokeMethod(clear,"clicked"));pad->setProperty("rules",rules);
-        stroke();QTRY_VERIFY(dialog->property("canPlace").toBool());QVERIFY(QMetaObject::invokeMethod(clear,"clicked"));QVERIFY(!dialog->property("canPlace").toBool());stroke();QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));QTRY_VERIFY(!dialog->property("visible").toBool());QVERIFY(!reader->hasUnsavedChanges());QVERIFY(view.window->property("pendingDrawnSignature").isNull());
-        QVERIFY(QMetaObject::invokeMethod(draw,"clicked"));QTRY_VERIFY(dialog->property("opened").toBool());stroke();QTRY_VERIFY(dialog->property("canPlace").toBool());reader->openFile(url);QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);QVERIFY(!dialog->property("canPlace").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));QVERIFY(view.window->property("pendingDrawnSignature").isNull());
+        stroke();QTRY_VERIFY(dialog->property("canPlace").toBool());QVERIFY(QMetaObject::invokeMethod(clear,"clicked"));QVERIFY(!dialog->property("canPlace").toBool());stroke();QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));QTRY_VERIFY(!dialog->property("visible").toBool());QVERIFY(!reader->hasUnsavedChanges());QVERIFY(readerSurfaceForTest(view.window)->property("pendingDrawnSignature").isNull());
+        QVERIFY(QMetaObject::invokeMethod(draw,"clicked"));QTRY_VERIFY(dialog->property("opened").toBool());stroke();QTRY_VERIFY(dialog->property("canPlace").toBool());reader->openFile(url);QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);QVERIFY(!dialog->property("canPlace").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));QVERIFY(readerSurfaceForTest(view.window)->property("pendingDrawnSignature").isNull());
         QVERIFY(QMetaObject::invokeMethod(draw,"clicked"));QTRY_VERIFY(dialog->property("opened").toBool());stroke();QTRY_VERIFY(dialog->property("canPlace").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));QTRY_VERIFY(!dialog->property("visible").toBool());reader->openFile(url);QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);
-        QVERIFY(QMetaObject::invokeMethod(view.window,"pageClicked",Q_ARG(QVariant,0),Q_ARG(QVariant,200),Q_ARG(QVariant,400),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(!reader->hasUnsavedChanges());QVERIFY(view.window->property("pendingDrawnSignature").isNull());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"pageClicked",Q_ARG(QVariant,0),Q_ARG(QVariant,200),Q_ARG(QVariant,400),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(!reader->hasUnsavedChanges());QVERIFY(readerSurfaceForTest(view.window)->property("pendingDrawnSignature").isNull());
     }
 
 void ReaderChecks::pictureSizesUseSharedDefaultsAndStalePickersCannotArmANewGeneration() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/pictures.pdf",imagePath=scratch.path()+"/picture.png";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));QImage image(64,32,QImage::Format_RGBA8888);image.fill(QColor(240,20,40,128));QVERIFY(image.save(imagePath));QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto before=original.readAll();original.close();
-        NativeCorpus::Viewer view;QVERIFY(view.window);if(qEnvironmentVariableIsSet("LYRA_READER_PICTURE_DARK_NARROW")){view.window->setProperty("appearance","dark");view.window->resize(860,640);}view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY(!view.window->property("positionRestoring").toBool());
+        NativeCorpus::Viewer view;QVERIFY(view.window);if(qEnvironmentVariableIsSet("LYRA_READER_PICTURE_DARK_NARROW")){readerSurfaceForTest(view.window)->setProperty("appearance","dark");view.window->resize(860,640);}view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY(!readerSurfaceForTest(view.window)->property("positionRestoring").toBool());
         const auto rules=reader->data().value("annotation_rules").toMap();QCOMPARE(rules.value("default_picture_height_pt").toDouble(),140.0);QCOMPARE(rules.value("default_signature_height_pt").toDouble(),64.0);
-        QVERIFY(QMetaObject::invokeMethod(view.window,"setSecondaryRow",Q_ARG(QVariant,"fill"),Q_ARG(QVariant,true)));auto *button=visualItem(view.window->contentItem(),"fillToolimage"),*sizes=visualItem(view.window->contentItem(),"fillPictureSize");auto *picker=view.window->findChild<QObject *>("signatureImagePicker");QVERIFY(button && sizes && picker);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"setSecondaryRow",Q_ARG(QVariant,"fill"),Q_ARG(QVariant,true)));auto *button=visualItem(view.window->contentItem(),"fillToolimage"),*sizes=visualItem(view.window->contentItem(),"fillPictureSize");auto *picker=view.window->findChild<QObject *>("signatureImagePicker");QVERIFY(button && sizes && picker);
         auto entries=[&]{return reader->data().value("marks").toMap().value("annotations").toList();};
         for(int i=0;i<3;++i) {
-            QVERIFY(QMetaObject::invokeMethod(button,"clicked"));QTRY_VERIFY(picker->property("visible").toBool());QVERIFY(picker->setProperty("currentFile",QUrl::fromLocalFile(imagePath)));QTRY_COMPARE(picker->property("selectedFile").toUrl(),QUrl::fromLocalFile(imagePath));QVERIFY(QMetaObject::invokeMethod(picker,"accepted"));QVERIFY(QMetaObject::invokeMethod(picker,"close"));QTRY_VERIFY(!picker->property("visible").toBool());QTRY_VERIFY2(view.window->property("annotationTool").toString()=="signature",qPrintable(view.window->property("operationStatus").toString()));QCOMPARE(view.window->property("fillTool").toString(),QString("image"));QTRY_VERIFY(sizes->isVisible());sizes->setProperty("currentIndex",i);QVERIFY(QMetaObject::invokeMethod(sizes,"activated",Q_ARG(int,i)));
+            QVERIFY(QMetaObject::invokeMethod(button,"clicked"));QTRY_VERIFY(picker->property("visible").toBool());QVERIFY(picker->setProperty("currentFile",QUrl::fromLocalFile(imagePath)));QTRY_COMPARE(picker->property("selectedFile").toUrl(),QUrl::fromLocalFile(imagePath));QVERIFY(QMetaObject::invokeMethod(picker,"accepted"));QVERIFY(QMetaObject::invokeMethod(picker,"close"));QTRY_VERIFY(!picker->property("visible").toBool());QTRY_VERIFY2(readerSurfaceForTest(view.window)->property("annotationTool").toString()=="signature",qPrintable(readerSurfaceForTest(view.window)->property("operationStatus").toString()));QCOMPARE(readerSurfaceForTest(view.window)->property("fillTool").toString(),QString("image"));QTRY_VERIFY(sizes->isVisible());sizes->setProperty("currentIndex",i);QVERIFY(QMetaObject::invokeMethod(sizes,"activated",Q_ARG(int,i)));
             const double height=i==0 ? 80 : i==1 ? rules.value("default_picture_height_pt").toDouble() : 220;
             if(i==2 && !qEnvironmentVariableIsEmpty("LYRA_READER_PICTURE_SNAPSHOT")){auto *preview=visualItem(view.window->contentItem(),"fillPicturePreview");QVERIFY(preview);QTRY_COMPARE(preview->property("status").toInt(),1);QVERIFY(view.window->grabWindow().save(qEnvironmentVariable("LYRA_READER_PICTURE_SNAPSHOT")));}
-            QVERIFY(QMetaObject::invokeMethod(view.window,"pageClicked",Q_ARG(QVariant,0),Q_ARG(QVariant,200),Q_ARG(QVariant,400),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY2(entries().size()==i+1,qPrintable(reader->error()+" | "+view.window->property("operationStatus").toString()));const auto entry=entries()[i].toMap(),rect=entry.value("rect").toMap();QCOMPARE(entry.value("kind").toString(),QString("signature"));QCOMPARE(entry.value("stampStyle").toString(),QString("image"));QCOMPARE(rect.value("height").toDouble(),height);QCOMPARE(rect.value("width").toDouble(),height*2);
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"pageClicked",Q_ARG(QVariant,0),Q_ARG(QVariant,200),Q_ARG(QVariant,400),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY2(entries().size()==i+1,qPrintable(reader->error()+" | "+readerSurfaceForTest(view.window)->property("operationStatus").toString()));const auto entry=entries()[i].toMap(),rect=entry.value("rect").toMap();QCOMPARE(entry.value("kind").toString(),QString("signature"));QCOMPARE(entry.value("stampStyle").toString(),QString("image"));QCOMPARE(rect.value("height").toDouble(),height);QCOMPARE(rect.value("width").toDouble(),height*2);
         }
-        QVERIFY(original.open(QIODevice::ReadOnly));QCOMPARE(original.readAll(),before);original.close();QVERIFY(QMetaObject::invokeMethod(view.window,"undo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(entries().size(),2);QVERIFY(QMetaObject::invokeMethod(view.window,"redo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(entries().size(),3);
-        QVERIFY(QMetaObject::invokeMethod(view.window,"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QTRY_VERIFY_WITH_TIMEOUT(!reader->hasUnsavedChanges(),15000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(reader->data().value("annotation_rules").toMap(),rules);
+        QVERIFY(original.open(QIODevice::ReadOnly));QCOMPARE(original.readAll(),before);original.close();QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"undo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(entries().size(),2);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"redo"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(entries().size(),3);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QTRY_VERIFY_WITH_TIMEOUT(!reader->hasUnsavedChanges(),15000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(reader->data().value("annotation_rules").toMap(),rules);
         ReaderController saved;saved.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(saved.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(saved.pendingCommands(),0,10000);const auto file=saved.data().value("annotations").toList();QCOMPARE(file.size(),3);for(const auto &value:file){QImage pixels;QVERIFY(pixels.loadFromData(QByteArray::fromBase64(value.toMap().value("stamp").toMap().value("image").toByteArray())));QCOMPARE(pixels.size(),image.size());QVERIFY(pixels.pixelColor(0,0).alpha()<255);}
-        QVERIFY(QMetaObject::invokeMethod(button,"clicked"));QTRY_VERIFY(picker->property("visible").toBool());const auto epoch=reader->documentGeneration();reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);QVERIFY(reader->documentGeneration()!=epoch);QVERIFY(picker->setProperty("currentFile",QUrl::fromLocalFile(imagePath)));QVERIFY(QMetaObject::invokeMethod(picker,"accepted"));QVERIFY(QMetaObject::invokeMethod(picker,"close"));QTRY_VERIFY(!picker->property("visible").toBool());QVERIFY(view.window->property("annotationTool").toString()!="signature");QVERIFY(!reader->hasUnsavedChanges());
+        QVERIFY(QMetaObject::invokeMethod(button,"clicked"));QTRY_VERIFY(picker->property("visible").toBool());const auto epoch=reader->documentGeneration();reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);QVERIFY(reader->documentGeneration()!=epoch);QVERIFY(picker->setProperty("currentFile",QUrl::fromLocalFile(imagePath)));QVERIFY(QMetaObject::invokeMethod(picker,"accepted"));QVERIFY(QMetaObject::invokeMethod(picker,"close"));QTRY_VERIFY(!picker->property("visible").toBool());QVERIFY(readerSurfaceForTest(view.window)->property("annotationTool").toString()!="signature");QVERIFY(!reader->hasUnsavedChanges());
     }
 
 void ReaderChecks::typedSignatureConfirmationIsBoundBeforeOpeningAndRejectsSameUrlReopens() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/typed-reopen.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        QVERIFY(QMetaObject::invokeMethod(view.window,"setFillTool",Q_ARG(QVariant,"signature")));auto *type=visualItem(view.window->contentItem(),"typeSignatureButton");QVERIFY(type);QVERIFY(QMetaObject::invokeMethod(type,"clicked"));auto *dialog=view.window->findChild<QObject *>("typedSignatureDialog"),*name=view.window->findChild<QObject *>("typedSignatureName");QVERIFY(dialog && name);QTRY_VERIFY(dialog->property("opened").toBool());name->setProperty("text","Dana Example");QTRY_VERIFY(dialog->property("canPlace").toBool());const auto epoch=reader->documentGeneration();reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);QVERIFY(reader->documentGeneration()!=epoch);QTRY_VERIFY(!dialog->property("canPlace").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));QVERIFY(view.window->property("annotationTool").toString()!="signature");QVERIFY(!reader->hasUnsavedChanges());
-        QVERIFY(QMetaObject::invokeMethod(view.window,"clearFillTool"));QVERIFY(QMetaObject::invokeMethod(view.window,"setFillTool",Q_ARG(QVariant,"signature")));QVERIFY(QMetaObject::invokeMethod(type,"clicked"));reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);QTRY_VERIFY(dialog->property("opened").toBool());name->setProperty("text","Late name");QVERIFY(!dialog->property("contextMatches").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"setFillTool",Q_ARG(QVariant,"signature")));auto *type=visualItem(view.window->contentItem(),"typeSignatureButton");QVERIFY(type);QVERIFY(QMetaObject::invokeMethod(type,"clicked"));auto *dialog=view.window->findChild<QObject *>("typedSignatureDialog"),*name=view.window->findChild<QObject *>("typedSignatureName");QVERIFY(dialog && name);QTRY_VERIFY(dialog->property("opened").toBool());name->setProperty("text","Dana Example");QTRY_VERIFY(dialog->property("canPlace").toBool());const auto epoch=reader->documentGeneration();reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);QVERIFY(reader->documentGeneration()!=epoch);QTRY_VERIFY(!dialog->property("canPlace").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"accept"));QVERIFY(readerSurfaceForTest(view.window)->property("annotationTool").toString()!="signature");QVERIFY(!reader->hasUnsavedChanges());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"clearFillTool"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"setFillTool",Q_ARG(QVariant,"signature")));QVERIFY(QMetaObject::invokeMethod(type,"clicked"));reader->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && reader->pendingCommands()==0 && reader->pageCount()==1,10000);QTRY_VERIFY(dialog->property("opened").toBool());name->setProperty("text","Late name");QVERIFY(!dialog->property("contextMatches").toBool());QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));
     }
 
 void ReaderChecks::annotationInspectorKeepsSharedLimitsAndFractionalPointsWithoutWritingOnOpen() {
@@ -581,7 +581,7 @@ void ReaderChecks::annotationInspectorKeepsSharedLimitsAndFractionalPointsWithou
             const auto request=reader->submit("mark_create",{{"entry",entry}});Q_UNUSED(request);
             QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));
             const auto annotations=reader->data().value("marks").toMap().value("annotations").toList();QVERIFY(!annotations.isEmpty());
-            view.window->setProperty("selectedAnnotation",annotations.last());QVERIFY(QMetaObject::invokeMethod(dialog,"open"));QTRY_VERIFY(dialog->property("visible").toBool());
+            readerSurfaceForTest(view.window)->setProperty("selectedAnnotation",annotations.last());QVERIFY(QMetaObject::invokeMethod(dialog,"open"));QTRY_VERIFY(dialog->property("visible").toBool());
             auto *field=dialog->findChild<QObject *>(control);QVERIFY(field);
             const auto displayed=[&]{bool ok=false;const auto value=field->property("locale").value<QLocale>().toDouble(field->property("displayText").toString(),&ok);return ok && qAbs(value-points)<.001;};
             QTRY_VERIFY2(displayed(),qPrintable(field->property("displayText").toString()));
@@ -605,7 +605,7 @@ void ReaderChecks::smallFileTextAdoptionSurvivesCacheReloadAndPdfSave() {
         QCOMPARE(annotations.first().toMap().value("rect").toMap().value("width").toDouble(),1.);
         {ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(reopened.pageCount()==1 && !reopened.pendingCommands());
          QCOMPARE(reopened.data().value("marks").toMap().value("annotations").toList().size(),1);QVERIFY(reopened.error().isEmpty());}
-        QVERIFY(QMetaObject::invokeMethod(view.window,"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         QTRY_VERIFY(!reader->hasUnsavedChanges());QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));
         ReaderController saved;saved.openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(saved.pageCount()==1 && !saved.pendingCommands());
         saved.submit("annotations");QTRY_COMPARE(saved.pendingCommands(),0);bool found=false;
@@ -629,24 +629,24 @@ void ReaderChecks::stampsAndSignaturesUseNativeGesturesAndPreserveTransparentPix
         QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
         QTRY_VERIFY_WITH_TIMEOUT(visualItem(window->contentItem(),"pdfPage0") && visualItem(window->contentItem(),"pdfPage0")->property("texturesReady").toBool(),10000);
         QVERIFY(settleReaderViewport(window));
-        window->setProperty("fitting",false);window->setProperty("paperAppearance","original");
-        QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
-        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(150);
-        const auto point=[&](double x,double y){return visualItem(window->contentItem(),"pdfPage0")->mapToScene(QPointF(x,y)*window->property("zoom").toDouble()).toPoint();};
+        readerSurfaceForTest(window)->setProperty("fitting",false);readerSurfaceForTest(window)->setProperty("paperAppearance","original");
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(150);
+        const auto point=[&](double x,double y){return visualItem(window->contentItem(),"pdfPage0")->mapToScene(QPointF(x,y)*readerSurfaceForTest(window)->property("zoom").toDouble()).toPoint();};
         const auto entries=[&]{return reader.data().value("marks").toMap().value("annotations").toList();};
-        QVERIFY(QMetaObject::invokeMethod(window,"armStamp",Q_ARG(QVariant,"approved")));QTest::qWait(50);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"armStamp",Q_ARG(QVariant,"approved")));QTest::qWait(50);
         QVERIFY(visualItem(window->contentItem(),"stampToolButton"));QVERIFY(visualItem(window->contentItem(),"signatureToolButton"));
         auto *accessible=QAccessible::queryAccessibleInterface(visualItem(window->contentItem(),"signatureToolButton"));QVERIFY(accessible);QVERIFY(!accessible->text(QAccessible::Name).isEmpty());
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point(180,200));QTRY_COMPARE_WITH_TIMEOUT(entries().size(),1,10000);
-        QTRY_COMPARE(window->property("annotationTool").toString(),QString("select"));
+        QTRY_COMPARE(readerSurfaceForTest(window)->property("annotationTool").toString(),QString("select"));
         QCOMPARE(entries().first().toMap().value("kind").toString(),QString("stamp"));QCOMPARE(entries().first().toMap().value("note").toString(),QString("APPROVED"));
-        QVERIFY(window->property("selection").isNull());
-        QVERIFY(QMetaObject::invokeMethod(window,"armSignature",Q_ARG(QVariant,QUrl::fromLocalFile(imagePath))));QTest::qWait(100);
+        QVERIFY(readerSurfaceForTest(window)->property("selection").isNull());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"armSignature",Q_ARG(QVariant,QUrl::fromLocalFile(imagePath))));QTest::qWait(100);
         const auto before=window->grabWindow();QVERIFY(!before.isNull());
         const auto sample=[&](const QImage &frame,double x,double y){const auto p=point(x,y);return frame.pixelColor(qRound(p.x()*frame.width()/double(window->width())),qRound(p.y()*frame.height()/double(window->height())));};
         const auto background=sample(before,318,350),transparent=sample(before,382,350);
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point(350,350));QTRY_COMPARE_WITH_TIMEOUT(entries().size(),2,10000);
-        QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QTRY_COMPARE(window->property("annotationTool").toString(),QString("select"));
+        QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QTRY_COMPARE(readerSurfaceForTest(window)->property("annotationTool").toString(),QString("select"));
         const auto entry=entries().last().toMap();QCOMPARE(entry.value("kind").toString(),QString("signature"));QVERIFY(!entry.value("image").toString().isEmpty());
         const auto cropName="signatureArt"+entry.value("id").toString();
         const auto artworkItem=[&]{return visualItem(visualItem(window->contentItem(),"pdfPage0")->parentItem(),cropName);};
@@ -660,14 +660,14 @@ void ReaderChecks::stampsAndSignaturesUseNativeGesturesAndPreserveTransparentPix
         QTRY_COMPARE_WITH_TIMEOUT(RasterJobs::statistics().value("running").toInt(),0,10000);QTRY_COMPARE_WITH_TIMEOUT(RasterJobs::statistics().value("queued").toInt(),0,10000);
         const auto jobs=RasterJobs::statistics().value("completed");auto *crop=artworkItem();
         auto draft=entry;auto rect=draft.value("rect").toMap();rect["x"]=rect.value("x").toDouble()+10;draft["rect"]=rect;
-        window->setProperty("annotationDraft",draft);QTest::qWait(100);
-        QCOMPARE(artworkItem(),crop);QCOMPARE(crop->parentItem()->x(),rect.value("x").toDouble()*window->property("zoom").toDouble());
-        QCOMPARE(RasterJobs::statistics().value("completed"),jobs);window->setProperty("annotationDraft",QVariant::fromValue(nullptr));
-        window->setProperty("paperAppearance","night");QTest::qWait(100);QVERIFY(!window->grabWindow().isNull());QCOMPARE(RasterJobs::statistics().value("completed"),jobs);
-        window->setProperty("paperAppearance","original");
+        readerSurfaceForTest(window)->setProperty("annotationDraft",draft);QTest::qWait(100);
+        QCOMPARE(artworkItem(),crop);QCOMPARE(crop->parentItem()->x(),rect.value("x").toDouble()*readerSurfaceForTest(window)->property("zoom").toDouble());
+        QCOMPARE(RasterJobs::statistics().value("completed"),jobs);readerSurfaceForTest(window)->setProperty("annotationDraft",QVariant::fromValue(nullptr));
+        readerSurfaceForTest(window)->setProperty("paperAppearance","night");QTest::qWait(100);QVERIFY(!window->grabWindow().isNull());QCOMPARE(RasterJobs::statistics().value("completed"),jobs);
+        readerSurfaceForTest(window)->setProperty("paperAppearance","original");
         const auto snapshots=qEnvironmentVariable("LYRA_READER_CHECK_SNAPSHOTS");if(!snapshots.isEmpty())QVERIFY(window->grabWindow().save(snapshots+"/lyrareader-stamp-signature.png"));
         QVERIFY(reader.signatureImage(QUrl("https://example.invalid/signature.png")).contains("error"));QVERIFY(reader.signatureImage(QUrl::fromLocalFile(path)).contains("error"));
-        QVERIFY(QMetaObject::invokeMethod(window,"armStamp",Q_ARG(QVariant,"draft")));QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(window->property("annotationTool").toString(),QString("select"));QCOMPARE(entries().size(),2);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"armStamp",Q_ARG(QVariant,"draft")));QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(readerSurfaceForTest(window)->property("annotationTool").toString(),QString("select"));QCOMPARE(entries().size(),2);
         reader.submit("save_current_annotations",{{"destination",output}});QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QVERIFY2(reader.error().isEmpty(),qPrintable(reader.error()));
         QVERIFY(source.open(QIODevice::ReadOnly));QCOMPARE(source.readAll(),original);
         ReaderController saved;saved.openFile(QUrl::fromLocalFile(output));QTRY_COMPARE_WITH_TIMEOUT(saved.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(saved.pendingCommands(),0,10000);
@@ -677,15 +677,15 @@ void ReaderChecks::stampsAndSignaturesUseNativeGesturesAndPreserveTransparentPix
         // Reopen into the actual canvas and adopt the PDF-owned image through a click.
         reader.openFile(QUrl::fromLocalFile(output));QTRY_COMPARE_WITH_TIMEOUT(reader.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
         QTRY_VERIFY_WITH_TIMEOUT(visualItem(window->contentItem(),"pdfPage0") && visualItem(window->contentItem(),"pdfPage0")->property("texturesReady").toBool(),10000);
-        window->setProperty("fitting",false);QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
-        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(100);
+        readerSurfaceForTest(window)->setProperty("fitting",false);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(100);
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point(318,350));QTRY_COMPARE_WITH_TIMEOUT(entries().size(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
         const auto adopted=entries().first().toMap();QCOMPARE(adopted.value("kind").toString(),QString("signature"));QVERIFY(!adopted.value("fileIdentity").toString().isEmpty());
         const auto oldX=adopted.value("rect").toMap().value("x").toDouble();
         QTest::keyClick(window,Qt::Key_Right);QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QCOMPARE(entries().first().toMap().value("rect").toMap().value("x").toDouble(),oldX+1);
         reader.submit("marks_undo");QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QCOMPARE(entries().first().toMap().value("rect").toMap().value("x").toDouble(),oldX);
         reader.submit("marks_redo");QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
-        QVERIFY(QMetaObject::invokeMethod(window,"selectAnnotation",Q_ARG(QVariant,entries().first()),Q_ARG(QVariant,true)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"selectAnnotation",Q_ARG(QVariant,entries().first()),Q_ARG(QVariant,true)));
         QTRY_VERIFY(window->findChild<QObject *>("annotationNoteText")->property("readOnly").toBool());
         const auto edited=scratch.path()+"/edited.pdf";reader.submit("save_current_annotations",{{"destination",edited}});QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QVERIFY2(reader.error().isEmpty(),qPrintable(reader.error()));
         saved.openFile(QUrl::fromLocalFile(edited));QTRY_COMPARE_WITH_TIMEOUT(saved.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(saved.pendingCommands(),0,10000);QCOMPARE(saved.data().value("annotations").toList().size(),2);
@@ -699,15 +699,15 @@ void ReaderChecks::partialInkErasurePreviewsCutsCancelsAndProtectsPdfReviewThrea
         const auto ready=[&]{auto *page=visualItem(window->contentItem(),"pdfPage0");return page && page->property("texturesReady").toBool();};
         const auto point=[&](double x,double y){return visualItem(window->contentItem(),"pdfPage0")->mapToScene(QPointF(x,y)).toPoint();};
         const auto state=[&]{return reader.data().value("marks").toMap();};const auto entries=[&]{return state().value("annotations").toList();};
-        const auto listProperty=[&](const char *name){const auto value=window->property(name);return value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant().toList() : value.toList();};
+        const auto listProperty=[&](const char *name){const auto value=readerSurfaceForTest(window)->property(name);return value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant().toList() : value.toList();};
         const auto preview=[&]{return listProperty("erasePreview");};
         const auto hidden=[&]{return listProperty("eraseDraft");};
-        const auto idle=[&]{return reader.pendingCommands()==0 && window->property("eraserToken").toString().isEmpty();};
+        const auto idle=[&]{return reader.pendingCommands()==0 && readerSurfaceForTest(window)->property("eraserToken").toString().isEmpty();};
         reader.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reader.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QTRY_VERIFY_WITH_TIMEOUT(ready(),10000);
-        window->setProperty("fitting",false);window->setProperty("paperAppearance","original");QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(100);
+        readerSurfaceForTest(window)->setProperty("fitting",false);readerSurfaceForTest(window)->setProperty("paperAppearance","original");QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(100);
         reader.submit("mark_create",{{"entry",QVariantMap{{"kind","ink"},{"page",0},{"version",1},{"paths",QVariantList{QVariantList{QVariantMap{{"x",100},{"y",350}},QVariantMap{{"x",150},{"y",350}},QVariantMap{{"x",250},{"y",350}},QVariantMap{{"x",300},{"y",350}}}}},{"strokeWidth",2},{"color","#1B7F3BFF"},{"note","preserve ink note"}}}});QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QCOMPARE(entries().size(),1);
         const auto before=entries().first();QFile sidecar(reader.data().value("marks").toMap().value("path").toString());QVERIFY(sidecar.open(QIODevice::ReadOnly));const auto baseline=sidecar.readAll();sidecar.close();
-        window->setProperty("annotationTool","eraser");QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(200,320));QTest::mouseMove(window,point(200,380),30);
+        readerSurfaceForTest(window)->setProperty("annotationTool","eraser");QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(200,320));QTest::mouseMove(window,point(200,380),30);
         QTRY_COMPARE_WITH_TIMEOUT(preview().size(),2,10000);QCOMPARE(hidden().size(),1);QCOMPARE(entries().first(),before);
         QVERIFY(sidecar.open(QIODevice::ReadOnly));QCOMPARE(sidecar.readAll(),baseline);sidecar.close();
         QImage frame;
@@ -724,13 +724,13 @@ void ReaderChecks::partialInkErasurePreviewsCutsCancelsAndProtectsPdfReviewThrea
         for(int i=0;i<3;++i){QCOMPARE(entries()[i].toMap().value("paths"),expected[i].toMap().value("paths"));QCOMPARE(entries()[i].toMap().value("note").toString(),QString("preserve ink note"));}
         reader.submit("marks_undo");QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QCOMPARE(entries(),QVariantList{before});QVERIFY(state().value("can_redo").toBool());
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(200,320));QTest::mouseMove(window,point(200,380),30);QTRY_COMPARE_WITH_TIMEOUT(preview().size(),2,10000);QTest::keyClick(window,Qt::Key_Escape);QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,point(200,380));QTRY_VERIFY_WITH_TIMEOUT(idle(),10000);QCOMPARE(entries(),QVariantList{before});QVERIFY(state().value("can_redo").toBool());QVERIFY(preview().isEmpty());
-        window->setProperty("annotationTool","eraser");QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(200,320));QTest::mouseMove(window,point(200,380),30);QTRY_COMPARE_WITH_TIMEOUT(preview().size(),2,10000);window->setProperty("annotationTool","select");QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,point(200,380));QTRY_VERIFY_WITH_TIMEOUT(idle(),10000);QCOMPARE(entries(),QVariantList{before});
+        readerSurfaceForTest(window)->setProperty("annotationTool","eraser");QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(200,320));QTest::mouseMove(window,point(200,380),30);QTRY_COMPARE_WITH_TIMEOUT(preview().size(),2,10000);readerSurfaceForTest(window)->setProperty("annotationTool","select");QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,point(200,380));QTRY_VERIFY_WITH_TIMEOUT(idle(),10000);QCOMPARE(entries(),QVariantList{before});
         QVERIFY(sidecar.open(QIODevice::ReadOnly));QCOMPARE(sidecar.readAll(),baseline);sidecar.close();QVERIFY(source.open(QIODevice::ReadOnly));QCOMPARE(source.readAll(),original);source.close();
         const auto reviewPath=scratch.path()+"/review.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/annotated-ink-review.pdf",reviewPath));reader.openFile(QUrl::fromLocalFile(reviewPath));QTRY_COMPARE_WITH_TIMEOUT(reader.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QTRY_VERIFY_WITH_TIMEOUT(ready(),10000);
-        window->setProperty("fitting",false);QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(100);
-        window->setProperty("annotationTool","eraser");QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(250,50));QTest::mouseMove(window,point(250,380),30);QTRY_COMPARE_WITH_TIMEOUT(hidden().size(),1,10000);QCOMPARE(hidden().first().toString(),QString("nm:review-ink-bare"));QCOMPARE(preview().size(),2);QVERIFY(window->property("operationStatus").toString().contains("Protected PDF ink"));
+        readerSurfaceForTest(window)->setProperty("fitting",false);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(100);
+        readerSurfaceForTest(window)->setProperty("annotationTool","eraser");QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(250,50));QTest::mouseMove(window,point(250,380),30);QTRY_COMPARE_WITH_TIMEOUT(hidden().size(),1,10000);QCOMPARE(hidden().first().toString(),QString("nm:review-ink-bare"));QCOMPARE(preview().size(),2);QVERIFY(readerSurfaceForTest(window)->property("operationStatus").toString().contains("Protected PDF ink"));
         const auto snapshots=qEnvironmentVariable("LYRA_READER_CHECK_SNAPSHOTS");if(!snapshots.isEmpty())QVERIFY(window->grabWindow().save(snapshots+"/lyrareader-partial-ink-preview.png"));
-        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,point(250,380));QTRY_VERIFY_WITH_TIMEOUT(idle(),10000);QCOMPARE(entries().size(),2);QCOMPARE(state().value("pending_deletions").toInt(),1);QVERIFY(window->property("operationStatus").toString().contains("protected PDF ink"));
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,point(250,380));QTRY_VERIFY_WITH_TIMEOUT(idle(),10000);QCOMPARE(entries().size(),2);QCOMPARE(state().value("pending_deletions").toInt(),1);QVERIFY(readerSurfaceForTest(window)->property("operationStatus").toString().contains("protected PDF ink"));
         const auto file=state().value("file_annotations").toList();QCOMPARE(file.size(),3);int replies=0;for(const auto &value:file){const auto a=value.toMap();if(a.value("is_reply").toBool()){++replies;QVERIFY(!a.value("visible").toBool());}}
         QCOMPARE(replies,2);
         // Reopening restores the deletion and its pieces together; explicit discard removes both.
@@ -748,17 +748,17 @@ void ReaderChecks::partialInkErasureCrossesPageGapsInOneUndo() {
         ReaderController reader;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("reader",&reader);engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
         reader.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reader.pageCount(),3,10000);QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
         QTRY_VERIFY_WITH_TIMEOUT(visualItem(window->contentItem(),"pdfPage0") && visualItem(window->contentItem(),"pdfPage0")->property("texturesReady").toBool(),10000);
-        window->setProperty("fitting",false);QVERIFY(QMetaObject::invokeMethod(window,"setPageLayout",Q_ARG(QVariant,facing ? "Facing" : "Continuous")));QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
-        QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,facing ? .5 : .25),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(150);
+        readerSurfaceForTest(window)->setProperty("fitting",false);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setPageLayout",Q_ARG(QVariant,facing ? "Facing" : "Continuous")));QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,facing ? .5 : .25),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(150);
         QTRY_VERIFY(visualItem(window->contentItem(),"pdfPage1"));
-        const auto point=[&](int index,double x,double y){return visualItem(window->contentItem(),QString("pdfPage%1").arg(index))->mapToScene(QPointF(x*window->property("zoom").toDouble(),y*window->property("zoom").toDouble())).toPoint();};
+        const auto point=[&](int index,double x,double y){return visualItem(window->contentItem(),QString("pdfPage%1").arg(index))->mapToScene(QPointF(x*readerSurfaceForTest(window)->property("zoom").toDouble(),y*readerSurfaceForTest(window)->property("zoom").toDouble())).toPoint();};
         const auto entries=[&]{return reader.data().value("marks").toMap().value("annotations").toList();};
-        const auto list=[&](const char *name){const auto v=window->property(name);return v.metaType()==QMetaType::fromType<QJSValue>()?v.value<QJSValue>().toVariant().toList():v.toList();};
+        const auto list=[&](const char *name){const auto v=readerSurfaceForTest(window)->property(name);return v.metaType()==QMetaType::fromType<QJSValue>()?v.value<QJSValue>().toVariant().toList():v.toList();};
         for(int i=0;i<2;++i)reader.submit("mark_create",{{"entry",QVariantMap{{"kind","ink"},{"page",i},{"version",1},{"paths",QVariantList{QVariantList{QVariantMap{{"x",i ? 20 : 400},{"y",200}},QVariantMap{{"x",i ? 180 : 580},{"y",200}}}}},{"strokeWidth",2},{"color","#1B7F3BFF"},{"note",""}}}});
         QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QCOMPARE(entries().size(),2);const auto before=entries();
-        window->setProperty("annotationTool","eraser");QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(0,500,200));QTest::mouseMove(window,point(1,100,200),30);
+        readerSurfaceForTest(window)->setProperty("annotationTool","eraser");QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(0,500,200));QTest::mouseMove(window,point(1,100,200),30);
         QTRY_COMPARE_WITH_TIMEOUT(list("eraseDraft").size(),2,10000);const auto expected=list("erasePreview");QVERIFY(expected.size()>=2);QCOMPARE(entries(),before);
-        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,point(1,100,200));QTRY_VERIFY_WITH_TIMEOUT(window->property("eraserToken").toString().isEmpty() && reader.pendingCommands()==0,10000);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,point(1,100,200));QTRY_VERIFY_WITH_TIMEOUT(readerSurfaceForTest(window)->property("eraserToken").toString().isEmpty() && reader.pendingCommands()==0,10000);
         QCOMPARE(entries().size(),expected.size());for(int i=0;i<expected.size();++i){QCOMPARE(entries()[i].toMap().value("page"),expected[i].toMap().value("page"));QCOMPARE(entries()[i].toMap().value("paths"),expected[i].toMap().value("paths"));}
         reader.submit("marks_undo");QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QCOMPARE(entries(),before);
         reader.submit("marks_redo");QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QCOMPARE(entries().size(),expected.size());QVERIFY2(reader.error().isEmpty(),qPrintable(reader.error()));
@@ -773,15 +773,15 @@ void ReaderChecks::annotationGeometryUsesRealGesturesAndOneUndoPerGesture() {
         QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
         reader.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reader.pageCount(),1,10000);
         QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QTest::qWait(150);
-        window->setProperty("fitting",false);
-        QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(100);
+        readerSurfaceForTest(window)->setProperty("fitting",false);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTest::qWait(100);
         auto *page=visualItem(window->contentItem(),"pdfPage0");QVERIFY(page);
         QTRY_VERIFY(reader.textPages().contains("0"));
         const auto chars=reader.textPages().value("0").toMap().value("chars").toList();QVERIFY(chars.size()>6);
         const auto character=[&](int i){const auto c=chars[i].toMap();return page->mapToScene(QPointF(c.value("x_pt").toDouble()+c.value("width_pt").toDouble()/2,c.value("y_pt").toDouble()+c.value("height_pt").toDouble()/2)).toPoint();};
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,character(0));
         QTest::mouseMove(window,character(5),30);QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,character(5));
-        const auto selection=window->property("selection").value<QJSValue>().toVariant().toMap();
+        const auto selection=readerSurfaceForTest(window)->property("selection").value<QJSValue>().toVariant().toMap();
         QVERIFY(selection.value("end").toInt()-selection.value("start").toInt()>=4);
         QTest::keyClick(window,Qt::Key_Escape);
         reader.submit("mark_create",{{"entry",QVariantMap{{"kind","square"},{"page",0},{"version",1},{"rect",QVariantMap{{"x",100},{"y",100},{"width",100},{"height",70}}},{"color","#E8BC55FF"},{"note",""},{"strokeWidth",2}}}});
@@ -815,7 +815,7 @@ void ReaderChecks::annotationGeometryUsesRealGesturesAndOneUndoPerGesture() {
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,point(180,130));
         QTest::mouseMove(window,point(210,150),30);QTest::keyClick(window,Qt::Key_Escape);
         QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,point(210,150));
-        QTest::qWait(100);QVERIFY(window->property("annotationDraft").isNull());
+        QTest::qWait(100);QVERIFY(readerSurfaceForTest(window)->property("annotationDraft").isNull());
         QCOMPARE(rect().value("x").toDouble(),140.0);
         reader.submit("marks_undo");QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
         QCOMPARE(rect().value("x").toDouble(),100.0);
@@ -830,11 +830,11 @@ void ReaderChecks::annotationGeometryUsesRealGesturesAndOneUndoPerGesture() {
         QTRY_COMPARE(rect().value("width").toDouble(),110.0);
         reader.submit("marks_undo");QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QCOMPARE(rect().value("width").toDouble(),100.0);
         QTest::keyPress(window,Qt::Key_Down);QTest::keyClick(window,Qt::Key_Escape);QTest::keyRelease(window,Qt::Key_Down);
-        QTest::qWait(50);QCOMPARE(rect().value("y").toDouble(),100.0);QVERIFY(window->property("annotationDraft").isNull());
+        QTest::qWait(50);QCOMPARE(rect().value("y").toDouble(),100.0);QVERIFY(readerSurfaceForTest(window)->property("annotationDraft").isNull());
         // Properties and geometry share the sidecar, and a fresh reader sees both.
         // Escape cleared selection; select the annotation through the page before editing.
         QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point(150,100));
-        QVERIFY(QMetaObject::invokeMethod(window,"updateSelectedAnnotation",Q_ARG(QVariant,(QVariantMap{{"color","#7DADD680"},{"strokeWidth",5}}))));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"updateSelectedAnnotation",Q_ARG(QVariant,(QVariantMap{{"color","#7DADD680"},{"strokeWidth",5}}))));
         QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
         ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(path));
         QTRY_COMPARE_WITH_TIMEOUT(reopened.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reopened.pendingCommands(),0,10000);
@@ -879,7 +879,7 @@ void ReaderChecks::fileReplyThreadsShowHiddenCrossPageAndMalformedChains() {
         QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
         reader.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reader.pageCount(),2,10000);
         QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QTest::qWait(100);
-        const auto model=[&]{return window->property("annotationThreads").value<QJSValue>().toVariant().toMap();};
+        const auto model=[&]{return readerSurfaceForTest(window)->property("annotationThreads").value<QJSValue>().toVariant().toMap();};
         QTRY_COMPARE(model().value("replyCount").toInt(),8);
         QCOMPARE(model().value("nestedReplyCount").toInt(),4);QCOMPARE(model().value("orphanedReplyCount").toInt(),4);
         const auto row=[&](const QString &id) {for(const auto &value:model().value("rows").toList())if(value.toMap().value("annotation").toMap().value("id").toString()==id)return value.toMap();return QVariantMap{};};
@@ -894,7 +894,7 @@ void ReaderChecks::fileReplyThreadsShowHiddenCrossPageAndMalformedChains() {
         const auto quad=highlight.value("quads").toList().first().toMap();
         QTRY_VERIFY_WITH_TIMEOUT(page->property("refined").toBool(),10000);
         QTRY_COMPARE_WITH_TIMEOUT(reader.pendingRasters(),0,10000);
-        QTest::qWait(100);const auto frame=window->grabWindow();const double zoom=window->property("zoom").toDouble();
+        QTest::qWait(100);const auto frame=window->grabWindow();const double zoom=readerSurfaceForTest(window)->property("zoom").toDouble();
         bool painted=false;
         for(double x=quad.value("x").toDouble()+2;x<quad.value("x").toDouble()+quad.value("width").toDouble()-2;x+=4) {
             const auto at=page->mapToScene(QPointF(x*zoom,(quad.value("y").toDouble()+2)*zoom));
@@ -907,11 +907,11 @@ void ReaderChecks::fileReplyThreadsShowHiddenCrossPageAndMalformedChains() {
         QVERIFY(row("nm:cycle-a").value("orphanReason").toString().contains("cycle"));
         QVERIFY(row("nm:reply-to-hidden").value("orphanReason").toString().contains("hidden"));
         QVERIFY(row("nm:reply-to-link").value("orphanReason").toString().contains("missing"));
-        QVERIFY(QMetaObject::invokeMethod(window,"showSidebar",Q_ARG(QVariant,"annotations")));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSidebar",Q_ARG(QVariant,"annotations")));
         QTest::qWait(100);
         auto *list=window->findChild<QObject *>("annotationThreadList");QVERIFY(list);QCOMPARE(list->property("count").toInt(),10);
         const auto reply=row("nm:reply-two").value("annotation");
-        QVERIFY(QMetaObject::invokeMethod(window,"selectAnnotation",Q_ARG(QVariant,reply),Q_ARG(QVariant,true)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"selectAnnotation",Q_ARG(QVariant,reply),Q_ARG(QVariant,true)));
         auto *note=window->findChild<QQuickItem *>("annotationNoteBody");QVERIFY(note);QTRY_VERIFY(note->isVisible());QVERIFY(note->property("readOnly").toBool());QCOMPARE(note->property("text").toString(),reply.toMap().value("note").toString());
         QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QVERIFY(reader.data().value("marks").toMap().value("annotations").toList().isEmpty());
         auto *paper=window->findChild<QObject *>("annotationNotePaperController");QVERIFY(paper);QVERIFY(QMetaObject::invokeMethod(paper,"close"));
@@ -931,7 +931,7 @@ void ReaderChecks::annotationRedactionIsRetiredAndCannotWriteTheSource() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/source.pdf";
         QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto bytes=original.readAll();original.close();
         ReaderController reader;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("reader",&reader);engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
-        reader.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reader.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QVERIFY(!window->property("canRedact").toBool());
+        reader.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reader.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QVERIFY(!readerSurfaceForTest(window)->property("canRedact").toBool());
         for(const auto &op:{"preview_redactions","save_redactions","replace_redactions"}){reader.submit(op,{{"destination",scratch.path()+"/refused.pdf"},{"areas",QVariantList{}}});QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);QVERIFY(reader.error().contains("retired"));reader.dismissError();QVERIFY(!QFile::exists(scratch.path()+"/refused.pdf"));}
         QVERIFY(original.open(QIODevice::ReadOnly));QCOMPARE(original.readAll(),bytes);
     }
@@ -942,8 +942,8 @@ void ReaderChecks::formWidgetsEditOnThePageAndSaveAnIsolatedSnapshot() {
         WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);
         engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());
         auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),2,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTest::qWait(150);
-        window->setProperty("fitting",false);QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0));QTest::qWait(100);
-        QVERIFY(QMetaObject::invokeMethod(window,"toggleForms"));QTRY_VERIFY(reader->data().contains("forms"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        readerSurfaceForTest(window)->setProperty("fitting",false);QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,1.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0));QTest::qWait(100);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"toggleForms"));QTRY_VERIFY(reader->data().contains("forms"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         const auto fields=reader->data().value("forms").toMap().value("fields").toList();QCOMPARE(fields.size(),8);QVERIFY(reader->editDrafts().isEmpty());
         auto *view=window->findChild<QQuickItem *>("pageList");QVERIFY(view);
         const auto reveal=[&](QQuickItem *item){const auto center=item->mapToItem(view,QPointF(item->width()/2,item->height()/2));const double target=view->property("contentY").toDouble()+center.y()-view->height()/2;const double origin=view->property("originY").toDouble();view->setProperty("contentY",origin+reader->clampScroll(target-origin,view->property("contentHeight").toDouble(),view->height()));QTest::qWait(50);};
@@ -972,10 +972,10 @@ void ReaderChecks::formWidgetsEditOnThePageAndSaveAnIsolatedSnapshot() {
         QCOMPARE(reader->editDrafts().value("forms").toMap().value(choiceField.value("id").toString()).toMap().value("selected").toInt(),choiceTarget);
         QTest::keyClick(window,Qt::Key_Escape);
         const auto values=reader->editDrafts().value("forms").toMap();QVariantList payload;for(const auto &value:values)payload.append(value);
-        const QVariant context=QVariantMap{{"reader",QVariant::fromValue(reader)},{"kind","forms"},{"forms",payload}};window->setProperty("exportContext",context);
+        const QVariant context=QVariantMap{{"reader",QVariant::fromValue(reader)},{"kind","forms"},{"forms",payload}};readerSurfaceForTest(window)->setProperty("exportContext",context);
         workspace.newTab();auto *other=workspace.activeReader();other->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));QTRY_COMPARE_WITH_TIMEOUT(other->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(other->pendingCommands(),0,10000);QVERIFY(other->editDrafts().isEmpty());
         // The save operation still belongs to the tab that opened it.
-        QVERIFY(QMetaObject::invokeMethod(window,"exportTo",Q_ARG(QVariant,QUrl::fromLocalFile(output))));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));QVERIFY(reader->editDrafts().isEmpty());QVERIFY(other->data().value("save_forms").isNull());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"exportTo",Q_ARG(QVariant,QUrl::fromLocalFile(output))));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));QVERIFY(reader->editDrafts().isEmpty());QVERIFY(other->data().value("save_forms").isNull());
         ReaderController filled;filled.openFile(QUrl::fromLocalFile(output));QTRY_COMPARE_WITH_TIMEOUT(filled.pageCount(),2,10000);filled.submit("forms");QTRY_COMPARE_WITH_TIMEOUT(filled.pendingCommands(),0,10000);
         const auto saved=filled.data().value("forms").toMap().value("fields").toList();
         QSet<QString> found;
@@ -992,14 +992,14 @@ void ReaderChecks::mergeAndSplitDialogsUseVerifiedWritersAndCarryRemappedMarks()
         engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());
         auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),3,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTest::qWait(150);
         reader->submit("mark_create",{{"entry",QVariantMap{{"kind","highlight"},{"page",2},{"start",0},{"end",3},{"color","#E8BC5580"},{"note","split identity"}}}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        QVERIFY(QMetaObject::invokeMethod(window,"showMergeDialog"));auto *dialog=window->findChild<QObject *>("pageExports");QVERIFY(dialog);QTRY_VERIFY(dialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showMergeDialog"));auto *dialog=window->findChild<QObject *>("pageExports");QVERIFY(dialog);QTRY_VERIFY(dialog->property("visible").toBool());
         dialog->setProperty("additions",QVariantList{QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"),QUrl::fromLocalFile(root+"/tests/fixtures/annotated.pdf")});
         QVERIFY(QMetaObject::invokeMethod(dialog,"move",Q_ARG(QVariant,0),Q_ARG(QVariant,1)));
         QVERIFY(QMetaObject::invokeMethod(dialog,"saveMergeTo",Q_ARG(QVariant,QUrl::fromLocalFile(mergedPath))));
         QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));
         const auto merged=reader->data().value("save_merge").toMap();QCOMPARE(merged.value("first_page_count").toInt(),3);QVERIFY(merged.value("page_count").toInt()>4);QCOMPARE(merged.value("appended_page_counts").toList().last().toInt(),1);
         ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(mergedPath));QTRY_COMPARE_WITH_TIMEOUT(reopened.pageCount(),merged.value("page_count").toInt(),10000);QTRY_COMPARE_WITH_TIMEOUT(reopened.pendingCommands(),0,10000);QCOMPARE(reopened.data().value("marks").toMap().value("annotations").toList().first().toMap().value("page").toInt(),2);
-        QVERIFY(QMetaObject::invokeMethod(window,"showSplitDialog"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSplitDialog"));
         dialog->setProperty("outputDirectory",QUrl::fromLocalFile(folder));auto *ranges=window->findChild<QObject *>("splitRanges");QVERIFY(ranges);ranges->setProperty("text","1-2, 2-3");QVERIFY(QMetaObject::invokeMethod(dialog,"requestPlan"));
         QTRY_VERIFY(!dialog->property("planning").toBool());QVERIFY(dialog->property("error").toString().contains("more than one"));QVERIFY(reader->error().isEmpty());
         ranges->setProperty("text",QString::fromUtf8("3, 1–2"));QVERIFY(QMetaObject::invokeMethod(dialog,"requestPlan"));QTRY_VERIFY(!dialog->property("planning").toBool());QVERIFY2(dialog->property("error").toString().isEmpty(),qPrintable(dialog->property("error").toString()));
@@ -1010,7 +1010,7 @@ void ReaderChecks::mergeAndSplitDialogsUseVerifiedWritersAndCarryRemappedMarks()
         ReaderController last;last.openFile(QUrl::fromLocalFile(report.value("parts").toList().last().toMap().value("destination_path").toString()));QTRY_COMPARE_WITH_TIMEOUT(last.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(last.pendingCommands(),0,10000);
         const auto mark=last.data().value("marks").toMap().value("annotations").toList().first().toMap();QCOMPARE(mark.value("page").toInt(),0);QCOMPARE(mark.value("note").toString(),QString("split identity"));
         QVERIFY(original.open(QIODevice::ReadOnly));QCOMPARE(original.readAll(),bytes);
-        QVERIFY(QMetaObject::invokeMethod(window,"showSplitDialog"));dialog->setProperty("outputDirectory",QUrl::fromLocalFile(folder));QVERIFY(QMetaObject::invokeMethod(dialog,"requestPlan"));QTRY_VERIFY(!dialog->property("planning").toBool());QVERIFY(!dialog->property("canWrite").toBool());QCOMPARE(dialog->property("plan").toMap().value("conflicts").toList().size(),2);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSplitDialog"));dialog->setProperty("outputDirectory",QUrl::fromLocalFile(folder));QVERIFY(QMetaObject::invokeMethod(dialog,"requestPlan"));QTRY_VERIFY(!dialog->property("planning").toBool());QVERIFY(!dialog->property("canWrite").toBool());QCOMPARE(dialog->property("plan").toMap().value("conflicts").toList().size(),2);
     }
 
 void ReaderChecks::aiDockIsIndependentResizableAndKeepsDraftsWhenClosed() {
@@ -1018,9 +1018,9 @@ void ReaderChecks::aiDockIsIndependentResizableAndKeepsDraftsWhenClosed() {
         WorkspaceController workspace;auto *reader=workspace.activeReader();QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);
         engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",reader);engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
         reader->openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),3,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        QVERIFY(QMetaObject::invokeMethod(window,"showSidebar",Q_ARG(QVariant,"bookmarks")));QVERIFY(QMetaObject::invokeMethod(window,"showSidebar",Q_ARG(QVariant,"ai")));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSidebar",Q_ARG(QVariant,"bookmarks")));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSidebar",Q_ARG(QVariant,"ai")));
         auto *dock=visualItem(window->contentItem(),"aiDock"),*left=visualItem(window->contentItem(),"readerSidebar"),*view=visualItem(window->contentItem(),"pageList");QVERIFY(dock && left && view);QTRY_VERIFY(dock->isVisible());
-        QCOMPARE(window->property("sidebarTab").toString(),QStringLiteral("bookmarks"));
+        QCOMPARE(readerSurfaceForTest(window)->property("sidebarTab").toString(),QStringLiteral("bookmarks"));
         if(window->width()>=1100)QVERIFY(left->isVisible());
         QTRY_VERIFY(dock->mapToScene(QPointF()).x()>=view->mapToScene(QPointF(view->width(),0)).x()-1);
         reader->setAiInput("action",2);reader->setAiInput("question",QStringLiteral("Draft kept while reading"));
@@ -1028,33 +1028,33 @@ void ReaderChecks::aiDockIsIndependentResizableAndKeepsDraftsWhenClosed() {
         if(!evidence.isEmpty()){QVERIFY(QDir().mkpath(evidence));QTest::qWait(100);QVERIFY(window->grabWindow().save(evidence+"/ai-dock-wide.png"));}
         auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);auto *close=window->findChild<QObject *>("closeAiPanel");QVERIFY(close);QVERIFY(QMetaObject::invokeMethod(close,"clicked"));QTRY_VERIFY(!dock->isVisible());
         QCOMPARE(reader->aiState().value("input").toMap().value("question").toString(),QStringLiteral("Draft kept while reading"));
-        QVERIFY(QMetaObject::invokeMethod(window,"showAiPanel",Q_ARG(QVariant,true)));QTRY_VERIFY(dock->isVisible());QCOMPARE(window->findChild<QObject *>("aiPanel"),panel);
-        QVERIFY(QMetaObject::invokeMethod(window,"resizeAiPanel",Q_ARG(QVariant,360),Q_ARG(QVariant,true)));auto *handle=visualItem(window->contentItem(),"aiPanelResizeHandle");QVERIFY(handle);
-        QTRY_VERIFY(!window->property("sidePanelMotionActive").toBool());QTRY_COMPARE(dock->width(),360.0);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showAiPanel",Q_ARG(QVariant,true)));QTRY_VERIFY(dock->isVisible());QCOMPARE(window->findChild<QObject *>("aiPanel"),panel);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"resizeAiPanel",Q_ARG(QVariant,360),Q_ARG(QVariant,true)));auto *handle=visualItem(window->contentItem(),"aiPanelResizeHandle");QVERIFY(handle);
+        QTRY_VERIFY(!readerSurfaceForTest(window)->property("sidePanelMotionActive").toBool());QTRY_COMPARE(dock->width(),360.0);
         const auto grip=handle->mapToScene(QPointF(3,40)).toPoint();
         QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,grip);QTest::mouseMove(window,grip-QPoint(40,0),30);QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,grip-QPoint(40,0));
-        QTRY_COMPARE(window->property("aiPanelWidth").toInt(),400);QCOMPARE(workspace.preference("aiPanelWidth").toInt(),400);
-        QVERIFY(QMetaObject::invokeMethod(window,"resizeAiPanel",Q_ARG(QVariant,360),Q_ARG(QVariant,true)));
-        handle->forceActiveFocus();QTest::keyClick(window,Qt::Key_Right);QTRY_COMPARE(window->property("aiPanelWidth").toInt(),340);QCOMPARE(workspace.preference("aiPanelWidth").toInt(),340);
+        QTRY_COMPARE(readerSurfaceForTest(window)->property("aiPanelWidth").toInt(),400);QCOMPARE(workspace.preference("aiPanelWidth").toInt(),400);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"resizeAiPanel",Q_ARG(QVariant,360),Q_ARG(QVariant,true)));
+        handle->forceActiveFocus();QTest::keyClick(window,Qt::Key_Right);QTRY_COMPARE(readerSurfaceForTest(window)->property("aiPanelWidth").toInt(),340);QCOMPARE(workspace.preference("aiPanelWidth").toInt(),340);
         window->resize(700,820);QTest::qWait(50);if(window->width()<1100){QTRY_VERIFY(!left->isVisible());QTRY_VERIFY_WITH_TIMEOUT(view->width()>=350,5000);}
         if(!evidence.isEmpty()){QTest::qWait(100);QVERIFY(window->grabWindow().save(evidence+"/ai-dock-narrow.png"));}
-        window->setProperty("searchVisible",true);if(window->width()<1200)QTRY_VERIFY(!dock->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(window,"showAiPanel",Q_ARG(QVariant,true)));if(window->width()<1200)QVERIFY(!window->property("searchVisible").toBool());
+        readerSurfaceForTest(window)->setProperty("searchVisible",true);if(window->width()<1200)QTRY_VERIFY(!dock->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showAiPanel",Q_ARG(QVariant,true)));if(window->width()<1200)QVERIFY(!readerSurfaceForTest(window)->property("searchVisible").toBool());
     }
 
 void ReaderChecks::documentPrereadingPausesAiWhilePdfTabsAndCancellationRemainUsable() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto previous=qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");const auto restore=qScopeGuard([&]{qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",previous);});const auto cache=scratch.path()+"/cache";qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",cache.toUtf8());
         MockChatServer server;QVERIFY(server.listen());MockChatServer::Response held;held.holdLast=true;held.chunks={MockChatServer::delta({{"content","PARTIAL_READING_MUST_NOT_BE_CONTEXT"}}),QByteArray("data: [DONE]\n\n")};server.responses.append(held);server.responses.append({{MockChatServer::delta({{"content","Foreground answer while optional reading runs [p.1]"}}),QByteArray("data: [DONE]\n\n")},0,200});
         const auto path=scratch.path()+"/optional.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);auto *reader=view.workspace.activeReader();view.workspace.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);
-        view.window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic"}});QVERIFY(QMetaObject::invokeMethod(view.window,"openDocumentReading"));auto *reading=view.window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(server.requests.size(),0);
+        readerSurfaceForTest(view.window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic"}});QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"openDocumentReading"));auto *reading=view.window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(server.requests.size(),0);
         auto *skip=view.window->findChild<QObject *>("skipDocumentReading");QVERIFY(skip);QVERIFY(QMetaObject::invokeMethod(skip,"clicked"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("skipped"));QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(server.requests.size(),0);
         reader->setAiInput("action",0);auto *panel=view.window->findChild<QObject *>("aiPanel");QVERIFY(panel);QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_VERIFY(reader->aiState().contains("plan"));QTRY_COMPARE(reader->pendingCommands(),0);const auto foreground=reader->aiState().value("plan").toMap();
-        QVERIFY(QMetaObject::invokeMethod(view.window,"openDocumentReading"));QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);const auto state=reader->documentReading(),plan=state.value("plan").toMap();
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"openDocumentReading"));QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);const auto state=reader->documentReading(),plan=state.value("plan").toMap();
         QVERIFY(reader->startDocumentReading("local",plan,state.value("token").toString()));QTRY_COMPARE(server.requests.size(),1);QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("reading"));QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(reader->startAi("local",foreground));QTRY_VERIFY(!reader->aiState().value("running").toBool() && !reader->pendingCommands());
         QCOMPARE(server.requests.size(),1);QVERIFY(reader->aiState().value("status").toString().contains("Document prereading is in progress"));
         QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));QTest::qWait(60);QCOMPARE(server.requests.size(),1);
         QCOMPARE(reader->documentReading().value("phase").toString(),QString("reading"));QVERIFY(!reader->documentReading().value("ready").toBool());
-        QVERIFY(view.window->property("operationStatus").toString().contains("Document prereading is in progress"));
+        QVERIFY(readerSurfaceForTest(view.window)->property("operationStatus").toString().contains("Document prereading is in progress"));
 
         const auto other=scratch.path()+"/other-tab.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",other));view.workspace.openFile(QUrl::fromLocalFile(other));QTRY_VERIFY(view.workspace.activeReader()!=reader);QTRY_COMPARE(view.workspace.activeReader()->pageCount(),1);QTRY_COMPARE(view.workspace.activeReader()->pendingCommands(),0);QCOMPARE(reader->documentReading().value("phase").toString(),QString("reading"));QVERIFY(!view.workspace.activeReader()->documentReading().value("ready").toBool());QVERIFY(!reading->property("visible").toBool());
         reader->stopDocumentReading();QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("idle"));QTRY_COMPARE_WITH_TIMEOUT(server.activeConnections(),0,10000);QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(!reader->startDocumentReading("local",plan,state.value("token").toString()));QCOMPARE(server.requests.size(),1);QVERIFY(reader->error().isEmpty());QVERIFY(!reader->hasUnsavedChanges());
@@ -1066,15 +1066,15 @@ void ReaderChecks::documentReadingConsolidatesExactBodiesCachesAndEnrichesOnlyNe
         const auto path=scratch.path()+"/synthetic-reading.pdf";
         {QPdfWriter pdf(path);pdf.setResolution(72);pdf.setPageSize(QPageSize(QPageSize::A4));pdf.setPageMargins(QMarginsF(0,0,0,0));QPainter painter(&pdf);QVERIFY(painter.isActive());painter.setFont(QFont("Sans Serif",8));for(int page=0;page<8;++page){if(page)QVERIFY(pdf.newPage());for(int line=0;line<50;++line)painter.drawText(QPointF(30,36+14*line),QString("PUBLIC_SYNTHETIC_READING_UNIT page %1 line %2: local evidence and bounded requests preserve context.").arg(page+1).arg(line+1));}}
         QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto originalBytes=original.readAll();original.close();MockChatServer server;QVERIFY(server.listen());
-        NativeCorpus::Viewer view;QVERIFY(view.window);auto *reader=view.workspace.activeReader();view.workspace.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reader->pageCount(),8);QTRY_COMPARE(reader->pendingCommands(),0);view.window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic"}});
+        NativeCorpus::Viewer view;QVERIFY(view.window);auto *reader=view.workspace.activeReader();view.workspace.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reader->pageCount(),8);QTRY_COMPARE(reader->pendingCommands(),0);readerSurfaceForTest(view.window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic"}});
         reader->setAiInput("action",0);auto *panel=view.window->findChild<QObject *>("aiPanel");QVERIFY(panel);QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_VERIFY(reader->aiState().contains("plan"));QTRY_COMPARE(reader->pendingCommands(),0);const auto frozen=reader->aiState().value("plan").toMap();
-        QVERIFY(QMetaObject::invokeMethod(view.window,"openDocumentReading"));auto *reading=view.window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE_WITH_TIMEOUT(reader->documentReading().value("phase").toString(),QString("preview"),15000);QTRY_COMPARE(reader->pendingCommands(),0);const auto state=reader->documentReading(),plan=state.value("plan").toMap();const auto parts=plan.value("parts").toList();QVERIFY(parts.size()>1);QCOMPARE(server.requests.size(),0);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"openDocumentReading"));auto *reading=view.window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE_WITH_TIMEOUT(reader->documentReading().value("phase").toString(),QString("preview"),15000);QTRY_COMPARE(reader->pendingCommands(),0);const auto state=reader->documentReading(),plan=state.value("plan").toMap();const auto parts=plan.value("parts").toList();QVERIFY(parts.size()>1);QCOMPARE(server.requests.size(),0);
         for(qsizetype i=0;i<parts.size();++i)server.responses.append({{MockChatServer::delta({{"content",QString("Synthetic part %1 [p.1]").arg(i+1)}}),QByteArray("data: [DONE]\n\n")},0,200});server.responses.append({{MockChatServer::delta({{"content","COMPLETED_SYNTHETIC_UNDERSTANDING [p.1]"}}),QByteArray("data: [DONE]\n\n")},10,200});
         auto *inspect=view.window->findChild<QObject *>("inspectDocumentReading");QVERIFY(inspect);QVERIFY(QMetaObject::invokeMethod(inspect,"clicked"));auto *payload=view.window->findChild<QObject *>("documentReadingPayload");QVERIFY(payload);QStringList bodies;for(const auto &p:parts)bodies.append(p.toMap().value("wire_body").toString());QCOMPARE(payload->property("body").toString(),bodies.join("\n\n"));QVERIFY(QMetaObject::invokeMethod(payload,"close"));
         auto *start=view.window->findChild<QObject *>("startDocumentReading");QVERIFY(start);QVERIFY(QMetaObject::invokeMethod(start,"clicked"));auto *review=view.window->findChild<QQuickWindow *>("aiTaskReviewWindow");QVERIFY(review);QTRY_VERIFY(review->isVisible());QCOMPARE(server.requests.size(),0);QVERIFY(QMetaObject::invokeMethod(review,"send"));QTRY_VERIFY2_WITH_TIMEOUT(reader->documentReading().value("phase").toString()=="ready",qPrintable(reader->documentReading().value("message").toString()),15000);QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(server.requests.size(),parts.size()+1);
         for(qsizetype i=0;i<parts.size();++i)QCOMPARE(server.requests[i].mid(server.requests[i].indexOf("\r\n\r\n")+4),bodies[i].toUtf8());const auto merged=reader->documentReading().value("merge_payloads").toStringList();QCOMPARE(merged.size(),1);QCOMPARE(server.requests.last().mid(server.requests.last().indexOf("\r\n\r\n")+4),merged.first().toUtf8());
         QCOMPARE(reader->aiState().value("plan").toMap(),frozen);QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_VERIFY(reader->aiState().value("plan").toMap()!=frozen);QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(reader->aiState().value("plan").toMap().value("parts").toList().first().toMap().value("wire_body").toString().contains("COMPLETED_SYNTHETIC_UNDERSTANDING"));
-        reader->setAiInput("action",3);reader->setAiInput("language","French");view.window->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",3}});QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_VERIFY(reader->aiState().value("plan").toMap().value("action").toString()=="TranslateSelection");QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(!reader->aiState().value("plan").toMap().value("parts").toList().first().toMap().value("wire_body").toString().contains("COMPLETED_SYNTHETIC_UNDERSTANDING"));
+        reader->setAiInput("action",3);reader->setAiInput("language","French");readerSurfaceForTest(view.window)->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",3}});QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_VERIFY(reader->aiState().value("plan").toMap().value("action").toString()=="TranslateSelection");QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(!reader->aiState().value("plan").toMap().value("parts").toList().first().toMap().value("wire_body").toString().contains("COMPLETED_SYNTHETIC_UNDERSTANDING"));
         QDirIterator files(cache,{"document-knowledge-v1.json"},QDir::Files,QDirIterator::Subdirectories);QVERIFY(files.hasNext());const auto cachePath=files.next();QVERIFY(!files.hasNext());QFile saved(cachePath);QVERIFY(saved.open(QIODevice::ReadOnly));const auto bytes=saved.readAll();saved.close();const auto record=QJsonDocument::fromJson(bytes).object();QCOMPARE(record.value("summary").toString(),QString("COMPLETED_SYNTHETIC_UNDERSTANDING [p.1]"));QCOMPARE(record.value("pages").toArray().size(),8);QVERIFY(!reader->hasUnsavedChanges());QVERIFY(reader->error().isEmpty());
         const auto auditPath=cache+"/Audit/ai-requests.jsonl";QFile audit(auditPath);QVERIFY(audit.open(QIODevice::ReadOnly));const auto metadata=audit.readAll();QCOMPARE(metadata.trimmed().split('\n').size(),parts.size()+1);QVERIFY(!metadata.contains("PUBLIC_SYNTHETIC_READING_UNIT"));QVERIFY(!metadata.contains("COMPLETED_SYNTHETIC"));QVERIFY(!metadata.contains("synthetic-reading.pdf"));
         reader->openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reader->pageCount(),8);QTRY_COMPARE(reader->pendingCommands(),0);QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("ready"));QVERIFY(reader->documentReading().value("plan").toMap().isEmpty());QCOMPARE(server.requests.size(),parts.size()+1);QVERIFY(saved.open(QIODevice::ReadOnly));QCOMPARE(saved.readAll(),bytes);saved.close();QVERIFY(original.open(QIODevice::ReadOnly));QCOMPARE(original.readAll(),originalBytes);
@@ -1083,9 +1083,9 @@ void ReaderChecks::documentReadingConsolidatesExactBodiesCachesAndEnrichesOnlyNe
 void ReaderChecks::documentReadingFailureRetrySettingsAndReopenKeepTheReaderUsable() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto previous=qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");const auto restore=qScopeGuard([&]{qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",previous);});const auto cache=scratch.path()+"/cache";qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",cache.toUtf8());
         MockChatServer server;QVERIFY(server.listen());server.responses.append({{QByteArray("{\"error\":{\"message\":\"synthetic reading failure\"}}")},0,400});MockChatServer::Response held;held.holdLast=true;held.chunks={MockChatServer::delta({{"content","Late reading must not revive after reopen"}}),QByteArray("data: [DONE]\n\n")};server.responses.append(held);
-        const auto path=scratch.path()+"/reading-reopen.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);auto *reader=view.workspace.activeReader();view.workspace.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);view.window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic"}});QVERIFY(QMetaObject::invokeMethod(view.window,"openDocumentReading"));auto *reading=view.window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);auto state=reader->documentReading();QVERIFY(reader->startDocumentReading("local",state.value("plan").toMap(),state.value("token").toString()));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("failed"));QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(reader->error().isEmpty());QVERIFY(!reader->hasUnsavedChanges());
-        const auto evidence=qEnvironmentVariable("LYRA_READER_AI_EVIDENCE_DIR");if(!evidence.isEmpty()){QVERIFY(QDir().mkpath(evidence));view.window->setProperty("appearance","dark");view.window->resize(380,600);QTest::qWait(100);QVERIFY(view.window->grabWindow().save(evidence+"/reading-failure-dark-narrow.png"));}
-        QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);state=reader->documentReading();view.window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","changed"}});QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("idle"));QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(!reader->startDocumentReading("local",state.value("plan").toMap(),state.value("token").toString()));QCOMPARE(server.requests.size(),1);
+        const auto path=scratch.path()+"/reading-reopen.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);auto *reader=view.workspace.activeReader();view.workspace.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);readerSurfaceForTest(view.window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic"}});QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"openDocumentReading"));auto *reading=view.window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);auto state=reader->documentReading();QVERIFY(reader->startDocumentReading("local",state.value("plan").toMap(),state.value("token").toString()));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("failed"));QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(reader->error().isEmpty());QVERIFY(!reader->hasUnsavedChanges());
+        const auto evidence=qEnvironmentVariable("LYRA_READER_AI_EVIDENCE_DIR");if(!evidence.isEmpty()){QVERIFY(QDir().mkpath(evidence));readerSurfaceForTest(view.window)->setProperty("appearance","dark");view.window->resize(380,600);QTest::qWait(100);QVERIFY(view.window->grabWindow().save(evidence+"/reading-failure-dark-narrow.png"));}
+        QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);state=reader->documentReading();readerSurfaceForTest(view.window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","changed"}});QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("idle"));QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(!reader->startDocumentReading("local",state.value("plan").toMap(),state.value("token").toString()));QCOMPARE(server.requests.size(),1);
         QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);state=reader->documentReading();QVERIFY(reader->startDocumentReading("local",state.value("plan").toMap(),state.value("token").toString()));QTRY_COMPARE(server.requests.size(),2);QTRY_COMPARE_WITH_TIMEOUT(server.activeConnections(),1,10000);reader->openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);QTRY_COMPARE_WITH_TIMEOUT(server.activeConnections(),0,10000);QCOMPARE(reader->documentReading().value("phase").toString(),QString("idle"));QVERIFY(!reader->documentReading().value("ready").toBool());QVERIFY(reader->error().isEmpty());QVERIFY(!reading->property("visible").toBool());
         QDirIterator files(cache,{"document-knowledge-v1.json"},QDir::Files,QDirIterator::Subdirectories);QVERIFY(!files.hasNext());
     }
@@ -1095,12 +1095,12 @@ void ReaderChecks::documentReadingPopupKeyboardAndNarrowPayloadStayLocal_data() 
     }
 
 void ReaderChecks::documentReadingPopupKeyboardAndNarrowPayloadStayLocal() {
-        QFETCH(QString,theme);MockChatServer server;QVERIFY(server.listen());QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/reading-keyboard.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);QSignalSpy qmlWarnings(&view.engine,&QQmlEngine::warnings);auto *window=view.window;window->setProperty("appearance",theme);auto *reader=view.workspace.activeReader();view.workspace.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);
-        window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic"}});const QVariantMap selection{{"page",0},{"start",0},{"end",3}};window->setProperty("selection",selection);
+        QFETCH(QString,theme);MockChatServer server;QVERIFY(server.listen());QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/reading-keyboard.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);QSignalSpy qmlWarnings(&view.engine,&QQmlEngine::warnings);auto *window=view.window;readerSurfaceForTest(window)->setProperty("appearance",theme);auto *reader=view.workspace.activeReader();view.workspace.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reader->pageCount(),1);QTRY_COMPARE(reader->pendingCommands(),0);
+        readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic"}});const QVariantMap selection{{"page",0},{"start",0},{"end",3}};readerSurfaceForTest(window)->setProperty("selection",selection);
         auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);reader->setAiInput("action",3);QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_VERIFY(reader->aiState().value("plan").toMap().value("action").toString()=="TranslateSelection");QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(!reader->documentReading().value("choice_pending").toBool());
         reader->setAiInput("action",0);QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_VERIFY(reader->aiState().value("plan").toMap().value("action").toString()=="SummarizePage");QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(reader->documentReading().value("choice_pending").toBool());auto *skip=view.window->findChild<QObject *>("skipDocumentReadingChoice");QVERIFY(skip);QVERIFY(QMetaObject::invokeMethod(skip,"clicked"));QVERIFY(!reader->documentReading().value("choice_pending").toBool());QCOMPARE(server.requests.size(),0);
-        QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(!reader->documentReading().value("choice_pending").toBool());window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QTest::keyClick(window,Qt::Key_K,Qt::ControlModifier|Qt::ShiftModifier);auto *reading=window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);QTRY_VERIFY(reading->property("visible").toBool());QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!reading->property("visible").toBool());QCOMPARE(window->property("selection").toMap(),selection);QCOMPARE(server.requests.size(),0);
-        QVERIFY(QMetaObject::invokeMethod(window,"openDocumentReading"));QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);auto *inspect=window->findChild<QObject *>("inspectDocumentReading");QVERIFY(inspect);QVERIFY(QMetaObject::invokeMethod(inspect,"clicked"));auto *payload=window->findChild<QObject *>("documentReadingPayload");QVERIFY(payload);QTRY_VERIFY(payload->property("visible").toBool());auto *wire=window->findChild<QQuickItem *>("documentReadingPayloadText");verifyReadOnlyKeyboard(window,wire);QVERIFY(!QTest::currentTestFailed());QCOMPARE(server.requests.size(),0);QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!payload->property("visible").toBool());QVERIFY(reading->property("visible").toBool());QCOMPARE(window->property("selection").toMap(),selection);
+        QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(!reader->documentReading().value("choice_pending").toBool());window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QTest::keyClick(window,Qt::Key_K,Qt::ControlModifier|Qt::ShiftModifier);auto *reading=window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);QTRY_VERIFY(reading->property("visible").toBool());QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!reading->property("visible").toBool());QCOMPARE(readerSurfaceForTest(window)->property("selection").toMap(),selection);QCOMPARE(server.requests.size(),0);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openDocumentReading"));QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));QTRY_COMPARE(reader->pendingCommands(),0);auto *inspect=window->findChild<QObject *>("inspectDocumentReading");QVERIFY(inspect);QVERIFY(QMetaObject::invokeMethod(inspect,"clicked"));auto *payload=window->findChild<QObject *>("documentReadingPayload");QVERIFY(payload);QTRY_VERIFY(payload->property("visible").toBool());auto *wire=window->findChild<QQuickItem *>("documentReadingPayloadText");verifyReadOnlyKeyboard(window,wire);QVERIFY(!QTest::currentTestFailed());QCOMPARE(server.requests.size(),0);QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!payload->property("visible").toBool());QVERIFY(reading->property("visible").toBool());QCOMPARE(readerSurfaceForTest(window)->property("selection").toMap(),selection);
         window->resize(380,600);QTest::qWait(100);QVERIFY(reading->property("width").toDouble()<=window->width()-20);QVERIFY(reading->property("height").toDouble()<=window->height()-40);const auto evidenceBase=qEnvironmentVariable("LYRA_READER_AI_EVIDENCE_DIR");const auto evidence=evidenceBase.isEmpty()?QString():evidenceBase+"/"+theme;if(!evidence.isEmpty()){QVERIFY(QDir().mkpath(evidence));QVERIFY(window->grabWindow().save(evidence+"/reading-preview-light-narrow.png"));}QCOMPARE(server.requests.size(),0);reader->stopDocumentReading();QTRY_COMPARE(reader->pendingCommands(),0);
         auto *notice=window->findChild<QObject *>("flattenExportNotice");QVERIFY(notice);
         QVariantList metrics;
@@ -1126,7 +1126,7 @@ void ReaderChecks::documentReadingPopupKeyboardAndNarrowPayloadStayLocal() {
         if(!evidence.isEmpty())QVERIFY(window->grabWindow().save(evidence+"/flatten-original-narrow.png"));
         window->resize(1100,760);QVERIFY(settleReaderViewport(window));QTest::qWait(100);record("open-wide");QVERIFY(validateFrame());
         if(!evidence.isEmpty()){QVERIFY(window->grabWindow().save(evidence+"/flatten-original-wide.png"));QFile output(evidence+"/flatten-metrics.json");QVERIFY(output.open(QIODevice::WriteOnly));QVERIFY(output.write(QJsonDocument::fromVariant(metrics).toJson())>0);}
-        QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!notice->property("visible").toBool());QCOMPARE(window->property("selection").toMap(),selection);
+        QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!notice->property("visible").toBool());QCOMPARE(readerSurfaceForTest(window)->property("selection").toMap(),selection);
         QVERIFY(!reader->hasUnsavedChanges());QCOMPARE(server.requests.size(),0);
         const auto loops=qmlBindingLoops(qmlWarnings);QVERIFY2(loops.isEmpty(),qPrintable(loops.join("\n")));
 
@@ -1135,8 +1135,8 @@ void ReaderChecks::documentReadingPopupKeyboardAndNarrowPayloadStayLocal() {
 void ReaderChecks::documentInformationBibtexSupportsKeyboardInspectionWithoutWriting() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("synthetic-metadata-inspection.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto bytes=original.readAll();original.close();
         NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
-        QVERIFY(QMetaObject::invokeMethod(window,"showDocumentInformation"));QTRY_COMPARE(reader->pendingCommands(),0);QTRY_VERIFY(!window->property("bibtex").toString().isEmpty());
-        auto *body=visibleReadOnlyText(window->contentItem(),window->property("bibtex").toString());QVERIFY(body);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showDocumentInformation"));QTRY_COMPARE(reader->pendingCommands(),0);QTRY_VERIFY(!readerSurfaceForTest(window)->property("bibtex").toString().isEmpty());
+        auto *body=visibleReadOnlyText(window->contentItem(),readerSurfaceForTest(window)->property("bibtex").toString());QVERIFY(body);
         window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QStringList focusTrail;
         for(int step=0;step<24 && !body->hasActiveFocus();++step) {
             QTest::keyClick(window,Qt::Key_Backtab,Qt::ShiftModifier);auto *focus=window->activeFocusItem();const auto rect=focus?focus->mapRectToScene(focus->boundingRect()):QRectF{};
@@ -1158,12 +1158,12 @@ void ReaderChecks::documentInformationLongBibtexFlowsWithoutObscuringActions() {
         QFETCH(QString,appearance);QTemporaryDir scratch;QVERIFY(scratch.isValid());
         const auto path=scratch.filePath("synthetic-long-bibtex.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/metadata-info.pdf",path));
         QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto bytes=original.readAll();original.close();
-        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(590,580);window->setProperty("appearance",appearance);
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(590,580);readerSurfaceForTest(window)->setProperty("appearance",appearance);
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()>0 && !reader->loading() && !reader->pendingCommands());
-        QVERIFY(QMetaObject::invokeMethod(window,"showDocumentInformation"));QTRY_COMPARE(reader->pendingCommands(),0);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showDocumentInformation"));QTRY_COMPARE(reader->pendingCommands(),0);
         const auto title=QString("Synthetic paper: ")+QString("long title with Unicode α and original wording ").repeated(80);
-        QVERIFY(QMetaObject::invokeMethod(window,"editMetadata",Q_ARG(QVariant,QString("title")),Q_ARG(QVariant,title)));
-        QTRY_COMPARE(reader->pendingCommands(),0);const auto bibtex=window->property("bibtex").toString();QVERIFY(bibtex.contains(title.trimmed()));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"editMetadata",Q_ARG(QVariant,QString("title")),Q_ARG(QVariant,title)));
+        QTRY_COMPARE(reader->pendingCommands(),0);const auto bibtex=readerSurfaceForTest(window)->property("bibtex").toString();QVERIFY(bibtex.contains(title.trimmed()));
         auto *body=visibleReadOnlyText(window->contentItem(),bibtex);QVERIFY(body);
         qInfo()<<"Long BibTeX geometry"<<body->height()<<body->property("contentHeight")<<body->width();
         const auto evidence=qEnvironmentVariable("LYRA_READER_TOOLBAR_EVIDENCE");
@@ -1188,18 +1188,18 @@ void ReaderChecks::documentInformationHeaderAndPropertiesStayReadableWithoutWrit
 void ReaderChecks::documentInformationHeaderAndPropertiesStayReadableWithoutWriting() {
         QFETCH(QString,appearance);QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("synthetic-information-layout.pdf");
         QVERIFY(QFile::copy(root+"/tests/fixtures/metadata-info.pdf",path));QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto bytes=file.readAll();file.close();
-        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(590,580);window->setProperty("appearance",appearance);view.workspace.openFile(QUrl::fromLocalFile(path));
+        NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(590,580);readerSurfaceForTest(window)->setProperty("appearance",appearance);view.workspace.openFile(QUrl::fromLocalFile(path));
         auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()>0 && !reader->loading() && !reader->pendingCommands());
-        QVERIFY(QMetaObject::invokeMethod(window,"showDocumentInformation"));QTRY_COMPARE(reader->pendingCommands(),0);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showDocumentInformation"));QTRY_COMPARE(reader->pendingCommands(),0);
         auto *dialog=window->findChild<QObject *>("documentInformationDialog");QVERIFY(dialog);QTRY_VERIFY(dialog->property("visible").toBool());
         auto *done=visualItem(window->contentItem(),"documentInformationDone");QVERIFY(done);QTRY_VERIFY(done->hasActiveFocus());QCOMPARE(done->property("text").toString(),QString("Done"));
-        auto *header=dialog->property("header").value<QQuickItem *>();auto *body=dialog->property("contentItem").value<QQuickItem *>();auto *background=dialog->property("background").value<QQuickItem *>();auto *colors=window->property("colors").value<QObject *>();QVERIFY(header && body && background && colors);
+        auto *header=dialog->property("header").value<QQuickItem *>();auto *body=dialog->property("contentItem").value<QQuickItem *>();auto *background=dialog->property("background").value<QQuickItem *>();auto *colors=readerSurfaceForTest(window)->property("colors").value<QObject *>();QVERIFY(header && body && background && colors);
         QCOMPARE(background->property("color").value<QColor>(),colors->property("panelBg").value<QColor>());
         const auto headerRect=header->mapRectToScene(header->boundingRect()),bodyRect=body->mapRectToScene(body->boundingRect()),doneRect=done->mapRectToScene(done->boundingRect());
         QVERIFY(headerRect.contains(doneRect));QVERIFY(headerRect.bottom()<=bodyRect.top()+1);QVERIFY(QRectF(QPointF(),window->size()).contains(headerRect));
         const auto evidence=qEnvironmentVariable("LYRA_READER_TOOLBAR_EVIDENCE");if(!evidence.isEmpty()){QVERIFY(QDir().mkpath(evidence));QVERIFY(window->grabWindow().save(evidence+"/information-header-"+appearance+".png"));}
         window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QTest::keyClick(window,Qt::Key_Return);QTRY_VERIFY(!dialog->property("visible").toBool());
-        QVERIFY(QMetaObject::invokeMethod(window,"showDocumentInformation"));QTRY_COMPARE(reader->pendingCommands(),0);QTRY_VERIFY(done->hasActiveFocus());QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showDocumentInformation"));QTRY_COMPARE(reader->pendingCommands(),0);QTRY_VERIFY(done->hasActiveFocus());QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!dialog->property("visible").toBool());
         QVERIFY(!reader->hasUnsavedChanges());QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),bytes);
     }
 
@@ -1211,7 +1211,7 @@ void ReaderChecks::recognisedMetadataCorrectionsStayWithTheirDocument() {
         QFETCH(QString,route);QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("synthetic-metadata-draft.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/metadata-info.pdf",path));
         QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto bytes=file.readAll();file.close();
         NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *first=view.workspace.activeReader();QTRY_VERIFY(first->pageCount()>0 && !first->loading() && !first->pendingCommands());
-        const auto show=[&]{return QMetaObject::invokeMethod(window,"showDocumentInformation");};QVERIFY(show());QTRY_COMPARE(first->pendingCommands(),0);QTRY_VERIFY(window->findChild<QObject *>("documentInformationDialog")->property("opened").toBool());
+        const auto show=[&]{return QMetaObject::invokeMethod(readerSurfaceForTest(window),"showDocumentInformation");};QVERIFY(show());QTRY_COMPARE(first->pendingCommands(),0);QTRY_VERIFY(window->findChild<QObject *>("documentInformationDialog")->property("opened").toBool());
         std::function<QQuickItem *(QQuickItem *,const QString &)> editor=[&](QQuickItem *item,const QString &key)->QQuickItem * {
             if(item->property("modelData").toMap().value("key").toString()==key)
                 for(auto *child:item->childItems())if(child->metaObject()->indexOfSignal("textEdited()")>=0)return child;
@@ -1220,26 +1220,26 @@ void ReaderChecks::recognisedMetadataCorrectionsStayWithTheirDocument() {
         };
         auto *title=editor(window->contentItem(),"title");QVERIFY(title);const auto originalTitle=title->property("text").toString();QVERIFY(!originalTitle.isEmpty());
         title->forceActiveFocus(Qt::TabFocusReason);window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QTRY_VERIFY(title->hasActiveFocus());QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);for(char key:QByteArray("Corrected synthetic reader A"))QTest::keyClick(window,key);QTRY_COMPARE(first->pendingCommands(),0);
-        const auto corrected=window->property("bibtex").toString();qInfo()<<"Metadata native input"<<title->property("text")<<corrected;QVERIFY(corrected.contains("Corrected synthetic reader A"));
+        const auto corrected=readerSurfaceForTest(window)->property("bibtex").toString();qInfo()<<"Metadata native input"<<title->property("text")<<corrected;QVERIFY(corrected.contains("Corrected synthetic reader A"));
         std::unique_ptr<NativeCorpus::Viewer> destination;
         QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!window->findChild<QObject *>("documentInformationDialog")->property("visible").toBool());
         if(route=="reopen") {
-            QVERIFY(show());QTRY_COMPARE(first->pendingCommands(),0);title=editor(window->contentItem(),"title");QVERIFY(title);QCOMPARE(title->property("text").toString(),QString("Corrected synthetic reader A"));QCOMPARE(window->property("bibtex").toString(),corrected);
+            QVERIFY(show());QTRY_COMPARE(first->pendingCommands(),0);title=editor(window->contentItem(),"title");QVERIFY(title);QCOMPARE(title->property("text").toString(),QString("Corrected synthetic reader A"));QCOMPARE(readerSurfaceForTest(window)->property("bibtex").toString(),corrected);
             bool edited=false;for(auto *label:title->parentItem()->findChildren<QQuickItem *>())edited|=label->property("text").toString()=="Edited";QVERIFY2(edited,"The corrected field must show Edited rather than its original provenance");
         } else if(route=="other-tab") {
-            view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *second=view.workspace.activeReader();QVERIFY(second!=first);QTRY_VERIFY(second->pageCount()>0 && !second->loading() && !second->pendingCommands());QCOMPARE(window->property("infoData").toMap(),second->data().value("document_info").toMap());QVERIFY(show());QTRY_COMPARE(second->pendingCommands(),0);
-            QVERIFY(QMetaObject::invokeMethod(window,"editMetadata",Q_ARG(QVariant,QString("year")),Q_ARG(QVariant,QString("2099"))));QTRY_COMPARE(second->pendingCommands(),0);QVERIFY(!window->property("bibtex").toString().contains("Corrected synthetic reader A"));QVERIFY(window->property("bibtex").toString().contains("2099"));QVERIFY(!second->hasUnsavedChanges());
-            QTest::keyClick(window,Qt::Key_Escape);view.workspace.selectTab(0);QTRY_COMPARE(view.workspace.activeReader(),first);QVERIFY(show());QTRY_COMPARE(first->pendingCommands(),0);QCOMPARE(window->property("bibtex").toString(),corrected);title=editor(window->contentItem(),"title");QVERIFY(title);QCOMPARE(title->property("text").toString(),QString("Corrected synthetic reader A"));
+            view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *second=view.workspace.activeReader();QVERIFY(second!=first);QTRY_VERIFY(second->pageCount()>0 && !second->loading() && !second->pendingCommands());QCOMPARE(readerSurfaceForTest(window)->property("infoData").toMap(),second->data().value("document_info").toMap());QVERIFY(show());QTRY_COMPARE(second->pendingCommands(),0);
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"editMetadata",Q_ARG(QVariant,QString("year")),Q_ARG(QVariant,QString("2099"))));QTRY_COMPARE(second->pendingCommands(),0);QVERIFY(!readerSurfaceForTest(window)->property("bibtex").toString().contains("Corrected synthetic reader A"));QVERIFY(readerSurfaceForTest(window)->property("bibtex").toString().contains("2099"));QVERIFY(!second->hasUnsavedChanges());
+            QTest::keyClick(window,Qt::Key_Escape);view.workspace.selectTab(0);QTRY_COMPARE(view.workspace.activeReader(),first);QVERIFY(show());QTRY_COMPARE(first->pendingCommands(),0);QCOMPARE(readerSurfaceForTest(window)->property("bibtex").toString(),corrected);title=editor(window->contentItem(),"title");QVERIFY(title);QCOMPARE(title->property("text").toString(),QString("Corrected synthetic reader A"));
         } else if(route=="author-separator") {
             QVERIFY(show());QTRY_VERIFY(window->findChild<QObject *>("documentInformationDialog")->property("opened").toBool());auto *authors=editor(window->contentItem(),"authors");QVERIFY(authors);authors->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(authors->hasActiveFocus());QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);
             for(char key:QByteArray("Alpha; "))QTest::keyClick(window,key);QTRY_COMPARE(first->pendingCommands(),0);QCOMPARE(authors->property("text").toString(),QString("Alpha; "));
-            for(char key:QByteArray("Beta"))QTest::keyClick(window,key);QTRY_COMPARE(first->pendingCommands(),0);QCOMPARE(authors->property("text").toString(),QString("Alpha; Beta"));QVERIFY(window->property("bibtex").toString().contains("author = {Alpha and Beta}"));
+            for(char key:QByteArray("Beta"))QTest::keyClick(window,key);QTRY_COMPARE(first->pendingCommands(),0);QCOMPARE(authors->property("text").toString(),QString("Alpha; Beta"));QVERIFY(readerSurfaceForTest(window)->property("bibtex").toString().contains("author = {Alpha and Beta}"));
         } else if(route=="window-transfer") {
             view.workspace.newTab();view.workspace.selectTab(0);QTRY_COMPARE(view.workspace.activeReader(),first);destination=std::make_unique<NativeCorpus::Viewer>();QVERIFY(destination->window);const auto draft=first->metadataDraft();QVERIFY(!draft.isEmpty());
             QVERIFY(settleReaderViewport(window));const auto error=view.workspace.transferActiveTabTo(&destination->workspace);QVERIFY2(error.isEmpty(),qPrintable(error));QTRY_COMPARE(destination->workspace.activeReader(),first);QCOMPARE(first->metadataDraft(),draft);window=destination->window;window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);
-            QVERIFY(show());QTRY_COMPARE(first->pendingCommands(),0);QCOMPARE(window->property("bibtex").toString(),corrected);title=editor(window->contentItem(),"title");QVERIFY(title);QCOMPARE(title->property("text").toString(),QString("Corrected synthetic reader A"));
+            QVERIFY(show());QTRY_COMPARE(first->pendingCommands(),0);QCOMPARE(readerSurfaceForTest(window)->property("bibtex").toString(),corrected);title=editor(window->contentItem(),"title");QVERIFY(title);QCOMPARE(title->property("text").toString(),QString("Corrected synthetic reader A"));
         } else {
-            const auto generation=first->documentGeneration();first->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(first->documentGeneration()!=generation && !first->loading() && !first->pendingCommands());QVERIFY(show());QTRY_COMPARE(first->pendingCommands(),0);title=editor(window->contentItem(),"title");QVERIFY(title);QCOMPARE(title->property("text").toString(),originalTitle);QVERIFY(!window->property("bibtex").toString().contains("Corrected synthetic reader A"));
+            const auto generation=first->documentGeneration();first->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(first->documentGeneration()!=generation && !first->loading() && !first->pendingCommands());QVERIFY(show());QTRY_COMPARE(first->pendingCommands(),0);title=editor(window->contentItem(),"title");QVERIFY(title);QCOMPARE(title->property("text").toString(),originalTitle);QVERIFY(!readerSurfaceForTest(window)->property("bibtex").toString().contains("Corrected synthetic reader A"));
         }
         QVERIFY(!first->hasUnsavedChanges());QTest::keyClick(window,Qt::Key_Escape);QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),bytes);
     }
@@ -1260,12 +1260,12 @@ void ReaderChecks::exportSavePanelsSuggestOriginalNamesAndResetTheirFormat_data(
 void ReaderChecks::exportSavePanelsSuggestOriginalNamesAndResetTheirFormat() {
         QFETCH(QString,kind);QFETCH(QString,filename);QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("Synthetic paper.v2.PDF");QVERIFY(QFile::copy(root+"/tests/fixtures/metadata-info.pdf",path));
         NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()>0 && !reader->loading() && !reader->pendingCommands());
-        reader->submit("document_info");QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(QMetaObject::invokeMethod(window,"editDocumentProperty",Q_ARG(QVariant,QString("title")),Q_ARG(QVariant,QString("Changed synthetic title"))));
+        reader->submit("document_info");QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"editDocumentProperty",Q_ARG(QVariant,QString("title")),Q_ARG(QVariant,QString("Changed synthetic title"))));
         reader->submit("bibtex",{{"draft",QVariantMap{{"title","Example"},{"authors",QVariantList{"Synthetic"}},{"venue",""},{"year","2026"},{"doi",""},{"arxiv_id",""}}}});QTRY_COMPARE(reader->pendingCommands(),0);
-        window->setProperty("selectedPages",QVariantList{0});
+        readerSurfaceForTest(window)->setProperty("selectedPages",QVariantList{0});
         auto *save=window->findChild<QObject *>("documentSaveDialog");QVERIFY(save);
         QQmlExpression forceFallback(QQmlEngine::contextForObject(save),save,"options = FileDialog.DontUseNativeDialog");forceFallback.evaluate();QVERIFY(!forceFallback.hasError());
-        QVERIFY(QMetaObject::invokeMethod(window,"chooseExport",Q_ARG(QVariant,kind)));QTRY_VERIFY(save->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"chooseExport",Q_ARG(QVariant,kind)));QTRY_VERIFY(save->property("visible").toBool());
         const auto filenameField=[]()->QQuickItem * {for(auto *candidate:QGuiApplication::allWindows())if(auto *quick=qobject_cast<QQuickWindow *>(candidate))if(quick->isVisible())if(auto *field=visualItem(quick->contentItem(),"fileNameTextField"))if(field->isVisible())return field;return nullptr;};
         QTRY_VERIFY(filenameField());QCOMPARE(filenameField()->property("text").toString(),filename);
         QCOMPARE(save->property("currentFile").toUrl(),QUrl::fromLocalFile(scratch.filePath(filename)));QCOMPARE(save->property("currentFolder").toUrl().toLocalFile(),scratch.path());
@@ -1282,9 +1282,9 @@ void ReaderChecks::exportSavePanelsSuggestOriginalNamesAndResetTheirFormat() {
             entry->forceActiveFocus();QTest::keyClick(panel,Qt::Key_A,Qt::ControlModifier);for(char key:QByteArray("exports/Nested report.csv"))QTest::keyClick(panel,key);format->forceActiveFocus();QTRY_VERIFY(format->hasActiveFocus());QTest::keyClick(format->window(),Qt::Key_Up);QTRY_COMPARE(filter->property("index").toInt(),0);QTRY_COMPARE(filenameField()->property("text").toString(),QString("exports/Nested report.md"));QCOMPARE(save->property("selectedFile").toUrl(),QUrl::fromLocalFile(scratch.filePath("exports/Nested report.md")));
 
         }
-        QVERIFY(QMetaObject::invokeMethod(save,"reject"));QTRY_VERIFY(!save->property("visible").toBool());QVERIFY(window->property("exportContext").isNull());
+        QVERIFY(QMetaObject::invokeMethod(save,"reject"));QTRY_VERIFY(!save->property("visible").toBool());QVERIFY(readerSurfaceForTest(window)->property("exportContext").isNull());
         if(kind=="annotation-text") {
-            QVERIFY(QMetaObject::invokeMethod(window,"chooseExport",Q_ARG(QVariant,kind)));QTRY_VERIFY(save->property("visible").toBool());QCOMPARE(save->property("currentFile").toUrl(),QUrl::fromLocalFile(scratch.filePath(filename)));auto *filter=save->property("selectedNameFilter").value<QObject *>();QVERIFY(filter);QCOMPARE(filter->property("index").toInt(),0);QVERIFY(QMetaObject::invokeMethod(save,"reject"));
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"chooseExport",Q_ARG(QVariant,kind)));QTRY_VERIFY(save->property("visible").toBool());QCOMPARE(save->property("currentFile").toUrl(),QUrl::fromLocalFile(scratch.filePath(filename)));auto *filter=save->property("selectedNameFilter").value<QObject *>();QVERIFY(filter);QCOMPARE(filter->property("index").toInt(),0);QVERIFY(QMetaObject::invokeMethod(save,"reject"));
         }
         QVERIFY(QFile::exists(path));QVERIFY(!reader->hasUnsavedChanges());
     }
@@ -1298,15 +1298,15 @@ void ReaderChecks::exportSavePanelFollowsOriginalIdentityAcrossWorkingRevisionsA
         auto *save=window->findChild<QObject *>("documentSaveDialog");QVERIFY(save);
         if(route=="working-save-as") {
             owner->submit("page_stage",{{"operation",QVariantMap{{"Rotate",QVariantMap{{"pages",QVariantList{0}},{"quarter_turns",1}}}}}});QTRY_COMPARE(owner->pendingCommands(),0);QVERIFY(owner->data().value("document_revision").toString()!=path);
-            QVERIFY(QMetaObject::invokeMethod(window,"saveDocument",Q_ARG(QVariant,true)));QTRY_VERIFY(save->property("visible").toBool());QCOMPARE(save->property("currentFile").toUrl(),QUrl::fromLocalFile(scratch.filePath("Original synthetic source (page edits).pdf")));QCOMPARE(save->property("title").toString(),QString("Save Edited Copy"));QVERIFY(QMetaObject::invokeMethod(save,"reject"));
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveDocument",Q_ARG(QVariant,true)));QTRY_VERIFY(save->property("visible").toBool());QCOMPARE(save->property("currentFile").toUrl(),QUrl::fromLocalFile(scratch.filePath("Original synthetic source (page edits).pdf")));QCOMPARE(save->property("title").toString(),QString("Save Edited Copy"));QVERIFY(QMetaObject::invokeMethod(save,"reject"));
         } else {
-            QVERIFY(QMetaObject::invokeMethod(window,"chooseExport",Q_ARG(QVariant,QString("annotations"))));
-            if(route=="reopen-pending") {owner->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(!owner->loading() && owner->pageCount()>0 && !owner->pendingCommands());QVERIFY(!save->property("visible").toBool());QVERIFY(window->property("exportContext").isNull());}
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"chooseExport",Q_ARG(QVariant,QString("annotations"))));
+            if(route=="reopen-pending") {owner->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(!owner->loading() && owner->pageCount()>0 && !owner->pendingCommands());QVERIFY(!save->property("visible").toBool());QVERIFY(readerSurfaceForTest(window)->property("exportContext").isNull());}
             else {
                 QTRY_VERIFY(save->property("visible").toBool());
-                if(route=="cancelled-accept") {QVERIFY(QMetaObject::invokeMethod(save,"reject"));const auto stale=scratch.filePath("must-not-exist.pdf");QVERIFY(QMetaObject::invokeMethod(window,"exportTo",Q_ARG(QVariant,QUrl::fromLocalFile(stale))));QTRY_COMPARE(owner->pendingCommands(),0);QVERIFY(!QFileInfo::exists(stale));}
-                else if(route=="reopen-open-panel") {owner->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(!owner->loading() && owner->pageCount()>0 && !owner->pendingCommands());QVERIFY(!save->property("visible").toBool());QVERIFY(window->property("exportContext").isNull());}
-                else {view.workspace.newTab();auto *other=view.workspace.activeReader();QVERIFY(other!=owner);QCOMPARE(window->property("exportContext").toMap().value("reader").value<ReaderController *>(),owner);QCOMPARE(save->property("currentFile").toUrl(),QUrl::fromLocalFile(scratch.filePath("Original synthetic source (annotated).pdf")));QVERIFY(QMetaObject::invokeMethod(save,"reject"));QVERIFY(other->data().value("save_current_annotations").isNull());}
+                if(route=="cancelled-accept") {QVERIFY(QMetaObject::invokeMethod(save,"reject"));const auto stale=scratch.filePath("must-not-exist.pdf");QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"exportTo",Q_ARG(QVariant,QUrl::fromLocalFile(stale))));QTRY_COMPARE(owner->pendingCommands(),0);QVERIFY(!QFileInfo::exists(stale));}
+                else if(route=="reopen-open-panel") {owner->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY(!owner->loading() && owner->pageCount()>0 && !owner->pendingCommands());QVERIFY(!save->property("visible").toBool());QVERIFY(readerSurfaceForTest(window)->property("exportContext").isNull());}
+                else {view.workspace.newTab();auto *other=view.workspace.activeReader();QVERIFY(other!=owner);QCOMPARE(readerSurfaceForTest(window)->property("exportContext").toMap().value("reader").value<ReaderController *>(),owner);QCOMPARE(save->property("currentFile").toUrl(),QUrl::fromLocalFile(scratch.filePath("Original synthetic source (annotated).pdf")));QVERIFY(QMetaObject::invokeMethod(save,"reject"));QVERIFY(other->data().value("save_current_annotations").isNull());}
             }
         }
     }
@@ -1317,8 +1317,8 @@ void ReaderChecks::documentPropertiesDraftsKeepTheirOwnerAndUseDirtyWriteGates_d
 
 void ReaderChecks::documentPropertiesDraftsKeepTheirOwnerAndUseDirtyWriteGates() {
         QFETCH(QString,route);QFETCH(QString,appearance);QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("synthetic-properties-draft.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/"+(route=="signed-copy"?QString("signed-signature.pdf"):QString("metadata-info.pdf")),path));
-        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto bytes=file.readAll();file.close();NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->setProperty("appearance",appearance);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()>0 && !reader->loading() && !reader->pendingCommands());
-        const auto show=[&]{return QMetaObject::invokeMethod(window,"showDocumentInformation");};QVERIFY(show());QTRY_COMPARE(reader->pendingCommands(),0);auto *dialog=window->findChild<QObject *>("documentInformationDialog");QVERIFY(dialog);QTRY_VERIFY(dialog->property("opened").toBool());
+        QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto bytes=file.readAll();file.close();NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);readerSurfaceForTest(window)->setProperty("appearance",appearance);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()>0 && !reader->loading() && !reader->pendingCommands());
+        const auto show=[&]{return QMetaObject::invokeMethod(readerSurfaceForTest(window),"showDocumentInformation");};QVERIFY(show());QTRY_COMPARE(reader->pendingCommands(),0);auto *dialog=window->findChild<QObject *>("documentInformationDialog");QVERIFY(dialog);QTRY_VERIFY(dialog->property("opened").toBool());
         std::function<QQuickItem *(QQuickItem *,const QString &,bool)> find=[&](QQuickItem *item,const QString &name,bool input)->QQuickItem * {
             if(item->isVisible() && item->metaObject()->indexOfSignal(input?"textEdited()":"clicked()")>=0) {
                 auto *accessible=QAccessible::queryAccessibleInterface(item);
@@ -1327,13 +1327,13 @@ void ReaderChecks::documentPropertiesDraftsKeepTheirOwnerAndUseDirtyWriteGates()
             for(auto *child:item->childItems())if(auto *found=find(child,name,input))return found;return nullptr;
         };
         auto *title=find(window->contentItem(),"Title",true),*copy=find(window->contentItem(),"Save Copy…",false),*replace=find(window->contentItem(),"Write to This File…",false);QVERIFY(title && copy && replace);
-        if(route=="initial-gates") {QVERIFY(!copy->isEnabled());QVERIFY(!replace->isEnabled());auto *colors=window->property("colors").value<QObject *>();QVERIFY(colors);QCOMPARE(QQmlProperty(copy,"palette.buttonText").read().value<QColor>(),colors->property("textDisabled").value<QColor>());QCOMPARE(QQmlProperty(replace,"palette.buttonText").read().value<QColor>(),colors->property("textDisabled").value<QColor>());}
+        if(route=="initial-gates") {QVERIFY(!copy->isEnabled());QVERIFY(!replace->isEnabled());auto *colors=readerSurfaceForTest(window)->property("colors").value<QObject *>();QVERIFY(colors);QCOMPARE(QQmlProperty(copy,"palette.buttonText").read().value<QColor>(),colors->property("textDisabled").value<QColor>());QCOMPARE(QQmlProperty(replace,"palette.buttonText").read().value<QColor>(),colors->property("textDisabled").value<QColor>());}
         else {
             title->forceActiveFocus(Qt::TabFocusReason);window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QTRY_VERIFY(title->hasActiveFocus());QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);for(char key:QByteArray("New raw PDF title"))QTest::keyClick(window,key);QCOMPARE(title->property("text").toString(),QString("New raw PDF title"));
-            if(route=="signed-copy") {QVERIFY(window->property("originalReadOnly").toBool());QVERIFY(copy->isEnabled());QVERIFY(!replace->isEnabled());}
+            if(route=="signed-copy") {QVERIFY(readerSurfaceForTest(window)->property("originalReadOnly").toBool());QVERIFY(copy->isEnabled());QVERIFY(!replace->isEnabled());}
             else if(route=="staged-revision") {
-                reader->submit("page_stage",{{"operation",QVariantMap{{"Rotate",QVariantMap{{"pages",QVariantList{0}},{"quarter_turns",1}}}}}});QTRY_COMPARE(reader->pendingCommands(),0);QTRY_VERIFY(!window->property("infoData").toMap().isEmpty());QCOMPARE(title->property("text").toString(),QString("New raw PDF title"));QVERIFY(copy->isEnabled());QVERIFY(!replace->isEnabled());
-                reader->submit("document_save");QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY(!window->property("infoData").toMap().isEmpty());QCOMPARE(title->property("text").toString(),QString("New raw PDF title"));QVERIFY(copy->isEnabled() && replace->isEnabled());
+                reader->submit("page_stage",{{"operation",QVariantMap{{"Rotate",QVariantMap{{"pages",QVariantList{0}},{"quarter_turns",1}}}}}});QTRY_COMPARE(reader->pendingCommands(),0);QTRY_VERIFY(!readerSurfaceForTest(window)->property("infoData").toMap().isEmpty());QCOMPARE(title->property("text").toString(),QString("New raw PDF title"));QVERIFY(copy->isEnabled());QVERIFY(!replace->isEnabled());
+                reader->submit("document_save");QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY(!readerSurfaceForTest(window)->property("infoData").toMap().isEmpty());QCOMPARE(title->property("text").toString(),QString("New raw PDF title"));QVERIFY(copy->isEnabled() && replace->isEnabled());
             } else if(route=="pending-note") {
                 const auto created=reader->submit("mark_create",{{"entry",QVariantMap{{"kind","square"},{"version",1},{"page",0},{"rect",QVariantMap{{"x",20},{"y",50},{"width",80},{"height",40}}},{"strokeWidth",2},{"color","#E8BC5580"},{"note","Cached note"}}}});QVERIFY(created);QTRY_COMPARE(reader->pendingCommands(),0);const auto id=reader->data().value("marks").toMap().value("selected_id").toString();QVERIFY(!id.isEmpty());reader->setNoteDraft(id,"Unflushed local text");QVERIFY(copy->isEnabled());QVERIFY(!replace->isEnabled());QCOMPARE(title->property("text").toString(),QString("New raw PDF title"));QCOMPARE(reader->noteDrafts().value(id).toString(),QString("Unflushed local text"));
             } else if(route=="copy-save" || route=="replace-save") {
@@ -1341,10 +1341,10 @@ void ReaderChecks::documentPropertiesDraftsKeepTheirOwnerAndUseDirtyWriteGates()
                 if(route=="copy-save") {
                     const auto copyPath=scratch.filePath("properties-copy.pdf");arguments.insert("destination",copyPath);reader->submit("save_properties",arguments);QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(QFile::exists(copyPath));ReaderController copied;copied.openFile(QUrl::fromLocalFile(copyPath));QTRY_VERIFY(copied.pageCount()>0 && !copied.loading() && !copied.pendingCommands());copied.submit("document_info");QTRY_COMPARE(copied.pendingCommands(),0);QCOMPARE(copied.data().value("document_info").toMap().value("title").toString(),QString("New raw PDF title"));QCOMPARE(title->property("text").toString(),QString("New raw PDF title"));QVERIFY(copy->isEnabled());
                 } else {
-                    QSignalSpy completed(reader,&ReaderController::commandFinished);reader->submit("replace_properties",arguments);QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && !reader->pendingCommands() && window->property("infoData").toMap().value("title").toString()=="New raw PDF title",10000);QVERIFY(reader->documentPropertiesDraft().isEmpty());QVERIFY(!copy->isEnabled() && !replace->isEnabled());QString backup;for(const auto &event:completed)if(event[1].toString()=="replace_properties")backup=event[2].toMap().value("backup_path").toString();QVERIFY(!backup.isEmpty());QFile saved(backup);QVERIFY(saved.open(QIODevice::ReadOnly));QCOMPARE(saved.readAll(),bytes);
+                    QSignalSpy completed(reader,&ReaderController::commandFinished);reader->submit("replace_properties",arguments);QTRY_VERIFY_WITH_TIMEOUT(!reader->loading() && !reader->pendingCommands() && readerSurfaceForTest(window)->property("infoData").toMap().value("title").toString()=="New raw PDF title",10000);QVERIFY(reader->documentPropertiesDraft().isEmpty());QVERIFY(!copy->isEnabled() && !replace->isEnabled());QString backup;for(const auto &event:completed)if(event[1].toString()=="replace_properties")backup=event[2].toMap().value("backup_path").toString();QVERIFY(!backup.isEmpty());QFile saved(backup);QVERIFY(saved.open(QIODevice::ReadOnly));QCOMPARE(saved.readAll(),bytes);
                 }
             }
-            else if(route=="regenerate") {QVERIFY(QMetaObject::invokeMethod(window,"editMetadata",Q_ARG(QVariant,QString("year")),Q_ARG(QVariant,QString("2099"))));QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(title->property("text").toString(),QString("New raw PDF title"));QVERIFY(copy->isEnabled() && replace->isEnabled());}
+            else if(route=="regenerate") {QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"editMetadata",Q_ARG(QVariant,QString("year")),Q_ARG(QVariant,QString("2099"))));QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(title->property("text").toString(),QString("New raw PDF title"));QVERIFY(copy->isEnabled() && replace->isEnabled());}
             else {
                 QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!dialog->property("visible").toBool());
                 if(route=="other-tab") {view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *other=view.workspace.activeReader();QTRY_VERIFY(other!=reader && other->pageCount()>0 && !other->loading() && !other->pendingCommands());QVERIFY(show());QTRY_COMPARE(other->pendingCommands(),0);auto *otherTitle=find(window->contentItem(),"Title",true);QVERIFY(otherTitle);QVERIFY(otherTitle->property("text").toString()!="New raw PDF title");QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!dialog->property("visible").toBool());view.workspace.selectTab(0);}

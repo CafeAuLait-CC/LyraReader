@@ -43,6 +43,13 @@ public:
     QuitCoordinator *quitCoordinator()const;
     static QList<WorkspaceController *> allWorkspaces();
     QWindow *readerWindow()const;
+    QObject *readerSurface()const;
+    // A native window may host several independent document workspaces. UI commands
+    // belong to the registered surface; focus/presentation belong to its window.
+    Q_INVOKABLE bool attachReaderSurface(QObject *surface,QWindow *window);
+    Q_INVOKABLE WorkspaceController *createPaneWorkspace();
+    Q_INVOKABLE bool releasePaneWorkspace(WorkspaceController *workspace);
+    Q_INVOKABLE QVariantMap splitWindowPlan(const QString &mode)const;
     QString windowTransferId()const{return m_windowTransferId;}
     Q_INVOKABLE QVariantList tabTransferTargets()const;
     Q_INVOKABLE void moveActiveTabToWindow(const QString &targetId,ReaderController *expectedReader,qulonglong expectedGeneration);
@@ -107,6 +114,7 @@ signals:
     void activeReaderChanged();
     void activeReaderAboutToChange();
     void recentDocumentsChanged();
+    void paneWorkspaceCreated(WorkspaceController *workspace);
     void newWindowRequested(const QUrl &url, int page, double y);
     void detachTabRequested(ReaderController *reader, qulonglong generation);
     void moveTabToWindowRequested(WorkspaceController *target, ReaderController *reader, qulonglong generation, ReaderController *before);
@@ -123,6 +131,8 @@ private:
     void carryReadingPosition(ReaderController *reader,const QVariantMap &previousIdentity);
     void pruneReadingPositions() const;
     static void publishRecents(const QVariantList &entries);
+    QPointer<QObject> m_readerSurface;
+    QPointer<QWindow> m_readerWindow;
     const QString m_windowTransferId;
     QList<ReaderController *> m_tabs;
     QHash<ReaderController *, QVariantMap> m_views;

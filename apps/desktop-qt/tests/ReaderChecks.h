@@ -19,6 +19,15 @@ private slots:
     void documentSelectionMarkupAndReadingRequestsKeepEveryPage();
     void documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows();
     void nativeHandoffInteractiveSmoke();
+    void documentSplitKeepsReadersNavigationAndCommandsIndependent();
+    void splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheirPane();
+    void documentSplitQuitCollectsBothRealPanes();
+    void documentSplitFrozenPreviewsAndTransfersKeepTheirOwners();
+    void lyraSplitKeepsTheOriginalAssistantAndNeverSendsDuringRelocation_data();
+    void lyraSplitKeepsTheOriginalAssistantAndNeverSendsDuringRelocation();
+    void documentSplitCloseProtectsDirtyTabsAndSavesOnlyItsOwner_data();
+    void documentSplitCloseProtectsDirtyTabsAndSavesOnlyItsOwner();
+    void documentSplitPasswordAndNativeDialogsKeepTheWindowOwner();
     void securePdfPasswordPromptRetriesTheSharedTypedFailure_data();
     void securePdfPasswordPromptRetriesTheSharedTypedFailure();
     void securePdfPasswordPromptRetiresItsOwnerAndLateResults_data();
@@ -747,6 +756,7 @@ private slots:
     void closeReviewAndFailedOrStaleSavesKeepTheDocumentOpen();
     void signedCloseCopyCancellationAndSuccessProtectTheOriginal();
     void quitCollectsEveryWindowBeforeCancelOrDiscard();
+    void quitCollectsIndependentDocumentSurfacesInTheSameWindow();
     void quitSavesInactiveTabsAndCollectsAllCopyDestinationsBeforeWriting();
     void quitDiscardFailureKeepsEveryDocumentDraftAndRecoveryBytes();
     void quitLateDraftCancelsTheExactCommittedBatchAndPreservesRecovery();

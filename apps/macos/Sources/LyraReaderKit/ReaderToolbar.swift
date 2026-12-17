@@ -19,7 +19,10 @@ public struct TabStrip: View {
     /// The drag in flight, if any. `nil` means no tab is being dragged.
     @State private var tabDrag: TabDragSession?
 
-    public init(state: AppState) {
+    private let paneActive: Bool
+
+    public init(state: AppState, paneActive: Bool = true) {
+        self.paneActive = paneActive
         self.state = state
     }
 
@@ -183,16 +186,16 @@ public struct TabStrip: View {
         .frame(width: width, height: TabRowLayout.height)
         // Keep a dimmed source slot while the floating preview follows the pointer.
         .opacity(tabDrag?.sourceIndex == index ? 0.35 : 1)
-        .foregroundStyle(active ? LyraReaderTheme.textPrimary : LyraReaderTheme.textSecondary)
+        .foregroundStyle(active && paneActive ? LyraReaderTheme.textPrimary : LyraReaderTheme.textSecondary)
         .background {
             if active {
                 UnevenRoundedRectangle(topLeadingRadius: 7, topTrailingRadius: 7)
-                    .fill(LyraReaderTheme.raisedBg)
+                    .fill(LyraReaderTheme.raisedBg.opacity(paneActive ? 1 : 0.55))
                     .padding(.top, (TabRowLayout.height - TabRowLayout.contentHeight) / 2)
             }
         }
         .overlay(alignment: .bottom) {
-            if active { LyraReaderTheme.accent.frame(height: 2) }
+            if active && paneActive { LyraReaderTheme.accent.frame(height: 2) }
         }
         .overlay(alignment: .trailing) {
             if !active {
@@ -586,8 +589,7 @@ final class TabStripPressGuardView: NSView {
 /// An explicit empty tab-bar region owns window dragging and the titlebar double-click action;
 /// tab/close/open buttons keep their own pointer handling, and document drags continue to select
 /// text in the Metal canvas.
-/// The explicit drag surface of a custom titlebar row. Focus Mode's title row reuses it after
-/// the tab strip is hidden, so the same drag-to-move and double-click behaviour survives.
+/// In Focus Mode this surface covers only the narrow top edge.
 struct ReaderWindowDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { ReaderTitlebarDragView() }
     func updateNSView(_ nsView: NSView, context: Context) {}

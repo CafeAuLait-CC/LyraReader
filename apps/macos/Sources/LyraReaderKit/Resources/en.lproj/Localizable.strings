@@ -2,6 +2,7 @@
 "%d saved translations" = "%d saved";
 "%lld cached input (of prompt)" = "%lld cached input (of prompt)";
 "%lld rows are ready. See the local cache warning." = "%lld rows are ready. See the local cache warning.";
+"1 page" = "1 page";
 "A continuous translation with the original source close at hand." = "A continuous translation with the original source close at hand.";
 "A larger cache keeps more nearby pages ready for scrolling. Visible pages stay in memory even if they exceed the budget." = "A larger cache keeps more nearby pages ready for scrolling. Visible pages stay in memory even if they exceed the budget.";
 "A long summary may need a final synthesis of these results. It uses the same provider and source scope." = "A long summary may need a final synthesis of these results. It uses the same provider and source scope.";
@@ -15,12 +16,15 @@
 "All translated text" = "All translated text";
 "An overview, key ideas and links back to the source." = "An overview, key ideas and links back to the source.";
 "Another window is saving this reader state. Try again after it finishes." = "Another window is saving this reader state. Try again after it finishes.";
+"Answers link back to passages in this document." = "Answers link back to passages in this document.";
 "Appearance" = "Appearance";
 "Apply suggestion" = "Apply suggestion";
+"Ask about this document" = "Ask about this document";
 "Ask about this document…" = "Ask about this document…";
 "Ask for each document" = "Ask for each document";
 "Back" = "Back";
 "Base URL" = "Base URL";
+"Borderless" = "Borderless";
 "Brief" = "Brief";
 "Cache budget" = "Cache budget";
 "Cancel" = "Cancel";
@@ -34,6 +38,7 @@
 "Close Window" = "Close Window";
 "Close preview" = "Close preview";
 "Close settings" = "Close settings";
+"Close split" = "Close split";
 "Close term explanation" = "Close term explanation";
 "Collapsed" = "Collapsed";
 "Connect an AI provider in Settings to continue." = "Connect an AI provider in Settings to continue.";
@@ -42,7 +47,9 @@
 "Continue conversation" = "Continue conversation";
 "Continuous" = "Continuous";
 "Conversation history" = "Conversation history";
+"Conversation sidebar" = "Conversation sidebar";
 "Conversation updated · review new ideas" = "Conversation updated · review new ideas";
+"Conversations" = "Conversations";
 "Copied" = "Copied";
 "Copy" = "Copy";
 "Copy citation entry" = "Copy citation entry";
@@ -76,6 +83,7 @@
 "Facing pages show the first page alone, then pages 2 and 3 together." = "Facing pages show the first page alone, then pages 2 and 3 together.";
 "Find…" = "Find…";
 "Finish & Make Note" = "Finish & Make Note";
+"Focus Mode" = "Focus Mode";
 "French" = "French";
 "From" = "From";
 "German" = "German";
@@ -108,6 +116,7 @@
 "Model options" = "Model options";
 "More" = "More";
 "My thoughts" = "My thoughts";
+"Narrow Border" = "Narrow Border";
 "New Tab" = "New Tab";
 "New conversation" = "New conversation";
 "New ideas are ready to review" = "New ideas are ready to review";
@@ -168,6 +177,7 @@
 "Rendering engine" = "Rendering engine";
 "Request history" = "Request history";
 "Request review" = "Request review";
+"Resize split" = "Resize split";
 "Retry" = "Retry";
 "Retry loading the outline" = "Retry loading the outline";
 "Return to send · Shift+Return for a new line" = "Return to send · Shift+Return for a new line";
@@ -201,11 +211,14 @@
 "Standard" = "Standard";
 "Stop" = "Stop";
 "Stop Reading" = "Stop Reading";
+"Summaries" = "Summaries";
 "Summarize document" = "Summarize document";
 "Summarize selection" = "Summarize selection";
 "Summarizing…" = "Summarizing…";
 "Summary" = "Summary";
+"Summary sidebar" = "Summary sidebar";
 "Summary · Whole document" = "Summary · Whole document";
+"Swap split panes" = "Swap split panes";
 "TO" = "TO";
 "Task history" = "Task history";
 "Temperature" = "Temperature";
