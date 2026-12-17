@@ -861,9 +861,6 @@ struct ReferencePreviewPanelContent: View {
         let label = String(format: aiReadingLabel("page %d"), page + 1)
         if state.currentPage == page + 1 {
             Text(label)
-                .font(.system(size: 11, weight: .bold))
-                .underline()
-                .foregroundStyle(LyraReaderTheme.textPrimary)
                 .accessibilityValue(aiReadingLabel("Current page"))
                 .accessibilityAddTraits(.isSelected)
         } else {
@@ -875,6 +872,7 @@ struct ReferencePreviewPanelContent: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .modifier(ReaderPointingHand())
             .help(aiReadingLabel(page == preview.sourcePage ? "Back" : "Go to page"))
         }
     }
