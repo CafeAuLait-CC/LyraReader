@@ -8,11 +8,15 @@ public enum LyraReaderTheme {
     private static let noteForeground: (light: UInt32, dark: UInt32) = (0x8A4C26, 0xF3BD94)
 
     private static func adaptive(_ light: UInt32, _ dark: UInt32) -> NSColor {
+        adaptive(light, dark, alpha: 1)
+    }
+
+    private static func adaptive(_ light: UInt32, _ dark: UInt32, alpha: CGFloat) -> NSColor {
         NSColor(name: nil) { @Sendable appearance in
             let hex = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
             return NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255,
                            green: CGFloat((hex >> 8) & 255) / 255,
-                           blue: CGFloat(hex & 255) / 255, alpha: 1)
+                           blue: CGFloat(hex & 255) / 255, alpha: alpha)
         }
     }
 
@@ -86,6 +90,9 @@ public enum LyraReaderTheme {
     public static let menuBg = Color(nsColor: adaptive(0xFFFDFA, 0x343029))
     public static let fieldBg = Color(nsColor: adaptive(0xFFFDFA, 0x1F1D1A))
     public static let canvasBg = Color(nsColor: adaptive(0xE7E2D9, 0x171716))
+    /// Low-emphasis scrim for an in-pane history overlay (not a modal dialog): the
+    /// palette's modal-overlay hue at 10%, so the document stays readable beneath it.
+    public static let historyScrim = Color(nsColor: adaptive(0x302B25, 0x000000, alpha: 0.10))
     public static let emptyBg = Color(nsColor: adaptive(0xEEEAE3, 0x1B1A18))
     public static let statusbarBg = Color(nsColor: adaptive(0xF4F1EC, 0x24221F))
     /// Dynamic NSColor forms of the text tokens, for callers that must resolve them under a

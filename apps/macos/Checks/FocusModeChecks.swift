@@ -492,6 +492,12 @@ extension ReaderChecks {
         require(!hover.exitButton.isHidden && hover.exitButton.image != nil
                 && exitRect.minX > TabRowLayout.trafficLightsTrailingEdge && region.contains(exitRect),
                 "hover reveals the exit icon beside the native buttons")
+        require(hover.exitButton.accessibilityLabel() == "Turn off Focus Mode",
+                "the exit icon is labelled for VoiceOver")
+        require(hover.exitButton.accessibilityHelp() == "Turn off Focus Mode (Esc)",
+                "the exit icon explains the Escape shortcut to VoiceOver")
+        require(hover.exitButton.accessibilityIdentifier() == "focusMode.exit",
+                "the focus exit keeps a stable accessibility identifier")
         require(buttons.allSatisfy { !$0.isHidden && region.contains(harness.host.convert($0.bounds, from: $0)) },
                 "hover reveals the three native buttons inside the tracking area")
         require(harness.canvasRect == canvasRect, "revealing controls does not shift the canvas")
