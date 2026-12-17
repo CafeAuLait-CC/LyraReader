@@ -25,6 +25,16 @@ public struct SettingsView: View {
     }
 
     public var body: some View {
+        // The Settings scene can restore its title and background after the
+        // AppKit probe runs, particularly when reopening a retained window.
+        if #available(macOS 15, *) {
+            settingsContent.toolbar(removing: .title)
+        } else {
+            settingsContent
+        }
+    }
+
+    private var settingsContent: some View {
         HStack(spacing: 0) {
             sidebar
             LyraReaderTheme.separator.frame(width: 1)
@@ -44,6 +54,7 @@ public struct SettingsView: View {
         .frame(minWidth: 736, idealWidth: 816, maxWidth: 1080, minHeight: 480, idealHeight: 608, maxHeight: 900)
         .background(SettingsWindowProbe(chrome: chrome))
         .ignoresSafeArea()
+        .toolbarBackground(.hidden, for: .windowToolbar)
         .foregroundStyle(LyraReaderTheme.textPrimary)
         .tint(LyraReaderTheme.accent)
         .preferredColorScheme(appearance.mode.colorScheme)
