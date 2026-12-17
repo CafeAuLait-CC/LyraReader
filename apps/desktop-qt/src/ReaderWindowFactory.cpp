@@ -15,7 +15,9 @@ void finishTransfer(QPointer<WorkspaceController> source,QPointer<QQuickWindow> 
     if(window)window->requestActivate();
     if(window && window->isVisible() && emptySource && source && oldWindow && source->tabs().size()==1 && source->activeReader()==emptySource && emptySource->fileUrl().isEmpty()) {
         QVariant reason;
-        if(QMetaObject::invokeMethod(oldWindow,"tabTransferUiBlockReason",Q_RETURN_ARG(QVariant,reason)) && reason.toString().isEmpty() && oldWindow)oldWindow->close();
+        QPointer<QObject> surface(source->readerSurface());
+        if(surface && QMetaObject::invokeMethod(surface,"tabTransferUiBlockReason",Q_RETURN_ARG(QVariant,reason))
+            && reason.toString().isEmpty() && surface)QMetaObject::invokeMethod(surface,"closeAfterTabTransfer");
     }
 }
 }
@@ -32,15 +34,7 @@ QQuickWindow *ReaderWindowFactory::createWindow(const QUrl &url,int page,double 
     window->setProperty("requestedPage",page);
     window->setProperty("requestedY",y);
     if(m_renderTrace)RenderTrace::Window::attach(window,m_renderTrace);
-    connect(workspace,&WorkspaceController::newWindowRequested,this,[this](const QUrl &file,int targetPage,double targetY){createWindow(file,targetPage,targetY);});
-    const QPointer<WorkspaceController> owner(workspace);
-    const QPointer<QQuickWindow> ownerWindow(window);
-    connect(workspace,&WorkspaceController::detachTabRequested,this,[this,owner,ownerWindow](ReaderController *reader,qulonglong generation) {
-        if(owner && ownerWindow)detachTab(owner,ownerWindow,reader,generation);
-    });
-    connect(workspace,&WorkspaceController::moveTabToWindowRequested,this,[this,owner,ownerWindow](WorkspaceController *target,ReaderController *reader,qulonglong generation,ReaderController *before) {
-        if(owner && ownerWindow)moveToWindow(owner,ownerWindow,target,reader,generation,before);
-    });
+    connectWorkspace(workspace,window);
     connect(window,&QQuickWindow::closing,engine,[engine,window]{
         QTimer::singleShot(0,engine,[engine,window]{if(!window->isVisible())engine->deleteLater();});
     });
@@ -92,4 +86,19 @@ void ReaderWindowFactory::moveToWindow(WorkspaceController *source,QQuickWindow 
     const auto error=origin->transferTabTo(target,reader,before,&emptySource);
     if(!error.isEmpty()){if(origin)emit origin->tabTransferFailed(error);return;}
     finishTransfer(origin,oldWindow,window,emptySource);
+}
+
+void ReaderWindowFactory::connectWorkspace(WorkspaceController *workspace,QQuickWindow *window) {
+    connect(workspace,&WorkspaceController::newWindowRequested,this,[this](const QUrl &file,int targetPage,double targetY){createWindow(file,targetPage,targetY);});
+    const QPointer<WorkspaceController> owner(workspace);
+    const QPointer<QQuickWindow> ownerWindow(window);
+    connect(workspace,&WorkspaceController::detachTabRequested,this,[this,owner,ownerWindow](ReaderController *reader,qulonglong generation) {
+        if(owner && ownerWindow)detachTab(owner,ownerWindow,reader,generation);
+    });
+    connect(workspace,&WorkspaceController::moveTabToWindowRequested,this,[this,owner,ownerWindow](WorkspaceController *target,ReaderController *reader,qulonglong generation,ReaderController *before) {
+        if(owner && ownerWindow)moveToWindow(owner,ownerWindow,target,reader,generation,before);
+    });
+    connect(workspace,&WorkspaceController::paneWorkspaceCreated,this,[this,ownerWindow](WorkspaceController *pane) {
+        if(ownerWindow)connectWorkspace(pane,ownerWindow);
+    });
 }

@@ -8,7 +8,15 @@ ToolButton {
     property bool fitLabel: false
     property bool mainLabel: false
     readonly property real labelledWidth: labelProbe.item ? Math.ceil(labelProbe.item.implicitWidth) + 1 : 34
-    property var theme: ApplicationWindow.window ? ApplicationWindow.window.colors : null
+    property var theme: {
+        // Each reading surface may use a different appearance in the same window.
+        let item=parent;
+        while(item) {
+            if(typeof item.colors !== "undefined")return item.colors;
+            item=item.parent;
+        }
+        return ApplicationWindow.window ? ApplicationWindow.window.colors : null;
+    }
     implicitWidth: display === AbstractButton.IconOnly ? (fitLabel ? 34 : 32) : fitLabel ? labelledWidth : implicitContentWidth + 18
     implicitHeight: 32
     hoverEnabled: true

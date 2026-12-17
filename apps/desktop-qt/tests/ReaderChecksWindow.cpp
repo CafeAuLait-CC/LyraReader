@@ -17,7 +17,7 @@ void ReaderChecks::securePdfPasswordPromptRetriesTheSharedTypedFailure() {
     QVERIFY(QFile::copy(root+"/tests/fixtures/"+fixture,path));
     QFile source(path);QVERIFY(source.open(QIODevice::ReadOnly));const auto original=source.readAll();source.close();
     NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;
-    window->setProperty("reduceMotion",true);window->setProperty("appearance",dark?"dark":"light");
+    readerSurfaceForTest(window)->setProperty("reduceMotion",true);readerSurfaceForTest(window)->setProperty("appearance",dark?"dark":"light");
     if(dark)window->resize(640,520);
     view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));
     auto *prior=view.workspace.activeReader();QTRY_VERIFY(prior->pageCount()==3 && !prior->pendingCommands());
@@ -33,7 +33,7 @@ void ReaderChecks::securePdfPasswordPromptRetriesTheSharedTypedFailure() {
     QTRY_COMPARE(prompt->property("width").toInt(),window->width());
     QTRY_COMPARE(prompt->property("height").toInt(),window->height());
     QCOMPARE(field->width(),352.);QCOMPARE(field->height(),42.);
-    QVERIFY(!window->property("readerKeyboardEnabled").toBool());
+    QVERIFY(!readerSurfaceForTest(window)->property("readerKeyboardEnabled").toBool());
     QVERIFY(!window->findChild<QObject *>("pdfPasswordCancel"));
     QSignalSpy opened(prompt,SIGNAL(opened()));QVERIFY(opened.isValid());
     const auto generation=reader->documentGeneration();
@@ -72,7 +72,7 @@ void ReaderChecks::securePdfPasswordPromptRetiresItsOwnerAndLateResults() {
     QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Cannot assign).*"));
     ReadingPreferenceGuard preferences;QTemporaryDir scratch;QVERIFY(scratch.isValid());
     const auto path=scratch.filePath("synthetic-password.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/password-protected.pdf",path));
-    NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->setProperty("reduceMotion",true);
+    NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;readerSurfaceForTest(window)->setProperty("reduceMotion",true);
     view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));auto *prior=view.workspace.activeReader();
     QTRY_VERIFY(prior->pageCount()==3 && !prior->pendingCommands());
     view.workspace.openFile(QUrl::fromLocalFile(path));QPointer<ReaderController> reader=view.workspace.activeReader();
@@ -121,8 +121,8 @@ void ReaderChecks::securePasswordScreenAttachesAfterLaunchAndKeepsOtherWindowsRe
     NativeCorpus::Viewer other;QVERIFY(other.window);
     other.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));
     auto *otherReader=other.workspace.activeReader();QTRY_VERIFY(otherReader->pageCount()==3 && !otherReader->pendingCommands());
-    QVERIFY(QMetaObject::invokeMethod(other.window,"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,0)));
-    QTRY_COMPARE(other.window->property("currentPage").toInt(),2);
+    QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(other.window),"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,0)));
+    QTRY_COMPARE(readerSurfaceForTest(other.window)->property("currentPage").toInt(),2);
     QVERIFY(screen->property("visible").toBool());QVERIFY(reader->passwordRequired());
     auto *otherScreen=other.window->findChild<QObject *>("pdfPasswordScreen");QVERIFY(otherScreen);
     QVERIFY(!otherScreen->property("visible").toBool());
@@ -190,19 +190,19 @@ void ReaderChecks::prereadingPoliciesConsumeTheExplicitTaskWithoutSendingItOnCom
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
         QCOMPARE(view.workspace.aiPrereadingPolicy(),policy.isValid()?policy:QVariant("ask"));
-        window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-prereading"}});
-        window->setProperty("reduceMotion",true);
-        if(policy.toString()=="always" && review)window->setProperty("appearance","dark");
+        readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-prereading"}});
+        readerSurfaceForTest(window)->setProperty("reduceMotion",true);
+        if(policy.toString()=="always" && review)readerSurfaceForTest(window)->setProperty("appearance","dark");
         QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
         const bool noPrior=route=="summary" || route=="translation";
-        QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,noPrior?route:QString("chat"))));
-        if(route=="translation")window->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",20}});
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openAiWorkspace",Q_ARG(QVariant,noPrior?route:QString("chat"))));
+        if(route=="translation")readerSurfaceForTest(window)->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",20}});
         reader->setAiInput("question","What is the synthetic contribution?");
         auto *panel=window->findChild<QObject *>("aiPanel");auto *choice=window->findChild<QObject *>("documentReadingPopup");
         auto *taskReview=window->findChild<QQuickWindow *>("aiTaskReviewWindow");QVERIFY(panel && choice && taskReview);
         QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));
         if(route=="invalid") {
-            QTRY_VERIFY(window->property("operationStatus").toString().contains("prereading preference"));
+            QTRY_VERIFY(readerSurfaceForTest(window)->property("operationStatus").toString().contains("prereading preference"));
             QVERIFY(!choice->property("visible").toBool());QCOMPARE(server.requests.size(),0);QCOMPARE(saved.value(key),policy);return;
         }
         const auto sendReview=[&] {
@@ -250,10 +250,10 @@ void ReaderChecks::prereadingPoliciesConsumeTheExplicitTaskWithoutSendingItOnCom
                     {"document_knowledge_text",QVariant{}},{"document_knowledge_pages",QVariantList{}}});
                 else {
                     const auto state=reader->documentReading();
-                    window->setProperty("credentialReadId",12345.);window->setProperty("pendingAiReader",QVariant::fromValue(reader));
-                    window->setProperty("pendingAiPlan",state.value("plan"));window->setProperty("pendingAiPurpose","document-reading");window->setProperty("pendingAiToken",state.value("token"));
+                    readerSurfaceForTest(window)->setProperty("credentialReadId",12345.);readerSurfaceForTest(window)->setProperty("pendingAiReader",QVariant::fromValue(reader));
+                    readerSurfaceForTest(window)->setProperty("pendingAiPlan",state.value("plan"));readerSurfaceForTest(window)->setProperty("pendingAiPurpose","document-reading");readerSurfaceForTest(window)->setProperty("pendingAiToken",state.value("token"));
                     QVERIFY(QMetaObject::invokeMethod(choice,"close"));
-                    QCOMPARE(window->property("credentialReadId").toDouble(),-1.);
+                    QCOMPARE(readerSurfaceForTest(window)->property("credentialReadId").toDouble(),-1.);
                     emit view.workspace.credentials()->finished(12345,"read","synthetic-unused-secret",{});
                 }
                 QTRY_VERIFY(!choice->property("visible").toBool());QTRY_VERIFY(!reader->loading() && !reader->pendingCommands());
@@ -304,8 +304,8 @@ void ReaderChecks::failedPrereadingNeedsAnotherExplicitChoiceAndNeverReplaysTheQ
         server.responses.append({{MockChatServer::delta({{"content","SYNTHETIC_EXPLICIT_ANSWER [p.1]"}}),QByteArray("data: [DONE]\n\n")},15,200});
         QTemporaryDir scratch;const auto path=scratch.filePath("synthetic-prereading-failure.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
-        QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-failure"}});
-        QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"chat")));
+        QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-failure"}});
+        QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openAiWorkspace",Q_ARG(QVariant,"chat")));
         reader->setAiInput("question","An explicitly retained synthetic question");auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);
         QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("failed"));
         QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(server.requests.size(),1);QTest::qWait(60);QCOMPARE(server.requests.size(),1);
@@ -317,11 +317,11 @@ void ReaderChecks::failedPrereadingNeedsAnotherExplicitChoiceAndNeverReplaysTheQ
             // The real Retry control stays disabled while deferred local work is
             // pending. Do not bypass its admission by invoking prepare directly.
             QTRY_VERIFY2(retryButton->isVisible() && retryButton->isEnabled(),qPrintable(QString("Retry admission: %1; pending=%2; %3")
-                .arg(reader->documentReading().value("phase").toString()).arg(reader->pendingCommands()).arg(window->property("operationStatus").toString())));
+                .arg(reader->documentReading().value("phase").toString()).arg(reader->pendingCommands()).arg(readerSurfaceForTest(window)->property("operationStatus").toString())));
             QVERIFY(QMetaObject::invokeMethod(retryButton,"clicked"));
             QTRY_VERIFY2(reader->documentReading().value("ready").toBool(),qPrintable(QString("Retry result: %1; pending=%2; %3; %4")
                 .arg(reader->documentReading().value("phase").toString()).arg(reader->pendingCommands())
-                .arg(reader->documentReading().value("message").toString()).arg(window->property("operationStatus").toString())));
+                .arg(reader->documentReading().value("message").toString()).arg(readerSurfaceForTest(window)->property("operationStatus").toString())));
             QTRY_COMPARE(reader->pendingCommands(),0);
             QTest::qWait(60);QCOMPARE(server.requests.size(),2);QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));
         } else QVERIFY(QMetaObject::invokeMethod(choice,"continueWithout"));
@@ -361,7 +361,7 @@ void ReaderChecks::chatGptSignInIsExplicitAndCancellationSavesNoAccount() {
             capturedChatGptUrl.clear();
         });
 
-        QVERIFY(QMetaObject::invokeMethod(view.window, "showSettings"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window), "showSettings"));
         auto *settings = view.window->findChild<QQuickWindow *>("settingsWindow");
         QVERIFY(settings);
         QTRY_VERIFY(settings->isVisible());
@@ -556,8 +556,8 @@ void ReaderChecks::settingsConnectionChoiceKeepsHiddenProviderDraftsAndCredentia
         workspace.setPreference("ai",initial);workspace.setPreference("auxiliarySettingsGeometry",QVariantMap{{"width",dark?360:560},{"height",dark?580:650}});
         engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());
         engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
-        const auto close=qScopeGuard([&]{window->close();});window->setProperty("appearance",dark?"dark":"light");window->setProperty("reduceMotion",dark);
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());
+        const auto close=qScopeGuard([&]{window->close();});readerSurfaceForTest(window)->setProperty("appearance",dark?"dark":"light");readerSurfaceForTest(window)->setProperty("reduceMotion",dark);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());
         auto *picker=visualItem(settings->contentItem(),"settingsAiConnectionMode");QVERIFY(picker);QCOMPARE(picker->property("currentIndex").toInt(),-1);
         auto *indicator=visualItem(picker,"settingsAiConnectionModeIndicator");QVERIFY(indicator && !indicator->isVisible());
         auto *provider=visualItem(settings->contentItem(),"settingsApiProvider"),*cloud=visualItem(settings->contentItem(),"settingsChatGptProvider");QVERIFY(provider && cloud);QVERIFY(provider->isVisible() && cloud->isVisible());
@@ -568,11 +568,11 @@ void ReaderChecks::settingsConnectionChoiceKeepsHiddenProviderDraftsAndCredentia
         QTRY_COMPARE(accounts->connectionMode(),QString("chatGPT"));QTRY_VERIFY(!provider->isVisible() && cloud->isVisible());QVERIFY(secret->property("text").toString().isEmpty());
         QTRY_VERIFY(indicator->isVisible());QTRY_VERIFY(qAbs(indicator->x()-(3+picker->property("cellWidth").toDouble()+4))<.5);
         QCOMPARE(vault->requests.size(),0);QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
-        const auto value=window->property("aiSettings");const auto current=value.metaType()==QMetaType::fromType<QJSValue>()?value.value<QJSValue>().toVariant().toMap():value.toMap();
+        const auto value=readerSurfaceForTest(window)->property("aiSettings");const auto current=value.metaType()==QMetaType::fromType<QJSValue>()?value.value<QJSValue>().toVariant().toMap():value.toMap();
         QCOMPARE(current,initial);QCOMPARE(workspace.preference("ai",{}).toMap(),initial);QCOMPARE(vault->requests.size(),0);
         saved.sync();QCOMPARE(saved.value("chatGptPlan/accounts").toList(),roster);QVERIFY(saved.value("chatGptPlan/useForSelection").toBool());QVERIFY(!saved.value("chatGptPlan/useForChat").toBool());
         QSignalSpy reopenedFrames(settings,&QQuickWindow::frameSwapped);
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));QTRY_VERIFY(settings->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());
         // A remapped Wayland window can be visible before its new swapchain exists.
         // Capture only after an exposed frame, rather than forcing grabWindow into
         // the surface teardown/recreation boundary.
@@ -600,9 +600,9 @@ void ReaderChecks::unifiedConnectionRoutesEveryPreviewWithoutSendingOrFallingBac
         const auto path=scratch.filePath("synthetic-unified-preview.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
-        window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-api-model"},{"imageInput",true},{"temperature",std::numeric_limits<double>::quiet_NaN()},{"maxTokens",QVariantMap{{"future",true}}},{"reasoningMode","high"},{"reasoningEncoding","thinking"}});
-        QVERIFY(QMetaObject::invokeMethod(window,"showAiPanel",Q_ARG(QVariant,true)));auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);
-        window->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",17}});
+        readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-api-model"},{"imageInput",true},{"temperature",std::numeric_limits<double>::quiet_NaN()},{"maxTokens",QVariantMap{{"future",true}}},{"reasoningMode","high"},{"reasoningEncoding","thinking"}});
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showAiPanel",Q_ARG(QVariant,true)));auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);
+        readerSurfaceForTest(window)->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",17}});
         struct Case {QString view;int action;QString scope;bool inplace=false;};
         for(const auto &entry:QList<Case>{{"summary",1,{}},{"summary",5,{}},{"summary",2,{}},{"summary",0,{}},{"chat",4,{}},{"translation",3,"selection"},{"translation",3,"document"},{"translation",3,"selection",true}}) {
             reader->setAiInput("view",entry.view);reader->setAiInput("action",entry.action);
@@ -617,7 +617,7 @@ void ReaderChecks::unifiedConnectionRoutesEveryPreviewWithoutSendingOrFallingBac
             for(const auto &part:parts){const auto body=QJsonDocument::fromJson(part.toMap().value("wire_body").toString().toUtf8()).object();QVERIFY(body.value("stream").toBool());QVERIFY(!body.value("store").toBool());QVERIFY(!body.contains("temperature"));QVERIFY(!body.contains("max_tokens"));QVERIFY(!body.contains("max_output_tokens"));}
             reader->invalidateAiPlan();QCOMPARE(server.requests.size(),0);
         }
-        QVERIFY(QMetaObject::invokeMethod(window,"openDocumentReading"));auto *reading=window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openDocumentReading"));auto *reading=window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);
         QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));
         QCOMPARE(reader->documentReading().value("plan").toMap().value("chatgpt_account").toString(),QString("synthetic-unified"));reader->stopDocumentReading();QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(QMetaObject::invokeMethod(reading,"close"));
         QVERIFY(reader->captureAiRegion(0,{{"x",60},{"y",55},{"width",420},{"height",180}},1));QTRY_VERIFY(!reader->aiRegion().value("image_png").toString().isEmpty());QTRY_VERIFY(!reader->hasUnsavedReadingNotes() && !reader->pendingCommands());
@@ -625,15 +625,15 @@ void ReaderChecks::unifiedConnectionRoutesEveryPreviewWithoutSendingOrFallingBac
         reader->setAiRegionQuestion("Explain this synthetic region");QTRY_VERIFY(!reader->hasUnsavedReadingNotes() && !reader->pendingCommands());
         QVERIFY(QMetaObject::invokeMethod(card,"prepare"));QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(reader->aiState().value("plan").toMap().value("chatgpt_account").toString(),QString("synthetic-unified"));
         const auto official=reader->aiState().value("plan").toMap();saved.setValue("chatGptPlan/connectionMode","apiKey");saved.sync();
-        QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QVERIFY(window->property("operationStatus").toString().contains("settings changed"));QCOMPARE(accounts->connectionMode(),QString("apiKey"));
-        QVERIFY(!reader->aiState().contains("plan"));QVERIFY(QMetaObject::invokeMethod(window,"sendAi",Q_ARG(QVariant,QVariant::fromValue(reader)),Q_ARG(QVariant,official),Q_ARG(QVariant,QString()),Q_ARG(QVariant,QString())));
-        QCOMPARE(window->property("credentialReadId").toDouble(),-1.);QVERIFY(!reader->aiState().value("running").toBool());
-        window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-api-model"},{"imageInput",true},{"temperature",.8},{"maxTokens",1024},{"reasoningMode","default"},{"reasoningEncoding","none"}});
+        QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QVERIFY(readerSurfaceForTest(window)->property("operationStatus").toString().contains("settings changed"));QCOMPARE(accounts->connectionMode(),QString("apiKey"));
+        QVERIFY(!reader->aiState().contains("plan"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"sendAi",Q_ARG(QVariant,QVariant::fromValue(reader)),Q_ARG(QVariant,official),Q_ARG(QVariant,QString()),Q_ARG(QVariant,QString())));
+        QCOMPARE(readerSurfaceForTest(window)->property("credentialReadId").toDouble(),-1.);QVERIFY(!reader->aiState().value("running").toBool());
+        readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-api-model"},{"imageInput",true},{"temperature",.8},{"maxTokens",1024},{"reasoningMode","default"},{"reasoningEncoding","none"}});
         QVERIFY(QMetaObject::invokeMethod(card,"prepare"));QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(reader->aiState().value("plan").toMap().value("model").toString(),QString("synthetic-api-model"));
         // Choosing a disconnected plan must not silently fall back to the local API.
         saved.setValue("chatGptPlan/accounts",QVariantList{});saved.sync();QVERIFY(accounts->selectConnectionMode("chatGPT"));
         reader->setAiInput("view","chat");QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(!reader->aiState().contains("plan"));
-        QVERIFY(window->property("operationStatus").toString().contains("Sign in"));QCOMPARE(server.requests.size(),0);
+        QVERIFY(readerSurfaceForTest(window)->property("operationStatus").toString().contains("Sign in"));QCOMPARE(server.requests.size(),0);
         saved.setValue("chatGptPlan/connectionMode",QVariantMap{{"unknown",true}});saved.sync();QVERIFY(accounts->refreshConnection());
         QVERIFY(!panel->property("chatConfigured").toBool());QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QVERIFY(!reader->aiState().contains("plan"));QCOMPARE(server.requests.size(),0);
     }
@@ -644,11 +644,11 @@ void ReaderChecks::unifiedConnectionKeepsNotePreviewsReviewedAndLocalEditingAvai
         MockChatServer server;QVERIFY(server.listen());server.responses.append({{MockChatServer::delta({{"content","Synthetic completed discussion [p.1]"}}),QByteArray("data: [DONE]\n\n")},5,200});
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("synthetic-unified-notes.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
-        const QVariantMap settings{{"baseUrl",server.baseUrl()},{"model","synthetic-note-model"}};window->setProperty("aiSettings",settings);
+        const QVariantMap settings{{"baseUrl",server.baseUrl()},{"model","synthetic-note-model"}};readerSurfaceForTest(window)->setProperty("aiSettings",settings);
         QVERIFY(reader->captureAiRegion(0,{{"x",60},{"y",55},{"width",420},{"height",180}},1));QTRY_VERIFY(!reader->aiRegion().value("image_png").toString().isEmpty());
         const auto region=reader->aiRegion().value("history_id").toString();QVERIFY(reader->saveAiRegionNote());QTRY_COMPARE(reader->pendingCommands(),0);
         QVERIFY(reader->setRegionNoteDraft(region,"Original manually saved ideas"));QVERIFY(reader->saveRegionNoteDraft());QTRY_COMPARE(reader->pendingCommands(),0);
-        QVERIFY(QMetaObject::invokeMethod(window,"openRegionNotes"));auto *regionNotes=window->findChild<QObject *>("regionNotes");QVERIFY(regionNotes);QVERIFY(QMetaObject::invokeMethod(regionNotes,"load",Q_ARG(QVariant,region)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openRegionNotes"));auto *regionNotes=window->findChild<QObject *>("regionNotes");QVERIFY(regionNotes);QVERIFY(QMetaObject::invokeMethod(regionNotes,"load",Q_ARG(QVariant,region)));
         auto *keep=regionNotes->findChild<QObject *>("keepRegionKnowledgeNote");QVERIFY(keep);QTRY_VERIFY(keep->property("enabled").toBool());QVERIFY(QMetaObject::invokeMethod(keep,"clicked"));
         auto *notes=window->findChild<QObject *>("aiReadingNotes");QVERIFY(notes);QTRY_COMPARE(notes->property("note").toMap().value("content").toString(),QString("Original manually saved ideas"));const auto noteId=notes->property("note").toMap().value("id").toString();QVERIFY(QMetaObject::invokeMethod(notes,"close"));
         reader->setAiRegionQuestion("Explain the synthetic fixture");QTRY_VERIFY(!reader->hasUnsavedReadingNotes() && !reader->pendingCommands());reader->prepareAiRegion(settings);QTRY_COMPARE(reader->pendingCommands(),0);
@@ -660,7 +660,7 @@ void ReaderChecks::unifiedConnectionKeepsNotePreviewsReviewedAndLocalEditingAvai
         // reached admission without sending synthetic discussion to a provider.
         const auto folder=QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).filePath("chatgpt-accounts");QVERIFY(QDir().mkpath(folder));const auto hash=QString::fromLatin1(QCryptographicHash::hash(QByteArray("synthetic-note-plan"),QCryptographicHash::Sha256).toHex());QLockFile lock(QDir(folder).filePath("chatgpt-"+hash+".lock"));lock.setStaleLockTime(0);QVERIFY(lock.tryLock(0));
         QVERIFY(!accounts->send(reader,plan,{}));QVERIFY(accounts->status().contains("being updated"));QVERIFY(!accounts->busy());
-        window->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",17}});auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);QVERIFY(QMetaObject::invokeMethod(panel,"prepareReadingNoteUpdate",Q_ARG(QVariant,noteId)));QTRY_COMPARE(reader->pendingCommands(),0);
+        readerSurfaceForTest(window)->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",17}});auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);QVERIFY(QMetaObject::invokeMethod(panel,"prepareReadingNoteUpdate",Q_ARG(QVariant,noteId)));QTRY_COMPARE(reader->pendingCommands(),0);
         plan=reader->aiState().value("plan").toMap();QCOMPARE(plan.value("kind").toString(),QString("reading_note_suggestion"));QCOMPARE(plan.value("chatgpt_account").toString(),QString("synthetic-note-plan"));
         QVERIFY(!accounts->send(reader,plan,{}));QVERIFY(accounts->status().contains("being updated"));QCOMPARE(server.requests.size(),1);
         saved.setValue("chatGptPlan/connectionMode",QVariantList{"unknown"});saved.sync();QVERIFY(accounts->refreshConnection());QVERIFY(!reader->aiState().contains("plan"));
@@ -686,15 +686,15 @@ void ReaderChecks::changingConnectionRetiresAllWindowsTabsAndLateCredentialInten
         // Simulate the asynchronous credential boundary with a loopback plan. If the
         // old intent survived, its reply could start a real mock HTTP request.
         const auto id=workspace.credentials()->read(server.baseUrl());QCOMPARE(vault->requests.size(),1);
-        window->setProperty("credentialReadId",double(id));window->setProperty("pendingAiReader",QVariant::fromValue(reader));window->setProperty("pendingAiPlan",old);
+        readerSurfaceForTest(window)->setProperty("credentialReadId",double(id));readerSurfaceForTest(window)->setProperty("pendingAiReader",QVariant::fromValue(reader));readerSurfaceForTest(window)->setProperty("pendingAiPlan",old);
         QVERIFY(accounts->selectConnectionMode("chatGPT"));
-        QCOMPARE(window->property("credentialReadId").toDouble(),-1.);QVERIFY(!window->property("pendingAiReader").value<QObject *>());
+        QCOMPARE(readerSurfaceForTest(window)->property("credentialReadId").toDouble(),-1.);QVERIFY(!readerSurfaceForTest(window)->property("pendingAiReader").value<QObject *>());
         for(auto *value:{reader,tab,peer})QVERIFY(!value->aiState().contains("plan"));
         QVERIFY(term->state().isEmpty());QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("idle"));
         QCOMPARE(reader->aiState().value("input").toMap().value("question").toString(),QString("Keep this unsent draft"));
         vault->reply(0,"SYNTHETIC_LATE_KEY");QTest::qWait(100);QVERIFY(!reader->aiState().value("running").toBool());QCOMPARE(server.requests.size(),0);
         // Even a retained API plan cannot start or request a new credential in plan mode.
-        QVERIFY(QMetaObject::invokeMethod(window,"sendAi",Q_ARG(QVariant,QVariant::fromValue(reader)),Q_ARG(QVariant,old),Q_ARG(QVariant,QString()),Q_ARG(QVariant,QString())));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"sendAi",Q_ARG(QVariant,QVariant::fromValue(reader)),Q_ARG(QVariant,old),Q_ARG(QVariant,QString()),Q_ARG(QVariant,QString())));
         QCOMPARE(vault->requests.size(),1);QCOMPARE(server.requests.size(),0);
     }
 
@@ -712,8 +712,8 @@ void ReaderChecks::chatGptSettingsLabelsFitTheSmallestRestorableWindow() {
         const auto previous = view.workspace.preference(key, {});
         const auto restore = qScopeGuard([&] { view.workspace.setPreference(key, previous); });
         view.workspace.setPreference(key, QVariantMap{{"width", 360}, {"height", 580}});
-        QVERIFY(view.window->setProperty("appearance", appearance));
-        QVERIFY(QMetaObject::invokeMethod(view.window, "showSettings"));
+        QVERIFY(readerSurfaceForTest(view.window)->setProperty("appearance", appearance));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window), "showSettings"));
         auto *settings = view.window->findChild<QQuickWindow *>("settingsWindow");
         QVERIFY(settings);
         QTRY_VERIFY(settings->isVisible());
@@ -756,7 +756,7 @@ void ReaderChecks::chatGptModelReloadKeepsTheSavedConnectionWhenAnotherProcessOw
         accounts->selectAccount(id);
         QVERIFY(accounts->connected());QVERIFY(accounts->models().isEmpty());
         view.workspace.setPreference("auxiliarySettingsGeometry",QVariantMap{{"width",360},{"height",580}});
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));
         auto *window=view.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(window);
         QTRY_VERIFY(window->isVisible());QTRY_COMPARE(window->width(),360);
         auto *reload=visualItem(window->contentItem(),"reloadChatGptModels");
@@ -820,11 +820,11 @@ void ReaderChecks::chatGptPreviewCannotFallBackToANonChatGptConnection() {
         QVERIFY(body.value("store").isBool() && !body.value("store").toBool());
         QVERIFY(body.value("input").isArray());
 
-        QVERIFY(QMetaObject::invokeMethod(view.window, "sendAi", Q_ARG(QVariant, QVariant::fromValue(reader)),
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window), "sendAi", Q_ARG(QVariant, QVariant::fromValue(reader)),
                                          Q_ARG(QVariant, plan), Q_ARG(QVariant, QString()),
                                          Q_ARG(QVariant, QString())));
-        QCOMPARE(view.window->property("credentialReadId").toDouble(), -1.0);
-        QVERIFY(view.window->property("operationStatus").toString().contains("Check the ChatGPT connection"));
+        QCOMPARE(readerSurfaceForTest(view.window)->property("credentialReadId").toDouble(), -1.0);
+        QVERIFY(readerSurfaceForTest(view.window)->property("operationStatus").toString().contains("Check the ChatGPT connection"));
         QVERIFY(!reader->aiState().value("running").toBool());
 
         auto *accounts = view.workspace.chatGptAccounts();
@@ -872,7 +872,7 @@ void ReaderChecks::chatGptSelectionPreservesTheReviewedPassage() {
                             {"reasoning_mode", "default"}, {"reasoning_encoding", "none"}};
         const QVariantMap options{{"kind", readingKind}, {"detail", "Standard"}};
         reader->prepareAi(request, {}, options);
-        QVERIFY(view.window->setProperty("selection", QVariantMap{{"page", 0}, {"start", 23}, {"end", 24}}));
+        QVERIFY(readerSurfaceForTest(view.window)->setProperty("selection", QVariantMap{{"page", 0}, {"start", 23}, {"end", 24}}));
         QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(), 0, 10000);
         const auto state = reader->aiState();
         const auto plan = state.value("plan").toMap();
@@ -971,10 +971,10 @@ void ReaderChecks::chatGptRegionPreviewFreezesThePngAndRetiresAnOldAccount() {
         }
         QCOMPARE(imageCount, 1);
 
-        QVERIFY(QMetaObject::invokeMethod(view.window, "sendAi", Q_ARG(QVariant, QVariant::fromValue(reader)),
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window), "sendAi", Q_ARG(QVariant, QVariant::fromValue(reader)),
                                          Q_ARG(QVariant, plan), Q_ARG(QVariant, QString()), Q_ARG(QVariant, QString())));
-        QCOMPARE(view.window->property("credentialReadId").toDouble(), -1.0);
-        QVERIFY(view.window->property("operationStatus").toString().contains("Check the ChatGPT connection"));
+        QCOMPARE(readerSurfaceForTest(view.window)->property("credentialReadId").toDouble(), -1.0);
+        QVERIFY(readerSurfaceForTest(view.window)->property("operationStatus").toString().contains("Check the ChatGPT connection"));
         QVERIFY(!reader->aiState().value("running").toBool());
     }
 
@@ -1068,11 +1068,11 @@ void ReaderChecks::chatGptBackgroundReadingUsesTheReviewedConnectionAndStopsOnPr
         QCOMPARE(plan.value("endpoint").toString(), QString("https://api.openai.com/v1/responses"));
         const auto token = state.value("token").toString();
         QVERIFY(!token.isEmpty());
-        QVERIFY(QMetaObject::invokeMethod(view.window, "sendAi", Q_ARG(QVariant, QVariant::fromValue(reader)),
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window), "sendAi", Q_ARG(QVariant, QVariant::fromValue(reader)),
                                          Q_ARG(QVariant, plan), Q_ARG(QVariant, QString("document-reading")),
                                          Q_ARG(QVariant, token)));
-        QCOMPARE(view.window->property("credentialReadId").toDouble(), -1.0);
-        QVERIFY(view.window->property("operationStatus").toString().contains("Check the ChatGPT connection"));
+        QCOMPARE(readerSurfaceForTest(view.window)->property("credentialReadId").toDouble(), -1.0);
+        QVERIFY(readerSurfaceForTest(view.window)->property("operationStatus").toString().contains("Check the ChatGPT connection"));
         QCOMPARE(reader->documentReading().value("phase").toString(), QString("preview"));
         QVERIFY(QMetaObject::invokeMethod(accounts, "profileChanged"));
         QTRY_COMPARE_WITH_TIMEOUT(reader->documentReading().value("phase").toString(), QString("idle"), 10000);
@@ -1127,10 +1127,10 @@ void ReaderChecks::chatGptInplaceTranslationKeepsItsPreparedAccount() {
         QVERIFY(!plan.value("translation_rows").toList().isEmpty());
         QVERIFY(reader->translationOverlays().isEmpty());
 
-        QVERIFY(QMetaObject::invokeMethod(view.window, "sendAi", Q_ARG(QVariant, QVariant::fromValue(reader)),
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window), "sendAi", Q_ARG(QVariant, QVariant::fromValue(reader)),
                                          Q_ARG(QVariant, plan), Q_ARG(QVariant, QString()), Q_ARG(QVariant, QString())));
-        QCOMPARE(view.window->property("credentialReadId").toDouble(), -1.0);
-        QVERIFY(view.window->property("operationStatus").toString().contains("Check the ChatGPT connection"));
+        QCOMPARE(readerSurfaceForTest(view.window)->property("credentialReadId").toDouble(), -1.0);
+        QVERIFY(readerSurfaceForTest(view.window)->property("operationStatus").toString().contains("Check the ChatGPT connection"));
         QVERIFY(QMetaObject::invokeMethod(accounts, "profileChanged"));
         QTRY_COMPARE(reader->pendingCommands(), 0);
         QVERIFY(!reader->aiState().contains("plan"));
@@ -1164,10 +1164,10 @@ void ReaderChecks::chatGptLayeredSummaryBatchRequiresTheReviewedConnection() {
         QCOMPARE(plan.value("endpoint").toString(), QString("https://api.openai.com/v1/responses"));
         QCOMPARE(plan.value("parts").toList().size(), 3);
 
-        QVERIFY(QMetaObject::invokeMethod(view.window, "sendAi", Q_ARG(QVariant, QVariant::fromValue(reader)),
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window), "sendAi", Q_ARG(QVariant, QVariant::fromValue(reader)),
                                          Q_ARG(QVariant, plan), Q_ARG(QVariant, QString()), Q_ARG(QVariant, QString())));
-        QCOMPARE(view.window->property("credentialReadId").toDouble(), -1.0);
-        QVERIFY(view.window->property("operationStatus").toString().contains("Check the ChatGPT connection"));
+        QCOMPARE(readerSurfaceForTest(view.window)->property("credentialReadId").toDouble(), -1.0);
+        QVERIFY(readerSurfaceForTest(view.window)->property("operationStatus").toString().contains("Check the ChatGPT connection"));
         QVERIFY(QMetaObject::invokeMethod(accounts, "profileChanged"));
         QTRY_COMPARE(reader->pendingCommands(), 0);
         QVERIFY(!reader->aiState().contains("plan"));
@@ -1175,7 +1175,7 @@ void ReaderChecks::chatGptLayeredSummaryBatchRequiresTheReviewedConnection() {
     }
 
 void ReaderChecks::objectDragKeepsTheColourBehindTransparentPixels() {
-        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("alpha-drag.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->setProperty("paperAppearance","original");view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(!reader->loading() && reader->pageCount()==1 && !reader->pendingCommands());QVERIFY(QMetaObject::invokeMethod(window,"setSecondaryRow",Q_ARG(QVariant,"edit"),Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(settleReaderViewport(window));const auto model=reader->data().value("content_objects").toMap();QVariantMap title;for(const auto &v:model.value("items").toList())if(v.toMap().value("text").toString().contains("LyraReader fixture")){title=v.toMap();break;}QVERIFY(!title.isEmpty());const auto b=title.value("bounds").toMap();const QRectF bounds(b.value("x").toDouble(),b.value("y").toDouble(),b.value("width").toDouble(),b.value("height").toDouble());auto *drag=window->findChild<ContentDragItem *>("contentDragPreview");auto *pointer=visualItem(window->contentItem(),"contentPointer0");QVERIFY(drag && pointer);const auto colour=[&]{const auto image=window->grabWindow();if(image.isNull())return QColor();const auto p=pointer->mapToScene(QPointF(371,261)*window->property("zoom").toDouble());return image.pixelColor(qRound(p.x()*image.width()/window->width()),qRound(p.y()*image.height()/window->height()));};QTRY_VERIFY(colour().red()>100 && colour().green()<150);const auto original=colour();drag->prepare(0,title.value("id").toString(),model.value("revision").toString(),bounds);const auto region=bounds.adjusted(-2,-2,2,2);drag->setOffset(QPointF(370-region.x(),260-region.y()));QTRY_COMPARE_WITH_TIMEOUT(drag->status(),1,15000);QTest::qWait(100);const auto painted=colour();qInfo()<<"Transparent drag sample"<<original<<painted;QVERIFY2(qAbs(painted.red()-original.red())<6 && qAbs(painted.green()-original.green())<6 && qAbs(painted.blue()-original.blue())<6,"Transparent margins must preserve the coloured page below the dragged object");drag->cancel();QVERIFY(!reader->hasUnsavedChanges());
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("alpha-drag.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;readerSurfaceForTest(window)->setProperty("paperAppearance","original");view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(!reader->loading() && reader->pageCount()==1 && !reader->pendingCommands());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setSecondaryRow",Q_ARG(QVariant,"edit"),Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(settleReaderViewport(window));const auto model=reader->data().value("content_objects").toMap();QVariantMap title;for(const auto &v:model.value("items").toList())if(v.toMap().value("text").toString().contains("LyraReader fixture")){title=v.toMap();break;}QVERIFY(!title.isEmpty());const auto b=title.value("bounds").toMap();const QRectF bounds(b.value("x").toDouble(),b.value("y").toDouble(),b.value("width").toDouble(),b.value("height").toDouble());auto *drag=window->findChild<ContentDragItem *>("contentDragPreview");auto *pointer=visualItem(window->contentItem(),"contentPointer0");QVERIFY(drag && pointer);const auto colour=[&]{const auto image=window->grabWindow();if(image.isNull())return QColor();const auto p=pointer->mapToScene(QPointF(371,261)*readerSurfaceForTest(window)->property("zoom").toDouble());return image.pixelColor(qRound(p.x()*image.width()/window->width()),qRound(p.y()*image.height()/window->height()));};QTRY_VERIFY(colour().red()>100 && colour().green()<150);const auto original=colour();drag->prepare(0,title.value("id").toString(),model.value("revision").toString(),bounds);const auto region=bounds.adjusted(-2,-2,2,2);drag->setOffset(QPointF(370-region.x(),260-region.y()));QTRY_COMPARE_WITH_TIMEOUT(drag->status(),1,15000);QTest::qWait(100);const auto painted=colour();qInfo()<<"Transparent drag sample"<<original<<painted;QVERIFY2(qAbs(painted.red()-original.red())<6 && qAbs(painted.green()-original.green())<6 && qAbs(painted.blue()-original.blue())<6,"Transparent margins must preserve the coloured page below the dragged object");drag->cancel();QVERIFY(!reader->hasUnsavedChanges());
     }
 
 void ReaderChecks::copiedSelectionsExcludeMarginCountersWithoutChangingRawText_data() {
@@ -1196,31 +1196,31 @@ void ReaderChecks::copiedSelectionsExcludeMarginCountersWithoutChangingRawText()
         const int last=int(chars.size())-1;
         const auto cached=reader->selectionText(0,last,0);QVERIFY(cached.value("ready").toBool());QVERIFY(!cached.contains("error"));
         const QString raw=cached.value("text").toString();QVERIFY(!raw.contains("001") && !raw.contains("020"));if(!fixture.startsWith("selection-discretionary"))QVERIFY(raw.contains("42") && raw.contains("[12]"));
-        auto selectAll=[&]{return window->setProperty("selection",QVariantMap{{"page",0},{"start",last},{"end",0}});};
-        QVERIFY(selectAll());QVariant selected;QVERIFY(QMetaObject::invokeMethod(window,"selectedText",Q_RETURN_ARG(QVariant,selected)));QCOMPARE(selected.toString(),raw);
-        QVERIFY(QMetaObject::invokeMethod(window,"copySelection"));QCOMPARE(workspace.copies,1);
+        auto selectAll=[&]{return readerSurfaceForTest(window)->setProperty("selection",QVariantMap{{"page",0},{"start",last},{"end",0}});};
+        QVERIFY(selectAll());QVariant selected;QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"selectedText",Q_RETURN_ARG(QVariant,selected)));QCOMPARE(selected.toString(),raw);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"copySelection"));QCOMPARE(workspace.copies,1);
         const auto copied=workspace.copied;QVERIFY(!copied.contains(QChar(2)) && !copied.contains(QChar(0xad)));
         if(fixture.startsWith("selection-discretionary")){QVERIFY(raw.contains(QChar(2)));QVERIFY(copied.contains("conditioning") && copied.contains("ordinary"));QVERIFY(copied.contains("fine-grained") && copied.contains("Time-Aware"));}
-        QVERIFY(QMetaObject::invokeMethod(window,"selectedText",Q_RETURN_ARG(QVariant,selected)));QCOMPARE(selected.toString(),raw);QCOMPARE(reader->textPages().value("0").toMap().value("text"),page.value("text"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"selectedText",Q_RETURN_ARG(QVariant,selected)));QCOMPARE(selected.toString(),raw);QCOMPARE(reader->textPages().value("0").toMap().value("text"),page.value("text"));
         // Missing text and a counter-only empty range must not erase a prior copy.
-        QVERIFY(window->setProperty("selection",QVariantMap{{"page",999},{"start",0},{"end",1}}));
-        QVERIFY(QMetaObject::invokeMethod(window,"copySelection"));QCOMPARE(workspace.copies,1);QCOMPARE(workspace.copied,copied);
+        QVERIFY(readerSurfaceForTest(window)->setProperty("selection",QVariantMap{{"page",999},{"start",0},{"end",1}}));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"copySelection"));QCOMPARE(workspace.copies,1);QCOMPARE(workspace.copied,copied);
         const int excluded=page.value("selection_excluded_indices").toList().first().toInt();
-        QVERIFY(window->setProperty("selection",QVariantMap{{"page",0},{"start",excluded},{"end",excluded}}));
-        QVERIFY(QMetaObject::invokeMethod(window,"copySelection"));QCOMPARE(workspace.copies,1);QCOMPARE(workspace.copied,copied);QVERIFY(selectAll());
+        QVERIFY(readerSurfaceForTest(window)->setProperty("selection",QVariantMap{{"page",0},{"start",excluded},{"end",excluded}}));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"copySelection"));QCOMPARE(workspace.copies,1);QCOMPARE(workspace.copied,copied);QVERIFY(selectAll());
         // A frozen reader has no editable-document handle. Its loaded text fallback
         // must use the same original-index exclusions as the prepared shared cache.
         const auto frozen=reader->renderSource();QVERIFY(frozen);workspace.newTab();auto *snapshot=workspace.activeReader();QVERIFY(snapshot!=reader);
         QVERIFY(snapshot->openSnapshot(frozen,QUrl::fromLocalFile(path),"Frozen selection"));QTRY_COMPARE_WITH_TIMEOUT(snapshot->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(snapshot->pendingCommands(),0,10000);QVERIFY(settleReaderViewport(window));
         snapshot->requestText(0);QTRY_COMPARE_WITH_TIMEOUT(snapshot->pendingCommands(),0,10000);QTRY_VERIFY(snapshot->textPages().contains("0"));QVERIFY(!snapshot->selectionText(0,0,last).value("ready").toBool());
-        QVERIFY(selectAll());QVERIFY(QMetaObject::invokeMethod(window,"selectedText",Q_RETURN_ARG(QVariant,selected)));QCOMPARE(selected.toString(),raw);
-        QVERIFY(QMetaObject::invokeMethod(window,"copySelection"));QCOMPARE(workspace.copies,2);QCOMPARE(workspace.copied,copied);
+        QVERIFY(selectAll());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"selectedText",Q_RETURN_ARG(QVariant,selected)));QCOMPARE(selected.toString(),raw);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"copySelection"));QCOMPARE(workspace.copies,2);QCOMPARE(workspace.copied,copied);
         workspace.selectTab(0);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(settleReaderViewport(window));QVERIFY(selectAll());
-        QVERIFY(QMetaObject::invokeMethod(window,"markSelection",Q_ARG(QVariant,"highlight")));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"markSelection",Q_ARG(QVariant,"highlight")));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         const auto marks=reader->data().value("marks").toMap().value("annotations").toList();QCOMPARE(marks.size(),1);
         const auto quads=marks.first().toMap().value("quads").toList();QVERIFY(!quads.isEmpty());
         for(const auto &q:quads){const auto box=q.toMap();QVERIFY(box.value("x").toDouble()>=59);QVERIFY(box.value("x").toDouble()+box.value("width").toDouble()<565);}
-        QVERIFY(QMetaObject::invokeMethod(window,"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY_WITH_TIMEOUT(!reader->hasUnsavedChanges(),10000);QVERIFY(settleReaderViewport(window));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY_WITH_TIMEOUT(!reader->hasUnsavedChanges(),10000);QVERIFY(settleReaderViewport(window));
         ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reopened.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reopened.pendingCommands(),0,10000);
         reopened.submit("annotations");reopened.requestText(0);QTRY_COMPARE_WITH_TIMEOUT(reopened.pendingCommands(),0,10000);const auto fileMarks=reopened.data().value("annotations").toList();QCOMPARE(fileMarks.size(),1);
         const auto savedQuads=fileMarks.first().toMap().value("quads").toList();QVERIFY(!savedQuads.isEmpty());
@@ -1248,18 +1248,18 @@ void ReaderChecks::pdfPreviewFreezesTheWorkingRevisionAndKeepsTilesAndTextAfterS
         reader->submit("page_stage",{{"operation",QVariantMap{{"InsertBlank",QVariantMap{{"index",0}}}}}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(reader->pageCount(),3);reader->submit("citations",{{"page",1}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);const auto citations=reader->data().value("citations").toList();QVERIFY(!citations.isEmpty());const auto hit=citations.first().toMap();auto *preview=workspace.preview();preview->openAt(reader,1,hit.value("x_pt").toDouble()+hit.value("width_pt").toDouble()/2,hit.value("y_pt").toDouble()+hit.value("height_pt").toDouble()/2,320,200,1);QTRY_VERIFY_WITH_TIMEOUT(preview->visible(),10000);const auto target=preview->model();preview->openWindow();
         QPointer<QQuickWindow> auxiliary=window->findChild<QQuickWindow *>("pdfPreviewWindow");QVERIFY(auxiliary);QTRY_VERIFY(auxiliary->isVisible());QCOMPARE(auxiliary->transientParent(),window);QCOMPARE(auxiliary->type(),Qt::Dialog);QVERIFY(auxiliary->minimumWidth()<auxiliary->maximumWidth());QVERIFY(!preview->visible());
         auto *frozen=qobject_cast<ReaderController *>(auxiliary->property("previewReader").value<QObject *>());QVERIFY(frozen);QVERIFY(frozen->snapshotReadOnly());QVERIFY(!frozen->documentHandle());QTRY_COMPARE_WITH_TIMEOUT(frozen->pageCount(),3,10000);QTRY_COMPARE_WITH_TIMEOUT(frozen->pendingCommands(),0,10000);QTRY_COMPARE(auxiliary->property("page").toInt(),target.value("page").toInt());
-        auto *pdf=visualItem(auxiliary->contentItem(),"pdfPreviewPage");auto *view=visualItem(auxiliary->contentItem(),"pdfPreviewViewport");QVERIFY(pdf && view);QTRY_VERIFY_WITH_TIMEOUT(pdf->property("texturesReady").toBool(),10000);QTRY_VERIFY(qAbs(view->property("contentY").toDouble()-qBound(0.0,pdf->y()+target.value("region").toMap().value("y_pt").toDouble()*auxiliary->property("zoom").toDouble()-16,qMax(0.0,view->property("contentHeight").toDouble()-view->height())))<2);
+        auto *pdf=visualItem(auxiliary->contentItem(),"pdfPreviewPage");auto *view=visualItem(auxiliary->contentItem(),"pdfPreviewViewport");QVERIFY(pdf && view);QTRY_VERIFY_WITH_TIMEOUT(pdf->property("texturesReady").toBool(),10000);QTRY_VERIFY(qAbs(view->property("contentY").toDouble()-qBound(0.0,pdf->y()+target.value("region").toMap().value("y_pt").toDouble()*readerSurfaceForTest(auxiliary)->property("zoom").toDouble()-16,qMax(0.0,view->property("contentHeight").toDouble()-view->height())))<2);
         const auto evidence=qEnvironmentVariable("LYRA_READER_PDF_PREVIEW_SNAPSHOT");if(!evidence.isEmpty()){QTest::qWait(100);QVERIFY(auxiliary->grabWindow().save(evidence));}
-        reader->submit("page_stage",{{"operation",QVariantMap{{"InsertBlank",QVariantMap{{"index",0}}}}}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(reader->pageCount(),4);QVERIFY(QMetaObject::invokeMethod(window,"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));QCOMPARE(frozen->pageCount(),3);
+        reader->submit("page_stage",{{"operation",QVariantMap{{"InsertBlank",QVariantMap{{"index",0}}}}}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(reader->pageCount(),4);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveDocument",Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));QCOMPARE(frozen->pageCount(),3);
         frozen->requestText(target.value("page").toInt());QTRY_COMPARE_WITH_TIMEOUT(frozen->pendingCommands(),0,10000);const auto snapshotText=frozen->textPages().value(QString::number(target.value("page").toInt())).toMap().value("text").toString();QVERIFY(!snapshotText.trimmed().isEmpty());
         QFile saved(path);QVERIFY(saved.open(QIODevice::ReadOnly));const auto bytes=saved.readAll();saved.close();frozen->submit("document_discard");QTRY_VERIFY(!frozen->error().isEmpty());QVERIFY(frozen->error().contains("read-only"));QVERIFY(saved.open(QIODevice::ReadOnly));QCOMPARE(saved.readAll(),bytes);saved.close();frozen->dismissError();
-        QVERIFY(QMetaObject::invokeMethod(auxiliary,"changeZoom",Q_ARG(QVariant,4.0),Q_ARG(QVariant,200),Q_ARG(QVariant,200)));QTRY_VERIFY_WITH_TIMEOUT(pdf->property("refined").toBool() && pdf->property("loadedTileCount").toInt()>0 && pdf->property("texturesReady").toBool(),15000);QVERIFY(QMetaObject::invokeMethod(auxiliary,"readText"));QTRY_VERIFY(!visualItem(auxiliary->contentItem(),"pdfPreviewText")->property("text").toString().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(auxiliary),"changeZoom",Q_ARG(QVariant,4.0),Q_ARG(QVariant,200),Q_ARG(QVariant,200)));QTRY_VERIFY_WITH_TIMEOUT(pdf->property("refined").toBool() && pdf->property("loadedTileCount").toInt()>0 && pdf->property("texturesReady").toBool(),15000);QVERIFY(QMetaObject::invokeMethod(auxiliary,"readText"));QTRY_VERIFY(!visualItem(auxiliary->contentItem(),"pdfPreviewText")->property("text").toString().isEmpty());
         // QQuickTextEdit exposes CRLF paragraphs as LF; the controller and explicit page copy
         // retain the exact engine string rather than changing the frozen text in place.
         QCOMPARE(visualItem(auxiliary->contentItem(),"pdfPreviewText")->property("text").toString(),QString(snapshotText).replace("\r\n","\n"));QCOMPARE(frozen->textPages().value(QString::number(target.value("page").toInt())).toMap().value("text").toString(),snapshotText);
         if(QGuiApplication::platformName()=="offscreen"){QVERIFY(QMetaObject::invokeMethod(auxiliary,"copyPageText"));QCOMPARE(QGuiApplication::clipboard()->text(),snapshotText);}
 
-        workspace.newTab();QPointer<ReaderController> closedTab=reader;workspace.closeTab(0);QTRY_VERIFY_WITH_TIMEOUT(closedTab.isNull(),10000);QVERIFY(auxiliary->isVisible());QCOMPARE(frozen->pageCount(),3);QVERIFY(QMetaObject::invokeMethod(auxiliary,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTRY_COMPARE(auxiliary->property("page").toInt(),0);QTRY_VERIFY_WITH_TIMEOUT(frozen->textPages().contains("0"),10000);std::weak_ptr<NativeRasterSource> lifetime=frozen->renderSource();window->hide();QTRY_VERIFY_WITH_TIMEOUT(auxiliary.isNull(),10000);QTRY_VERIFY_WITH_TIMEOUT(lifetime.expired(),10000);
+        workspace.newTab();QPointer<ReaderController> closedTab=reader;workspace.closeTab(0);QTRY_VERIFY_WITH_TIMEOUT(closedTab.isNull(),10000);QVERIFY(auxiliary->isVisible());QCOMPARE(frozen->pageCount(),3);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(auxiliary),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QTRY_COMPARE(auxiliary->property("page").toInt(),0);QTRY_VERIFY_WITH_TIMEOUT(frozen->textPages().contains("0"),10000);std::weak_ptr<NativeRasterSource> lifetime=frozen->renderSource();window->hide();QTRY_VERIFY_WITH_TIMEOUT(auxiliary.isNull(),10000);QTRY_VERIFY_WITH_TIMEOUT(lifetime.expired(),10000);
     }
 
 void ReaderChecks::pdfPreviewWheelZoomKeepsTheScrolledPoint() {
@@ -1278,17 +1278,17 @@ void ReaderChecks::pdfPreviewWheelZoomKeepsTheScrolledPoint() {
         QTRY_VERIFY(auxiliary->isVisible());QTest::qWait(100);
         auto *pdf=visualItem(auxiliary->contentItem(),"pdfPreviewPage");
         auto *viewport=visualItem(auxiliary->contentItem(),"pdfPreviewViewport");QVERIFY(pdf && viewport);
-        auxiliary->setProperty("fitting",false);
-        QVERIFY(QMetaObject::invokeMethod(auxiliary,"changeZoom",Q_ARG(QVariant,3.),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        readerSurfaceForTest(auxiliary)->setProperty("fitting",false);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(auxiliary),"changeZoom",Q_ARG(QVariant,3.),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
         QTest::qWait(100);viewport->setProperty("contentX",300.);viewport->setProperty("contentY",700.);
         const QPointF anchor(viewport->width()/2,viewport->height()/2);
-        const auto original=pdf->mapFromItem(viewport,anchor)/auxiliary->property("zoom").toDouble();
+        const auto original=pdf->mapFromItem(viewport,anchor)/readerSurfaceForTest(auxiliary)->property("zoom").toDouble();
         const auto point=viewport->mapToScene(anchor);
         QWheelEvent event(point,auxiliary->mapToGlobal(point.toPoint()),{},QPoint(0,120),
                           Qt::NoButton,Qt::ControlModifier,Qt::NoScrollPhase,false);
         QGuiApplication::sendEvent(auxiliary,&event);
-        QTRY_VERIFY(auxiliary->property("zoom").toDouble()>3.);QTest::qWait(100);
-        const auto actual=pdf->mapFromItem(viewport,anchor)/auxiliary->property("zoom").toDouble();
+        QTRY_VERIFY(readerSurfaceForTest(auxiliary)->property("zoom").toDouble()>3.);QTest::qWait(100);
+        const auto actual=pdf->mapFromItem(viewport,anchor)/readerSurfaceForTest(auxiliary)->property("zoom").toDouble();
         QVERIFY2(QLineF(original,actual).length()<.5,qPrintable(QString("Preview wheel anchor drift: %1 pt").arg(QLineF(original,actual).length())));
         QVERIFY(auxiliary->close());QTRY_VERIFY(auxiliary.isNull());
     }
@@ -1298,7 +1298,7 @@ void ReaderChecks::independentPdfPreviewsKeepOwnersDarkNarrowLayoutAndClosePendi
         WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),2,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         reader->submit("citations",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);const auto hits=reader->data().value("citations").toList();QVERIFY(!hits.isEmpty());const auto hit=hits.first().toMap();auto *preview=workspace.preview();QList<QPointer<QQuickWindow>> children;
         for(int i=0;i<2;++i){preview->openAt(reader,0,hit.value("x_pt").toDouble()+hit.value("width_pt").toDouble()/2,hit.value("y_pt").toDouble()+hit.value("height_pt").toDouble()/2,320,200,1);QTRY_VERIFY_WITH_TIMEOUT(preview->visible(),10000);preview->openWindow();QQuickWindow *created=nullptr;for(auto *candidate:window->findChildren<QQuickWindow *>("pdfPreviewWindow"))if(!children.contains(candidate))created=candidate;QVERIFY(created);children.append(created);QTRY_VERIFY(created->isVisible());QCOMPARE(created->transientParent(),window);auto *snapshot=qobject_cast<ReaderController *>(created->property("previewReader").value<QObject *>());QVERIFY(snapshot);QTRY_COMPARE_WITH_TIMEOUT(snapshot->pageCount(),2,10000);}
-        window->setProperty("appearance","dark");children[0]->resize(360,400);QTRY_COMPARE(children[0]->color(),window->color());auto *more=visualItem(children[0]->contentItem(),"previewMoreButton");QVERIFY(more);QTRY_VERIFY(more->isVisible());QTRY_VERIFY_WITH_TIMEOUT(more->mapRectToScene(QRectF(0,0,more->width(),more->height())).left()>=0 && more->mapRectToScene(QRectF(0,0,more->width(),more->height())).right()<=children[0]->width(),10000);auto *pdf=visualItem(children[0]->contentItem(),"pdfPreviewPage");QVERIFY(pdf);QTRY_VERIFY_WITH_TIMEOUT(pdf->property("texturesReady").toBool(),10000);
+        readerSurfaceForTest(window)->setProperty("appearance","dark");children[0]->resize(360,400);QTRY_COMPARE(children[0]->color(),window->color());auto *more=visualItem(children[0]->contentItem(),"previewMoreButton");QVERIFY(more);QTRY_VERIFY(more->isVisible());QTRY_VERIFY_WITH_TIMEOUT(more->mapRectToScene(QRectF(0,0,more->width(),more->height())).left()>=0 && more->mapRectToScene(QRectF(0,0,more->width(),more->height())).right()<=children[0]->width(),10000);auto *pdf=visualItem(children[0]->contentItem(),"pdfPreviewPage");QVERIFY(pdf);QTRY_VERIFY_WITH_TIMEOUT(pdf->property("texturesReady").toBool(),10000);
         const auto evidence=qEnvironmentVariable("LYRA_READER_PDF_PREVIEW_DARK_SNAPSHOT");if(!evidence.isEmpty()){QTest::qWait(100);QVERIFY(children[0]->grabWindow().save(evidence));}
         QVERIFY(children[0]->close());QTRY_VERIFY_WITH_TIMEOUT(children[0].isNull(),10000);QVERIFY(children[1]->isVisible());
         auto *snapshot=qobject_cast<ReaderController *>(children[1]->property("previewReader").value<QObject *>());QVERIFY(snapshot);std::weak_ptr<NativeRasterSource> lifetime=snapshot->renderSource();snapshot->requestText(0);QVERIFY(snapshot->pendingCommands()>0);window->hide();QTRY_VERIFY_WITH_TIMEOUT(children[1].isNull(),10000);
@@ -1311,20 +1311,20 @@ void ReaderChecks::independentPdfPreviewsKeepOwnersDarkNarrowLayoutAndClosePendi
 
 void ReaderChecks::aTabMovesIntoAnExistingWindowAndKeepsItsReadersDraftsAndViewStates() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;QPointer<QQuickWindow> source(windows.createWindow());auto *target=windows.createWindow();QVERIFY(source && target);
-        auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         QList<ReaderController *> old;
         for(const auto &name:{"retained-draft","retained-view"}){const auto path=scratch.filePath(QString(name)+".pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));destination->openFile(QUrl::fromLocalFile(path));old.append(destination->activeReader());QTRY_VERIFY_WITH_TIMEOUT(old.last()->pageCount()==1 && !old.last()->loading() && !old.last()->pendingCommands(),10000);}
-        old.first()->setEditDraft("forms",QVariantMap{{"synthetic","Retain inactive draft"}});old.last()->setAiInput("question","Keep target draft");QVERIFY(settleReaderViewport(target));target->setProperty("fitting",false);target->setProperty("zoom",.85);QVERIFY(settleReaderViewport(target));QVERIFY(QMetaObject::invokeMethod(target,"saveReadingPosition"));const auto priorView=destination->viewState(old.last()),priorAi=old.last()->aiState();
-        const auto path=scratch.filePath("incoming.pdf");QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",path));origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QVERIFY(QMetaObject::invokeMethod(source,"navigate",Q_ARG(QVariant,5),Q_ARG(QVariant,80)));QVERIFY(settleReaderViewport(source));source->setProperty("selectedPages",QVariantList{1,5});source->setProperty("pageSelectionAnchor",5);QVERIFY(QMetaObject::invokeMethod(source,"saveReadingPosition"));const auto incomingView=origin->viewState(reader);const auto handle=reader->documentHandle();const auto generation=reader->documentGeneration();QSignalSpy reset(reader,&ReaderController::documentReset);
+        old.first()->setEditDraft("forms",QVariantMap{{"synthetic","Retain inactive draft"}});old.last()->setAiInput("question","Keep target draft");QVERIFY(settleReaderViewport(target));readerSurfaceForTest(target)->setProperty("fitting",false);readerSurfaceForTest(target)->setProperty("zoom",.85);QVERIFY(settleReaderViewport(target));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(target),"saveReadingPosition"));const auto priorView=destination->viewState(old.last()),priorAi=old.last()->aiState();
+        const auto path=scratch.filePath("incoming.pdf");QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",path));origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(source),"navigate",Q_ARG(QVariant,5),Q_ARG(QVariant,80)));QVERIFY(settleReaderViewport(source));readerSurfaceForTest(source)->setProperty("selectedPages",QVariantList{1,5});readerSurfaceForTest(source)->setProperty("pageSelectionAnchor",5);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(source),"saveReadingPosition"));const auto incomingView=origin->viewState(reader);const auto handle=reader->documentHandle();const auto generation=reader->documentGeneration();QSignalSpy reset(reader,&ReaderController::documentReset);
         origin->moveActiveTabToWindow(destination->windowTransferId(),reader,generation);QCOMPARE(destination->tabs().size(),3);QCOMPARE(destination->activeReader(),reader);QCOMPARE(reader->parent(),destination);QCOMPARE(reader->documentHandle(),handle);QCOMPARE(reader->documentGeneration(),generation);QCOMPARE(reset.count(),0);
         QCOMPARE(destination->tabs()[0].toMap().value("reader").value<ReaderController *>(),old.first());QCOMPARE(destination->tabs()[1].toMap().value("reader").value<ReaderController *>(),old.last());QCOMPARE(old.first()->editDrafts().value("forms").toMap().value("synthetic").toString(),QString("Retain inactive draft"));QCOMPARE(old.last()->aiState(),priorAi);QCOMPARE(destination->viewState(old.last()),priorView);
-        QTRY_VERIFY_WITH_TIMEOUT(source.isNull(),10000);QVERIFY(target->isVisible());QVERIFY(settleReaderViewport(target));QCOMPARE(target->property("selectedPages").toList(),QVariantList({1,5}));QCOMPARE(target->property("pageSelectionAnchor").toInt(),5);QVERIFY(QMetaObject::invokeMethod(target,"saveReadingPosition"));QCOMPARE(destination->viewState(reader).value("viewportAnchor").toMap().value("page"),incomingView.value("viewportAnchor").toMap().value("page"));
-        destination->selectTab(1);QVERIFY(settleReaderViewport(target));QVERIFY(std::abs(target->property("zoom").toDouble()-.85)<1e-9);QCOMPARE(destination->activeReader(),old.last());
+        QTRY_VERIFY_WITH_TIMEOUT(source.isNull(),10000);QVERIFY(target->isVisible());QVERIFY(settleReaderViewport(target));QCOMPARE(readerSurfaceForTest(target)->property("selectedPages").toList(),QVariantList({1,5}));QCOMPARE(readerSurfaceForTest(target)->property("pageSelectionAnchor").toInt(),5);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(target),"saveReadingPosition"));QCOMPARE(destination->viewState(reader).value("viewportAnchor").toMap().value("page"),incomingView.value("viewportAnchor").toMap().value("page"));
+        destination->selectTab(1);QVERIFY(settleReaderViewport(target));QVERIFY(std::abs(readerSurfaceForTest(target)->property("zoom").toDouble()-.85)<1e-9);QCOMPARE(destination->activeReader(),old.last());
     }
 
 void ReaderChecks::existingTargetsRejectActiveDraftsAndAliasesWithoutChangingEitherOwner() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto sourcePath=scratch.filePath("source.pdf"),targetPath=scratch.filePath("target.pdf"),alias=scratch.filePath("alias.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",sourcePath));QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",targetPath));QVERIFY(QFile::link(sourcePath,alias));
-        ReaderWindowFactory windows;auto *source=windows.createWindow(),*target=windows.createWindow();QVERIFY(source && target);auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(sourcePath));destination->openFile(QUrl::fromLocalFile(targetPath));auto *reader=origin->activeReader(),*other=destination->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && other->pageCount()==3 && !reader->pendingCommands() && !other->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QVERIFY(settleReaderViewport(target));QSignalSpy sourceAbout(origin,&WorkspaceController::activeReaderAboutToChange),targetAbout(destination,&WorkspaceController::activeReaderAboutToChange);
+        ReaderWindowFactory windows;auto *source=windows.createWindow(),*target=windows.createWindow();QVERIFY(source && target);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(sourcePath));destination->openFile(QUrl::fromLocalFile(targetPath));auto *reader=origin->activeReader(),*other=destination->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && other->pageCount()==3 && !reader->pendingCommands() && !other->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QVERIFY(settleReaderViewport(target));QSignalSpy sourceAbout(origin,&WorkspaceController::activeReaderAboutToChange),targetAbout(destination,&WorkspaceController::activeReaderAboutToChange);
         other->setEditDraft("forms",QVariantMap{{"synthetic","Preserved"}});QVERIFY(!origin->transferActiveTabTo(destination).isEmpty());QCOMPARE(sourceAbout.count(),0);QCOMPARE(targetAbout.count(),0);QCOMPARE(reader->parent(),origin);QCOMPARE(destination->activeReader(),other);QCOMPARE(other->editDrafts().value("forms").toMap().value("synthetic").toString(),QString("Preserved"));other->setEditDraft("forms",{});
         destination->openFile(QUrl::fromLocalFile(alias));QTRY_VERIFY_WITH_TIMEOUT(destination->activeReader()->pageCount()==1 && !destination->activeReader()->pendingCommands(),10000);QVERIFY(settleReaderViewport(target));const auto tabs=destination->tabs();QVERIFY(origin->transferActiveTabTo(destination).contains("already has"));QCOMPARE(destination->tabs(),tabs);QCOMPARE(reader->parent(),origin);QVERIFY(source->isVisible());
     }
@@ -1334,21 +1334,21 @@ void ReaderChecks::existingTargetReentrancyRechecksItsDocumentDraftsAndLifetime_
     }
 
 void ReaderChecks::existingTargetReentrancyRechecksItsDocumentDraftsAndLifetime() {
-        QFETCH(QString,change);QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;auto *source=windows.createWindow();QPointer<QQuickWindow> target(windows.createWindow());QVERIFY(source && target);auto *origin=source->property("session").value<WorkspaceController *>();QPointer<WorkspaceController> destination(target->property("session").value<WorkspaceController *>());
+        QFETCH(QString,change);QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;auto *source=windows.createWindow();QPointer<QQuickWindow> target(windows.createWindow());QVERIFY(source && target);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>();QPointer<WorkspaceController> destination(readerSurfaceForTest(target)->property("session").value<WorkspaceController *>());
         for(const auto &name:{"source","target"}){const auto path=scratch.filePath(QString(name)+".pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));(QByteArray(name)=="source"?origin:destination.data())->openFile(QUrl::fromLocalFile(path));}
-        auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands() && destination->activeReader()->pageCount()==1 && !destination->activeReader()->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QVERIFY(settleReaderViewport(target));auto *old=destination->activeReader();const auto connection=connect(destination,&WorkspaceController::activeReaderAboutToChange,this,[&]{if(change=="draft")old->setEditDraft("content",QVariantMap{{"synthetic","Late target draft"}});else if(change=="reopen")old->openFile(old->fileUrl());else if(change=="destroy")delete qmlEngine(target);else target->setProperty("pendingAiReader",QVariant::fromValue(old));});
+        auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands() && destination->activeReader()->pageCount()==1 && !destination->activeReader()->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QVERIFY(settleReaderViewport(target));auto *old=destination->activeReader();const auto connection=connect(destination,&WorkspaceController::activeReaderAboutToChange,this,[&]{if(change=="draft")old->setEditDraft("content",QVariantMap{{"synthetic","Late target draft"}});else if(change=="reopen")old->openFile(old->fileUrl());else if(change=="destroy")delete qmlEngine(target);else readerSurfaceForTest(target)->setProperty("pendingAiReader",QVariant::fromValue(old));});
         const auto error=origin->transferActiveTabTo(destination);QObject::disconnect(connection);QVERIFY(!error.isEmpty());QCOMPARE(origin->activeReader(),reader);QCOMPARE(reader->parent(),origin);QVERIFY(source->isVisible());if(change=="destroy")QVERIFY(!destination && !target);else{QCOMPARE(destination->activeReader(),old);QCOMPARE(destination->tabs().size(),1);if(change=="draft")QCOMPARE(old->editDrafts().value("content").toMap().value("synthetic").toString(),QString("Late target draft"));}
     }
 
 void ReaderChecks::incomingTabsKeepExplicitBlankTabsAndRejectStaleMenuIntent() {
-        QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;auto *source=windows.createWindow(),*target=windows.createWindow();QVERIFY(source && target);auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;auto *source=windows.createWindow(),*target=windows.createWindow();QVERIFY(source && target);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         const auto sourcePath=scratch.filePath("source.pdf"),targetPath=scratch.filePath("target.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",sourcePath));QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",targetPath));origin->openFile(QUrl::fromLocalFile(sourcePath));destination->openFile(QUrl::fromLocalFile(targetPath));auto *reader=origin->activeReader(),*old=destination->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && old->pageCount()==3 && !reader->pendingCommands() && !old->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));destination->newTab();auto *blank=destination->activeReader();QCOMPARE(destination->tabs().size(),2);
         const auto generation=reader->documentGeneration();QSignalSpy failure(origin,&WorkspaceController::tabTransferFailed);origin->newTab();origin->moveActiveTabToWindow(destination->windowTransferId(),reader,generation);QCOMPARE(failure.count(),1);QCOMPARE(reader->parent(),origin);origin->selectTab(0);QVERIFY(settleReaderViewport(source));origin->moveActiveTabToWindow(QString{},reader,generation);QCOMPARE(failure.count(),2);QCOMPARE(reader->parent(),origin);
         QCOMPARE(origin->transferActiveTabTo(destination),QString{});QCOMPARE(destination->tabs().size(),3);QCOMPARE(destination->tabs()[0].toMap().value("reader").value<ReaderController *>(),old);QCOMPARE(destination->tabs()[1].toMap().value("reader").value<ReaderController *>(),blank);QCOMPARE(destination->activeReader(),reader);QCOMPARE(blank->parent(),destination);
     }
 
 void ReaderChecks::windowTransferMenuListsLiveOwnersAndUsesPlainTextLabels() {
-        QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;auto *source=windows.createWindow();QPointer<QQuickWindow> target(windows.createWindow());QVERIFY(source && target);auto *origin=source->property("session").value<WorkspaceController *>();auto *destination=target->property("session").value<WorkspaceController *>();
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;auto *source=windows.createWindow();QPointer<QQuickWindow> target(windows.createWindow());QVERIFY(source && target);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>();auto *destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         const auto path=scratch.filePath("source.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));const auto list=origin->tabTransferTargets();QCOMPARE(list.size(),1);QCOMPARE(list.first().toMap().value("windowId").toString(),destination->windowTransferId());
         auto *fileMenu=source->findChild<QObject *>("fileMenu");QVERIFY(fileMenu);QVERIFY(QMetaObject::invokeMethod(fileMenu,"open"));QTRY_VERIFY(fileMenu->property("visible").toBool());auto *menu=source->findChild<QObject *>("moveTabToWindowMenu");QVERIFY(menu);QVERIFY(QMetaObject::invokeMethod(menu,"open"));QTRY_VERIFY(menu->property("visible").toBool());QTRY_VERIFY(!source->findChildren<QObject *>("moveTabDestination").isEmpty());auto items=source->findChildren<QObject *>("moveTabDestination");auto *entry=items.first();auto *label=entry->property("contentItem").value<QQuickItem *>();QVERIFY(label);QCOMPARE(label->property("textFormat").toInt(),int(Qt::PlainText));
         QVERIFY(target->close());QTRY_VERIFY(target.isNull());QSignalSpy failure(origin,&WorkspaceController::tabTransferFailed);QVERIFY(QMetaObject::invokeMethod(entry,"triggered"));QCOMPARE(failure.count(),1);QCOMPARE(origin->activeReader(),reader);QCOMPARE(reader->parent(),origin);QVERIFY(source->isVisible());QCOMPARE(origin->tabTransferTargets().size(),0);
@@ -1360,7 +1360,7 @@ void ReaderChecks::blankTargetsKeepAiDraftsAndRejectLateInput_data() {
 
 void ReaderChecks::blankTargetsKeepAiDraftsAndRejectLateInput() {
         QFETCH(bool,late);QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;auto *source=windows.createWindow(),*target=windows.createWindow();QVERIFY(source && target);
-        auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();auto *blank=destination->activeReader();
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();auto *blank=destination->activeReader();
         const auto path=scratch.filePath("incoming.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
         if(late)connect(destination,&WorkspaceController::activeReaderAboutToChange,this,[blank]{blank->setAiInput("question","Keep the blank tab input");});else blank->setAiInput("question","Keep the blank tab input");
         const auto error=origin->transferActiveTabTo(destination);QCOMPARE(error.isEmpty(),!late);QCOMPARE(blank->aiState().value("input").toMap().value("question").toString(),QString("Keep the blank tab input"));QCOMPARE(blank->parent(),destination);
@@ -1372,7 +1372,7 @@ void ReaderChecks::existingWindowMenuCommitsTheSelectedOwnerWithoutCreatingAThir
         QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;QList<QPointer<QQuickWindow>> created;
         connect(&windows,&ReaderWindowFactory::windowCreated,this,[&](QQuickWindow *window){created.append(window);});
         QPointer<QQuickWindow> source(windows.createWindow());auto *target=windows.createWindow();QVERIFY(source && target);
-        auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         for(const auto &name:{"incoming","retained"}){const auto path=scratch.filePath(QString(name)+".pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));(QByteArray(name)=="incoming"?origin:destination)->openFile(QUrl::fromLocalFile(path));}
         auto *reader=origin->activeReader(),*old=destination->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && old->pageCount()==1 && !reader->pendingCommands() && !old->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QVERIFY(settleReaderViewport(target));
         auto *fileMenu=source->findChild<QObject *>("fileMenu"),*menu=source->findChild<QObject *>("moveTabToWindowMenu");QVERIFY(fileMenu && menu);
@@ -1388,10 +1388,10 @@ void ReaderChecks::longDestinationLabelsKeepTheirWindowNumberAndCompleteDescript
 void ReaderChecks::longDestinationLabelsKeepTheirWindowNumberAndCompleteDescription() {
         QFETCH(QString,theme);QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;
         const auto name=QString("identical-")+QString(80,QLatin1Char('w'))+".pdf";
-        for(const auto &folder:{"first-target","second-target"}){QVERIFY(QDir(scratch.path()).mkdir(folder));const auto file=scratch.filePath(QString(folder)+"/"+name);QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",file));auto *target=windows.createWindow();QVERIFY(target);auto *owner=target->property("session").value<WorkspaceController *>();owner->openFile(QUrl::fromLocalFile(file));QTRY_VERIFY_WITH_TIMEOUT(owner->activeReader()->pageCount()==1 && !owner->activeReader()->pendingCommands(),10000);}
+        for(const auto &folder:{"first-target","second-target"}){QVERIFY(QDir(scratch.path()).mkdir(folder));const auto file=scratch.filePath(QString(folder)+"/"+name);QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",file));auto *target=windows.createWindow();QVERIFY(target);auto *owner=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();owner->openFile(QUrl::fromLocalFile(file));QTRY_VERIFY_WITH_TIMEOUT(owner->activeReader()->pageCount()==1 && !owner->activeReader()->pendingCommands(),10000);}
         // Map the window whose menus will open last so a compositor does not
         // have to honor an activation request to switch back from the targets.
-        auto *source=windows.createWindow();QVERIFY(source);source->setProperty("appearance",theme);source->resize(700,600);auto *origin=source->property("session").value<WorkspaceController *>();
+        auto *source=windows.createWindow();QVERIFY(source);readerSurfaceForTest(source)->setProperty("appearance",theme);source->resize(700,600);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>();
         const auto incoming=scratch.filePath("incoming.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",incoming));origin->openFile(QUrl::fromLocalFile(incoming));QTRY_VERIFY_WITH_TIMEOUT(origin->activeReader()->pageCount()==1 && !origin->activeReader()->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
         const auto targets=origin->tabTransferTargets();QCOMPARE(targets.size(),2);QVERIFY(targets[0].toMap().value("windowId")!=targets[1].toMap().value("windowId"));
         for(const auto &target:targets){const auto label=target.toMap().value("title").toString();QVERIFY2(label.startsWith("Window "),qPrintable(label));QVERIFY(label.contains(name));QVERIFY(label.contains("-target"));}
@@ -1406,7 +1406,7 @@ void ReaderChecks::longDestinationLabelsKeepTheirWindowNumberAndCompleteDescript
 
 void ReaderChecks::renderTraceRecordsWorkCountsWithoutSchedulingReaderRasters() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("work-counts.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
-        ReaderWindowFactory windows;QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=window->property("session").value<WorkspaceController *>();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();
+        ReaderWindowFactory windows;QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=readerSurfaceForTest(window)->property("session").value<WorkspaceController *>();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();
         QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));QVERIFY(settleRasterWork(reader));
         QTRY_VERIFY(RasterJobs::statistics().value("queued").toInt()==0 && RasterJobs::statistics().value("running").toInt()==0);
         const auto completed=reader->completedRasters();const auto globalCompleted=RasterJobs::statistics().value("completed").toLongLong();
@@ -1423,30 +1423,30 @@ void ReaderChecks::renderTraceObservesWheelArrivalWithoutTakingTheEvent() {
         view.workspace.openFile(QUrl::fromLocalFile(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf"));
         auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==9 && !reader->pendingCommands());
         QVERIFY(settleReaderViewport(view.window));
-        QVERIFY(QMetaObject::invokeMethod(view.window,"navigate",Q_ARG(QVariant,3),Q_ARG(QVariant,100)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"navigate",Q_ARG(QVariant,3),Q_ARG(QVariant,100)));
         QVERIFY(settleReaderViewport(view.window));
         TraceCapture capture;QVERIFY(RenderTrace::Window::attach(view.window,capture.sink));
         auto *list=visualItem(view.window->contentItem(),"pageList");QVERIFY(list);
         const auto point=list->mapToScene(QPointF(list->width()/2,list->height()/2));
         const auto position=[&]{return list->property("contentY").toDouble()-list->property("originY").toDouble();};
-        const auto before=position(),zoom=view.window->property("zoom").toDouble();
+        const auto before=position(),zoom=readerSurfaceForTest(view.window)->property("zoom").toDouble();
         const bool keyboardBefore=view.window->isActive();
         QWheelEvent wheel(point,view.window->mapToGlobal(point.toPoint()),{},QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
         QGuiApplication::sendEvent(view.window,&wheel);
-        QTRY_VERIFY(position()>before+1);QCOMPARE(view.window->property("zoom").toDouble(),zoom);
+        QTRY_VERIFY(position()>before+1);QCOMPARE(readerSurfaceForTest(view.window)->property("zoom").toDouble(),zoom);
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[&](const QJsonObject &r){return r.value("kind")=="input-wheel" && r.value("input_seq").toInt()==1 && r.value("angle_delta").toArray()==QJsonArray({0,-120}) && r.value("pixel_delta").toArray()==QJsonArray({0,0}) && r.value("position").toArray()==QJsonArray({point.x(),point.y()}) && r.value("zoom_before").toDouble()==zoom && r.value("keyboard_active_before").isBool() && r.value("keyboard_active_before").toBool()==keyboardBefore && !r.contains("handled");}),3000);
         QWheelEvent precise(point,view.window->mapToGlobal(point.toPoint()),QPoint(0,9),{},Qt::NoButton,Qt::ControlModifier,Qt::ScrollUpdate,false);
         QGuiApplication::sendEvent(view.window,&precise);
-        QTRY_VERIFY(view.window->property("zoom").toDouble()>zoom);
+        QTRY_VERIFY(readerSurfaceForTest(view.window)->property("zoom").toDouble()>zoom);
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[](const QJsonObject &r){return r.value("kind")=="input-wheel" && r.value("input_seq").toInt()==2 && r.value("modifiers").toInt()==int(Qt::ControlModifier) && r.value("pixel_delta").toArray()==QJsonArray({0,9});}),3000);
         static auto *device=QTest::createTouchDevice(QInputDevice::DeviceType::TouchPad);
         const auto native=[&](Qt::NativeGestureType type,double value) {
             QNativeGestureEvent event(type,device,2,point,point,view.window->mapToGlobal(point.toPoint()),value,{});
             QGuiApplication::sendEvent(view.window,&event);QTest::qWait(20);
         };
-        const auto beforeGesture=view.window->property("zoom").toDouble();
+        const auto beforeGesture=readerSurfaceForTest(view.window)->property("zoom").toDouble();
         native(Qt::BeginNativeGesture,0);native(Qt::ZoomNativeGesture,.2);native(Qt::EndNativeGesture,0);
-        QTRY_VERIFY(view.window->property("zoom").toDouble()>beforeGesture);
+        QTRY_VERIFY(readerSurfaceForTest(view.window)->property("zoom").toDouble()>beforeGesture);
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[&](const QJsonObject &r){return r.value("kind")=="input-native-gesture"
             && r.value("input_seq").toInt()==4 && r.value("gesture_type").toInt()==int(Qt::ZoomNativeGesture)
             && r.value("finger_count").toInt()==2 && qAbs(r.value("value").toDouble()-.2)<1e-12
@@ -1468,14 +1468,14 @@ void ReaderChecks::renderTraceObservesWheelArrivalWithoutTakingTheEvent() {
 void ReaderChecks::renderTraceRecordsAdmittedTexturesInsteadOfCpuReadiness() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("Private-document-title-for-trace.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         const auto baseline=RenderBudget::statistics();auto pressure=RenderBudget::reserve(RenderBudget::Kind::Texture,RenderBudget::textureLimit-baseline.value("textureBytes").toLongLong());QVERIFY(pressure);
-        TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=window->property("session").value<WorkspaceController *>();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);
+        TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=readerSurfaceForTest(window)->property("session").value<WorkspaceController *>();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);
         auto *page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);QTRY_VERIFY_WITH_TIMEOUT(page->loaded() && page->refined(),10000);QVERIFY(!page->texturesReady());
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[](const QJsonObject &r){return r.value("kind")=="content" && r.value("paper_quads").toInt()>0 && r.value("page_quads").toInt()==0 && !r.value("sharp").toBool();}),10000);
         const auto mark=capture.mark();pressure.reset();QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady(),10000);
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[](const QJsonObject &r){return r.value("kind")=="frame" && r.value("stage")=="scene-queued" && r.value("page_quads").toInt()>0 && r.value("anchor_source")!="none";}),10000);
         QVERIFY(settleRasterWork(reader));const auto completed=RasterJobs::statistics().value("completed");window->update();QTest::qWait(150);QCOMPARE(RasterJobs::statistics().value("completed"),completed);
         const double smaller=std::floor(.5*window->effectiveDevicePixelRatio()*8)/8;reader->requestPage(0,smaller);QTRY_VERIFY_WITH_TIMEOUT(!reader->cachedPage(0,smaller).isNull(),10000);QVERIFY(settleRasterWork(reader));
-        const auto used=RenderBudget::statistics().value("textureBytes").toLongLong();pressure=RenderBudget::reserve(RenderBudget::Kind::Texture,RenderBudget::textureLimit-used);QVERIFY(pressure);const auto retainedMark=capture.mark();const auto oldScene=page->sceneTraceSnapshot();QVERIFY(!oldScene.quads.isEmpty());const auto oldRole=oldScene.quads.first().source;const auto expectedRole=oldRole==QStringLiteral("page-raster")?QStringLiteral("previous-raster"):oldRole;QVERIFY(expectedRole==QStringLiteral("previous-raster") || expectedRole==QStringLiteral("preview") || expectedRole==QStringLiteral("history"));window->setProperty("fitting",false);window->setProperty("zoom",.5);QTRY_VERIFY_WITH_TIMEOUT(page->refined() && !page->texturesReady(),10000);
+        const auto used=RenderBudget::statistics().value("textureBytes").toLongLong();pressure=RenderBudget::reserve(RenderBudget::Kind::Texture,RenderBudget::textureLimit-used);QVERIFY(pressure);const auto retainedMark=capture.mark();const auto oldScene=page->sceneTraceSnapshot();QVERIFY(!oldScene.quads.isEmpty());const auto oldRole=oldScene.quads.first().source;const auto expectedRole=oldRole==QStringLiteral("page-raster")?QStringLiteral("previous-raster"):oldRole;QVERIFY(expectedRole==QStringLiteral("previous-raster") || expectedRole==QStringLiteral("preview") || expectedRole==QStringLiteral("history"));readerSurfaceForTest(window)->setProperty("fitting",false);readerSurfaceForTest(window)->setProperty("zoom",.5);QTRY_VERIFY_WITH_TIMEOUT(page->refined() && !page->texturesReady(),10000);
         QTest::qWait(100);capture.drain();for(auto it=capture.records.crbegin();it!=capture.records.crend();++it)if(it->value("kind")=="content"){qInfo()<<"Retained texture source after failed replacement:"<<it->value("anchor_source").toString();break;}
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(retainedMark,[&](const QJsonObject &r){if(r.value("kind")!="content" || r.value("anchor_source").toString()!=expectedRole || r.value("page_quads").toInt()<=0 || r.value("sharp").toBool())return false;for(const auto &p:r.value("page_sources").toArray())for(const auto &q:p.toObject().value("quads").toArray())if(q.toObject().value("source").toString()==expectedRole && q.toObject().value("retained_after_rejection").toBool())return true;return false;}),3000);pressure.reset();QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady(),10000);
         std::weak_ptr<NativeRasterSource> lifetime=reader->renderSource();QVERIFY(window->close());QTRY_VERIFY_WITH_TIMEOUT(window.isNull() && lifetime.expired(),10000);
@@ -1485,7 +1485,7 @@ void ReaderChecks::renderTraceRecordsAdmittedTexturesInsteadOfCpuReadiness() {
     }
 
 void ReaderChecks::renderTraceIsOffByDefaultAndEnablingItDoesNotRasterizeAgain() {
-        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("trace-control.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));ReaderWindowFactory windows;QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=window->property("session").value<WorkspaceController *>();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(window));auto *page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady(),10000);QVERIFY(settleRasterWork(reader));QVERIFY(!RenderTrace::Window::observer(window));for(auto *item:PageItem::traceItems(window))QVERIFY(!item->sceneTraceState());
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("trace-control.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));ReaderWindowFactory windows;QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=readerSurfaceForTest(window)->property("session").value<WorkspaceController *>();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(window));auto *page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady(),10000);QVERIFY(settleRasterWork(reader));QVERIFY(!RenderTrace::Window::observer(window));for(auto *item:PageItem::traceItems(window))QVERIFY(!item->sceneTraceState());
         auto idleFrames=std::make_shared<std::atomic<int>>(0);connect(window,&QQuickWindow::frameSwapped,window,[idleFrames]{++*idleFrames;},Qt::DirectConnection);QTest::qWait(300);idleFrames->store(0);QTest::qWait(300);const int controlFrames=idleFrames->load();
         const auto completed=RasterJobs::statistics().value("completed");TraceCapture capture;QVERIFY(RenderTrace::Window::attach(window,capture.sink));const auto mark=capture.mark();
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[](const QJsonObject &r){return r.value("kind")=="content" && r.value("sharp").toBool() && r.value("page_quads").toInt()>0;}),10000);QCOMPARE(RasterJobs::statistics().value("completed"),completed);
@@ -1496,14 +1496,14 @@ void ReaderChecks::renderTraceIsOffByDefaultAndEnablingItDoesNotRasterizeAgain()
 
 void ReaderChecks::renderTraceKeepsWindowInstancesAndDelayedFrameContentDistinct() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> source(windows.createWindow()),target(windows.createWindow());QVERIFY(source && target);
-        auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();const auto first=scratch.filePath("trace-nine.pdf"),second=scratch.filePath("trace-one.pdf");QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",first));QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",second));origin->openFile(QUrl::fromLocalFile(first));destination->openFile(QUrl::fromLocalFile(second));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==9 && destination->activeReader()->pageCount()==1 && !reader->pendingCommands() && !destination->activeReader()->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QVERIFY(settleReaderViewport(target));
-        QVERIFY(QMetaObject::invokeMethod(source,"navigate",Q_ARG(QVariant,5),Q_ARG(QVariant,20)));QVERIFY(settleReaderViewport(source));QTest::qWait(60);origin->moveActiveTabToWindow(destination->windowTransferId(),reader,reader->documentGeneration());QTRY_VERIFY_WITH_TIMEOUT(source.isNull(),10000);QCOMPARE(destination->activeReader(),reader);QVERIFY(settleReaderViewport(target));
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();const auto first=scratch.filePath("trace-nine.pdf"),second=scratch.filePath("trace-one.pdf");QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",first));QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",second));origin->openFile(QUrl::fromLocalFile(first));destination->openFile(QUrl::fromLocalFile(second));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==9 && destination->activeReader()->pageCount()==1 && !reader->pendingCommands() && !destination->activeReader()->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QVERIFY(settleReaderViewport(target));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(source),"navigate",Q_ARG(QVariant,5),Q_ARG(QVariant,20)));QVERIFY(settleReaderViewport(source));QTest::qWait(60);origin->moveActiveTabToWindow(destination->windowTransferId(),reader,reader->documentGeneration());QTRY_VERIFY_WITH_TIMEOUT(source.isNull(),10000);QCOMPARE(destination->activeReader(),reader);QVERIFY(settleReaderViewport(target));
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[](const QJsonObject &r){return r.value("kind")=="content" && r.value("page_count").toInt()==9 && r.value("anchor_page").toInt()==5 && r.value("page_quads").toInt()>0;}),10000);
         QVERIFY(target->close());QTRY_VERIFY(target.isNull());const auto parsed=capture.analyze(root,scratch.path());QVERIFY2(parsed.first==0,parsed.second.constData());const auto report=QJsonDocument::fromJson(parsed.second).object();QCOMPARE(report.value("instances").toObject().size(),2);QVERIFY(report.value("presented_fps").isNull());
     }
 
 void ReaderChecks::renderTraceCountsClippedSceneGeometryAndExcludesThumbnails() {
-        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=window->property("session").value<WorkspaceController *>();const auto path=scratch.filePath("clipped.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(window));
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=readerSurfaceForTest(window)->property("session").value<WorkspaceController *>();const auto path=scratch.filePath("clipped.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(window));
         auto *canvas=visualItem(window->contentItem(),"documentCanvas");QVERIFY(canvas);QVERIFY(QQmlProperty::write(canvas,"visible",false));auto *clip=new QQuickItem(window->contentItem());clip->setX(300);clip->setY(300);clip->setWidth(100);clip->setHeight(100);clip->setClip(true);clip->setZ(1000);
         auto *page=new PageItem(clip);page->setController(reader);page->setPageIndex(0);page->setRasterScale(1);page->setX(50);page->setY(50);page->setWidth(200);page->setHeight(200);QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady(),10000);auto mark=capture.mark();window->update();
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[](const QJsonObject &r){if(r.value("kind")!="content" || r.value("page_quads").toInt()!=1)return false;const auto details=r.value("page_sources").toArray();if(details.size()!=1)return false;return details.first().toObject().value("paper_rect").toArray()==QJsonArray({350,350,50,50});}),10000);
@@ -1521,18 +1521,18 @@ void ReaderChecks::renderTraceWriterProtectsExistingFilesAndReportsGapsAndCapaci
     }
 
 void ReaderChecks::renderTraceDistinguishesRevisitImagesAndPreviousLodTiles() {
-        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=window->property("session").value<WorkspaceController *>();const auto path=scratch.filePath("revisit.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(window));auto *main=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(main);QTRY_VERIFY_WITH_TIMEOUT(main->texturesReady() && !reader->cachedBackdrop(0).isNull(),10000);QVERIFY(settleRasterWork(reader));
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=readerSurfaceForTest(window)->property("session").value<WorkspaceController *>();const auto path=scratch.filePath("revisit.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(window));auto *main=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(main);QTRY_VERIFY_WITH_TIMEOUT(main->texturesReady() && !reader->cachedBackdrop(0).isNull(),10000);QVERIFY(settleRasterWork(reader));
         std::vector<std::unique_ptr<HeldRasterAdmission>> blocked;for(int i=0;i<RasterJobs::maximumQueued;++i){auto slot=std::make_unique<HeldRasterAdmission>();QVERIFY(slot->ticket);blocked.push_back(std::move(slot));}
         auto *canvas=visualItem(window->contentItem(),"documentCanvas");QVERIFY(canvas);QVERIFY(QQmlProperty::write(canvas,"visible",false));auto *host=new QQuickItem(window->contentItem());host->setX(300);host->setY(200);host->setWidth(300);host->setHeight(350);host->setZ(1000);auto *page=new PageItem(host);page->setController(reader);page->setPageIndex(0);page->setRasterScale(.375);page->setWidth(280);page->setHeight(330);auto mark=capture.mark();
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[](const QJsonObject &r){return r.value("kind")=="content" && r.value("anchor_source")=="history" && r.value("page_quads").toInt()>0 && !r.value("sharp").toBool();}),10000);QVERIFY(page->backdropVisible());blocked.clear();QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady(),10000);
-        delete host;QVERIFY(QQmlProperty::write(canvas,"visible",true));window->setProperty("fitting",false);window->setProperty("zoom",3.0);QVERIFY(settleReaderViewport(window));main=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(main);QTRY_VERIFY_WITH_TIMEOUT(main->texturesReady() && main->loadedTileCount()>1,15000);QVERIFY(settleRasterWork(reader));
-        for(int i=0;i<RasterJobs::maximumQueued;++i){auto slot=std::make_unique<HeldRasterAdmission>();QVERIFY(slot->ticket);blocked.push_back(std::move(slot));}main->setRasterDemandPaused(true);mark=capture.mark();window->setProperty("zoom",8.0);window->update();
+        delete host;QVERIFY(QQmlProperty::write(canvas,"visible",true));readerSurfaceForTest(window)->setProperty("fitting",false);readerSurfaceForTest(window)->setProperty("zoom",3.0);QVERIFY(settleReaderViewport(window));main=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(main);QTRY_VERIFY_WITH_TIMEOUT(main->texturesReady() && main->loadedTileCount()>1,15000);QVERIFY(settleRasterWork(reader));
+        for(int i=0;i<RasterJobs::maximumQueued;++i){auto slot=std::make_unique<HeldRasterAdmission>();QVERIFY(slot->ticket);blocked.push_back(std::move(slot));}main->setRasterDemandPaused(true);mark=capture.mark();readerSurfaceForTest(window)->setProperty("zoom",8.0);window->update();
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[](const QJsonObject &r){if(r.value("kind")!="content")return false;for(const auto &p:r.value("page_sources").toArray())for(const auto &q:p.toObject().value("quads").toArray())if(q.toObject().value("source")=="previous-tile")return true;return false;}),10000);main->setRasterDemandPaused(false);blocked.clear();QTRY_VERIFY_WITH_TIMEOUT(main->texturesReady(),15000);
         QVERIFY(window->close());QTRY_VERIFY(window.isNull());const auto parsed=capture.analyze(root,scratch.path());QVERIFY2(parsed.first==0,parsed.second.constData());
     }
 
 void ReaderChecks::renderTraceDoesNotCountAStagingRevisionAsCommittedContent() {
-        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);window->resize(1800,1400);auto *workspace=window->property("session").value<WorkspaceController *>();const auto path=scratch.filePath("revision.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto before=original.readAll();original.close();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);window->setProperty("fitting",false);window->setProperty("zoom",3.0);QVERIFY(settleReaderViewport(window));auto *page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady() && page->loadedTileCount()>4,15000);QVERIFY(settleRasterWork(reader));qInfo()<<"Staging initial tile count"<<page->loadedTileCount();reader->submit("content_objects",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);const auto objects=reader->data().value("content_objects").toMap();const auto items=objects.value("items").toList();QVERIFY(!items.isEmpty());
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);window->resize(1800,1400);auto *workspace=readerSurfaceForTest(window)->property("session").value<WorkspaceController *>();const auto path=scratch.filePath("revision.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto before=original.readAll();original.close();workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);readerSurfaceForTest(window)->setProperty("fitting",false);readerSurfaceForTest(window)->setProperty("zoom",3.0);QVERIFY(settleReaderViewport(window));auto *page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady() && page->loadedTileCount()>4,15000);QVERIFY(settleRasterWork(reader));qInfo()<<"Staging initial tile count"<<page->loadedTileCount();reader->submit("content_objects",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);const auto objects=reader->data().value("content_objects").toMap();const auto items=objects.value("items").toList();QVERIFY(!items.isEmpty());
         // Demand must exceed one worker group so the first completion is truly partial.
         std::vector<std::unique_ptr<HeldRasterAdmission>> blocked;const auto hold=[&]{for(int i=0;i<RasterJobs::maximumQueued;++i){auto slot=std::make_unique<HeldRasterAdmission>();if(!slot->ticket)return false;blocked.push_back(std::move(slot));}return true;};QVERIFY(hold());auto mark=capture.mark();const auto generation=reader->documentGeneration();reader->submit("content_stage",{{"page",0},{"command",QVariantMap{{"Delete",QVariantMap{{"revision",objects.value("revision")},{"target",items.first().toMap().value("id")}}}}}});QTRY_VERIFY_WITH_TIMEOUT(!reader->pendingCommands() && reader->documentGeneration()!=generation,15000);QVERIFY(page->revisionFallbackActive());
         const auto previous=[](const QJsonObject &r){if(r.value("kind")!="content")return false;const auto pages=r.value("page_sources").toArray();if(pages.size()!=1)return false;const auto p=pages.first().toObject();if(!p.value("revision_fallback").toBool() || p.value("source_epoch")==p.value("desired_source_epoch") || p.value("quads").toArray().isEmpty())return false;for(const auto &q:p.value("quads").toArray())if(!q.toObject().value("source").toString().startsWith("previous-"))return false;return !r.value("sharp").toBool();};
@@ -1542,7 +1542,7 @@ void ReaderChecks::renderTraceDoesNotCountAStagingRevisionAsCommittedContent() {
     }
 
 void ReaderChecks::renderTracePreviewInheritsTheSinkWithoutKeepingItsSourceAlive() {
-        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=window->property("session").value<WorkspaceController *>();const auto path=scratch.filePath("preview.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/numeric-citations.pdf",path));workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==2 && !reader->pendingCommands(),10000);reader->submit("citations",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);const auto citations=reader->data().value("citations").toList();QVERIFY(!citations.isEmpty());const auto hit=citations.first().toMap();auto *preview=workspace->preview();preview->openAt(reader,0,hit.value("x_pt").toDouble()+hit.value("width_pt").toDouble()/2,hit.value("y_pt").toDouble()+hit.value("height_pt").toDouble()/2,320,200,1);QTRY_VERIFY_WITH_TIMEOUT(preview->visible(),10000);preview->openWindow();QPointer<QQuickWindow> auxiliary=window->findChild<QQuickWindow *>("pdfPreviewWindow");QVERIFY(auxiliary);QTRY_VERIFY(auxiliary->isVisible());QTRY_VERIFY(RenderTrace::Window::observer(auxiliary));auto *observer=RenderTrace::Window::observer(auxiliary);QCOMPARE(observer->sink(),capture.sink);QVERIFY(observer->instanceId()!=RenderTrace::Window::observer(window)->instanceId());auto *frozen=qobject_cast<ReaderController *>(auxiliary->property("previewReader").value<QObject *>());QVERIFY(frozen);std::weak_ptr<NativeRasterSource> lease=frozen->renderSource();const auto generation=frozen->documentGeneration();const auto instance=observer->instanceId();
+        QTemporaryDir scratch;QVERIFY(scratch.isValid());TraceCapture capture;ReaderWindowFactory windows;windows.setRenderTraceSink(capture.sink);QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *workspace=readerSurfaceForTest(window)->property("session").value<WorkspaceController *>();const auto path=scratch.filePath("preview.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/numeric-citations.pdf",path));workspace->openFile(QUrl::fromLocalFile(path));auto *reader=workspace->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==2 && !reader->pendingCommands(),10000);reader->submit("citations",{{"page",0}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);const auto citations=reader->data().value("citations").toList();QVERIFY(!citations.isEmpty());const auto hit=citations.first().toMap();auto *preview=workspace->preview();preview->openAt(reader,0,hit.value("x_pt").toDouble()+hit.value("width_pt").toDouble()/2,hit.value("y_pt").toDouble()+hit.value("height_pt").toDouble()/2,320,200,1);QTRY_VERIFY_WITH_TIMEOUT(preview->visible(),10000);preview->openWindow();QPointer<QQuickWindow> auxiliary=window->findChild<QQuickWindow *>("pdfPreviewWindow");QVERIFY(auxiliary);QTRY_VERIFY(auxiliary->isVisible());QTRY_VERIFY(RenderTrace::Window::observer(auxiliary));auto *observer=RenderTrace::Window::observer(auxiliary);QCOMPARE(observer->sink(),capture.sink);QVERIFY(observer->instanceId()!=RenderTrace::Window::observer(window)->instanceId());auto *frozen=qobject_cast<ReaderController *>(auxiliary->property("previewReader").value<QObject *>());QVERIFY(frozen);std::weak_ptr<NativeRasterSource> lease=frozen->renderSource();const auto generation=frozen->documentGeneration();const auto instance=observer->instanceId();
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(0,[&](const QJsonObject &r){return r.value("kind")=="content" && r.value("instance")==instance && r.value("page_quads").toInt()>0;}),10000);const auto mark=capture.mark();workspace->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));QTRY_VERIFY_WITH_TIMEOUT(workspace->activeReader()->pageCount()==1 && !workspace->activeReader()->pendingCommands(),10000);auxiliary->update();QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[&](const QJsonObject &r){return r.value("kind")=="content" && r.value("instance")==instance && r.value("document_generation").toInteger()==qint64(generation) && r.value("page_count").toInt()==2 && r.value("page_quads").toInt()>0;}),10000);
         QVERIFY(window->close());QTRY_VERIFY_WITH_TIMEOUT(window.isNull() && auxiliary.isNull() && lease.expired(),10000);const auto parsed=capture.analyze(root,scratch.path());QVERIFY2(parsed.first==0,parsed.second.constData());QCOMPARE(QJsonDocument::fromJson(parsed.second).object().value("instances").toObject().size(),2);
     }
@@ -1559,27 +1559,27 @@ void ReaderChecks::movingAnActiveTabKeepsItsReaderAcrossEnginesAndClosesOnlyTheE
         ReaderWindowFactory windows;QList<QPointer<QQuickWindow>> created;
         connect(&windows,&ReaderWindowFactory::windowCreated,this,[&](QQuickWindow *window){created.append(window);});
         QPointer<QQuickWindow> source(windows.createWindow());QVERIFY(source);
-        auto *workspace=source->property("session").value<WorkspaceController *>();QVERIFY(workspace);
+        auto *workspace=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>();QVERIFY(workspace);
         QPointer<WorkspaceController> oldWorkspace(workspace);workspace->openFile(QUrl::fromLocalFile(path));
         QPointer<ReaderController> reader(workspace->activeReader());
         QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands(),15000);
-        QVERIFY(settleReaderViewport(source));source->setProperty("pageGap",38);QVERIFY(QMetaObject::invokeMethod(source,"setPageLayout",Q_ARG(QVariant,layout)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(settleReaderViewport(source));QCOMPARE(reader->layoutConfiguration().value("mode").toString(),layout);source->setProperty("fitting",false);source->setProperty("zoom",1.37);
-        QVERIFY(QMetaObject::invokeMethod(source,"navigate",Q_ARG(QVariant,5),Q_ARG(QVariant,170)));
-        QVERIFY(settleReaderViewport(source));QVERIFY(QMetaObject::invokeMethod(source,"saveReadingPosition"));
+        QVERIFY(settleReaderViewport(source));readerSurfaceForTest(source)->setProperty("pageGap",38);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(source),"setPageLayout",Q_ARG(QVariant,layout)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(settleReaderViewport(source));QCOMPARE(reader->layoutConfiguration().value("mode").toString(),layout);readerSurfaceForTest(source)->setProperty("fitting",false);readerSurfaceForTest(source)->setProperty("zoom",1.37);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(source),"navigate",Q_ARG(QVariant,5),Q_ARG(QVariant,170)));
+        QVERIFY(settleReaderViewport(source));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(source),"saveReadingPosition"));
         const auto position=workspace->viewState(reader);QVERIFY(position.contains("viewportAnchor"));const auto oldWidth=visualItem(source->contentItem(),"pageList")->width();
         const auto handle=reader->documentHandle();const auto generation=reader->documentGeneration();const auto revision=reader->editRevision();
         auto immutable=reader->renderSource();QVERIFY(immutable);QSignalSpy opened(reader,&ReaderController::openFinished),reset(reader,&ReaderController::documentReset);
         auto *action=source->findChild<QObject *>("moveTabToNewWindowAction");QVERIFY(action);QVERIFY(action->property("enabled").toBool());
         QVERIFY(QMetaObject::invokeMethod(action,"trigger"));
         QCOMPARE(created.size(),2);QPointer<QQuickWindow> target(created.last());QVERIFY(target && target!=source);
-        auto *destination=target->property("session").value<WorkspaceController *>();QVERIFY(destination);
+        auto *destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();QVERIFY(destination);
         QCOMPARE(destination->activeReader(),reader.data());QCOMPARE(reader->parent(),destination);QCOMPARE(QQmlEngine::objectOwnership(reader),QQmlEngine::CppOwnership);
         QTRY_VERIFY_WITH_TIMEOUT(source.isNull() && oldWorkspace.isNull(),10000);QVERIFY(reader);
         QCOMPARE(reader->documentHandle(),handle);QCOMPARE(reader->documentGeneration(),generation);QCOMPARE(reader->editRevision(),revision);
         QCOMPARE(reader->renderSource(),immutable);QCOMPARE(opened.count(),0);QCOMPARE(reset.count(),0);
         QVERIFY(target->isVisible());QVERIFY(!target->transientParent());QCOMPARE(target->flags() & Qt::WindowType_Mask,Qt::Window);
-        QVERIFY(settleReaderViewport(target));QCOMPARE(target->property("layoutMode").toString(),layout);QCOMPARE(target->property("pageGap").toDouble(),38.0);QCOMPARE(target->property("fitting").toBool(),false);QVERIFY(std::abs(target->property("zoom").toDouble()-1.37)<1e-9);
-        QVERIFY(QMetaObject::invokeMethod(target,"saveReadingPosition"));const auto restored=destination->viewState(reader);
+        QVERIFY(settleReaderViewport(target));QCOMPARE(readerSurfaceForTest(target)->property("layoutMode").toString(),layout);QCOMPARE(readerSurfaceForTest(target)->property("pageGap").toDouble(),38.0);QCOMPARE(readerSurfaceForTest(target)->property("fitting").toBool(),false);QVERIFY(std::abs(readerSurfaceForTest(target)->property("zoom").toDouble()-1.37)<1e-9);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(target),"saveReadingPosition"));const auto restored=destination->viewState(reader);
         const auto anchor=position.value("viewportAnchor").toMap(),actual=restored.value("viewportAnchor").toMap();
         QCOMPARE(actual.value("page"),anchor.value("page"));QVERIFY2(std::abs(actual.value("y").toDouble()-anchor.value("y").toDouble())<2,qPrintable(QString::fromUtf8(QJsonDocument::fromVariant(restored).toJson())));
         if(visualItem(target->contentItem(),"pageList")->width()==oldWidth)QVERIFY(std::abs(restored.value("documentX").toDouble()-position.value("documentX").toDouble())<2);
@@ -1595,7 +1595,7 @@ void ReaderChecks::movingAnActiveTabKeepsItsReaderAcrossEnginesAndClosesOnlyTheE
 void ReaderChecks::movingOneOfSeveralTabsRewiresNotificationsAndPreservesUndoHistory() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;
         auto *source=windows.createWindow();auto *target=windows.createWindow({},-1,0,false);QVERIFY(source && target);
-        auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         QList<ReaderController *> readers;for(const auto &name:{"first","second"}) {
             const auto path=scratch.filePath(QString(name)+".pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));origin->openFile(QUrl::fromLocalFile(path));readers.append(origin->activeReader());
             QTRY_VERIFY_WITH_TIMEOUT(readers.last()->pageCount()==1 && !readers.last()->loading() && !readers.last()->pendingCommands(),10000);
@@ -1617,21 +1617,21 @@ void ReaderChecks::tabMovesRefuseDraftsWindowDialogsAndLateCredentialIntentWitho
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("move-protected.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         const auto original=[&]{QFile f(path);if(!f.open(QIODevice::ReadOnly))return QByteArray{};return f.readAll();}();QVERIFY(!original.isEmpty());
         ReaderWindowFactory windows;auto *source=windows.createWindow();auto *target=windows.createWindow({},-1,0,false);QVERIFY(source && target);
-        auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();
         QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
         const auto handle=reader->documentHandle();const auto generation=reader->documentGeneration();
         for(const auto &key:{"forms","content"}){const QVariantMap draft{{"synthetic","kept"}};reader->setEditDraft(key,draft);QVERIFY(!origin->transferActiveTabTo(destination).isEmpty());QCOMPARE(reader->editDrafts().value(key).toMap(),draft);QCOMPARE(origin->activeReader(),reader);QCOMPARE(destination->activeReader()->pageCount(),0);reader->setEditDraft(key,{});}
         reader->setNoteDraft("synthetic-note","retained note");QVERIFY(!origin->transferActiveTabTo(destination).isEmpty());QCOMPARE(reader->noteDrafts().value("synthetic-note").toString(),QString("retained note"));reader->clearNoteDraft("synthetic-note");
         for(const auto &property:{"pendingAiReader","pendingDocumentSave","annotationDraft","pendingSignatureImage"}) {
             // Armed artwork is protected through its tool, rather than an orphaned image value.
-            if(QByteArray(property)=="pendingSignatureImage"){source->setProperty("fillTool","signature");source->setProperty(property,QVariantMap{{"synthetic",true}});}
-            else source->setProperty(property,QByteArray(property)=="pendingAiReader" ? QVariant::fromValue(reader) : QVariant(QVariantMap{{"synthetic",true}}));
+            if(QByteArray(property)=="pendingSignatureImage"){readerSurfaceForTest(source)->setProperty("fillTool","signature");readerSurfaceForTest(source)->setProperty(property,QVariantMap{{"synthetic",true}});}
+            else readerSurfaceForTest(source)->setProperty(property,QByteArray(property)=="pendingAiReader" ? QVariant::fromValue(reader) : QVariant(QVariantMap{{"synthetic",true}}));
             QVERIFY2(!origin->transferActiveTabTo(destination).isEmpty(),property);QCOMPARE(reader->parent(),origin);QCOMPARE(reader->documentHandle(),handle);QCOMPARE(reader->documentGeneration(),generation);
-            source->setProperty(property,QVariant::fromValue(nullptr));source->setProperty("fillTool","");
+            readerSurfaceForTest(source)->setProperty(property,QVariant::fromValue(nullptr));readerSurfaceForTest(source)->setProperty("fillTool","");
         }
-        QVERIFY(QMetaObject::invokeMethod(source,"showSettings"));auto *settings=source->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(source),"showSettings"));auto *settings=source->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());
         QVERIFY(!origin->transferActiveTabTo(destination).isEmpty());QVERIFY(settings->isVisible());QVERIFY(settings->close());QTRY_VERIFY(!settings->isVisible());
-        source->setProperty("annotationTool","select");QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(settleReaderViewport(source));
+        readerSurfaceForTest(source)->setProperty("annotationTool","select");QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(settleReaderViewport(source));
         reader->submit("bookmark_create",{{"page",0},{"title","Do not move this draft"},{"yPt",20}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(reader->hasUnsavedChanges());
         QSignalSpy failures(origin,&WorkspaceController::tabTransferFailed),opened(&windows,&ReaderWindowFactory::windowCreated);origin->detachActiveTab();QCOMPARE(failures.count(),1);QCOMPARE(opened.count(),0);QVERIFY(source->isVisible());
         QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),original);QCOMPARE(origin->activeReader(),reader);
@@ -1641,7 +1641,7 @@ void ReaderChecks::tabMovesWaitForVaultWritesAndQueuedCacheHitsWithoutAccessingT
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("vault-move.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         auto *vault=new FakeCredentialStore;WorkspaceController origin(nullptr,vault);QQmlApplicationEngine engine;
         engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&origin);engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *source=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(source);
-        ReaderWindowFactory windows;auto *target=windows.createWindow({},-1,0,false);QVERIFY(target);auto *destination=target->property("session").value<WorkspaceController *>();
+        ReaderWindowFactory windows;auto *target=windows.createWindow({},-1,0,false);QVERIFY(target);auto *destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         origin.openFile(QUrl::fromLocalFile(path));auto *reader=origin.activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
         const QString account="https://tab-move-vault.invalid/v1";
         vault->write(account,"synthetic-only");QVERIFY(vault->busy());vault->clearSession();QVERIFY(vault->busy());QVERIFY(origin.transferActiveTabTo(destination).contains("credential"));QCOMPARE(reader->parent(),&origin);vault->reply(0);QVERIFY(!vault->busy());
@@ -1655,7 +1655,7 @@ void ReaderChecks::tabMovesWaitForTheirPrintJobAndKeepTheOriginalPdfUntouched() 
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("print-before-move.pdf"),output=scratch.filePath("printed.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         QFile original(path);QVERIFY(original.open(QIODevice::ReadOnly));const auto bytes=original.readAll();original.close();
         ReaderWindowFactory windows;auto *source=windows.createWindow();auto *target=windows.createWindow({},-1,0,false);QVERIFY(source && target);
-        auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();
         QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
         auto printer=std::make_shared<QPrinter>(QPrinter::HighResolution);printer->setOutputFormat(QPrinter::PdfFormat);printer->setOutputFileName(output);
         QSignalSpy finished(origin,&WorkspaceController::printFinished);origin->printDocumentToDevice(reader,printer,0,false);
@@ -1674,12 +1674,12 @@ void ReaderChecks::tabMoveKeepsAiStateAfterPendingVaultAndRunningRequestsAreRefu
         MockChatServer server;QVERIFY(server.listen());server.responses.append({{MockChatServer::delta({{"content","Completed answer stays with the same reader"}}),QByteArray("data: [DONE]\n\n")},300});
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("move-ai.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         ReaderWindowFactory windows;QPointer<QQuickWindow> source(windows.createWindow());auto *target=windows.createWindow({},-1,0,false);QVERIFY(source && target);
-        auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();
         QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
-        source->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","move-mock"}});reader->setAiInput("action",0);reader->setAiInput("question","Unsent question is retained");
+        readerSurfaceForTest(source)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","move-mock"}});reader->setAiInput("action",0);reader->setAiInput("question","Unsent question is retained");
         auto *panel=source->findChild<QObject *>("aiPanel");QVERIFY(panel);QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));
         QTRY_VERIFY_WITH_TIMEOUT(!reader->aiState().value("plan").toMap().isEmpty() && !reader->pendingCommands(),10000);const auto plan=reader->aiState().value("plan").toMap();
-        source->setProperty("credentialReadId",123);source->setProperty("pendingAiReader",QVariant::fromValue(reader));source->setProperty("pendingAiPlan",plan);
+        readerSurfaceForTest(source)->setProperty("credentialReadId",123);readerSurfaceForTest(source)->setProperty("pendingAiReader",QVariant::fromValue(reader));readerSurfaceForTest(source)->setProperty("pendingAiPlan",plan);
         QVERIFY(!origin->transferActiveTabTo(destination).isEmpty());QCOMPARE(reader->parent(),origin);QCOMPARE(server.requests.size(),0);
         // Exercise the production window-level completion connection without reading
         // a system credential. A refused move leaves this intent at its source.
@@ -1701,12 +1701,12 @@ void ReaderChecks::preparedRequestsKeepTheirWindowSettingsAndNeverSendDuringATab
         QFETCH(bool,knowledge);MockChatServer sourceServer,targetServer;QVERIFY(sourceServer.listen());QVERIFY(targetServer.listen());
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("prepared-move.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         ReaderWindowFactory windows;QPointer<QQuickWindow> source(windows.createWindow());auto *target=windows.createWindow({},-1,0,false);QVERIFY(source && target);
-        auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();
         QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
         const QVariantMap sourceSettings{{"baseUrl",sourceServer.baseUrl()},{"model","source-mock"}},targetSettings{{"baseUrl",targetServer.baseUrl()},{"model","target-mock"}};
-        source->setProperty("aiSettings",sourceSettings);target->setProperty("aiSettings",targetSettings);
+        readerSurfaceForTest(source)->setProperty("aiSettings",sourceSettings);readerSurfaceForTest(target)->setProperty("aiSettings",targetSettings);
         if(knowledge) {
-            QVERIFY(QMetaObject::invokeMethod(source,"openDocumentReading"));auto *popup=source->findChild<QObject *>("documentReadingPopup");QVERIFY(popup);QTRY_VERIFY(popup->property("visible").toBool());QVERIFY(QMetaObject::invokeMethod(popup,"prepare"));
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(source),"openDocumentReading"));auto *popup=source->findChild<QObject *>("documentReadingPopup");QVERIFY(popup);QTRY_VERIFY(popup->property("visible").toBool());QVERIFY(QMetaObject::invokeMethod(popup,"prepare"));
             QTRY_VERIFY_WITH_TIMEOUT(reader->documentReading().value("phase").toString()=="preview" && !reader->pendingCommands(),10000);QVERIFY(QMetaObject::invokeMethod(popup,"close"));QTRY_VERIFY(!popup->property("visible").toBool());
         } else {
             reader->setAiInput("action",0);reader->setAiInput("question","Retain this unsent draft");auto *panel=source->findChild<QObject *>("aiPanel");QVERIFY(panel);QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_VERIFY_WITH_TIMEOUT(reader->aiState().contains("plan") && !reader->pendingCommands(),10000);
@@ -1715,7 +1715,7 @@ void ReaderChecks::preparedRequestsKeepTheirWindowSettingsAndNeverSendDuringATab
         QSignalSpy failed(origin,&WorkspaceController::tabTransferFailed);origin->detachActiveTab();QCOMPARE(failed.count(),1);QVERIFY(failed.first().first().toString().contains("different AI settings"));QCOMPARE(reader->parent(),origin);QVERIFY(source->isVisible());QCOMPARE(knowledge ? reader->documentReading() : reader->aiState(),state);QTRY_COMPARE(WorkspaceController::allWorkspaces().size(),2);
         // Updating the destination is an explicit settings change, not a hidden
         // transport wrapper or a fresh HTTP request during the move.
-        target->setProperty("aiSettings",sourceSettings);QCOMPARE(origin->transferActiveTabTo(destination),QString{});QCOMPARE(reader->documentHandle(),handle);QCOMPARE(knowledge ? reader->documentReading() : reader->aiState(),state);
+        readerSurfaceForTest(target)->setProperty("aiSettings",sourceSettings);QCOMPARE(origin->transferActiveTabTo(destination),QString{});QCOMPARE(reader->documentHandle(),handle);QCOMPARE(knowledge ? reader->documentReading() : reader->aiState(),state);
         target->show();QVERIFY(source->close());QTRY_VERIFY(source.isNull());QTest::qWait(150);QCOMPARE(sourceServer.requests.size(),0);QCOMPARE(targetServer.requests.size(),0);QCOMPARE(destination->activeReader(),reader);
     }
 
@@ -1723,7 +1723,7 @@ void ReaderChecks::tabMovesRevalidateReentrantChangesAndDestruction() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("move-reentrant.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         for(const auto &change:{"draft","target-destroy","source-destroy","new-tab"}) {
             ReaderWindowFactory windows;QPointer<QQuickWindow> source(windows.createWindow()),target(windows.createWindow({},-1,0,false));QVERIFY(source && target);
-            QPointer<WorkspaceController> origin(source->property("session").value<WorkspaceController *>()),destination(target->property("session").value<WorkspaceController *>());
+            QPointer<WorkspaceController> origin(readerSurfaceForTest(source)->property("session").value<WorkspaceController *>()),destination(readerSurfaceForTest(target)->property("session").value<WorkspaceController *>());
             origin->openFile(QUrl::fromLocalFile(path));QPointer<ReaderController> reader(origin->activeReader());QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
             const auto connection=connect(origin,&WorkspaceController::activeReaderAboutToChange,this,[&]{
                 if(QByteArray(change)=="draft")reader->setEditDraft("forms",QVariantMap{{"changed","during callback"}});
@@ -1743,7 +1743,7 @@ void ReaderChecks::tabMovesRevalidateReentrantChangesAndDestruction() {
 void ReaderChecks::tabMoveFactoryRechecksTheRequestedTabBeforeClosingTheSource() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("move-intent.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         for(const bool destroy:{false,true}) {
-            ReaderWindowFactory windows;QPointer<QQuickWindow> source(windows.createWindow());QVERIFY(source);auto *origin=source->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();
+            ReaderWindowFactory windows;QPointer<QQuickWindow> source(windows.createWindow());QVERIFY(source);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();
             QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QSignalSpy failure(origin,&WorkspaceController::tabTransferFailed);
             connect(&windows,&ReaderWindowFactory::windowCreated,this,[&](QQuickWindow *window){if(destroy)delete qmlEngine(window);else origin->newTab();});origin->detachActiveTab();
             QCOMPARE(failure.count(),1);QVERIFY(source->isVisible());QCOMPARE(reader->parent(),origin);QVERIFY(origin->tabs().first().toMap().value("reader").value<ReaderController *>()==reader);
@@ -1754,16 +1754,16 @@ void ReaderChecks::tabMoveFactoryRechecksTheRequestedTabBeforeClosingTheSource()
 void ReaderChecks::aTabMoveDoesNotCloseANewBlankTabCreatedByACompletionListener() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("move-completion.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         ReaderWindowFactory windows;QList<QPointer<QQuickWindow>> created;connect(&windows,&ReaderWindowFactory::windowCreated,this,[&](QQuickWindow *window){created.append(window);});
-        QPointer<QQuickWindow> source(windows.createWindow());QVERIFY(source);auto *origin=source->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
+        QPointer<QQuickWindow> source(windows.createWindow());QVERIFY(source);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>();origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
         bool reentered=false;QPointer<ReaderController> newBlank;
         connect(origin,&WorkspaceController::tabTransferStateChanged,this,[&]{if(!origin->tabTransferInProgress() && origin->activeReader()!=reader && !reentered){reentered=true;origin->newTab();newBlank=origin->activeReader();origin->closeTab(0);}});
         origin->detachActiveTab();QVERIFY(reentered);QCOMPARE(created.size(),2);QVERIFY(source && source->isVisible());QVERIFY(newBlank && newBlank!=reader);QCOMPARE(origin->tabs().size(),1);QCOMPARE(origin->activeReader(),newBlank.data());
-        auto *target=created.last().data();QVERIFY(target && target->isVisible());auto *destination=target->property("session").value<WorkspaceController *>();QCOMPARE(destination->activeReader(),reader);QCOMPARE(reader->parent(),destination);
+        auto *target=created.last().data();QVERIFY(target && target->isVisible());auto *destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();QCOMPARE(destination->activeReader(),reader);QCOMPARE(reader->parent(),destination);
     }
 
 void ReaderChecks::tabMovesKeepUnlistedPopupInputButAllowTheInvokingFileMenu() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("popup-move.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
-        ReaderWindowFactory windows;auto *source=windows.createWindow();auto *target=windows.createWindow({},-1,0,false);QVERIFY(source && target);auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();
+        ReaderWindowFactory windows;auto *source=windows.createWindow();auto *target=windows.createWindow({},-1,0,false);QVERIFY(source && target);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
         QQmlComponent component(qmlEngine(source));component.setData("import QtQuick; import QtQuick.Controls; Popup { width:240; height:100; modal:true; contentItem:TextField { text:'Unconfirmed popup input' } }",QUrl());
         QScopedPointer<QObject> popup(component.createWithInitialProperties({{"parent",QVariant::fromValue(source->contentItem())}}));QVERIFY2(popup,qPrintable(component.errorString()));
@@ -1776,7 +1776,7 @@ void ReaderChecks::tabMovesKeepUnlistedPopupInputButAllowTheInvokingFileMenu() {
 
 void ReaderChecks::tabMovesRefuseDuplicatePhysicalFilesAndAnActiveQuit() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("original.pdf"),alias=scratch.filePath("alias.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));QVERIFY(QFile::link(path,alias));
-        ReaderWindowFactory windows;auto *source=windows.createWindow();auto *target=windows.createWindow({},-1,0,false);QVERIFY(source && target);auto *origin=source->property("session").value<WorkspaceController *>(),*destination=target->property("session").value<WorkspaceController *>();
+        ReaderWindowFactory windows;auto *source=windows.createWindow();auto *target=windows.createWindow({},-1,0,false);QVERIFY(source && target);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         origin->openFile(QUrl::fromLocalFile(path));QTRY_VERIFY_WITH_TIMEOUT(origin->activeReader()->pageCount()==1 && !origin->activeReader()->loading() && !origin->activeReader()->pendingCommands(),10000);
         origin->openFile(QUrl::fromLocalFile(alias));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
         const auto reason=origin->transferActiveTabTo(destination);QVERIFY(reason.contains("same PDF"));QCOMPARE(origin->tabs().size(),2);QCOMPARE(reader->parent(),origin);
@@ -1787,10 +1787,10 @@ void ReaderChecks::tabMovesRefuseDuplicatePhysicalFilesAndAnActiveQuit() {
 void ReaderChecks::nativeTabsReorderAfterHalfTheirWidthAndKeepReaderOwnership() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
         QList<ReaderController *> readers;for(const auto &name:{"first","second","third"}){const auto path=scratch.path()+"/"+name+".pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));workspace.openFile(QUrl::fromLocalFile(path));readers.append(workspace.activeReader());QTRY_COMPARE_WITH_TIMEOUT(readers.last()->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(readers.last()->pendingCommands(),0,10000);}
-        QTRY_VERIFY(!window->property("positionRestoring").toBool());QTest::qWait(120);auto order=[&]{QList<ReaderController *> result;for(const auto &tab:workspace.tabs())result.append(tab.toMap().value("reader").value<ReaderController *>());return result;};
+        QTRY_VERIFY(!readerSurfaceForTest(window)->property("positionRestoring").toBool());QTest::qWait(120);auto order=[&]{QList<ReaderController *> result;for(const auto &tab:workspace.tabs())result.append(tab.toMap().value("reader").value<ReaderController *>());return result;};
         auto drag=[&](int index,double grab,double distance,bool escape){auto *surface=visualItem(window->contentItem(),"tabSurface"+QString::number(index));if(!surface)return false;const auto start=surface->mapToScene(QPointF(grab,15)).toPoint();QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);QTest::mouseMove(window,start+QPoint(qRound(distance),0),20);if(distance>surface->parentItem()->width()/2 && qEnvironmentVariableIsSet("LYRA_READER_TAB_SNAPSHOT")){QTest::qWait(40);if(!window->grabWindow().save(qEnvironmentVariable("LYRA_READER_TAB_SNAPSHOT")))return false;}if(escape)QTest::keyClick(window,Qt::Key_Escape);QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,start+QPoint(qRound(distance),0));return true;};
         auto *first=visualItem(window->contentItem(),"readerTab0");QVERIFY(first);const auto half=first->width()/2;QVERIFY(drag(0,5,half-2,false));QCOMPARE(order(),readers);QCOMPARE(workspace.activeReader(),readers[2]);
-        QVERIFY(drag(0,5,half+2,false));QTRY_COMPARE(order(),QList<ReaderController *>({readers[1],readers[0],readers[2]}));QCOMPARE(workspace.activeReader(),readers[0]);QTRY_COMPARE_WITH_TIMEOUT(readers[0]->pendingCommands(),0,10000);QTRY_VERIFY(!window->property("positionRestoring").toBool());QTest::qWait(160);
+        QVERIFY(drag(0,5,half+2,false));QTRY_COMPARE(order(),QList<ReaderController *>({readers[1],readers[0],readers[2]}));QCOMPARE(workspace.activeReader(),readers[0]);QTRY_COMPARE_WITH_TIMEOUT(readers[0]->pendingCommands(),0,10000);QTRY_VERIFY(!readerSurfaceForTest(window)->property("positionRestoring").toBool());QTest::qWait(160);
         auto *surface=visualItem(window->contentItem(),"tabSurface1");QVERIFY(surface);QVERIFY(drag(1,surface->width()-5,-half-2,false));QTRY_COMPARE(order(),readers);QCOMPARE(workspace.activeReader(),readers[0]);
         QVERIFY(drag(2,5,-half-2,true));QCOMPARE(visualItem(window->contentItem(),"tabSurface2")->property("cursorShape").toInt(),int(Qt::ArrowCursor));QCOMPARE(order(),readers);QCOMPARE(workspace.activeReader(),readers[0]);
         auto *keyboard=visualItem(window->contentItem(),"tabSurface0");QVERIFY(keyboard);keyboard->forceActiveFocus();QTest::keyClick(window,Qt::Key_Right,Qt::AltModifier|Qt::ShiftModifier);QTRY_COMPARE(order(),QList<ReaderController *>({readers[1],readers[0],readers[2]}));QCOMPARE(workspace.activeReader(),readers[0]);
@@ -1804,8 +1804,8 @@ void ReaderChecks::nativeTabDropInsertsAnInactiveReaderAndRejectsUnclaimedOrCanc
         auto *source=windows.createWindow();
         auto *target=windows.createWindow();
         QVERIFY(source && target);
-        auto *origin=source->property("session").value<WorkspaceController *>();
-        auto *destination=target->property("session").value<WorkspaceController *>();
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>();
+        auto *destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
 
         QList<ReaderController *> readers;
         for (const auto &name:{"incoming","retained","first-target","active-target"}) {
@@ -1887,8 +1887,8 @@ void ReaderChecks::nativeTabDropDetachesOnlyOnItsExplicitTargetAndRechecksStaleH
         QPointer<QQuickWindow> source(windows.createWindow());
         auto *other=windows.createWindow();
         QVERIFY(source && other);
-        auto *origin=source->property("session").value<WorkspaceController *>();
-        auto *destination=other->property("session").value<WorkspaceController *>();
+        auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>();
+        auto *destination=readerSurfaceForTest(other)->property("session").value<WorkspaceController *>();
         const auto path=scratch.filePath("detach.pdf");
         QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         origin->openFile(QUrl::fromLocalFile(path));
@@ -1952,16 +1952,16 @@ void ReaderChecks::nativeTabDropDetachesOnlyOnItsExplicitTargetAndRechecksStaleH
         QTRY_VERIFY(source.isNull());
         auto *newWindow=created.first().first().value<QQuickWindow *>();
         QVERIFY(newWindow && newWindow->isVisible());
-        QCOMPARE(newWindow->property("session").value<WorkspaceController *>()->activeReader(),reader);
+        QCOMPARE(readerSurfaceForTest(newWindow)->property("session").value<WorkspaceController *>()->activeReader(),reader);
         QCOMPARE(newWindow->flags() & Qt::WindowType_Mask,Qt::Window);
     }
 
 void ReaderChecks::contentDraftAppliesBeforeAnInactiveTabIsReordered() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
         QList<ReaderController *> readers;for(const auto &name:{"first","second"}){const auto path=scratch.path()+"/"+name+".pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));workspace.openFile(QUrl::fromLocalFile(path));readers.append(workspace.activeReader());QTRY_COMPARE_WITH_TIMEOUT(readers.last()->pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(readers.last()->pendingCommands(),0,10000);}workspace.selectTab(0);
-        QVERIFY(QMetaObject::invokeMethod(window,"setSecondaryRow",Q_ARG(QVariant,"edit"),Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(readers[0]->pendingCommands(),0,10000);QVariantMap item;for(const auto &value:readers[0]->data().value("content_objects").toMap().value("items").toList())if(value.toMap().value("can_edit_text").toBool()){item=value.toMap();break;}QVERIFY(!item.isEmpty());auto *editor=window->findChild<QObject *>("contentEditing");QVERIFY(editor);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setSecondaryRow",Q_ARG(QVariant,"edit"),Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(readers[0]->pendingCommands(),0,10000);QVariantMap item;for(const auto &value:readers[0]->data().value("content_objects").toMap().value("items").toList())if(value.toMap().value("can_edit_text").toBool()){item=value.toMap();break;}QVERIFY(!item.isEmpty());auto *editor=window->findChild<QObject *>("contentEditing");QVERIFY(editor);
         QVERIFY(QMetaObject::invokeMethod(editor,"editText",Q_ARG(QVariant,item),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(editor,"changeText",Q_ARG(QVariant,"Reorder draft")));const QVariant font=QVariantMap{{"font","Helvetica"},{"size",12}};QVERIFY(QMetaObject::invokeMethod(editor,"changeStyle",Q_ARG(QVariant,font)));QVERIFY(readers[0]->hasEditDrafts());
-        const auto source=QVariant::fromValue(readers[1]),before=QVariant::fromValue(readers[0]);QVERIFY(QMetaObject::invokeMethod(window,"reorderReaderTab",Q_ARG(QVariant,source),Q_ARG(QVariant,before),Q_ARG(QVariant,false)));QCOMPARE(workspace.activeReader(),readers[0]);QTRY_COMPARE_WITH_TIMEOUT(workspace.activeReader(),readers[1],15000);QCOMPARE(workspace.tabs().first().toMap().value("reader").value<ReaderController *>(),readers[1]);QTRY_COMPARE_WITH_TIMEOUT(readers[0]->pendingCommands(),0,10000);QVERIFY(!readers[0]->hasEditDrafts());QVERIFY(readers[0]->hasUnsavedChanges());readers[0]->requestText(0);QTRY_COMPARE_WITH_TIMEOUT(readers[0]->pendingCommands(),0,10000);QVERIFY(readers[0]->textPages().value("0").toMap().value("text").toString().contains("Reorder draft"));
+        const auto source=QVariant::fromValue(readers[1]),before=QVariant::fromValue(readers[0]);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"reorderReaderTab",Q_ARG(QVariant,source),Q_ARG(QVariant,before),Q_ARG(QVariant,false)));QCOMPARE(workspace.activeReader(),readers[0]);QTRY_COMPARE_WITH_TIMEOUT(workspace.activeReader(),readers[1],15000);QCOMPARE(workspace.tabs().first().toMap().value("reader").value<ReaderController *>(),readers[1]);QTRY_COMPARE_WITH_TIMEOUT(readers[0]->pendingCommands(),0,10000);QVERIFY(!readers[0]->hasEditDrafts());QVERIFY(readers[0]->hasUnsavedChanges());readers[0]->requestText(0);QTRY_COMPARE_WITH_TIMEOUT(readers[0]->pendingCommands(),0,10000);QVERIFY(readers[0]->textPages().value("0").toMap().value("text").toString().contains("Reorder draft"));
     }
 
 void ReaderChecks::qmlPreferencesPersistAsValuesAcrossAProcessRestart() {
@@ -1989,12 +1989,12 @@ void ReaderChecks::readingPresetActionsUpdateDocumentsAndEmptyWindows() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("reading-presets.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto original=file.readAll();file.close();
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());QVERIFY(settleReaderViewport(view.window));QVERIFY(settleRasterWork(reader));
-        view.window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-reading-presets"}});
-        const auto readConfig=[&]{const auto value=view.window->property("aiSettings");return value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant().toMap() : value.toMap();};const auto config=readConfig();const auto generation=reader->documentGeneration();const auto rasters=reader->completedRasters();
+        readerSurfaceForTest(view.window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-reading-presets"}});
+        const auto readConfig=[&]{const auto value=readerSurfaceForTest(view.window)->property("aiSettings");return value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant().toMap() : value.toMap();};const auto config=readConfig();const auto generation=reader->documentGeneration();const auto rasters=reader->completedRasters();
         auto *entry=view.window->findChild<QObject *>("paperPreset_"+preset);QVERIFY(entry);auto *action=entry->property("action").value<QObject *>();QVERIFY(action);
         QVERIFY(QMetaObject::invokeMethod(action,"trigger"));
         for(auto *window:{view.window,empty.window}) {
-            QTRY_COMPARE(window->property("paperAppearance").toString(),preset);QTRY_COMPARE(window->property("appearance").toString(),appearance);
+            QTRY_COMPARE(readerSurfaceForTest(window)->property("paperAppearance").toString(),preset);QTRY_COMPARE(readerSurfaceForTest(window)->property("appearance").toString(),appearance);
         }
         QTRY_VERIFY(action->property("checked").toBool());QCOMPARE(PaperAppearance::mode(preset),mode);
         if(mode==0) {
@@ -2004,9 +2004,9 @@ void ReaderChecks::readingPresetActionsUpdateDocumentsAndEmptyWindows() {
         QTest::qWait(120);QVERIFY(settleRasterWork(reader));QCOMPARE(reader->completedRasters(),rasters);QCOMPARE(reader->documentGeneration(),generation);QVERIFY(!reader->hasUnsavedChanges());
         QCOMPARE(readConfig(),config);QCOMPARE(server.requests.size(),0);QCOMPARE(empty.workspace.activeReader()->pageCount(),0);
         QCOMPARE(view.workspace.preference("paper").toString(),preset);QCOMPARE(view.workspace.preference("appearance").toString(),appearance);
-        {NativeCorpus::Viewer reopened;QVERIFY(reopened.window);QCOMPARE(reopened.window->property("paperAppearance").toString(),preset);QCOMPARE(reopened.window->property("appearance").toString(),appearance);}
+        {NativeCorpus::Viewer reopened;QVERIFY(reopened.window);QCOMPARE(readerSurfaceForTest(reopened.window)->property("paperAppearance").toString(),preset);QCOMPARE(readerSurfaceForTest(reopened.window)->property("appearance").toString(),appearance);}
         const auto snapshot=qEnvironmentVariable("LYRA_READER_READING_PRESET_EVIDENCE");if(!snapshot.isEmpty())QVERIFY(view.window->grabWindow().save(snapshot+"-"+preset+".png"));
-        QVariant accepted;QVERIFY(QMetaObject::invokeMethod(view.window,"applyReadingPreset",Q_RETURN_ARG(QVariant,accepted),Q_ARG(QVariant,"unsupported-future-preset")));QVERIFY(!accepted.toBool());QCOMPARE(view.workspace.preference("paper").toString(),preset);
+        QVariant accepted;QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"applyReadingPreset",Q_RETURN_ARG(QVariant,accepted),Q_ARG(QVariant,"unsupported-future-preset")));QVERIFY(!accepted.toBool());QCOMPARE(view.workspace.preference("paper").toString(),preset);
         QVERIFY(file.open(QIODevice::ReadOnly));QCOMPARE(file.readAll(),original);
     }
 
@@ -2018,11 +2018,11 @@ void ReaderChecks::settingsReasoningControlsNameTheirValuesAndRevealKeyboardFocu
         QFETCH(QString,route);QFETCH(bool,dark);QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property).*"));ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profileGuard;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();
         MockChatServer sentinel;QVERIFY(sentinel.listen());auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
         const QVariant futureMode=route=="unknown-bool" ? QVariant(false) : route=="unknown-null" ? QVariant::fromValue(nullptr) : route=="unknown-object" ? QVariant(QVariantMap{{"future","keep"}}) : QVariant("future-mode");const bool unknown=route.startsWith("unknown");
-        QVariantMap original{{"baseUrl",sentinel.baseUrl()},{"model","synthetic-settings-only"},{"reasoningMode",unknown?futureMode:QVariant("default")},{"reasoningEncoding",unknown?QVariant("future-encoding"):QVariant("none")},{"opaque",QVariantMap{{"keep",true}}}};if(route=="missing"){original.remove("reasoningMode");original.remove("reasoningEncoding");}workspace.setPreference("ai",original);window->setProperty("aiSettings",original);window->setProperty("appearance",dark?"dark":"light");
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);
+        QVariantMap original{{"baseUrl",sentinel.baseUrl()},{"model","synthetic-settings-only"},{"reasoningMode",unknown?futureMode:QVariant("default")},{"reasoningEncoding",unknown?QVariant("future-encoding"):QVariant("none")},{"opaque",QVariantMap{{"keep",true}}}};if(route=="missing"){original.remove("reasoningMode");original.remove("reasoningEncoding");}workspace.setPreference("ai",original);readerSurfaceForTest(window)->setProperty("aiSettings",original);readerSurfaceForTest(window)->setProperty("appearance",dark?"dark":"light");
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);
         std::function<QQuickItem *(QQuickItem *,const QString &,const QString &)> find=[&](QQuickItem *item,const QString &name,const QString &first)->QQuickItem * {if(item->objectName()==name)return item;if(!first.isEmpty() && item->inherits("QQuickComboBox") && item->property("model").toStringList().value(0)==first)return item;if(name=="settingsPageGap" && item->inherits("QQuickSpinBox"))return item;for(auto *child:item->childItems())if(auto *found=find(child,name,first))return found;return nullptr;};
         auto *mode=find(settings->contentItem(),"settingsReasoningMode","default"),*encoding=find(settings->contentItem(),"settingsReasoningEncoding","none"),*gap=find(settings->contentItem(),"settingsPageGap",QString{});QVERIFY(mode && encoding && gap);
-        const auto currentSettings=[&]{const auto value=window->property("aiSettings");return value.metaType()==QMetaType::fromType<QJSValue>()?value.value<QJSValue>().toVariant().toMap():value.toMap();};
+        const auto currentSettings=[&]{const auto value=readerSurfaceForTest(window)->property("aiSettings");return value.metaType()==QMetaType::fromType<QJSValue>()?value.value<QJSValue>().toVariant().toMap():value.toMap();};
         if(route=="labels") {
             for(const auto &entry:QList<QPair<QQuickItem *,QString>>{{mode,"AI reasoning"},{encoding,"AI reasoning encoding"},{gap,"Page gap in points"}}){auto *interface=QAccessible::queryAccessibleInterface(entry.first);QVERIFY(interface);QCOMPARE(interface->text(QAccessible::Name),entry.second);}
             QCOMPARE(mode->property("currentText").toString(),QString("Provider default (send nothing)"));QCOMPARE(encoding->property("currentText").toString(),QString("None"));
@@ -2037,9 +2037,9 @@ void ReaderChecks::settingsReasoningControlsNameTheirValuesAndRevealKeyboardFocu
             auto *modeInterface=QAccessible::queryAccessibleInterface(mode);QVERIFY(modeInterface);QCOMPARE(modeInterface->text(QAccessible::Description),QString("Low effort"));
             encoding->forceActiveFocus();QTRY_VERIFY(encoding->hasActiveFocus());QTest::keyClick(settings,Qt::Key_Home);QTest::keyClick(settings,Qt::Key_Down);QTest::keyClick(settings,Qt::Key_Down);QTRY_COMPARE(encoding->property("currentIndex").toInt(),2);QVERIFY(QMetaObject::invokeMethod(settings,"save"));QCOMPARE(currentSettings().value("reasoningMode").toString(),QString("low"));QCOMPARE(currentSettings().value("reasoningEncoding").toString(),QString("reasoning_effort"));QCOMPARE(currentSettings().value("opaque"),original.value("opaque"));
         } else if(route=="newer-window") {
-            auto newer=original;newer.insert("reasoningMode","high");newer.insert("reasoningEncoding","output_config");workspace.setPreference("ai",newer);window->setProperty("aiSettings",newer);QVERIFY(QMetaObject::invokeMethod(settings,"save"));QCOMPARE(currentSettings(),newer);QCOMPARE(workspace.preference("ai",{}).toMap(),newer);
+            auto newer=original;newer.insert("reasoningMode","high");newer.insert("reasoningEncoding","output_config");workspace.setPreference("ai",newer);readerSurfaceForTest(window)->setProperty("aiSettings",newer);QVERIFY(QMetaObject::invokeMethod(settings,"save"));QCOMPARE(currentSettings(),newer);QCOMPARE(workspace.preference("ai",{}).toMap(),newer);
         } else if(route=="cancel") {
-            mode->setProperty("currentIndex",3);encoding->setProperty("currentIndex",2);QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());QCOMPARE(currentSettings(),original);QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(mode->property("currentIndex").toInt(),0);QCOMPARE(encoding->property("currentIndex").toInt(),0);
+            mode->setProperty("currentIndex",3);encoding->setProperty("currentIndex",2);QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());QCOMPARE(currentSettings(),original);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(mode->property("currentIndex").toInt(),0);QCOMPARE(encoding->property("currentIndex").toInt(),0);
         } else {
             settings->resize(360,320);auto *scroll=visualItem(settings->contentItem(),"settingsScroll");QVERIFY(scroll);auto *flick=scroll->property("contentItem").value<QQuickItem *>();QVERIFY(flick);flick->setProperty("contentY",0);
             mode->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(mode->hasActiveFocus());QTRY_VERIFY_WITH_TIMEOUT(mode->mapRectToItem(flick,mode->boundingRect()).top()>=-1 && mode->mapRectToItem(flick,mode->boundingRect()).bottom()<=flick->height()+1,3000);
@@ -2057,10 +2057,10 @@ void ReaderChecks::generationSettingsKeepProviderDefaultsUnknownValuesAndNewerDr
     }
 
 void ReaderChecks::generationSettingsKeepProviderDefaultsUnknownValuesAndNewerDrafts() {
-        QFETCH(QString,route);QFETCH(bool,dark);QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property).*"));ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();MockChatServer sentinel;QVERIFY(sentinel.listen());auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);window->setProperty("appearance",dark?"dark":"light");
+        QFETCH(QString,route);QFETCH(bool,dark);QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property).*"));ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();MockChatServer sentinel;QVERIFY(sentinel.listen());auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);readerSurfaceForTest(window)->setProperty("appearance",dark?"dark":"light");
         QVariantMap original{{"baseUrl",sentinel.baseUrl()},{"model","synthetic-settings-only"},{"reasoningMode","default"},{"reasoningEncoding","none"},{"opaque",QVariantMap{{"keep",true}}}};const bool configured=route=="configured" || route=="keyboard-default" || route=="cancel" || route=="newer-window";
         if(configured){original.insert("temperature",.35);original.insert("maxTokens",1024);}else if(route=="null"){original.insert("temperature",QVariant::fromValue(nullptr));original.insert("maxTokens",QVariant::fromValue(nullptr));}else if(route=="unknown-bool"){original.insert("temperature",false);original.insert("maxTokens",true);}else if(route=="unknown-object"){original.insert("temperature",QVariantMap{{"future",1}});original.insert("maxTokens","future-limit");}else if(route=="outside-editor"){original.insert("temperature",3.);original.insert("maxTokens",16384);}
-        workspace.setPreference("ai",original);window->setProperty("aiSettings",original);QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);QVERIFY(settings->property("generationSeedsReady").toBool());const auto seeds=workspace.generationDefaults();QVERIFY(qAbs(seeds.value("temperature").toDouble()-.2)<1e-6);QCOMPARE(seeds.value("max_tokens").toInt(),900);
+        workspace.setPreference("ai",original);readerSurfaceForTest(window)->setProperty("aiSettings",original);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);QVERIFY(settings->property("generationSeedsReady").toBool());const auto seeds=workspace.generationDefaults();QVERIFY(qAbs(seeds.value("temperature").toDouble()-.2)<1e-6);QCOMPARE(seeds.value("max_tokens").toInt(),900);
         auto *useTemperature=visualItem(settings->contentItem(),"settingsUseTemperature"),*temperature=visualItem(settings->contentItem(),"settingsTemperature"),*useTokens=visualItem(settings->contentItem(),"settingsUseMaxTokens"),*tokens=visualItem(settings->contentItem(),"settingsMaxTokens");QVERIFY(useTemperature && temperature && useTokens && tokens);const auto toggle=[&](QQuickItem *item){item->forceActiveFocus(Qt::TabFocusReason);if(!QTest::qWaitFor([&]{return item->hasActiveFocus();},3000))return false;QTest::keyClick(settings,Qt::Key_Space);return true;};
         const bool unknown=route.startsWith("unknown") || route=="outside-editor";QCOMPARE(settings->property("unknownTemperature").toBool(),unknown);QCOMPARE(settings->property("unknownMaxTokens").toBool(),unknown);QCOMPARE(useTemperature->property("checked").toBool(),configured || unknown);QCOMPARE(useTokens->property("checked").toBool(),configured || unknown);
         if(configured){QCOMPARE(temperature->property("value").toDouble(),.35);QCOMPARE(tokens->property("value").toInt(),1024);}else if(!unknown){QVERIFY(!temperature->isEnabled());QVERIFY(!tokens->isEnabled());}
@@ -2073,9 +2073,9 @@ void ReaderChecks::generationSettingsKeepProviderDefaultsUnknownValuesAndNewerDr
         } else if(route=="keyboard-default") {
             QVERIFY(toggle(useTemperature));QVERIFY(toggle(useTokens));QVERIFY(QMetaObject::invokeMethod(settings,"save"));const auto result=workspace.preference("ai",{}).toMap();QVERIFY(result.contains("temperature") && result.value("temperature").isNull());QVERIFY(result.contains("maxTokens") && result.value("maxTokens").isNull());QCOMPARE(result.value("opaque"),original.value("opaque"));
         } else if(route=="cancel") {
-            QVERIFY(toggle(useTemperature));QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());QCOMPARE(workspace.preference("ai",{}).toMap(),original);QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(useTemperature->property("checked").toBool());QCOMPARE(temperature->property("value").toDouble(),.35);QVERIFY(!settings->property("temperatureEdited").toBool());QVERIFY(settings->close());
+            QVERIFY(toggle(useTemperature));QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());QCOMPARE(workspace.preference("ai",{}).toMap(),original);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(useTemperature->property("checked").toBool());QCOMPARE(temperature->property("value").toDouble(),.35);QVERIFY(!settings->property("temperatureEdited").toBool());QVERIFY(settings->close());
         } else if(route=="newer-window") {
-            auto newer=original;newer.insert("temperature",1.1);newer.insert("maxTokens",2048);workspace.setPreference("ai",newer);window->setProperty("aiSettings",newer);QVERIFY(toggle(visualItem(settings->contentItem(),"settingsReduceMotion")));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QCOMPARE(workspace.preference("ai",{}).toMap(),newer);
+            auto newer=original;newer.insert("temperature",1.1);newer.insert("maxTokens",2048);workspace.setPreference("ai",newer);readerSurfaceForTest(window)->setProperty("aiSettings",newer);QVERIFY(toggle(visualItem(settings->contentItem(),"settingsReduceMotion")));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QCOMPARE(workspace.preference("ai",{}).toMap(),newer);
         } else {
             QVERIFY(QMetaObject::invokeMethod(settings,"save"));QCOMPARE(workspace.preference("ai",{}).toMap(),original);
         }
@@ -2127,7 +2127,7 @@ void ReaderChecks::settingsConnectionTestShowsReadableResultsWithoutSavingDrafts
     }
 
 void ReaderChecks::settingsConnectionTestShowsReadableResultsWithoutSavingDrafts() {
-        QFETCH(bool,dark);QFETCH(bool,valid);QFETCH(QString,model);QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property).*"));ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto previous=qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");const auto restore=qScopeGuard([&]{qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",previous);});qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",scratch.filePath("cache").toUtf8());MockChatServer server;QVERIFY(server.listen());server.responses.append({{MockChatServer::delta({{"content","OK"}}),QByteArray("data: [DONE]\n\n")},5,200});auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);window->setProperty("appearance",dark?"dark":"light");const QVariantMap original{{"baseUrl",server.baseUrl()},{"model",model},{"temperature",1.7},{"maxTokens",8192},{"reasoningMode","high"},{"reasoningEncoding","thinking"},{"opaque",QVariantMap{{"keep",true}}}};workspace.setPreference("ai",original);window->setProperty("aiSettings",original);QVERIFY(workspace.chatGptAccounts()->refreshConnection());QSignalSpy ownerReady(window,&QQuickWindow::frameSwapped);window->update();QTRY_VERIFY(window->isExposed() && !ownerReady.isEmpty());window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QSignalSpy frames(settings,&QQuickWindow::frameSwapped);settings->requestActivate();settings->update();QTRY_VERIFY(settings->isExposed() && !frames.isEmpty());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);auto *key=visualItem(settings->contentItem(),"settingsApiKey"),*start=visualItem(settings->contentItem(),"testAiConnection"),*status=visualItem(settings->contentItem(),"aiConnectionTestStatus");QVERIFY(key && start && status);key->setProperty("text","SYNTHETIC_UI_KEY");start->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(start->hasActiveFocus());QTest::keyClick(settings,Qt::Key_Space);auto *test=workspace.connectionTest();QTRY_VERIFY_WITH_TIMEOUT(!test->busy(),10000);QCOMPARE(test->state().value("phase").toString(),valid?QString("success"):QString("failed"));QVERIFY(status->isVisible());QVERIFY(status->property("readOnly").toBool());const auto text=status->property("text").toString();QVERIFY(valid?text.startsWith(QString("Connected to ")+model+" in "):text.contains("model",Qt::CaseInsensitive));QVERIFY(text==test->state().value("message").toString() || valid);QCOMPARE(server.requests.size(),valid?1:0);QCOMPARE(vault->requests.size(),0);if(valid){const auto sent=server.requests.first();const auto body=QJsonDocument::fromJson(sent.mid(sent.indexOf("\r\n\r\n")+4)).object();QCOMPARE(body.value("max_tokens").toInt(),16);QVERIFY(!body.contains("temperature") && !body.contains("thinking"));}
+        QFETCH(bool,dark);QFETCH(bool,valid);QFETCH(QString,model);QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property).*"));ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto previous=qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");const auto restore=qScopeGuard([&]{qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",previous);});qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",scratch.filePath("cache").toUtf8());MockChatServer server;QVERIFY(server.listen());server.responses.append({{MockChatServer::delta({{"content","OK"}}),QByteArray("data: [DONE]\n\n")},5,200});auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);readerSurfaceForTest(window)->setProperty("appearance",dark?"dark":"light");const QVariantMap original{{"baseUrl",server.baseUrl()},{"model",model},{"temperature",1.7},{"maxTokens",8192},{"reasoningMode","high"},{"reasoningEncoding","thinking"},{"opaque",QVariantMap{{"keep",true}}}};workspace.setPreference("ai",original);readerSurfaceForTest(window)->setProperty("aiSettings",original);QVERIFY(workspace.chatGptAccounts()->refreshConnection());QSignalSpy ownerReady(window,&QQuickWindow::frameSwapped);window->update();QTRY_VERIFY(window->isExposed() && !ownerReady.isEmpty());window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QSignalSpy frames(settings,&QQuickWindow::frameSwapped);settings->requestActivate();settings->update();QTRY_VERIFY(settings->isExposed() && !frames.isEmpty());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);auto *key=visualItem(settings->contentItem(),"settingsApiKey"),*start=visualItem(settings->contentItem(),"testAiConnection"),*status=visualItem(settings->contentItem(),"aiConnectionTestStatus");QVERIFY(key && start && status);key->setProperty("text","SYNTHETIC_UI_KEY");start->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(start->hasActiveFocus());QTest::keyClick(settings,Qt::Key_Space);auto *test=workspace.connectionTest();QTRY_VERIFY_WITH_TIMEOUT(!test->busy(),10000);QCOMPARE(test->state().value("phase").toString(),valid?QString("success"):QString("failed"));QVERIFY(status->isVisible());QVERIFY(status->property("readOnly").toBool());const auto text=status->property("text").toString();QVERIFY(valid?text.startsWith(QString("Connected to ")+model+" in "):text.contains("model",Qt::CaseInsensitive));QVERIFY(text==test->state().value("message").toString() || valid);QCOMPARE(server.requests.size(),valid?1:0);QCOMPARE(vault->requests.size(),0);if(valid){const auto sent=server.requests.first();const auto body=QJsonDocument::fromJson(sent.mid(sent.indexOf("\r\n\r\n")+4)).object();QCOMPARE(body.value("max_tokens").toInt(),16);QVERIFY(!body.contains("temperature") && !body.contains("thinking"));}
         const auto capture=qEnvironmentVariable("LYRA_READER_CONNECTION_TEST_EVIDENCE");if(!capture.isEmpty()){status->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(status->hasActiveFocus());QSignalSpy frame(settings,&QQuickWindow::frameSwapped);settings->update();QTRY_VERIFY(!frame.isEmpty());QVERIFY(settings->grabWindow().save(capture+"-"+QString::fromLatin1(QTest::currentDataTag())+".png"));}settings->resize(360,320);status->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(status->hasActiveFocus());QTRY_VERIFY(status->property("contentWidth").toDouble()<=status->width()+1);verifyReadOnlyKeyboard(settings,status);QVERIFY(!QTest::currentTestFailed());QCOMPARE(workspace.preference("ai",{}).toMap(),original);QCOMPARE(workspace.activeReader()->pageCount(),0);if(valid){auto *dialog=settings->findChild<QObject *>("auditDialog");QVERIFY(dialog);QVariant name;QVERIFY(QMetaObject::invokeMethod(dialog,"actionName",Q_RETURN_ARG(QVariant,name),Q_ARG(QVariant,"connection_test")));QCOMPARE(name.toString(),QString("Connection test"));}
         QVERIFY(settings->close());QSignalSpy ownerFrames(window,&QQuickWindow::frameSwapped);window->update();QTRY_VERIFY(window->isExposed() && !ownerFrames.isEmpty());
     }
@@ -2137,9 +2137,9 @@ void ReaderChecks::settingsConnectionTestCancelsLateVaultReplies_data() {
     }
 
 void ReaderChecks::settingsConnectionTestCancelsLateVaultReplies() {
-        QFETCH(QString,route);QFETCH(bool,dark);QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property).*"));ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();MockChatServer server;QVERIFY(server.listen());auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);window->setProperty("appearance",dark?"dark":"light");const QVariantMap original{{"baseUrl",server.baseUrl()},{"model","synthetic-connection-model"},{"opaque",QVariantMap{{"keep",true}}}};workspace.setPreference("ai",original);window->setProperty("aiSettings",original);QVERIFY(workspace.chatGptAccounts()->refreshConnection());QSignalSpy ownerReady(window,&QQuickWindow::frameSwapped);window->update();QTRY_VERIFY(window->isExposed() && !ownerReady.isEmpty());window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QSignalSpy frames(settings,&QQuickWindow::frameSwapped);settings->requestActivate();settings->update();QTRY_VERIFY(settings->isExposed() && !frames.isEmpty());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);auto *start=visualItem(settings->contentItem(),"testAiConnection"),*cancel=visualItem(settings->contentItem(),"cancelAiConnectionTest");QVERIFY(start && cancel);auto *colors=window->property("colors").value<QObject *>();QVERIFY(colors);auto *startBackground=start->property("background").value<QQuickItem *>();QVERIFY(startBackground);QCOMPARE(QQmlProperty(startBackground,"border.color").read().value<QColor>(),colors->property("controlBorder").value<QColor>());start->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(start->hasActiveFocus());QCOMPARE(QQmlProperty(startBackground,"border.color").read().value<QColor>(),colors->property("focusRing").value<QColor>());QTest::keyClick(settings,Qt::Key_Space);QTRY_COMPARE(vault->requests.size(),1);auto *test=workspace.connectionTest();QVERIFY(test->busy());QVERIFY(cancel->isVisible());QVERIFY(!start->isEnabled());auto *startText=start->property("contentItem").value<QQuickItem *>();QVERIFY(startText);QCOMPARE(startText->property("color").value<QColor>(),colors->property("textDisabled").value<QColor>());cancel->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(cancel->hasActiveFocus());auto *cancelBackground=cancel->property("background").value<QQuickItem *>();QVERIFY(cancelBackground);QCOMPARE(QQmlProperty(cancelBackground,"border.color").read().value<QColor>(),colors->property("focusRing").value<QColor>());QCOMPARE(server.requests.size(),0);auto *status=visualItem(settings->contentItem(),"aiConnectionTestStatus");QVERIFY(status);QVERIFY(status->property("text").toString().contains("synthetic-connection-model"));
+        QFETCH(QString,route);QFETCH(bool,dark);QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property).*"));ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();MockChatServer server;QVERIFY(server.listen());auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);readerSurfaceForTest(window)->setProperty("appearance",dark?"dark":"light");const QVariantMap original{{"baseUrl",server.baseUrl()},{"model","synthetic-connection-model"},{"opaque",QVariantMap{{"keep",true}}}};workspace.setPreference("ai",original);readerSurfaceForTest(window)->setProperty("aiSettings",original);QVERIFY(workspace.chatGptAccounts()->refreshConnection());QSignalSpy ownerReady(window,&QQuickWindow::frameSwapped);window->update();QTRY_VERIFY(window->isExposed() && !ownerReady.isEmpty());window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QSignalSpy frames(settings,&QQuickWindow::frameSwapped);settings->requestActivate();settings->update();QTRY_VERIFY(settings->isExposed() && !frames.isEmpty());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);auto *start=visualItem(settings->contentItem(),"testAiConnection"),*cancel=visualItem(settings->contentItem(),"cancelAiConnectionTest");QVERIFY(start && cancel);auto *colors=readerSurfaceForTest(window)->property("colors").value<QObject *>();QVERIFY(colors);auto *startBackground=start->property("background").value<QQuickItem *>();QVERIFY(startBackground);QCOMPARE(QQmlProperty(startBackground,"border.color").read().value<QColor>(),colors->property("controlBorder").value<QColor>());start->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(start->hasActiveFocus());QCOMPARE(QQmlProperty(startBackground,"border.color").read().value<QColor>(),colors->property("focusRing").value<QColor>());QTest::keyClick(settings,Qt::Key_Space);QTRY_COMPARE(vault->requests.size(),1);auto *test=workspace.connectionTest();QVERIFY(test->busy());QVERIFY(cancel->isVisible());QVERIFY(!start->isEnabled());auto *startText=start->property("contentItem").value<QQuickItem *>();QVERIFY(startText);QCOMPARE(startText->property("color").value<QColor>(),colors->property("textDisabled").value<QColor>());cancel->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(cancel->hasActiveFocus());auto *cancelBackground=cancel->property("background").value<QQuickItem *>();QVERIFY(cancelBackground);QCOMPARE(QQmlProperty(cancelBackground,"border.color").read().value<QColor>(),colors->property("focusRing").value<QColor>());QCOMPARE(server.requests.size(),0);auto *status=visualItem(settings->contentItem(),"aiConnectionTestStatus");QVERIFY(status);QVERIFY(status->property("text").toString().contains("synthetic-connection-model"));
         const auto capture=qEnvironmentVariable("LYRA_READER_CONNECTION_TEST_EVIDENCE");if(!capture.isEmpty() && route=="cancel-test"){status->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(status->hasActiveFocus());QSignalSpy frame(settings,&QQuickWindow::frameSwapped);settings->update();QTRY_VERIFY(!frame.isEmpty());QVERIFY(settings->grabWindow().save(capture+(dark?"-pending-dark.png":"-pending-light.png")));}
-        if(route=="close")QVERIFY(settings->close());else if(route=="cancel-test"){cancel->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(cancel->hasActiveFocus());QTest::keyClick(settings,Qt::Key_Space);}else if(route=="mode"){QVERIFY(workspace.chatGptAccounts()->selectConnectionMode("chatGPT"));}else if(route=="external-config"){auto changed=original;changed.insert("model","newer-window-model");window->setProperty("aiSettings",changed);}else {const auto name=route=="base-url"?"settingsBaseUrl":route=="model"?"settingsAiModel":"settingsApiKey";auto *field=visualItem(settings->contentItem(),name);QVERIFY(field);field->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(field->hasActiveFocus());QTest::keyClick(settings,Qt::Key_A,Qt::ControlModifier);for(const auto ch:QStringLiteral("synthetic-edited-draft"))QTest::keyClick(settings,ch.toLatin1());}
+        if(route=="close")QVERIFY(settings->close());else if(route=="cancel-test"){cancel->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(cancel->hasActiveFocus());QTest::keyClick(settings,Qt::Key_Space);}else if(route=="mode"){QVERIFY(workspace.chatGptAccounts()->selectConnectionMode("chatGPT"));}else if(route=="external-config"){auto changed=original;changed.insert("model","newer-window-model");readerSurfaceForTest(window)->setProperty("aiSettings",changed);}else {const auto name=route=="base-url"?"settingsBaseUrl":route=="model"?"settingsAiModel":"settingsApiKey";auto *field=visualItem(settings->contentItem(),name);QVERIFY(field);field->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(field->hasActiveFocus());QTest::keyClick(settings,Qt::Key_A,Qt::ControlModifier);for(const auto ch:QStringLiteral("synthetic-edited-draft"))QTest::keyClick(settings,ch.toLatin1());}
         QTRY_VERIFY(!test->busy());vault->reply(0,"SYNTHETIC_LATE_KEY");QCoreApplication::sendPostedEvents(test,QEvent::MetaCall);QTest::qWait(60);QTRY_VERIFY(test->findChildren<QFutureWatcherBase *>().isEmpty());QCOMPARE(server.requests.size(),0);QCOMPARE(test->state().value("phase").toString(),QString("idle"));QCOMPARE(workspace.preference("ai",{}).toMap(),original);if(settings->isVisible())QVERIFY(settings->close());QSignalSpy ownerFrames(window,&QQuickWindow::frameSwapped);window->update();QTRY_VERIFY(window->isExposed() && !ownerFrames.isEmpty());
     }
 
@@ -2248,13 +2248,13 @@ void ReaderChecks::unknownGlobalOutputLanguageBlocksOnlyNewAiPreparation() {
         NativeCorpus::Viewer view;QVERIFY(view.window);
         view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(!reader->loading() && reader->pageCount()==1 && !reader->pendingCommands());
-        view.window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-unknown-language"}});
+        readerSurfaceForTest(view.window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-unknown-language"}});
         QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showAiPanel",Q_ARG(QVariant,true)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showAiPanel",Q_ARG(QVariant,true)));
         auto *panel=view.window->findChild<QObject *>("aiPanel");QVERIFY(panel);reader->setAiInput("action",1);
         QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_COMPARE(reader->pendingCommands(),0);
         QVERIFY(reader->aiState().value("plan").toMap().isEmpty());
-        QVERIFY(view.window->property("operationStatus").toString().contains("output language"));
+        QVERIFY(readerSurfaceForTest(view.window)->property("operationStatus").toString().contains("output language"));
         QCOMPARE(view.workspace.aiOutputLanguage().toMap(),raw);
         QCOMPARE(server.requests.size(),0);QVERIFY(!reader->hasUnsavedChanges());
     }
@@ -2264,7 +2264,7 @@ void ReaderChecks::globalOutputLanguageKeepsNewerWindowsAndUndoneDrafts() {
         QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");
         saved.setValue("reader/preferences/aiOutputLanguage","French");saved.sync();
         NativeCorpus::Viewer first,second;QVERIFY(first.window && second.window);
-        QVERIFY(QMetaObject::invokeMethod(first.window,"showSettings"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(first.window),"showSettings"));
         auto *settings=first.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);
         auto *field=visualItem(settings->contentItem(),"settingsOutputLanguage");QVERIFY(field);
         QVERIFY(second.workspace.setAiOutputLanguage("German"));
@@ -2283,7 +2283,7 @@ void ReaderChecks::globalOutputLanguageKeepsNewerWindowsAndUndoneDrafts() {
         QVERIFY(QMetaObject::invokeMethod(settings,"save"));
         QTRY_VERIFY(!settings->isVisible());
         QCOMPARE(first.workspace.aiOutputLanguage(),QVariant("Italian"));
-        QVERIFY(QMetaObject::invokeMethod(first.window,"showSettings"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(first.window),"showSettings"));
         QVERIFY(edit("German"));
         QTest::keyClick(settings,Qt::Key_Z,Qt::ControlModifier);
         QCOMPARE(field->property("text").toString(),QString("Italian"));
@@ -2308,24 +2308,24 @@ void ReaderChecks::globalOutputLanguageRetiresAnObsoleteCredentialIntent() {
         NativeCorpus::Viewer view;QVERIFY(view.window);
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(!reader->loading() && reader->pageCount()==1 && !reader->pendingCommands());
-        view.window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-language-credential"}});
+        readerSurfaceForTest(view.window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-language-credential"}});
         QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showAiPanel",Q_ARG(QVariant,true)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showAiPanel",Q_ARG(QVariant,true)));
         auto *panel=view.window->findChild<QObject *>("aiPanel");QVERIFY(panel);
         reader->setAiInput("action",1);
         QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));
         QTRY_VERIFY2(!reader->pendingCommands() && !reader->aiState().value("plan").toMap().isEmpty(),
-            qPrintable(reader->aiState().value("status").toString()+" | "+view.window->property("operationStatus").toString()));
+            qPrintable(reader->aiState().value("status").toString()+" | "+readerSurfaceForTest(view.window)->property("operationStatus").toString()));
         const auto reviewed=reader->aiState().value("plan").toMap();
         // Stage only the asynchronous intent, without requesting the real vault.
-        view.window->setProperty("credentialReadId",123);
-        view.window->setProperty("pendingAiReader",QVariant::fromValue(reader));
-        view.window->setProperty("pendingAiPlan",reviewed);
-        view.window->setProperty("pendingAiPurpose","assistant");
+        readerSurfaceForTest(view.window)->setProperty("credentialReadId",123);
+        readerSurfaceForTest(view.window)->setProperty("pendingAiReader",QVariant::fromValue(reader));
+        readerSurfaceForTest(view.window)->setProperty("pendingAiPlan",reviewed);
+        readerSurfaceForTest(view.window)->setProperty("pendingAiPurpose","assistant");
         QVERIFY(view.workspace.setAiOutputLanguage("German"));
         QVERIFY(reader->aiState().value("plan").toMap().isEmpty());
-        QCOMPARE(view.window->property("credentialReadId").toDouble(),-1.);
-        QVERIFY(!view.window->property("pendingAiReader").value<QObject *>());
+        QCOMPARE(readerSurfaceForTest(view.window)->property("credentialReadId").toDouble(),-1.);
+        QVERIFY(!readerSurfaceForTest(view.window)->property("pendingAiReader").value<QObject *>());
         emit view.workspace.credentials()->finished(123,"read",{},{});
         QCoreApplication::processEvents();
         auto *dialog=view.window->findChild<QObject *>("aiCredentialDialog");QVERIFY(dialog);
@@ -2354,16 +2354,16 @@ void ReaderChecks::globalOutputLanguagePreservesRunningAndExplicitTranslationReq
         const auto path=scratch.filePath("synthetic-language-lifetime.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(path));
         auto *reader=view.workspace.activeReader();QTRY_VERIFY(!reader->loading() && reader->pageCount()==1 && !reader->pendingCommands());
-        view.window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-language-lifetime"}});
+        readerSurfaceForTest(view.window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-language-lifetime"}});
         QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showAiPanel",Q_ARG(QVariant,true)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showAiPanel",Q_ARG(QVariant,true)));
         auto *panel=view.window->findChild<QObject *>("aiPanel");QVERIFY(panel);
         const bool translating=route.endsWith("translation"),running=route.startsWith("running");
         reader->setAiInput("view",translating?"translation":"summary");
         if(translating)reader->setAiInput("translationScope","document");else reader->setAiInput("action",1);
         QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));
         QTRY_VERIFY2(!reader->pendingCommands() && !reader->aiState().value("plan").toMap().isEmpty(),
-            qPrintable(reader->aiState().value("status").toString()+" | "+view.window->property("operationStatus").toString()));
+            qPrintable(reader->aiState().value("status").toString()+" | "+readerSurfaceForTest(view.window)->property("operationStatus").toString()));
         const auto reviewed=reader->aiState().value("plan").toMap();
         const auto exact=reviewed.value("parts").toList().first().toMap().value("wire_body").toString().toUtf8();
         QVERIFY(exact.contains("French"));
@@ -2418,19 +2418,19 @@ void ReaderChecks::globalOutputLanguageMatchesTheActualReadingRequest() {
         QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         NativeCorpus::Viewer view;
         QVERIFY(view.window);
-        QVERIFY(view.window->property("aiOutputLanguageValid").toBool());
+        QVERIFY(readerSurfaceForTest(view.window)->property("aiOutputLanguageValid").toBool());
         view.workspace.openFile(QUrl::fromLocalFile(path));
         auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
         const QVariantMap settings{{"baseUrl",server.baseUrl()},{"model","synthetic-default-language"}};
-        view.window->setProperty("aiSettings",settings);
+        readerSurfaceForTest(view.window)->setProperty("aiSettings",settings);
         QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
         auto *panel=view.window->findChild<QObject *>("aiPanel");
         QVERIFY(panel);
         QString expected=route=="unicode-language"?QString::fromUtf8("简体中文"):QString("Esperanto"),token;
         QVariantMap plan;
         if(route=="document-reading") {
-            QVERIFY(QMetaObject::invokeMethod(view.window,"openDocumentReading"));
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"openDocumentReading"));
             auto *reading=view.window->findChild<QObject *>("documentReadingPopup");
             QVERIFY(reading);
             QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));
@@ -2461,7 +2461,7 @@ void ReaderChecks::globalOutputLanguageMatchesTheActualReadingRequest() {
                 plan=reader->aiState().value("plan").toMap();
             }
         } else {
-            QVERIFY(QMetaObject::invokeMethod(view.window,"showAiPanel",Q_ARG(QVariant,true)));
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showAiPanel",Q_ARG(QVariant,true)));
             if(route=="unit") {
                 reader->loadSummaryCatalog("Page");
                 QTRY_VERIFY(!reader->pendingCommands() && !reader->summaryCatalog().value("rows").toList().isEmpty());
@@ -2479,7 +2479,7 @@ void ReaderChecks::globalOutputLanguageMatchesTheActualReadingRequest() {
                     }
                 } else {
                     reader->setAiInput("action",route=="selection"?5:1);
-                    if(route=="selection")view.window->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",17}});
+                    if(route=="selection")readerSurfaceForTest(view.window)->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",17}});
                 }
                 QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));
             }
@@ -2521,10 +2521,10 @@ void ReaderChecks::preparedUiTasksRetireAfterTheirSourceOrReviewPolicyChanges() 
         QTemporaryDir scratch;const auto path=scratch.filePath("synthetic-stale-intent.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
-        window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-stale-intent"}});
+        readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-stale-intent"}});
         QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
-        QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"summary")));
-        reader->setAiInput("action",5);window->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",20}});
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openAiWorkspace",Q_ARG(QVariant,"summary")));
+        reader->setAiInput("action",5);readerSurfaceForTest(window)->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",20}});
         QTRY_COMPARE(reader->pendingCommands(),0);
         bool changed=false;
         const auto connection=connect(reader,&ReaderController::aiStateChanged,this,[&] {
@@ -2532,7 +2532,7 @@ void ReaderChecks::preparedUiTasksRetireAfterTheirSourceOrReviewPolicyChanges() 
             changed=true;
             if(change=="policy-enable")QVERIFY(view.workspace.setAiReviewBeforeSending(true));
             else if(change=="policy-disable")QVERIFY(view.workspace.setAiReviewBeforeSending(false));
-            else if(change=="selection")window->setProperty("selection",QVariantMap{{"page",0},{"start",30},{"end",50}});
+            else if(change=="selection")readerSurfaceForTest(window)->setProperty("selection",QVariantMap{{"page",0},{"start",30},{"end",50}});
             else if(change=="question")reader->setAiInput("question","A newer unsent draft");
             else if(change=="tab")view.workspace.newTab();
             else if(change=="reopen")reader->openFile(QUrl::fromLocalFile(path));
@@ -2572,7 +2572,7 @@ void ReaderChecks::readingWorkflowSettingsSavePairsOutsideProvidersAndKeepUnknow
         stored.setValue("reader/preferences/ai",provider);stored.sync();
         NativeCorpus::Viewer first,second;QVERIFY(first.window && second.window);
         auto *settings=first.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);
-        const auto open=[&]{return QMetaObject::invokeMethod(first.window,"showSettings") && QTest::qWaitFor([&]{return settings->isVisible();},3000);};
+        const auto open=[&]{return QMetaObject::invokeMethod(readerSurfaceForTest(first.window),"showSettings") && QTest::qWaitFor([&]{return settings->isVisible();},3000);};
         const auto focus=[&](QQuickItem *control) {
             settings->requestActivate();if(!QTest::qWaitFor([&]{return QGuiApplication::focusWindow()==settings;},3000))return false;
             control->forceActiveFocus(Qt::TabFocusReason);
@@ -2675,7 +2675,7 @@ void ReaderChecks::prereadingSettingsKeepUnknownValuesCancelDraftsAndFollowOther
         QVERIFY(ChatGptAccounts::instance()->refreshConnection());
         NativeCorpus::Viewer first,second;QVERIFY(first.window && second.window);
         auto *a=first.window->findChild<QQuickWindow *>("settingsWindow"),*b=second.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(a && b);
-        QVERIFY(QMetaObject::invokeMethod(first.window,"showSettings"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(first.window),"showSettings"));
         QTRY_VERIFY(a->isVisible());
         auto *ac=visualItem(a->contentItem(),"settingsAiPrereadingPolicy"),*bc=visualItem(b->contentItem(),"settingsAiPrereadingPolicy");QVERIFY(ac && bc);
         QCOMPARE(ac->property("currentIndex").toInt(),-1);
@@ -2687,11 +2687,11 @@ void ReaderChecks::prereadingSettingsKeepUnknownValuesCancelDraftsAndFollowOther
             QSignalSpy frames(a,&QQuickWindow::frameSwapped);a->update();QTRY_VERIFY(!frames.isEmpty());
             QVERIFY(a->grabWindow().save(evidence+"/settings-unknown-prereading.png"));
         }
-        QVERIFY(QMetaObject::invokeMethod(second.window,"showSettings"));QTRY_VERIFY(b->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(second.window),"showSettings"));QTRY_VERIFY(b->isVisible());
         QCOMPARE(bc->property("currentIndex").toInt(),-1);
         ac->setProperty("currentIndex",2);QVERIFY(QMetaObject::invokeMethod(ac,"activated",Q_ARG(int,2)));
         QVERIFY(QMetaObject::invokeMethod(a,"close"));QTRY_VERIFY(!a->isVisible());QCOMPARE(stored.value(key),QVariant("future-prereading"));
-        QVERIFY(QMetaObject::invokeMethod(first.window,"showSettings"));QTRY_VERIFY(a->isVisible());QCOMPARE(ac->property("currentIndex").toInt(),-1);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(first.window),"showSettings"));QTRY_VERIFY(a->isVisible());QCOMPARE(ac->property("currentIndex").toInt(),-1);
         ac->setProperty("currentIndex",1);QVERIFY(QMetaObject::invokeMethod(ac,"activated",Q_ARG(int,1)));
         QVERIFY(QMetaObject::invokeMethod(a,"save"));QTRY_VERIFY(!a->isVisible());
         QCOMPARE(first.workspace.aiPrereadingPolicy(),QVariant("always"));QTRY_COMPARE(bc->property("currentIndex").toInt(),1);
@@ -2719,12 +2719,12 @@ void ReaderChecks::automaticPrereadingUsesTheWholeDocumentConnectionWithoutReadi
         auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);
         QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());
         engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
-        QVERIFY(window->property("requiresAiTaskReview").toBool());
+        QVERIFY(readerSurfaceForTest(window)->property("requiresAiTaskReview").toBool());
         QTemporaryDir scratch;const auto path=scratch.filePath("synthetic-prereading-connection.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());
-        MockChatServer sentinel;QVERIFY(sentinel.listen());window->setProperty("aiSettings",QVariantMap{{"baseUrl",sentinel.baseUrl()},{"model","synthetic-api"}});
+        MockChatServer sentinel;QVERIFY(sentinel.listen());readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",sentinel.baseUrl()},{"model","synthetic-api"}});
         QVERIFY(workspace.chatGptAccounts()->refreshConnection());
-        QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"chat")));reader->setAiInput("question","A synthetic question with an explicit reading preference");
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openAiWorkspace",Q_ARG(QVariant,"chat")));reader->setAiInput("question","A synthetic question with an explicit reading preference");
         auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));
         auto *review=window->findChild<QQuickWindow *>("aiTaskReviewWindow");QVERIFY(review);QTRY_VERIFY(review->isVisible());QTRY_VERIFY(review->property("canSend").toBool());
         const auto plan=reader->documentReading().value("plan").toMap();
@@ -2751,26 +2751,26 @@ void ReaderChecks::visibleTaskReviewRejectsRetiredOwnersAndLateVaultReplies() {
         const auto path=scratch.filePath("synthetic-retired-review.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
-        window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-retired-review"}});QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
-        QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"summary")));reader->setAiInput("action",5);
-        window->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",20}});QTRY_COMPARE(reader->pendingCommands(),0);
+        readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-retired-review"}});QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openAiWorkspace",Q_ARG(QVariant,"summary")));reader->setAiInput("action",5);
+        readerSurfaceForTest(window)->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",20}});QTRY_COMPARE(reader->pendingCommands(),0);
         auto *panel=window->findChild<QObject *>("aiPanel");QVERIFY(panel);QVERIFY(QMetaObject::invokeMethod(panel,"prepareFromUi"));
         auto *review=window->findChild<QQuickWindow *>("aiTaskReviewWindow");QVERIFY(review);QTRY_VERIFY(review->isVisible());
         const auto prepared=reader->aiState().value("plan").toMap();QVERIFY(!prepared.isEmpty());
         if(change=="policy")QVERIFY(view.workspace.setAiReviewBeforeSending(false));
-        else if(change=="connection")window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","newer-synthetic-model"}});
+        else if(change=="connection")readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","newer-synthetic-model"}});
         else if(change=="new-plan")reader->invalidateAiPlan();
-        else if(change=="workspace")QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"chat")));
-        else if(change=="hide")QVERIFY(QMetaObject::invokeMethod(window,"showAiPanel",Q_ARG(QVariant,false)));
+        else if(change=="workspace")QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openAiWorkspace",Q_ARG(QVariant,"chat")));
+        else if(change=="hide")QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showAiPanel",Q_ARG(QVariant,false)));
         else if(change=="tab")view.workspace.newTab();
         else if(change=="reopen")reader->openFile(QUrl::fromLocalFile(path));
         else if(change=="window-close")QVERIFY(window->close());
         else {
             // Emulate only an outstanding credential callback, never reading the system vault.
-            window->setProperty("credentialReadId",12345.);window->setProperty("pendingAiReader",QVariant::fromValue(reader));
-            window->setProperty("pendingAiPlan",prepared);window->setProperty("pendingAiPurpose","assistant");
+            readerSurfaceForTest(window)->setProperty("credentialReadId",12345.);readerSurfaceForTest(window)->setProperty("pendingAiReader",QVariant::fromValue(reader));
+            readerSurfaceForTest(window)->setProperty("pendingAiPlan",prepared);readerSurfaceForTest(window)->setProperty("pendingAiPurpose","assistant");
             QVERIFY(view.workspace.setAiReviewBeforeSending(false));
-            QCOMPARE(window->property("credentialReadId").toDouble(),-1.);QVERIFY(!window->property("pendingAiReader").value<QObject *>());
+            QCOMPARE(readerSurfaceForTest(window)->property("credentialReadId").toDouble(),-1.);QVERIFY(!readerSurfaceForTest(window)->property("pendingAiReader").value<QObject *>());
             emit view.workspace.credentials()->finished(12345,"read","synthetic-unused-secret",{});
         }
         QTRY_VERIFY(!review->isVisible());QVERIFY(QMetaObject::invokeMethod(review,"send"));
@@ -2804,7 +2804,7 @@ void ReaderChecks::auxiliaryAiTasksUseTheSameOptionalReview() {
         NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
         const QVariantMap settings{{"baseUrl",server.baseUrl()},{"model","synthetic-auxiliary-review"}};
-        window->setProperty("aiSettings",settings);window->setProperty("reduceMotion",true);QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
+        readerSurfaceForTest(window)->setProperty("aiSettings",settings);readerSurfaceForTest(window)->setProperty("reduceMotion",true);QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
         QObject *origin=nullptr;QVariantMap prepared;QString token;int initialRequests=0;
         server.responses.append({{MockChatServer::delta({{"content","SYNTHETIC_AUXILIARY_REVIEW [p.1]"}}),QByteArray("data: [DONE]\n\n")},5,200});
         const auto skipChoice=[&] {
@@ -2831,12 +2831,12 @@ void ReaderChecks::auxiliaryAiTasksUseTheSameOptionalReview() {
             else {QTRY_COMPARE(server.requests.size(),initialRequests+1);QTRY_VERIFY(!reader->aiState().value("running").toBool());}
             QTRY_COMPARE(reader->pendingCommands(),0);prepared=reader->aiState().value(reviewEnabled?"plan":"responsePlan").toMap();
         } else if(route=="document-reading") {
-            QVERIFY(QMetaObject::invokeMethod(window,"openDocumentReading"));origin=window->findChild<QObject *>("documentReadingPopup");QVERIFY(origin);
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openDocumentReading"));origin=window->findChild<QObject *>("documentReadingPopup");QVERIFY(origin);
             QVERIFY(QMetaObject::invokeMethod(origin,"prepare"));QTRY_COMPARE(reader->documentReading().value("phase").toString(),QString("preview"));
             prepared=reader->documentReading().value("plan").toMap();token=reader->documentReading().value("token").toString();
             auto *start=window->findChild<QObject *>("startDocumentReading");QVERIFY(start);QVERIFY(QMetaObject::invokeMethod(start,"clicked"));
         } else {
-            QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"translation")));
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openAiWorkspace",Q_ARG(QVariant,"translation")));
             auto *task=visualItem(window->contentItem(),"aiTranslationTask");QVERIFY(task);origin=task->findChild<QObject *>("aiTermPopup");QVERIFY(origin);
             QVariantMap request{{"action","SummarizeDocument"},{"current_page",0},{"question","LyraReader"},{"language","English"},
                 {"base_url",server.baseUrl()},{"model","synthetic-auxiliary-review"},{"document_knowledge_pages",QVariantList{}},
@@ -2910,10 +2910,10 @@ void ReaderChecks::readingTasksUseAnIndependentOptionalReviewBeforeSending() {
         QFile source(path);QVERIFY(source.open(QIODevice::ReadOnly));const auto original=source.readAll();source.close();
         NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
-        window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-review"}});
+        readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-review"}});
         QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());
-        QVERIFY(QMetaObject::invokeMethod(window,"openAiWorkspace",Q_ARG(QVariant,"summary")));
-        reader->setAiInput("action",5);window->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",20}});
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openAiWorkspace",Q_ARG(QVariant,"summary")));
+        reader->setAiInput("action",5);readerSurfaceForTest(window)->setProperty("selection",QVariantMap{{"page",0},{"start",0},{"end",20}});
         QTRY_COMPARE(reader->pendingCommands(),0);
         const auto activate=[&](QQuickWindow *host,QQuickItem *button) {
             if(!QTest::qWaitForWindowExposed(host,3000)){qInfo()<<"Review activation: host not exposed"<<host;return false;}
@@ -2973,7 +2973,7 @@ void ReaderChecks::readingTasksUseAnIndependentOptionalReviewBeforeSending() {
             if(!accepted)qInfo()<<"Review activation: Space did not click the focused control"<<button<<host->activeFocusItem()<<QGuiApplication::focusWindow()
                 <<"enabled before/after"<<enabledBefore<<button->isEnabled()<<"pending before/after"<<pendingBefore<<reader->pendingCommands()
                 <<"pressed/down before"<<pressedBefore<<downBefore<<"after"<<button->property("pressed")<<button->property("down")
-                <<"reader"<<reader->aiState().value("status")<<"operation"<<window->property("operationStatus")
+                <<"reader"<<reader->aiState().value("status")<<"operation"<<readerSurfaceForTest(window)->property("operationStatus")
                 <<"events"<<delivery.events<<"press/release signals"<<pressed.size()<<released.size();
             return accepted;
         };
@@ -2985,7 +2985,7 @@ void ReaderChecks::readingTasksUseAnIndependentOptionalReviewBeforeSending() {
             auto *review=window->findChild<QQuickWindow *>("aiTaskReviewWindow");QVERIFY(review);
             QTRY_VERIFY2(review->isVisible(),qPrintable(QString("attempt=%1 focus=%2 pending=%3 requires=%4 status=%5 plan=%6")
                 .arg(attempt).arg(QGuiApplication::focusWindow()==window).arg(reader->pendingCommands())
-                .arg(window->property("requiresAiTaskReview").toBool()).arg(window->property("operationStatus").toString())
+                .arg(readerSurfaceForTest(window)->property("requiresAiTaskReview").toBool()).arg(readerSurfaceForTest(window)->property("operationStatus").toString())
                 .arg(!reader->aiState().value("plan").toMap().isEmpty())));QCOMPARE(review->modality(),Qt::NonModal);QCOMPARE(review->transientParent(),window);
             QCOMPARE(review->flags()&Qt::WindowType_Mask,Qt::WindowFlags(Qt::Dialog));
             QVERIFY(review->minimumWidth()<review->maximumWidth());QCOMPARE(server.requests.size(),0);
@@ -3062,8 +3062,8 @@ void ReaderChecks::globalOutputLanguageSavesOutsideTheProviderAndReachesEveryRea
         saved.sync();
         NativeCorpus::Viewer first,second;
         QVERIFY(first.window && second.window);
-        first.window->setProperty("appearance",chatGpt?"dark":"light");
-        QVERIFY(QMetaObject::invokeMethod(first.window,"showSettings"));
+        readerSurfaceForTest(first.window)->setProperty("appearance",chatGpt?"dark":"light");
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(first.window),"showSettings"));
         auto *settings=first.window->findChild<QQuickWindow *>("settingsWindow");
         QVERIFY(settings);
         auto *field=visualItem(settings->contentItem(),"settingsOutputLanguage");
@@ -3097,12 +3097,12 @@ void ReaderChecks::globalOutputLanguageSavesOutsideTheProviderAndReachesEveryRea
             for(const auto ch:QString("German"))QTest::keyClick(settings,ch.toLatin1());
             return field->property("text").toString()=="German";
         };
-        QVERIFY(QMetaObject::invokeMethod(first.window,"showSettings"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(first.window),"showSettings"));
         QVERIFY(edit());
         QTest::keyClick(settings,Qt::Key_Escape);
         QTRY_VERIFY(!settings->isVisible());
         QCOMPARE(first.workspace.preference("aiOutputLanguage",{}),original);
-        QVERIFY(QMetaObject::invokeMethod(first.window,"showSettings"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(first.window),"showSettings"));
         QVERIFY(edit());
         QVERIFY(QMetaObject::invokeMethod(settings,"save"));
         QTRY_VERIFY(!settings->isVisible());
@@ -3145,13 +3145,13 @@ void ReaderChecks::settingsProviderFieldsHaveVisibleBoundariesAndKeepDraftsPriva
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());
         QVERIFY(window);
-        window->setProperty("appearance",dark?"dark":"light");
+        readerSurfaceForTest(window)->setProperty("appearance",dark?"dark":"light");
         QSignalSpy ownerFrames(window,&QQuickWindow::frameSwapped);
         window->update();
         QTRY_VERIFY(window->isExposed() && !ownerFrames.isEmpty());
         window->requestActivate();
         QTRY_COMPARE(QGuiApplication::focusWindow(),window);
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));
         auto *settings=window->findChild<QQuickWindow *>("settingsWindow");
         QVERIFY(settings);
         QSignalSpy frames(settings,&QQuickWindow::frameSwapped);
@@ -3216,7 +3216,7 @@ void ReaderChecks::settingsProviderFieldsHaveVisibleBoundariesAndKeepDraftsPriva
         QTRY_VERIFY(!settings->isVisible());
         QCOMPARE(workspace.preference("ai",{}).toMap(),original);
         QCOMPARE(vault->requests.size(),0);
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));
         QTRY_VERIFY(settings->isVisible());
         QCOMPARE(visualItem(settings->contentItem(),"settingsBaseUrl")->property("text").toString(),original.value("baseUrl").toString());
         QCOMPARE(visualItem(settings->contentItem(),"settingsAiModel")->property("text").toString(),original.value("model").toString());
@@ -3229,7 +3229,7 @@ void ReaderChecks::settingsCheckboxesHaveVisibleBordersAndKeyboardFocus_data() {
     }
 
 void ReaderChecks::settingsCheckboxesHaveVisibleBordersAndKeyboardFocus() {
-        QFETCH(bool,dark);ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();NativeCorpus::Viewer view;QVERIFY(view.window);view.window->setProperty("appearance",dark?"dark":"light");QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));auto *settings=view.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);auto *colors=view.window->property("colors").value<QObject *>();QVERIFY(colors);
+        QFETCH(bool,dark);ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();NativeCorpus::Viewer view;QVERIFY(view.window);readerSurfaceForTest(view.window)->setProperty("appearance",dark?"dark":"light");QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));auto *settings=view.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);auto *colors=readerSurfaceForTest(view.window)->property("colors").value<QObject *>();QVERIFY(colors);
         const auto luminance=[](const QColor &color){const auto linear=[](double channel){return channel<=.04045 ? channel/12.92 : std::pow((channel+.055)/1.055,2.4);};return .2126*linear(color.redF())+.7152*linear(color.greenF())+.0722*linear(color.blueF());};
         const auto contrast=[&](const QColor &a,const QColor &b){const auto x=luminance(a),y=luminance(b);return (qMax(x,y)+.05)/(qMin(x,y)+.05);};
         for(const char *name:{"settingsReduceMotion","settingsAiImageInput","settingsUseTemperature","settingsUseMaxTokens"}) {
@@ -3247,11 +3247,11 @@ void ReaderChecks::generationOptionsUseEveryApiRequestEntryAndMatchTheActualBody
 
 void ReaderChecks::generationOptionsUseEveryApiRequestEntryAndMatchTheActualBody() {
         QFETCH(QString,route);QFETCH(QString,options);ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();MockChatServer server;QVERIFY(server.listen());server.responses.append({{MockChatServer::delta({{"content","Synthetic generation answer [p.1]."}}),QByteArray("data: [DONE]\n\n")},5});QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("generation.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());QVariantMap settings{{"baseUrl",server.baseUrl()},{"model","synthetic-generation"},{"reasoningMode","default"},{"reasoningEncoding","none"},{"imageInput",false}};
-        if(options=="null"){settings.insert("temperature",QVariant::fromValue(nullptr));settings.insert("maxTokens",QVariant::fromValue(nullptr));}else if(options=="configured"){settings.insert("temperature",.7);settings.insert("maxTokens",1024);}else if(options=="zero"){settings.insert("temperature",0.);settings.insert("maxTokens",64);}else if(options=="limit-only"){settings.insert("temperature",QVariant::fromValue(nullptr));settings.insert("maxTokens",4096);}view.window->setProperty("aiSettings",settings);QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());QCOMPARE(view.workspace.chatGptAccounts()->connectionMode(),QString("apiKey"));
+        if(options=="null"){settings.insert("temperature",QVariant::fromValue(nullptr));settings.insert("maxTokens",QVariant::fromValue(nullptr));}else if(options=="configured"){settings.insert("temperature",.7);settings.insert("maxTokens",1024);}else if(options=="zero"){settings.insert("temperature",0.);settings.insert("maxTokens",64);}else if(options=="limit-only"){settings.insert("temperature",QVariant::fromValue(nullptr));settings.insert("maxTokens",4096);}readerSurfaceForTest(view.window)->setProperty("aiSettings",settings);QVERIFY(view.workspace.chatGptAccounts()->refreshConnection());QCOMPARE(view.workspace.chatGptAccounts()->connectionMode(),QString("apiKey"));
         QVariantMap plan;QString token;
-        if(route=="panel") {QVERIFY(QMetaObject::invokeMethod(view.window,"showAiPanel",Q_ARG(QVariant,true)));auto *panel=view.window->findChild<QObject *>("aiPanel");QVERIFY(panel);reader->setAiInput("view","summary");reader->setAiInput("action",0);QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY2(!reader->aiState().value("plan").toMap().isEmpty(),qPrintable(reader->aiState().value("status").toString()+" / "+view.window->property("operationStatus").toString()));plan=reader->aiState().value("plan").toMap();}
-        else if(route=="document-reading") {QVERIFY(QMetaObject::invokeMethod(view.window,"openDocumentReading"));auto *reading=view.window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE_WITH_TIMEOUT(reader->documentReading().value("phase").toString(),QString("preview"),10000);plan=reader->documentReading().value("plan").toMap();token=reader->documentReading().value("token").toString();}
-        else {QVERIFY(reader->captureAiRegion(0,{{"x",60},{"y",55},{"width",420},{"height",180}},1));QTRY_VERIFY(!reader->aiRegion().value("image_png").toString().isEmpty());reader->setAiRegionQuestion("Explain this synthetic region");QTRY_VERIFY(!reader->hasUnsavedReadingNotes() && !reader->pendingCommands());reader->prepareAiRegion(settings);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY2(!reader->aiState().value("plan").toMap().isEmpty(),qPrintable(reader->aiState().value("status").toString()+" / "+view.window->property("operationStatus").toString()));plan=reader->aiState().value("plan").toMap();}
+        if(route=="panel") {QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showAiPanel",Q_ARG(QVariant,true)));auto *panel=view.window->findChild<QObject *>("aiPanel");QVERIFY(panel);reader->setAiInput("view","summary");reader->setAiInput("action",0);QVERIFY(QMetaObject::invokeMethod(panel,"prepare"));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY2(!reader->aiState().value("plan").toMap().isEmpty(),qPrintable(reader->aiState().value("status").toString()+" / "+readerSurfaceForTest(view.window)->property("operationStatus").toString()));plan=reader->aiState().value("plan").toMap();}
+        else if(route=="document-reading") {QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"openDocumentReading"));auto *reading=view.window->findChild<QObject *>("documentReadingPopup");QVERIFY(reading);QVERIFY(QMetaObject::invokeMethod(reading,"prepare"));QTRY_COMPARE_WITH_TIMEOUT(reader->documentReading().value("phase").toString(),QString("preview"),10000);plan=reader->documentReading().value("plan").toMap();token=reader->documentReading().value("token").toString();}
+        else {QVERIFY(reader->captureAiRegion(0,{{"x",60},{"y",55},{"width",420},{"height",180}},1));QTRY_VERIFY(!reader->aiRegion().value("image_png").toString().isEmpty());reader->setAiRegionQuestion("Explain this synthetic region");QTRY_VERIFY(!reader->hasUnsavedReadingNotes() && !reader->pendingCommands());reader->prepareAiRegion(settings);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY2(!reader->aiState().value("plan").toMap().isEmpty(),qPrintable(reader->aiState().value("status").toString()+" / "+readerSurfaceForTest(view.window)->property("operationStatus").toString()));plan=reader->aiState().value("plan").toMap();}
         const auto parts=plan.value("parts").toList();QCOMPARE(parts.size(),1);const auto body=parts.first().toMap().value("wire_body").toString().toUtf8();const auto json=QJsonDocument::fromJson(body).object();const bool customTemperature=options=="configured" || options=="zero",customLimit=customTemperature || options=="limit-only";QCOMPARE(json.contains("temperature"),customTemperature);QCOMPARE(json.contains("max_tokens"),customLimit);if(customTemperature)QVERIFY(qAbs(json.value("temperature").toDouble()-(options=="zero"?0.:.7))<1e-6);if(customLimit)QCOMPARE(json.value("max_tokens").toInt(),options=="zero"?64:options=="limit-only"?4096:1024);QCOMPARE(server.requests.size(),0);
         if(route=="document-reading"){QVERIFY(reader->startDocumentReading("local",plan,token));QTRY_VERIFY_WITH_TIMEOUT(reader->documentReading().value("phase").toString()=="ready" || reader->documentReading().value("phase").toString()=="failed",10000);QVERIFY2(reader->documentReading().value("phase").toString()=="ready",qPrintable(reader->documentReading().value("message").toString()));}else {QVERIFY(reader->startAi("local",plan));QTRY_VERIFY_WITH_TIMEOUT(!reader->aiState().value("running").toBool(),10000);}QTRY_COMPARE(server.requests.size(),1);const auto sent=server.requests.first();QCOMPARE(sent.mid(sent.indexOf("\r\n\r\n")+4),body);
     }
@@ -3273,13 +3273,13 @@ void ReaderChecks::reasoningSettingsInspectTheActualWireFieldAndRejectNewInvalid
     }
 
 void ReaderChecks::reasoningSettingsInspectTheActualWireFieldAndRejectNewInvalidDrafts() {
-        QFETCH(bool,dark);QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property).*"));ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();MockChatServer sentinel;QVERIFY(sentinel.listen());auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);window->setProperty("appearance",dark?"dark":"light");
+        QFETCH(bool,dark);QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property).*"));ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;QSettings saved;saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();MockChatServer sentinel;QVERIFY(sentinel.listen());auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);readerSurfaceForTest(window)->setProperty("appearance",dark?"dark":"light");
         const auto ownerFrame=[&]{QSignalSpy frames(window,&QQuickWindow::frameSwapped);window->update();return QTest::qWaitFor([&]{return window->isExposed() && !frames.isEmpty();},3000);};
         const QStringList modes{"default","off","low","high","max"},encodings{"none","thinking","reasoning_effort","output_config","reasoning.effort"};const QVariantMap original{{"baseUrl",sentinel.baseUrl()},{"model","synthetic-settings-only"},{"reasoningMode","default"},{"reasoningEncoding","none"},{"opaque",QVariantMap{{"keep",true}}}};
         for(int mode=0;mode<modes.size();++mode)for(int encoding=0;encoding<encodings.size();++encoding) {
-            qInfo()<<"Reasoning inspection"<<modes[mode]<<encodings[encoding];workspace.setPreference("ai",original);window->setProperty("aiSettings",original);QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());QSignalSpy exposedFrame(settings,&QQuickWindow::frameSwapped);settings->requestActivate();settings->update();QTRY_VERIFY(settings->isExposed() && !exposedFrame.isEmpty());auto *modeItem=visualItem(settings->contentItem(),"settingsReasoningMode"),*encodingItem=visualItem(settings->contentItem(),"settingsReasoningEncoding"),*description=visualItem(settings->contentItem(),"settingsReasoningInspection");QVERIFY(modeItem && encodingItem && description);modeItem->setProperty("currentIndex",mode);encodingItem->setProperty("currentIndex",encoding);
+            qInfo()<<"Reasoning inspection"<<modes[mode]<<encodings[encoding];workspace.setPreference("ai",original);readerSurfaceForTest(window)->setProperty("aiSettings",original);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());QSignalSpy exposedFrame(settings,&QQuickWindow::frameSwapped);settings->requestActivate();settings->update();QTRY_VERIFY(settings->isExposed() && !exposedFrame.isEmpty());auto *modeItem=visualItem(settings->contentItem(),"settingsReasoningMode"),*encodingItem=visualItem(settings->contentItem(),"settingsReasoningEncoding"),*description=visualItem(settings->contentItem(),"settingsReasoningInspection");QVERIFY(modeItem && encodingItem && description);modeItem->setProperty("currentIndex",mode);encodingItem->setProperty("currentIndex",encoding);
             const bool valid=mode==0 || (mode==1 && (encoding==1 || encoding==4)) || (mode>=2 && encoding>=2);const auto inspected=workspace.inspectReasoning(modes[mode],encodings[encoding]);QCOMPARE(inspected.value("valid").toBool(),valid);QCOMPARE(settings->property("reasoningBlocksSave").toBool(),!valid);
-            QQuickItem *saveButton=nullptr;std::function<void(QQuickItem *)> findSave=[&](QQuickItem *item){if(item->inherits("QQuickButton") && item->property("text").toString()=="Save")saveButton=item;for(auto *child:item->childItems())findSave(child);};findSave(settings->contentItem());QVERIFY(saveButton);QCOMPARE(saveButton->isEnabled(),valid);auto *colors=window->property("colors").value<QObject *>();QVERIFY(colors);const auto expectedColor=colors->property(valid?"textPrimary":"textDisabled").value<QColor>();QCOMPARE(QQmlProperty(saveButton,"palette.buttonText").read().value<QColor>(),expectedColor);auto *saveText=saveButton->property("contentItem").value<QQuickItem *>();QVERIFY(saveText);QCOMPARE(saveText->property("color").value<QColor>(),expectedColor);
+            QQuickItem *saveButton=nullptr;std::function<void(QQuickItem *)> findSave=[&](QQuickItem *item){if(item->inherits("QQuickButton") && item->property("text").toString()=="Save")saveButton=item;for(auto *child:item->childItems())findSave(child);};findSave(settings->contentItem());QVERIFY(saveButton);QCOMPARE(saveButton->isEnabled(),valid);auto *colors=readerSurfaceForTest(window)->property("colors").value<QObject *>();QVERIFY(colors);const auto expectedColor=colors->property(valid?"textPrimary":"textDisabled").value<QColor>();QCOMPARE(QQmlProperty(saveButton,"palette.buttonText").read().value<QColor>(),expectedColor);auto *saveText=saveButton->property("contentItem").value<QQuickItem *>();QVERIFY(saveText);QCOMPARE(saveText->property("color").value<QColor>(),expectedColor);
             const auto evidence=qEnvironmentVariable("LYRA_READER_REASONING_INSPECTION_EVIDENCE");if(!evidence.isEmpty() && mode==1 && (encoding==0 || encoding==1)){auto *scroll=visualItem(settings->contentItem(),"settingsScroll");QVERIFY(scroll);auto *flick=scroll->property("contentItem").value<QQuickItem *>();QVERIFY(flick);flick->setProperty("contentY",qMax(0.0,flick->property("contentHeight").toDouble()-flick->height()));QSignalSpy frames(settings,&QQuickWindow::frameSwapped);settings->update();QTRY_VERIFY(!frames.isEmpty());QVERIFY(settings->grabWindow().save(evidence+(valid?"-valid":"-invalid")+(dark?"-dark.png":"-light.png")));}
             if(valid) {
                 QString field;QVariant value;
@@ -3288,11 +3288,11 @@ void ReaderChecks::reasoningSettingsInspectTheActualWireFieldAndRejectNewInvalid
                 QCOMPARE(inspected.value("field").toString(),field);if(!field.isEmpty()){QCOMPARE(inspected.value("value"),value);QVERIFY(description->property("text").toString().contains(field));}else QVERIFY(description->property("text").toString().contains("No reasoning JSON field"));
                 QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QVERIFY(ownerFrame());const auto stored=workspace.preference("ai",{}).toMap();QCOMPARE(stored.value("reasoningMode").toString(),modes[mode]);QCOMPARE(stored.value("reasoningEncoding").toString(),encodings[encoding]);QCOMPARE(stored.value("opaque"),original.value("opaque"));
             } else {
-                QCOMPARE(inspected.value("code").toString(),QString("invalid_settings"));QVERIFY(!inspected.value("message").toString().isEmpty());QCOMPARE(description->property("text").toString(),inspected.value("message").toString());auto *accessible=QAccessible::queryAccessibleInterface(encodingItem);QVERIFY(accessible);QVERIFY(accessible->text(QAccessible::Description).contains(inspected.value("message").toString()));const bool initialMotion=window->property("reduceMotion").toBool();const int initialGap=window->property("pageGap").toInt();auto *motion=visualItem(settings->contentItem(),"settingsReduceMotion"),*gap=visualItem(settings->contentItem(),"settingsPageGap");QVERIFY(motion && gap);motion->setProperty("checked",!initialMotion);gap->setProperty("value",initialGap+1);QVERIFY(QMetaObject::invokeMethod(settings,"save"));QVERIFY(settings->isVisible());QCOMPARE(workspace.preference("ai",{}).toMap(),original);QCOMPARE(window->property("reduceMotion").toBool(),initialMotion);QCOMPARE(window->property("pageGap").toInt(),initialGap);QVERIFY(settings->close());QVERIFY(ownerFrame());
+                QCOMPARE(inspected.value("code").toString(),QString("invalid_settings"));QVERIFY(!inspected.value("message").toString().isEmpty());QCOMPARE(description->property("text").toString(),inspected.value("message").toString());auto *accessible=QAccessible::queryAccessibleInterface(encodingItem);QVERIFY(accessible);QVERIFY(accessible->text(QAccessible::Description).contains(inspected.value("message").toString()));const bool initialMotion=readerSurfaceForTest(window)->property("reduceMotion").toBool();const int initialGap=readerSurfaceForTest(window)->property("pageGap").toInt();auto *motion=visualItem(settings->contentItem(),"settingsReduceMotion"),*gap=visualItem(settings->contentItem(),"settingsPageGap");QVERIFY(motion && gap);motion->setProperty("checked",!initialMotion);gap->setProperty("value",initialGap+1);QVERIFY(QMetaObject::invokeMethod(settings,"save"));QVERIFY(settings->isVisible());QCOMPARE(workspace.preference("ai",{}).toMap(),original);QCOMPARE(readerSurfaceForTest(window)->property("reduceMotion").toBool(),initialMotion);QCOMPARE(readerSurfaceForTest(window)->property("pageGap").toInt(),initialGap);QVERIFY(settings->close());QVERIFY(ownerFrame());
             }
         }
         for(const QString &newerEncoding:{QString("thinking"),QString("output_config")}) {
-            auto paired=original;paired.insert("reasoningMode","high");paired.insert("reasoningEncoding","reasoning_effort");workspace.setPreference("ai",paired);window->setProperty("aiSettings",paired);QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());auto *modeItem=visualItem(settings->contentItem(),"settingsReasoningMode"),*encodingItem=visualItem(settings->contentItem(),"settingsReasoningEncoding"),*description=visualItem(settings->contentItem(),"settingsReasoningInspection");QVERIFY(modeItem && encodingItem && description);modeItem->setProperty("currentIndex",2);QVERIFY(!settings->property("reasoningBlocksSave").toBool());auto newer=paired;newer.insert("reasoningEncoding",newerEncoding);workspace.setPreference("ai",newer);window->setProperty("aiSettings",newer);QVERIFY(settings->property("reasoningBlocksSave").toBool());QVERIFY(description->property("text").toString().contains("another window"));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QVERIFY(settings->isVisible());QCOMPARE(workspace.preference("ai",{}).toMap(),newer);QVERIFY(settings->close());QVERIFY(ownerFrame());QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(modeItem->property("currentIndex").toInt(),3);QCOMPARE(encodingItem->property("currentIndex").toInt(),newerEncoding=="thinking"?1:3);QVERIFY(!settings->property("reasoningBlocksSave").toBool());QVERIFY(settings->close());QVERIFY(ownerFrame());
+            auto paired=original;paired.insert("reasoningMode","high");paired.insert("reasoningEncoding","reasoning_effort");workspace.setPreference("ai",paired);readerSurfaceForTest(window)->setProperty("aiSettings",paired);QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());auto *modeItem=visualItem(settings->contentItem(),"settingsReasoningMode"),*encodingItem=visualItem(settings->contentItem(),"settingsReasoningEncoding"),*description=visualItem(settings->contentItem(),"settingsReasoningInspection");QVERIFY(modeItem && encodingItem && description);modeItem->setProperty("currentIndex",2);QVERIFY(!settings->property("reasoningBlocksSave").toBool());auto newer=paired;newer.insert("reasoningEncoding",newerEncoding);workspace.setPreference("ai",newer);readerSurfaceForTest(window)->setProperty("aiSettings",newer);QVERIFY(settings->property("reasoningBlocksSave").toBool());QVERIFY(description->property("text").toString().contains("another window"));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QVERIFY(settings->isVisible());QCOMPARE(workspace.preference("ai",{}).toMap(),newer);QVERIFY(settings->close());QVERIFY(ownerFrame());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(modeItem->property("currentIndex").toInt(),3);QCOMPARE(encodingItem->property("currentIndex").toInt(),newerEncoding=="thinking"?1:3);QVERIFY(!settings->property("reasoningBlocksSave").toBool());QVERIFY(settings->close());QVERIFY(ownerFrame());
         }
         QCOMPARE(sentinel.requests.size(),0);QCOMPARE(workspace.activeReader()->pageCount(),0);
     }
@@ -3304,30 +3304,30 @@ void ReaderChecks::readingSettingsAnnounceCurrentAndUnknownValues_data() {
 
 void ReaderChecks::readingSettingsAnnounceCurrentAndUnknownValues() {
         QFETCH(QString,control);QFETCH(QString,purpose);QFETCH(bool,dark);ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
-        const QString appearance=dark?"dark":"light";window->setProperty("appearance",appearance);window->setProperty("paperAppearance","original");QVERIFY(workspace.applyRegionConversationStyle("parchment"));QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);auto *item=visualItem(settings->contentItem(),control);QVERIFY(item);auto *accessible=QAccessible::queryAccessibleInterface(item);QVERIFY(accessible);QCOMPARE(accessible->text(QAccessible::Name),purpose);
+        const QString appearance=dark?"dark":"light";readerSurfaceForTest(window)->setProperty("appearance",appearance);readerSurfaceForTest(window)->setProperty("paperAppearance","original");QVERIFY(workspace.applyRegionConversationStyle("parchment"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);auto *item=visualItem(settings->contentItem(),control);QVERIFY(item);auto *accessible=QAccessible::queryAccessibleInterface(item);QVERIFY(accessible);QCOMPARE(accessible->text(QAccessible::Name),purpose);
         const QString initial=item->property("displayText").toString();QVERIFY(!initial.isEmpty());QVERIFY(!initial.contains("Unrecognized"));QCOMPARE(accessible->text(QAccessible::Description),initial);
         item->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(item->hasActiveFocus());QTest::keyClick(settings,Qt::Key_End);if(item->property("displayText").toString()==initial)QTest::keyClick(settings,Qt::Key_Home);QTRY_VERIFY(item->property("displayText").toString()!=initial);QCOMPARE(accessible->text(QAccessible::Description),item->property("displayText").toString());
-        QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());QCOMPARE(window->property("appearance").toString(),appearance);QCOMPARE(window->property("paperAppearance").toString(),QString("original"));QCOMPARE(window->property("regionConversationStyle").toString(),QString("parchment"));QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(accessible->text(QAccessible::Description),initial);QVERIFY(settings->close());
-        window->setProperty("appearance","future-appearance");window->setProperty("paperAppearance","future-paper");workspace.setPreference("lyra.regionConversationStyle","future-conversation");QVERIFY(QMetaObject::invokeMethod(&workspace,"regionConversationStyleChanged"));QTRY_COMPARE(window->property("regionConversationStyle").toString(),QString("future-conversation"));QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(item->property("currentIndex").toInt(),-1);QVERIFY(item->property("displayText").toString().contains("Unrecognized"));QCOMPARE(accessible->text(QAccessible::Description),item->property("displayText").toString());QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(window->property("appearance").toString(),QString("future-appearance"));QCOMPARE(window->property("paperAppearance").toString(),QString("future-paper"));QCOMPARE(window->property("regionConversationStyle").toString(),QString("future-conversation"));
+        QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());QCOMPARE(readerSurfaceForTest(window)->property("appearance").toString(),appearance);QCOMPARE(readerSurfaceForTest(window)->property("paperAppearance").toString(),QString("original"));QCOMPARE(readerSurfaceForTest(window)->property("regionConversationStyle").toString(),QString("parchment"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(accessible->text(QAccessible::Description),initial);QVERIFY(settings->close());
+        readerSurfaceForTest(window)->setProperty("appearance","future-appearance");readerSurfaceForTest(window)->setProperty("paperAppearance","future-paper");workspace.setPreference("lyra.regionConversationStyle","future-conversation");QVERIFY(QMetaObject::invokeMethod(&workspace,"regionConversationStyleChanged"));QTRY_COMPARE(readerSurfaceForTest(window)->property("regionConversationStyle").toString(),QString("future-conversation"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(item->property("currentIndex").toInt(),-1);QVERIFY(item->property("displayText").toString().contains("Unrecognized"));QCOMPARE(accessible->text(QAccessible::Description),item->property("displayText").toString());QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(readerSurfaceForTest(window)->property("appearance").toString(),QString("future-appearance"));QCOMPARE(readerSurfaceForTest(window)->property("paperAppearance").toString(),QString("future-paper"));QCOMPARE(readerSurfaceForTest(window)->property("regionConversationStyle").toString(),QString("future-conversation"));
     }
 
 void ReaderChecks::readingPresetSettingsKeepDraftsUnknownValuesAndNewerWindowChoices() {
         ReadingPreferenceGuard preferences;NativeCorpus::Viewer view,other;QVERIFY(view.window && other.window);
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));auto *settings=view.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));auto *settings=view.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());
         auto *paper=settings->findChild<QObject *>("settingsPaper"),*appearance=settings->findChild<QObject *>("settingsAppearance");QVERIFY(paper && appearance);QCOMPARE(paper->property("count").toInt(),4);
-        QVERIFY(settings->close());QVariant accepted;QVERIFY(QMetaObject::invokeMethod(view.window,"applyReadingPreset",Q_RETURN_ARG(QVariant,accepted),Q_ARG(QVariant,"original")));QVERIFY(accepted.toBool());
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(paper->setProperty("currentIndex",3));QVERIFY(QMetaObject::invokeMethod(paper,"activated",Q_ARG(int,3)));QCOMPARE(appearance->property("currentIndex").toInt(),1);
-        QVERIFY(settings->close());QTRY_VERIFY(!settings->isVisible());QCOMPARE(view.window->property("paperAppearance").toString(),QString("original"));QCOMPARE(other.window->property("appearance").toString(),QString("light"));
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(paper->setProperty("currentIndex",3));QVERIFY(QMetaObject::invokeMethod(paper,"activated",Q_ARG(int,3)));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
-        QCOMPARE(view.window->property("paperAppearance").toString(),QString("nightWhite"));QCOMPARE(other.window->property("paperAppearance").toString(),QString("nightWhite"));QCOMPARE(other.window->property("appearance").toString(),QString("dark"));
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(paper->property("currentIndex").toInt(),3);
-        QVERIFY(QMetaObject::invokeMethod(other.window,"applyReadingPreset",Q_RETURN_ARG(QVariant,accepted),Q_ARG(QVariant,"warm")));QVERIFY(accepted.toBool());
+        QVERIFY(settings->close());QVariant accepted;QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"applyReadingPreset",Q_RETURN_ARG(QVariant,accepted),Q_ARG(QVariant,"original")));QVERIFY(accepted.toBool());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(paper->setProperty("currentIndex",3));QVERIFY(QMetaObject::invokeMethod(paper,"activated",Q_ARG(int,3)));QCOMPARE(appearance->property("currentIndex").toInt(),1);
+        QVERIFY(settings->close());QTRY_VERIFY(!settings->isVisible());QCOMPARE(readerSurfaceForTest(view.window)->property("paperAppearance").toString(),QString("original"));QCOMPARE(readerSurfaceForTest(other.window)->property("appearance").toString(),QString("light"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(paper->setProperty("currentIndex",3));QVERIFY(QMetaObject::invokeMethod(paper,"activated",Q_ARG(int,3)));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
+        QCOMPARE(readerSurfaceForTest(view.window)->property("paperAppearance").toString(),QString("nightWhite"));QCOMPARE(readerSurfaceForTest(other.window)->property("paperAppearance").toString(),QString("nightWhite"));QCOMPARE(readerSurfaceForTest(other.window)->property("appearance").toString(),QString("dark"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(paper->property("currentIndex").toInt(),3);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(other.window),"applyReadingPreset",Q_RETURN_ARG(QVariant,accepted),Q_ARG(QVariant,"warm")));QVERIFY(accepted.toBool());
         auto *url=settings->findChild<QObject *>("settingsBaseUrl");QVERIFY(url);url->setProperty("text","http://127.0.0.1:1/reading-preset-test");QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
-        for(auto *window:{view.window,other.window}){QCOMPARE(window->property("paperAppearance").toString(),QString("warm"));QCOMPARE(window->property("appearance").toString(),QString("light"));}
-        view.window->setProperty("paperAppearance","future-paper");view.workspace.setPreference("paper","future-paper");QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(paper->property("currentIndex").toInt(),-1);QVERIFY(paper->property("displayText").toString().contains("Unrecognized"));
-        QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(view.workspace.preference("paper").toString(),QString("future-paper"));QCOMPARE(view.window->property("paperAppearance").toString(),QString("future-paper"));
-        view.window->setProperty("paperAppearance","warm");
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));QTRY_VERIFY(settings->isVisible());
+        for(auto *window:{view.window,other.window}){QCOMPARE(readerSurfaceForTest(window)->property("paperAppearance").toString(),QString("warm"));QCOMPARE(readerSurfaceForTest(window)->property("appearance").toString(),QString("light"));}
+        readerSurfaceForTest(view.window)->setProperty("paperAppearance","future-paper");view.workspace.setPreference("paper","future-paper");QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(paper->property("currentIndex").toInt(),-1);QVERIFY(paper->property("displayText").toString().contains("Unrecognized"));
+        QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(view.workspace.preference("paper").toString(),QString("future-paper"));QCOMPARE(readerSurfaceForTest(view.window)->property("paperAppearance").toString(),QString("future-paper"));
+        readerSurfaceForTest(view.window)->setProperty("paperAppearance","warm");
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));QTRY_VERIFY(settings->isVisible());
         view.workspace.setPreference("paper","newer-unobserved-paper");view.workspace.setPreference("appearance","system");
         url->setProperty("text","http://127.0.0.1:1/unrelated-settings-change");
         QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
@@ -3340,10 +3340,10 @@ void ReaderChecks::reentrantReadingPresetsNeverLeaveAWindowWithAnOldPair() {
         ReadingPreferenceGuard preferences;NativeCorpus::Viewer view,other;QVERIFY(view.window && other.window);
         QVERIFY(view.workspace.metaObject()->indexOfMethod("applyReadingPreset(QString)")>=0);
         ReadingPresetObserver observer;bool replaced=false;
-        observer.callback=[&]{if(replaced || view.window->property("paperAppearance").toString()!="night")return;replaced=true;bool ok=false;QVERIFY(QMetaObject::invokeMethod(&view.workspace,"applyReadingPreset",Q_RETURN_ARG(bool,ok),Q_ARG(QString,"warm")));QVERIFY(ok);};
-        QVERIFY(connect(view.window,SIGNAL(paperAppearanceChanged()),&observer,SLOT(notify())));
-        bool ok=false;QVERIFY(QMetaObject::invokeMethod(&view.workspace,"applyReadingPreset",Q_RETURN_ARG(bool,ok),Q_ARG(QString,"night")));QVERIFY(ok);QVERIFY(replaced);
-        for(auto *window:{view.window,other.window}){QCOMPARE(window->property("paperAppearance").toString(),QString("warm"));QCOMPARE(window->property("appearance").toString(),QString("light"));}
+        observer.callback=[&]{if(replaced || readerSurfaceForTest(view.window)->property("paperAppearance").toString()!="night")return;replaced=true;bool ok=false;QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(&view.workspace),"applyReadingPreset",Q_RETURN_ARG(bool,ok),Q_ARG(QString,"warm")));QVERIFY(ok);};
+        QVERIFY(connect(readerSurfaceForTest(view.window),SIGNAL(paperAppearanceChanged()),&observer,SLOT(notify())));
+        bool ok=false;QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(&view.workspace),"applyReadingPreset",Q_RETURN_ARG(bool,ok),Q_ARG(QString,"night")));QVERIFY(ok);QVERIFY(replaced);
+        for(auto *window:{view.window,other.window}){QCOMPARE(readerSurfaceForTest(window)->property("paperAppearance").toString(),QString("warm"));QCOMPARE(readerSurfaceForTest(window)->property("appearance").toString(),QString("light"));}
     }
 
 void ReaderChecks::readingPresetPublishingGuardsClosedAndReentrantWorkspaces() {
@@ -3351,35 +3351,35 @@ void ReaderChecks::readingPresetPublishingGuardsClosedAndReentrantWorkspaces() {
         QVERIFY(first.metaObject()->indexOfMethod("applyReadingPreset(QString)")>=0);
         ReadingPresetObserver observer;observer.callback=[&]{middle.reset();};
         QVERIFY(connect(&first,SIGNAL(readingPresetChanged()),&observer,SLOT(notify())));QSignalSpy delivered(&last,SIGNAL(readingPresetChanged()));QVERIFY(delivered.isValid());
-        bool ok=false;QVERIFY(QMetaObject::invokeMethod(&first,"applyReadingPreset",Q_RETURN_ARG(bool,ok),Q_ARG(QString,"nightWhite")));QVERIFY(ok);QVERIFY(!middle);QCOMPARE(delivered.size(),1);
-        bool replaced=false;observer.callback=[&]{if(replaced)return;replaced=true;bool nested=false;QVERIFY(QMetaObject::invokeMethod(&first,"applyReadingPreset",Q_RETURN_ARG(bool,nested),Q_ARG(QString,"warm")));QVERIFY(nested);};
-        delivered.clear();QVERIFY(QMetaObject::invokeMethod(&first,"applyReadingPreset",Q_RETURN_ARG(bool,ok),Q_ARG(QString,"night")));QVERIFY(ok);QVERIFY(replaced);QCOMPARE(delivered.size(),1);QCOMPARE(last.property("readingPresetSnapshot").toMap().value("paper").toString(),QString("warm"));
+        bool ok=false;QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(&first),"applyReadingPreset",Q_RETURN_ARG(bool,ok),Q_ARG(QString,"nightWhite")));QVERIFY(ok);QVERIFY(!middle);QCOMPARE(delivered.size(),1);
+        bool replaced=false;observer.callback=[&]{if(replaced)return;replaced=true;bool nested=false;QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(&first),"applyReadingPreset",Q_RETURN_ARG(bool,nested),Q_ARG(QString,"warm")));QVERIFY(nested);};
+        delivered.clear();QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(&first),"applyReadingPreset",Q_RETURN_ARG(bool,ok),Q_ARG(QString,"night")));QVERIFY(ok);QVERIFY(replaced);QCOMPARE(delivered.size(),1);QCOMPARE(last.property("readingPresetSnapshot").toMap().value("paper").toString(),QString("warm"));
         auto owner=std::make_unique<WorkspaceController>();WorkspaceController tail;QSignalSpy tailDelivered(&tail,SIGNAL(readingPresetChanged()));QVERIFY(tailDelivered.isValid());
         ReadingPresetObserver closing;closing.callback=[&]{owner.reset();};QVERIFY(connect(owner.get(),SIGNAL(readingPresetChanged()),&closing,SLOT(notify())));
-        QVERIFY(QMetaObject::invokeMethod(owner.get(),"applyReadingPreset",Q_RETURN_ARG(bool,ok),Q_ARG(QString,"nightWhite")));QVERIFY(ok);QVERIFY(!owner);QCOMPARE(tailDelivered.size(),1);QCOMPARE(tail.property("readingPresetSnapshot").toMap().value("paper").toString(),QString("nightWhite"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(owner.get()),"applyReadingPreset",Q_RETURN_ARG(bool,ok),Q_ARG(QString,"nightWhite")));QVERIFY(ok);QVERIFY(!owner);QCOMPARE(tailDelivered.size(),1);QCOMPARE(tail.property("readingPresetSnapshot").toMap().value("paper").toString(),QString("nightWhite"));
     }
 
 void ReaderChecks::regionConversationStylesKeepTheirDraftsAndGuardReentrantWindowOwners() {
         ReadingPreferenceGuard preferences;NativeCorpus::Viewer view,other;QVERIFY(view.window && other.window);
         QCOMPARE(view.workspace.property("regionConversationStyles").toList().size(),2);
-        const auto apply=[](WorkspaceController &workspace,const QString &id){bool ok=false;return QMetaObject::invokeMethod(&workspace,"applyRegionConversationStyle",Q_RETURN_ARG(bool,ok),Q_ARG(QString,id)) && ok;};
+        const auto apply=[](WorkspaceController &workspace,const QString &id){bool ok=false;return QMetaObject::invokeMethod(readerSurfaceForTest(&workspace),"applyRegionConversationStyle",Q_RETURN_ARG(bool,ok),Q_ARG(QString,id)) && ok;};
         QVERIFY(apply(view.workspace,"parchment"));
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));auto *settings=view.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));auto *settings=view.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());
         auto *style=settings->findChild<QObject *>("settingsRegionConversationStyle");QVERIFY(style);QCOMPARE(style->property("count").toInt(),2);QCOMPARE(style->property("currentIndex").toInt(),1);
         style->setProperty("currentIndex",0);QVERIFY(QMetaObject::invokeMethod(style,"activated",Q_ARG(int,0)));QVERIFY(settings->close());
-        QCOMPARE(other.window->property("regionConversationStyle").toString(),QString("parchment"));
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));QTRY_VERIFY(settings->isVisible());style->setProperty("currentIndex",0);QVERIFY(QMetaObject::invokeMethod(style,"activated",Q_ARG(int,0)));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
-        for(auto *window:{view.window,other.window})QCOMPARE(window->property("regionConversationStyle").toString(),QString("window"));
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(apply(other.workspace,"parchment"));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
+        QCOMPARE(readerSurfaceForTest(other.window)->property("regionConversationStyle").toString(),QString("parchment"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));QTRY_VERIFY(settings->isVisible());style->setProperty("currentIndex",0);QVERIFY(QMetaObject::invokeMethod(style,"activated",Q_ARG(int,0)));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
+        for(auto *window:{view.window,other.window})QCOMPARE(readerSurfaceForTest(window)->property("regionConversationStyle").toString(),QString("window"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(apply(other.workspace,"parchment"));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
         QCOMPARE(view.workspace.preference("lyra.regionConversationStyle").toString(),QString("parchment"));
-        QVERIFY(QMetaObject::invokeMethod(view.window,"showSettings"));QTRY_VERIFY(settings->isVisible());view.workspace.setPreference("lyra.regionConversationStyle","future-style");QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(view.workspace.preference("lyra.regionConversationStyle").toString(),QString("future-style"));
-        {NativeCorpus::Viewer reopened;QVERIFY(reopened.window);QCOMPARE(reopened.window->property("regionConversationStyle").toString(),QString("future-style"));QVERIFY(QMetaObject::invokeMethod(reopened.window,"showSettings"));auto *unknown=reopened.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(unknown);QTRY_VERIFY(unknown->isVisible());auto *choice=unknown->findChild<QObject *>("settingsRegionConversationStyle");QVERIFY(choice);QCOMPARE(choice->property("currentIndex").toInt(),-1);QVERIFY(choice->property("displayText").toString().contains("Unrecognized"));QVERIFY(QMetaObject::invokeMethod(unknown,"save"));QCOMPARE(view.workspace.preference("lyra.regionConversationStyle").toString(),QString("future-style"));}
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));QTRY_VERIFY(settings->isVisible());view.workspace.setPreference("lyra.regionConversationStyle","future-style");QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(view.workspace.preference("lyra.regionConversationStyle").toString(),QString("future-style"));
+        {NativeCorpus::Viewer reopened;QVERIFY(reopened.window);QCOMPARE(readerSurfaceForTest(reopened.window)->property("regionConversationStyle").toString(),QString("future-style"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(reopened.window),"showSettings"));auto *unknown=reopened.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(unknown);QTRY_VERIFY(unknown->isVisible());auto *choice=unknown->findChild<QObject *>("settingsRegionConversationStyle");QVERIFY(choice);QCOMPARE(choice->property("currentIndex").toInt(),-1);QVERIFY(choice->property("displayText").toString().contains("Unrecognized"));QVERIFY(QMetaObject::invokeMethod(unknown,"save"));QCOMPARE(view.workspace.preference("lyra.regionConversationStyle").toString(),QString("future-style"));}
         QVERIFY(!apply(view.workspace,"unsupported"));QCOMPARE(view.workspace.preference("lyra.regionConversationStyle").toString(),QString("future-style"));
         WorkspaceController first;auto middle=std::make_unique<WorkspaceController>();WorkspaceController last;
         ReadingPresetObserver observer;bool replaced=false;observer.callback=[&]{if(replaced)return;replaced=true;middle.reset();QVERIFY(apply(first,"window"));};
         QVERIFY(connect(&first,SIGNAL(regionConversationStyleChanged()),&observer,SLOT(notify())));QSignalSpy delivered(&last,SIGNAL(regionConversationStyleChanged()));QVERIFY(delivered.isValid());
         QVERIFY(apply(first,"parchment"));QVERIFY(replaced);QVERIFY(!middle);QCOMPARE(delivered.size(),1);QCOMPARE(last.property("regionConversationStyle").toString(),QString("window"));
-        for(auto *window:{view.window,other.window})QCOMPARE(window->property("regionConversationStyle").toString(),QString("window"));
+        for(auto *window:{view.window,other.window})QCOMPARE(readerSurfaceForTest(window)->property("regionConversationStyle").toString(),QString("window"));
     }
 
 void ReaderChecks::regionConversationStylesKeepTheirFrozenCaptureAndPreview_data() {
@@ -3391,19 +3391,19 @@ void ReaderChecks::regionConversationStylesKeepTheirFrozenCaptureAndPreview() {
         QFETCH(QString,appearance);QFETCH(QString,style);ReadingPreferenceGuard preferences;
         NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;QCOMPARE(view.workspace.property("regionConversationStyles").toList().size(),2);
         if(qEnvironmentVariableIsSet("LYRA_READER_REGION_STYLE_NARROW"))window->resize(700,600);
-        MockChatServer server;QVERIFY(server.listen());window->setProperty("appearance",appearance);window->setProperty("reduceMotion",true);window->setProperty("secondaryRow","lyra");
-        window->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-region-style"},{"futureSetting","keep-region-style"}});
+        MockChatServer server;QVERIFY(server.listen());readerSurfaceForTest(window)->setProperty("appearance",appearance);readerSurfaceForTest(window)->setProperty("reduceMotion",true);readerSurfaceForTest(window)->setProperty("secondaryRow","lyra");
+        readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-region-style"},{"futureSetting","keep-region-style"}});
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("region-style.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));QFile file(path);QVERIFY(file.open(QIODevice::ReadOnly));const auto sourceBytes=file.readAll();file.close();
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));reader->requestText(0);QTRY_COMPARE(reader->pendingCommands(),0);
         QVERIFY(reader->captureAiRegion(0,{{"x",60},{"y",55},{"width",420},{"height",180}},1));QTRY_VERIFY_WITH_TIMEOUT(reader->aiRegion().contains("image_png"),10000);
         auto *card=window->findChild<QQuickItem *>("aiRegionCard");QVERIFY(card);QVERIFY(QMetaObject::invokeMethod(card,"open"));QTRY_VERIFY_WITH_TIMEOUT(reader->aiRegionPaper().contains("rows") && !card->property("motionActive").toBool(),10000);
         QTRY_VERIFY_WITH_TIMEOUT(card->y()>=-1 && card->y()+card->height()<=card->parentItem()->height()+1,10000);
         auto *surface=window->findChild<QQuickItem *>("aiRegionCardSurface"),*question=window->findChild<QQuickItem *>("aiRegionQuestion"),*field=window->findChild<QQuickItem *>("aiRegionQuestionSurface");QVERIFY(surface && question && field);
-        auto *colors=window->property("colors").value<QObject *>();QVERIFY(colors);const auto apply=[&](const QString &id){bool ok=false;return QMetaObject::invokeMethod(&view.workspace,"applyRegionConversationStyle",Q_RETURN_ARG(bool,ok),Q_ARG(QString,id)) && ok;};
+        auto *colors=readerSurfaceForTest(window)->property("colors").value<QObject *>();QVERIFY(colors);const auto apply=[&](const QString &id){bool ok=false;return QMetaObject::invokeMethod(readerSurfaceForTest(&view.workspace),"applyRegionConversationStyle",Q_RETURN_ARG(bool,ok),Q_ARG(QString,id)) && ok;};
         QVERIFY(apply(style=="window" ? "parchment" : "window"));reader->setAiRegionQuestion("Keep this synthetic preview unchanged");QVERIFY(QMetaObject::invokeMethod(card,"prepare"));QTRY_VERIFY_WITH_TIMEOUT(!reader->aiState().value("plan").toMap().isEmpty() && !reader->pendingCommands(),10000);
         QVERIFY(settleRasterWork(reader));const auto capture=reader->aiRegion();const auto plan=reader->aiState().value("plan");const auto generation=reader->documentGeneration(),rasters=reader->completedRasters();const auto image=reader->aiRegionImage();QSignalSpy imageChanges(reader,&ReaderController::aiRegionImageChanged);
-        const auto readConfig=[&]{const auto value=window->property("aiSettings");return value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant().toMap() : value.toMap();};const auto config=readConfig();
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());auto *choice=settings->findChild<QObject *>("settingsRegionConversationStyle");QVERIFY(choice);const int index=style=="window" ? 0 : 1;choice->setProperty("currentIndex",index);QVERIFY(QMetaObject::invokeMethod(choice,"activated",Q_ARG(int,index)));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
+        const auto readConfig=[&]{const auto value=readerSurfaceForTest(window)->property("aiSettings");return value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant().toMap() : value.toMap();};const auto config=readConfig();
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());auto *choice=settings->findChild<QObject *>("settingsRegionConversationStyle");QVERIFY(choice);const int index=style=="window" ? 0 : 1;choice->setProperty("currentIndex",index);QVERIFY(QMetaObject::invokeMethod(choice,"activated",Q_ARG(int,index)));QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());
         QVERIFY(card->property("opened").toBool());QCOMPARE(readConfig(),config);
         auto *transcript=window->findChild<QQuickItem *>("aiRegionTranscript"),*crop=window->findChild<QQuickItem *>("aiRegionImage");QVERIFY(transcript && crop);
         auto *captureButton=window->findChild<QQuickItem *>("viewAiRegionCapture");QVERIFY(captureButton);
@@ -3427,7 +3427,7 @@ void ReaderChecks::regionConversationStylesKeepTheirFrozenCaptureAndPreview() {
         reader->setAiRegionQuestion(QString{});QTRY_VERIFY(question->property("text").toString().isEmpty());if(!snapshots.isEmpty())QVERIFY(window->grabWindow().save(snapshots+"-"+appearance+"-"+style+"-empty.png"));
         auto *closeButton=window->findChild<QQuickItem *>("closeAiRegionCard");QVERIFY(closeButton);closeButton->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(closeButton->hasActiveFocus());QVERIFY(!question->hasActiveFocus());if(style=="window")QCOMPARE(QQmlProperty(field,"border.color").read().value<QColor>(),colors->property("controlBorder").value<QColor>());
         reader->setAiRegionQuestion("Preview before an explicit connection edit");QVERIFY(QMetaObject::invokeMethod(card,"prepare"));QTRY_VERIFY_WITH_TIMEOUT(!reader->aiState().value("plan").toMap().isEmpty() && !reader->pendingCommands(),10000);
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));QTRY_VERIFY(settings->isVisible());auto *baseUrl=settings->findChild<QObject *>("settingsBaseUrl");QVERIFY(baseUrl);baseUrl->setProperty("text",server.baseUrl()+"/changed");QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(reader->aiState().value("plan").toMap().isEmpty());QCOMPARE(readConfig().value("futureSetting").toString(),QString("keep-region-style"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());auto *baseUrl=settings->findChild<QObject *>("settingsBaseUrl");QVERIFY(baseUrl);baseUrl->setProperty("text",server.baseUrl()+"/changed");QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(reader->aiState().value("plan").toMap().isEmpty());QCOMPARE(readConfig().value("futureSetting").toString(),QString("keep-region-style"));
         if(qEnvironmentVariableIsSet("LYRA_READER_REGION_STYLE_NARROW")) {
             window->resize(640,440);QVERIFY(settleReaderViewport(window));QTRY_VERIFY_WITH_TIMEOUT(card->property("opened").toBool() && !card->property("motionActive").toBool() && card->y()>=-1 && card->y()+card->height()<=card->parentItem()->height()+1,10000);
             QVERIFY(QMetaObject::invokeMethod(captureButton,"clicked"));QTRY_VERIFY(popup->property("visible").toBool());
@@ -3446,10 +3446,10 @@ void ReaderChecks::regionConversationStylesKeepTheirFrozenCaptureAndPreview() {
 
 void ReaderChecks::settingsCredentialOnlyChangesStillInvalidatePendingReadsWithoutSystemVaultAccess() {
         ReadingPreferenceGuard preferences;auto *vault=new FakeCredentialStore;QSignalSpy vaultEvents(vault,&CredentialStore::finished);WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
-        window->setProperty("aiSettings",QVariantMap{{"baseUrl","https://synthetic-settings.invalid/v1"},{"model","synthetic"},{"futureSetting","keep-on-key-change"}});
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());auto *key=settings->findChild<QObject *>("settingsApiKey");QVERIFY(key);
-        window->setProperty("credentialReadId",777);window->setProperty("pendingAiReader",QVariant::fromValue(workspace.activeReader()));window->setProperty("pendingAiPlan",QVariantMap{{"host","synthetic-settings.invalid"}});key->setProperty("text","synthetic-style-settings-key");
-        QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(window->property("credentialReadId").toDouble(),-1.0);QVERIFY(!window->property("pendingAiReader").value<QObject *>());QCOMPARE(vault->requests.size(),1);QCOMPARE(vault->requests.first().secret,QString("synthetic-style-settings-key"));QVERIFY(key->property("text").toString().isEmpty());
+        readerSurfaceForTest(window)->setProperty("aiSettings",QVariantMap{{"baseUrl","https://synthetic-settings.invalid/v1"},{"model","synthetic"},{"futureSetting","keep-on-key-change"}});
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());auto *key=settings->findChild<QObject *>("settingsApiKey");QVERIFY(key);
+        readerSurfaceForTest(window)->setProperty("credentialReadId",777);readerSurfaceForTest(window)->setProperty("pendingAiReader",QVariant::fromValue(workspace.activeReader()));readerSurfaceForTest(window)->setProperty("pendingAiPlan",QVariantMap{{"host","synthetic-settings.invalid"}});key->setProperty("text","synthetic-style-settings-key");
+        QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(readerSurfaceForTest(window)->property("credentialReadId").toDouble(),-1.0);QVERIFY(!readerSurfaceForTest(window)->property("pendingAiReader").value<QObject *>());QCOMPARE(vault->requests.size(),1);QCOMPARE(vault->requests.first().secret,QString("synthetic-style-settings-key"));QVERIFY(key->property("text").toString().isEmpty());
         const auto persisted=workspace.preference("ai").toMap();QCOMPARE(persisted.value("futureSetting").toString(),QString("keep-on-key-change"));QVERIFY(!QJsonDocument::fromVariant(persisted).toJson().contains("synthetic-style-settings-key"));vault->reply(0);QTRY_VERIFY(!vault->busy());QCOMPARE(vaultEvents.size(),1);QCOMPARE(vaultEvents.first()[1].toString(),QString("write"));
     }
 
@@ -3489,27 +3489,27 @@ void ReaderChecks::preferencesKeysOpenSettingsWithoutADocumentAndYieldToItsWindo
         auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QVERIFY(!settings->isVisible());
         const auto preferences=QKeySequence::fromString(QStringLiteral("Ctrl+,"),QKeySequence::PortableText);QVERIFY(!preferences.isEmpty());
         qInfo()<<"Platform Preferences key"<<preferences.toString(QKeySequence::PortableText);
-        window->requestActivate();QVERIFY(QTest::qWaitForWindowActive(window,5000));QTRY_VERIFY(window->property("readerKeyboardEnabled").toBool());
+        window->requestActivate();QVERIFY(QTest::qWaitForWindowActive(window,5000));QTRY_VERIFY(readerSurfaceForTest(window)->property("readerKeyboardEnabled").toBool());
         QTest::keySequence(window,preferences);QTRY_VERIFY(settings->isVisible());
         settings->requestActivate();QVERIFY(QTest::qWaitForWindowActive(settings,5000));QTRY_VERIFY(QGuiApplication::focusWindow()==settings);
         QCOMPARE(view.workspace.activeReader()->pageCount(),0);QCOMPARE(view.workspace.tabs().size(),1);
         auto *action=window->findChild<QObject *>("settingsAction"),*menu=window->findChild<QObject *>("settingsMenuItem");QVERIFY(action && menu);
         QCOMPARE(menu->property("action").value<QObject *>(),action);
-        QTRY_VERIFY(!window->property("readerKeyboardEnabled").toBool());QVERIFY(action->property("shortcut").toString().isEmpty());
+        QTRY_VERIFY(!readerSurfaceForTest(window)->property("readerKeyboardEnabled").toBool());QVERIFY(action->property("shortcut").toString().isEmpty());
         QSignalSpy triggered(action,SIGNAL(triggered(QObject*)));QVERIFY(triggered.isValid());
         QTest::keySequence(settings,preferences);QTest::qWait(40);QVERIFY(triggered.isEmpty());QVERIFY(settings->isVisible());
         QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());QTRY_VERIFY(window->isActive());
-        QTRY_VERIFY(window->property("readerKeyboardEnabled").toBool());
+        QTRY_VERIFY(readerSurfaceForTest(window)->property("readerKeyboardEnabled").toBool());
         QTest::keySequence(window,preferences);QTRY_VERIFY(settings->isVisible());QCOMPARE(triggered.size(),1);
         settings->requestActivate();QVERIFY(QTest::qWaitForWindowActive(settings,5000));QTRY_VERIFY(QGuiApplication::focusWindow()==settings);QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());
-        QTRY_VERIFY(window->isActive());QTRY_VERIFY(window->property("readerKeyboardEnabled").toBool());QVERIFY(QMetaObject::invokeMethod(action,"trigger"));QTRY_VERIFY(settings->isVisible());
+        QTRY_VERIFY(window->isActive());QTRY_VERIFY(readerSurfaceForTest(window)->property("readerKeyboardEnabled").toBool());QVERIFY(QMetaObject::invokeMethod(action,"trigger"));QTRY_VERIFY(settings->isVisible());
         QCOMPARE(triggered.size(),2);QVERIFY(settings->close());
         QCOMPARE(view.workspace.activeReader()->pageCount(),0);QVERIFY(!view.workspace.activeReader()->hasUnsavedChanges());
     }
 
 void ReaderChecks::settingsAreIndependentTransientWindowsWithSafeReopenAndOwnerLifetime() {
         WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
-        const auto oldMotion=window->property("reduceMotion");auto restoreMotion=qScopeGuard([&]{window->setProperty("reduceMotion",oldMotion);});
+        const auto oldMotion=readerSurfaceForTest(window)->property("reduceMotion");auto restoreMotion=qScopeGuard([&]{readerSurfaceForTest(window)->setProperty("reduceMotion",oldMotion);});
         auto *settings=window->findChild<QQuickWindow *>("settingsWindow");
         QVERIFY(settings);
         QVERIFY(!settings->isVisible());
@@ -3524,7 +3524,7 @@ void ReaderChecks::settingsAreIndependentTransientWindowsWithSafeReopenAndOwnerL
             frameBeforeFirstShow=!wayland || ownerFrameSubmitted;
         });
         workspace.setPreference("auxiliarySettingsGeometry",QVariantMap{{"width",1e300},{"height",-10},{"x",-1e300},{"y",1e300}});
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(preparedAtFirstShow);QVERIFY(settings->minimumWidth()<settings->maximumWidth());QVERIFY(settings->minimumHeight()<settings->maximumHeight());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(preparedAtFirstShow);QVERIFY(settings->minimumWidth()<settings->maximumWidth());QVERIFY(settings->minimumHeight()<settings->maximumHeight());
         QVERIFY(frameBeforeFirstShow);
         const auto available=settings->screen()->availableGeometry();QVERIFY(settings->width()<=available.width());QVERIFY(settings->height()<=available.height());QVERIFY(!(settings->flags() & Qt::WindowStaysOnTopHint));
         const bool observe=qEnvironmentVariableIsSet("LYRA_READER_CHECK_AUX_OBSERVE");
@@ -3534,19 +3534,19 @@ void ReaderChecks::settingsAreIndependentTransientWindowsWithSafeReopenAndOwnerL
         }
         if(qEnvironmentVariableIsSet("LYRA_READER_CHECK_AUX_SNAPSHOT")){QTest::qWait(80);QVERIFY(settings->grabWindow().save(qEnvironmentVariable("LYRA_READER_CHECK_AUX_SNAPSHOT")));}
         auto *motion=settings->findChild<QObject *>("settingsReduceMotion");QVERIFY(motion);QCOMPARE(motion->property("checked").toBool(),oldMotion.toBool());motion->setProperty("checked",!oldMotion.toBool());
-        auto *url=settings->findChild<QObject *>("settingsBaseUrl");auto *key=settings->findChild<QObject *>("settingsApiKey");QVERIFY(url && key);url->setProperty("text","http://127.0.0.1:1/cancelled");key->setProperty("text","synthetic-local-draft");QVERIFY(settings->close());QTRY_VERIFY(!settings->isVisible());QVERIFY(key->property("text").toString().isEmpty());QCOMPARE(window->property("reduceMotion"),oldMotion);
+        auto *url=settings->findChild<QObject *>("settingsBaseUrl");auto *key=settings->findChild<QObject *>("settingsApiKey");QVERIFY(url && key);url->setProperty("text","http://127.0.0.1:1/cancelled");key->setProperty("text","synthetic-local-draft");QVERIFY(settings->close());QTRY_VERIFY(!settings->isVisible());QVERIFY(key->property("text").toString().isEmpty());QCOMPARE(readerSurfaceForTest(window)->property("reduceMotion"),oldMotion);
         if(observe)QTRY_COMPARE(QGuiApplication::focusWindow(),window);
         {
             // The mapped owner does not have to submit another frame to
             // reopen a dialog while compositor frame callbacks are withheld.
             const QSignalBlocker blockOwnerSignals(window);
-            QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));
             QTRY_VERIFY(settings->isVisible());
         }
         QVERIFY(url->property("text").toString()!="http://127.0.0.1:1/cancelled");
         const auto newSize=QSize(qMax(settings->minimumWidth(),settings->width()-40),qMax(settings->minimumHeight(),settings->height()-30));settings->resize(newSize);QTRY_COMPARE(settings->size(),newSize);QVERIFY(settings->close());
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(settings->size(),newSize);QCOMPARE(motion->property("checked").toBool(),oldMotion.toBool());motion->setProperty("checked",!oldMotion.toBool());url->setProperty("text","http://127.0.0.1:1/saved");QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(workspace.preference("ai").toMap().value("baseUrl").toString(),QString("http://127.0.0.1:1/saved"));QCOMPARE(workspace.preference("reduceMotion").toBool(),!oldMotion.toBool());
-        QVERIFY(QMetaObject::invokeMethod(window,"showSettings"));QTRY_VERIFY(settings->isVisible());window->hide();QTRY_VERIFY(!settings->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(settings->size(),newSize);QCOMPARE(motion->property("checked").toBool(),oldMotion.toBool());motion->setProperty("checked",!oldMotion.toBool());url->setProperty("text","http://127.0.0.1:1/saved");QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(workspace.preference("ai").toMap().value("baseUrl").toString(),QString("http://127.0.0.1:1/saved"));QCOMPARE(workspace.preference("reduceMotion").toBool(),!oldMotion.toBool());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());window->hide();QTRY_VERIFY(!settings->isVisible());
     }
 
 void ReaderChecks::displayCalibrationValidatesPhysicalMetrics() {
@@ -3575,31 +3575,31 @@ void ReaderChecks::calibratedActualSizeAndFitPresetsPreservePageAndState() {
         engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
         reader->openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),9,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         QVERIFY(settleReaderViewport(window));
-        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,6),Q_ARG(QVariant,0)));QTRY_COMPARE(window->property("currentPage").toInt(),6);
-        QVERIFY(QMetaObject::invokeMethod(window,"actualSize"));const auto factor=window->property("calibrationFactor").toDouble();
-        QVERIFY(std::abs(window->property("zoom").toDouble()-factor)<1e-9);QVERIFY(std::abs(window->property("zoomPercent").toDouble()-100)<1e-9);
-        QVERIFY(QMetaObject::invokeMethod(window,"zoomBy",Q_ARG(QVariant,1.2)));QVERIFY(std::abs(window->property("zoomPercent").toDouble()-110)<1e-9);
-        QVERIFY(QMetaObject::invokeMethod(window,"saveReadingPosition"));QVERIFY(std::abs(workspace.viewState(reader).value("zoomPercent").toDouble()-110)<1e-9);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,6),Q_ARG(QVariant,0)));QTRY_COMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),6);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"actualSize"));const auto factor=readerSurfaceForTest(window)->property("calibrationFactor").toDouble();
+        QVERIFY(std::abs(readerSurfaceForTest(window)->property("zoom").toDouble()-factor)<1e-9);QVERIFY(std::abs(readerSurfaceForTest(window)->property("zoomPercent").toDouble()-100)<1e-9);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"zoomBy",Q_ARG(QVariant,1.2)));QVERIFY(std::abs(readerSurfaceForTest(window)->property("zoomPercent").toDouble()-110)<1e-9);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveReadingPosition"));QVERIFY(std::abs(workspace.viewState(reader).value("zoomPercent").toDouble()-110)<1e-9);
         // Centre-anchored zoom may legitimately put a preceding page under the
         // viewport's reading probe. Select the fit target explicitly.
-        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,6),Q_ARG(QVariant,0)));
-        QVERIFY(QMetaObject::invokeMethod(window,"fitPage"));QTRY_COMPARE(window->property("currentPage").toInt(),6);QCOMPARE(window->property("fitPreset").toString(),QStringLiteral("page"));
-        const double fit=window->property("zoom").toDouble();auto *view=visualItem(window->contentItem(),"pageList");QVERIFY(view);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,6),Q_ARG(QVariant,0)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"fitPage"));QTRY_COMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),6);QCOMPARE(readerSurfaceForTest(window)->property("fitPreset").toString(),QStringLiteral("page"));
+        const double fit=readerSurfaceForTest(window)->property("zoom").toDouble();auto *view=visualItem(window->contentItem(),"pageList");QVERIFY(view);
         const auto page=reader->pages().at(6).toMap();QVERIFY(page.value("height").toDouble()*fit<=view->height()-16+.01);
-        QVERIFY(QMetaObject::invokeMethod(window,"fitPage"));QCOMPARE(window->property("zoom").toDouble(),fit);QCOMPARE(window->property("currentPage").toInt(),6);
-        QVERIFY(QMetaObject::invokeMethod(window,"saveReadingPosition"));const auto saved=workspace.viewState(reader);QCOMPARE(saved.value("fitPreset").toString(),QStringLiteral("page"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"fitPage"));QCOMPARE(readerSurfaceForTest(window)->property("zoom").toDouble(),fit);QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),6);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveReadingPosition"));const auto saved=workspace.viewState(reader);QCOMPARE(saved.value("fitPreset").toString(),QStringLiteral("page"));
         const auto spacing=reader->fitPresentation();QVERIFY(!spacing.isEmpty());
-        workspace.newTab();workspace.selectTab(0);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY(!window->property("positionRestoring").toBool());
+        workspace.newTab();workspace.selectTab(0);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QTRY_VERIFY(!readerSurfaceForTest(window)->property("positionRestoring").toBool());
         QCOMPARE(reader->fitPresentation(),spacing);
         auto *restored=visualItem(window->contentItem(),"pdfPage6");QVERIFY(restored);
         QTRY_VERIFY(std::abs(restored->mapToItem(view,QPointF(0,0)).y()-(view->height()-restored->height())/2)<1);
-        QCOMPARE(window->property("fitPreset").toString(),QStringLiteral("page"));QCOMPARE(window->property("currentPage").toInt(),6);
-        QVERIFY(QMetaObject::invokeMethod(window,"fitWidth"));QCOMPARE(window->property("fitPreset").toString(),QStringLiteral("width"));
-        QVERIFY(QMetaObject::invokeMethod(window,"setPageLayout",Q_ARG(QVariant,QStringLiteral("Facing"))));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,6),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(window,"fitWidth"));
+        QCOMPARE(readerSurfaceForTest(window)->property("fitPreset").toString(),QStringLiteral("page"));QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),6);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"fitWidth"));QCOMPARE(readerSurfaceForTest(window)->property("fitPreset").toString(),QStringLiteral("width"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setPageLayout",Q_ARG(QVariant,QStringLiteral("Facing"))));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,6),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"fitWidth"));
         const auto placements=reader->pages();const double top=placements.at(6).toMap().value("top").toDouble();double left=1e9,right=-1e9;
         for(const auto &entry:placements){const auto p=entry.toMap();if(std::abs(p.value("top").toDouble()-top)<.01){left=std::min(left,p.value("left").toDouble());right=std::max(right,p.value("left").toDouble()+p.value("width").toDouble());}}
-        QVERIFY((right-left)*window->property("zoom").toDouble()<=view->width()-64+.01);
+        QVERIFY((right-left)*readerSurfaceForTest(window)->property("zoom").toDouble()<=view->width()-64+.01);
     }
 
 void ReaderChecks::singlePageFitsOnlyAfterARealViewportHeightChange() {
@@ -3611,39 +3611,39 @@ void ReaderChecks::singlePageFitsOnlyAfterARealViewportHeightChange() {
         auto *reader=view.workspace.activeReader();
         QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),1,10000);
         QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        QTRY_VERIFY(!window->property("positionRestoring").toBool());
+        QTRY_VERIFY(!readerSurfaceForTest(window)->property("positionRestoring").toBool());
         auto *list=visualItem(window->contentItem(),"pageList");QVERIFY(list);
         QVERIFY(settleReaderViewport(window));
         // Opening a tool overlay must not act like a viewport resize.
-        QVERIFY(QMetaObject::invokeMethod(window,"toggleSecondaryRow",Q_ARG(QVariant,"annotate")));QVERIFY(settleReaderViewport(window));
-        const double calibration=window->property("calibrationFactor").toDouble();
-        auto choose=[&](double percent){window->setProperty("fitting",false);return QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,percent/100*calibration),Q_ARG(QVariant,0),Q_ARG(QVariant,0));};
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"toggleSecondaryRow",Q_ARG(QVariant,"annotate")));QVERIFY(settleReaderViewport(window));
+        const double calibration=readerSurfaceForTest(window)->property("calibrationFactor").toDouble();
+        auto choose=[&](double percent){readerSurfaceForTest(window)->setProperty("fitting",false);return QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,percent/100*calibration),Q_ARG(QVariant,0),Q_ARG(QVariant,0));};
         QVERIFY(choose(25));window->resize(window->width()+40,window->height());QVERIFY(settleReaderViewport(window));
-        QCOMPARE(window->property("zoomPercent").toDouble(),25.0);
+        QCOMPARE(readerSurfaceForTest(window)->property("zoomPercent").toDouble(),25.0);
         const auto initialHeight=list->height();
-        QVERIFY(QMetaObject::invokeMethod(window,"toggleSecondaryRow",Q_ARG(QVariant,"annotate")));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"toggleSecondaryRow",Q_ARG(QVariant,"annotate")));
         QVERIFY(settleReaderViewport(window));
         QCOMPARE(list->height(),initialHeight);
-        QCOMPARE(window->property("zoomPercent").toDouble(),25.0);
+        QCOMPARE(readerSurfaceForTest(window)->property("zoomPercent").toDouble(),25.0);
         window->resize(window->width(),window->height()+80);
         QTRY_VERIFY(list->height()>initialHeight);
         QVERIFY(settleReaderViewport(window));
         const auto pageHeight=reader->pages().first().toMap().value("height").toDouble();
         const auto pageWidth=reader->pages().first().toMap().value("width").toDouble();
         const auto fit=[&]{return std::clamp(std::floor(std::min((list->height()-16)/pageHeight,(list->width()-64)/pageWidth)/calibration*100),25.0,400.0);};
-        QTRY_VERIFY(std::abs(window->property("zoomPercent").toDouble()-fit())<1e-7);
-        QVERIFY(fit()>25);QCOMPARE(window->property("currentPage").toInt(),0);
+        QTRY_VERIFY(std::abs(readerSurfaceForTest(window)->property("zoomPercent").toDouble()-fit())<1e-7);
+        QVERIFY(fit()>25);QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),0);
         auto *page=visualItem(window->contentItem(),"pdfPage0");QVERIFY(page);
         QTRY_VERIFY(page->mapToItem(list,QPointF(0,0)).y()>=7.9);
         QTRY_VERIFY(std::abs(page->mapToItem(list,QPointF(0,0)).y()-(list->height()-page->height())/2)<1);
         const auto snapshot=qEnvironmentVariable("LYRA_READER_VIEWPORT_SNAPSHOT");
         if(!snapshot.isEmpty()){QTRY_VERIFY(page->property("texturesReady").toBool());QVERIFY(window->grabWindow().save(snapshot+"-single.png"));}
         QVERIFY(choose(25));QTest::qWait(120);
-        QCOMPARE(window->property("zoomPercent").toDouble(),25.0);
-        const auto height=list->height();window->setProperty("sidebarVisible",!window->property("sidebarVisible").toBool());QTest::qWait(120);
-        QCOMPARE(list->height(),height);QCOMPARE(window->property("zoomPercent").toDouble(),25.0);
-        QVERIFY(choose(300));QVERIFY(QMetaObject::invokeMethod(window,"toggleSecondaryRow",Q_ARG(QVariant,"annotate")));QVERIFY(settleReaderViewport(window));
-        QVERIFY(std::abs(window->property("zoomPercent").toDouble()-300)<1e-7);
+        QCOMPARE(readerSurfaceForTest(window)->property("zoomPercent").toDouble(),25.0);
+        const auto height=list->height();readerSurfaceForTest(window)->setProperty("sidebarVisible",!readerSurfaceForTest(window)->property("sidebarVisible").toBool());QTest::qWait(120);
+        QCOMPARE(list->height(),height);QCOMPARE(readerSurfaceForTest(window)->property("zoomPercent").toDouble(),25.0);
+        QVERIFY(choose(300));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"toggleSecondaryRow",Q_ARG(QVariant,"annotate")));QVERIFY(settleReaderViewport(window));
+        QVERIFY(std::abs(readerSurfaceForTest(window)->property("zoomPercent").toDouble()-300)<1e-7);
     }
 
 void ReaderChecks::fittedPagesUseBalancedContentSpacingAndCanonicalPositions() {
@@ -3659,20 +3659,20 @@ void ReaderChecks::fittedPagesUseBalancedContentSpacingAndCanonicalPositions() {
         auto *list=visualItem(window->contentItem(),"pageList");QVERIFY(list);
         auto *canvas=visualItem(window->contentItem(),"documentCanvas");QVERIFY(canvas);
         for(const auto &layout:{QString("Continuous"),QString("Facing")}) {
-            window->setProperty("pageGap",0);
-            QVERIFY(QMetaObject::invokeMethod(window,"setPageLayout",Q_ARG(QVariant,layout)));
+            readerSurfaceForTest(window)->setProperty("pageGap",0);
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setPageLayout",Q_ARG(QVariant,layout)));
             QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
             QVERIFY(settleReaderViewport(window));
             const auto originalPages=reader->pages(),originalRows=reader->layoutRows();
             for(const int index:{0,4,8}) {
-                QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,index),Q_ARG(QVariant,0)));
-                QVERIFY(QMetaObject::invokeMethod(window,"fitPage"));QVERIFY(settleReaderViewport(window));
+                QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,index),Q_ARG(QVariant,0)));
+                QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"fitPage"));QVERIFY(settleReaderViewport(window));
                 auto *page=visualItem(window->contentItem(),"pdfPage"+QString::number(index));QVERIFY(page);
                 const double expected=(list->height()-page->height())/2;
                 QTRY_VERIFY2(std::abs(page->mapToItem(list,QPointF(0,0)).y()-expected)<1,qPrintable(QString("page %1 top %2 expected %3 origin %4 content %5").arg(index).arg(page->mapToItem(list,QPointF(0,0)).y()).arg(expected).arg(list->property("originY").toDouble()).arg(list->property("contentY").toDouble())));
                 QCOMPARE(reader->pages(),originalPages);QCOMPARE(reader->layoutRows(),originalRows);
                 QVERIFY(list->property("contentY").toDouble()>=list->property("originY").toDouble()-.1);
-                QVERIFY(QMetaObject::invokeMethod(window,"saveReadingPosition"));
+                QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveReadingPosition"));
                 const auto saved=view.workspace.viewState(reader);
                 QVERIFY(saved.value("viewportAnchor").toMap().contains("y"));
                 QVERIFY2(std::abs(saved.value("viewportAnchor").toMap().value("y").toDouble())<.01,qPrintable(QString("%1 page %2 anchor %3 y %4 inset %5 content %6").arg(layout).arg(index).arg(saved.value("viewportAnchor").toMap().value("page").toInt()).arg(saved.value("viewportAnchor").toMap().value("y").toDouble()).arg(reader->fitPresentation().value("inset").toDouble()).arg(list->property("contentY").toDouble())));
@@ -3690,20 +3690,20 @@ void ReaderChecks::fittedPagesUseBalancedContentSpacingAndCanonicalPositions() {
                     QVERIFY(y>=list->height()-.5 || y+other->height()<=.5);
                 }
             }
-            const double calibrated=window->property("calibrationFactor").toDouble();
-            QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,.25*calibrated),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+            const double calibrated=readerSurfaceForTest(window)->property("calibrationFactor").toDouble();
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,.25*calibrated),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
             QVERIFY(reader->fitPresentation().isEmpty());
             const auto height=list->height();
-            QVERIFY(QMetaObject::invokeMethod(window,"toggleSecondaryRow",Q_ARG(QVariant,"annotate")));QVERIFY(settleReaderViewport(window));
-            QCOMPARE(list->height(),height);QCOMPARE(window->property("zoomPercent").toDouble(),25.0);
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"toggleSecondaryRow",Q_ARG(QVariant,"annotate")));QVERIFY(settleReaderViewport(window));
+            QCOMPARE(list->height(),height);QCOMPARE(readerSurfaceForTest(window)->property("zoomPercent").toDouble(),25.0);
             window->resize(window->width(),window->height()+28);QTRY_VERIFY(list->height()>height);QVERIFY(settleReaderViewport(window));
-            QVERIFY(window->property("zoomPercent").toDouble()>25);QVERIFY(!reader->fitPresentation().isEmpty());
-            const double fitted=window->property("zoomPercent").toDouble();
-            window->setProperty("sidebarVisible",!window->property("sidebarVisible").toBool());QTest::qWait(80);
-            QCOMPARE(window->property("zoomPercent").toDouble(),fitted);
-            QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,3*calibrated),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
-            QVERIFY(QMetaObject::invokeMethod(window,"toggleSecondaryRow",Q_ARG(QVariant,"annotate")));QVERIFY(settleReaderViewport(window));
-            QCOMPARE(window->property("zoomPercent").toDouble(),300.0);
+            QVERIFY(readerSurfaceForTest(window)->property("zoomPercent").toDouble()>25);QVERIFY(!reader->fitPresentation().isEmpty());
+            const double fitted=readerSurfaceForTest(window)->property("zoomPercent").toDouble();
+            readerSurfaceForTest(window)->setProperty("sidebarVisible",!readerSurfaceForTest(window)->property("sidebarVisible").toBool());QTest::qWait(80);
+            QCOMPARE(readerSurfaceForTest(window)->property("zoomPercent").toDouble(),fitted);
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,3*calibrated),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"toggleSecondaryRow",Q_ARG(QVariant,"annotate")));QVERIFY(settleReaderViewport(window));
+            QCOMPARE(readerSurfaceForTest(window)->property("zoomPercent").toDouble(),300.0);
         }
     }
 
@@ -3719,9 +3719,9 @@ void ReaderChecks::toolbarMenusAnchorAndOwnTheirKeyboard_data() {
 void ReaderChecks::toolbarMenusAnchorAndOwnTheirKeyboard() {
         QFETCH(QString,buttonName);QFETCH(QString,menuName);QFETCH(QString,theme);QFETCH(int,width);
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("toolbar-menus.pdf");QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",path));
-        NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->resize(width,700);window->setProperty("appearance",theme);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+        NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->resize(width,700);readerSurfaceForTest(window)->setProperty("appearance",theme);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
-        QVERIFY(QMetaObject::invokeMethod(window,"actualSize"));QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"actualSize"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));
         auto *button=visualItem(window->contentItem(),buttonName);auto *menu=window->findChild<QObject *>(menuName);QVERIFY(button && menu);
         window->requestActivate();button->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(button->hasActiveFocus());
         QTest::keyClick(window,Qt::Key_Space);QTRY_VERIFY(menu->property("visible").toBool());QTest::qWait(40);
@@ -3745,11 +3745,11 @@ void ReaderChecks::toolbarMenusAnchorAndOwnTheirKeyboard() {
         qInfo()<<"Toolbar popup anchor"<<buttonName<<actual<<expected<<"window"<<window->size();
         QVERIFY2(QLineF(actual,expected).length()<2,"The menu must open below its own toolbar button");
         QTRY_VERIFY(menu->property("activeFocus").toBool());
-        const auto page=window->property("currentPage");QTest::keyClick(window,Qt::Key_End,Qt::ControlModifier);QTest::qWait(40);QCOMPARE(window->property("currentPage"),page);
+        const auto page=readerSurfaceForTest(window)->property("currentPage");QTest::keyClick(window,Qt::Key_End,Qt::ControlModifier);QTest::qWait(40);QCOMPARE(readerSurfaceForTest(window)->property("currentPage"),page);
         QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!menu->property("visible").toBool());QTRY_VERIFY(button->hasActiveFocus());
         QVERIFY(!button->property("selected").toBool());
         QVERIFY(!buttonAccessibility->state().selected);QCOMPARE(buttonAccessibility->text(QAccessible::Description),QString("Collapsed"));
-        QTest::keyClick(window,Qt::Key_End,Qt::ControlModifier);QTRY_COMPARE(window->property("currentPage").toInt(),8);
+        QTest::keyClick(window,Qt::Key_End,Qt::ControlModifier);QTRY_COMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),8);
         if(buttonName=="moreCommands") {
             button->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);QTRY_VERIFY(menu->property("visible").toBool());
             bool selectedSettings=false;
@@ -3779,11 +3779,11 @@ void ReaderChecks::closingSearchRejectsLateResultsAndReturnsToReadingKeys() {
         auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());
         QVERIFY(settleReaderViewport(window));
-        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,0)));
-        QTRY_COMPARE(window->property("currentPage").toInt(),2);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,0)));
+        QTRY_COMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),2);
 
         QTest::keyClick(window,Qt::Key_F,Qt::ControlModifier);
-        QTRY_VERIFY(window->property("searchVisible").toBool());
+        QTRY_VERIFY(readerSurfaceForTest(window)->property("searchVisible").toBool());
         auto *query=visualItem(window->contentItem(),"searchField");
         QVERIFY(query);
         QTRY_VERIFY(query->hasActiveFocus());
@@ -3793,24 +3793,24 @@ void ReaderChecks::closingSearchRejectsLateResultsAndReturnsToReadingKeys() {
         };
 
         // The GUI cannot deliver the worker result between these two calls.
-        window->setProperty("searchQuery","Page 1 of 3");
-        QVERIFY(QMetaObject::invokeMethod(window,"runSearch"));
+        readerSurfaceForTest(window)->setProperty("searchQuery","Page 1 of 3");
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"runSearch"));
         QVERIFY(reader->pendingCommands()>0);
         QVERIFY(closeSearch());
         QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        QVERIFY(!window->property("searchVisible").toBool());
-        QCOMPARE(window->property("currentPage").toInt(),2);
-        QCOMPARE(window->property("searchQuery").toString(),QStringLiteral("Page 1 of 3"));
+        QVERIFY(!readerSurfaceForTest(window)->property("searchVisible").toBool());
+        QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),2);
+        QCOMPARE(readerSurfaceForTest(window)->property("searchQuery").toString(),QStringLiteral("Page 1 of 3"));
         QVERIFY(!query->hasActiveFocus());
         QTest::keyClick(window,Qt::Key_Home,Qt::ControlModifier);
-        QTRY_COMPARE(window->property("currentPage").toInt(),0);
+        QTRY_COMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),0);
 
         QTest::keyClick(window,Qt::Key_F,Qt::ControlModifier);
-        QTRY_VERIFY(window->property("searchVisible").toBool());
-        window->setProperty("searchQuery","Page 2 of 3");
-        QVERIFY(QMetaObject::invokeMethod(window,"runSearch"));
-        QTRY_COMPARE(window->property("currentPage").toInt(),1);
-        QTRY_COMPARE(window->property("searchResults").toList().size(),1);
+        QTRY_VERIFY(readerSurfaceForTest(window)->property("searchVisible").toBool());
+        readerSurfaceForTest(window)->setProperty("searchQuery","Page 2 of 3");
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"runSearch"));
+        QTRY_COMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),1);
+        QTRY_COMPARE(readerSurfaceForTest(window)->property("searchResults").toList().size(),1);
     }
 
 void ReaderChecks::ordinaryDocumentEdgesUseSharedSpacingAndCanonicalAnchors_data() {
@@ -3827,41 +3827,41 @@ void ReaderChecks::ordinaryDocumentEdgesUseSharedSpacingAndCanonicalAnchors() {
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),9,10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         QVERIFY(settleReaderViewport(window));
-        QVERIFY(QMetaObject::invokeMethod(window,"setPageLayout",Q_ARG(QVariant,layout)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setPageLayout",Q_ARG(QVariant,layout)));
         QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(settleReaderViewport(window));
-        window->setProperty("fitting",false);
-        QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,percent/100*window->property("calibrationFactor").toDouble()),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
-        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        readerSurfaceForTest(window)->setProperty("fitting",false);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,percent/100*readerSurfaceForTest(window)->property("calibrationFactor").toDouble()),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
         QVERIFY(settleReaderViewport(window));
         auto *list=visualItem(window->contentItem(),"pageList"),*canvas=visualItem(window->contentItem(),"documentCanvas");QVERIFY(list && canvas);
         auto *first=visualItem(window->contentItem(),"pdfPage0");QVERIFY(first);
         QTRY_VERIFY2(std::abs(first->mapToItem(list,QPointF()).y()-8)<.2,"Ordinary zoom must retain the shared eight-point screen inset");
-        QVERIFY(QMetaObject::invokeMethod(window,"saveReadingPosition"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveReadingPosition"));
         const auto start=view.workspace.viewState(reader).value("viewportAnchor").toMap();
         QCOMPARE(start.value("page").toInt(),0);QVERIFY(std::abs(start.value("y").toDouble())<.01);
-        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,120.0)));
-        QVERIFY(settleReaderViewport(window));QVERIFY(QMetaObject::invokeMethod(window,"saveReadingPosition"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,120.0)));
+        QVERIFY(settleReaderViewport(window));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveReadingPosition"));
         const auto saved=view.workspace.viewState(reader).value("viewportAnchor").toMap();
         const double expected=reader->pages().at(2).toMap().value("top").toDouble()+120;
         const auto savedPage=saved.value("page").toInt();
         const double canonical=reader->pages().at(savedPage).toMap().value("top").toDouble()+saved.value("y").toDouble();
-        qInfo()<<"Ordinary edge anchor"<<percent<<layout<<saved<<"canonical"<<canonical<<"expected"<<expected<<"scroll"<<list->property("contentY")<<"origin"<<list->property("originY")<<"zoom"<<window->property("zoom");
+        qInfo()<<"Ordinary edge anchor"<<percent<<layout<<saved<<"canonical"<<canonical<<"expected"<<expected<<"scroll"<<list->property("contentY")<<"origin"<<list->property("originY")<<"zoom"<<readerSurfaceForTest(window)->property("zoom");
         // ListView pixel-aligns scroll at small zoom. Keep the existing one-device-pixel
         // anchor contract instead of requiring a fraction of a screen pixel in PDF space.
-        QVERIFY(std::abs(canonical-expected)*window->property("zoom").toDouble()*window->effectiveDevicePixelRatio()<1);
+        QVERIFY(std::abs(canonical-expected)*readerSurfaceForTest(window)->property("zoom").toDouble()*window->effectiveDevicePixelRatio()<1);
         view.workspace.newTab();view.workspace.selectTab(0);QVERIFY(settleReaderViewport(window));
         QVariant anchor;QVERIFY(QMetaObject::invokeMethod(canvas,"viewportAnchor",Q_RETURN_ARG(QVariant,anchor),Q_ARG(QVariant,0)));
         const auto restored=anchor.value<QJSValue>().toVariant().toMap();QCOMPARE(restored.value("page"),saved.value("page"));
-        const auto stableAnchor=[&](const QVariantMap &value){return std::abs(value.value("y").toDouble()-saved.value("y").toDouble())*window->property("zoom").toDouble()*window->effectiveDevicePixelRatio()<1;};
+        const auto stableAnchor=[&](const QVariantMap &value){return std::abs(value.value("y").toDouble()-saved.value("y").toDouble())*readerSurfaceForTest(window)->property("zoom").toDouble()*window->effectiveDevicePixelRatio()<1;};
         qInfo()<<"Restored canonical edge anchor"<<saved<<restored;
         QVERIFY(stableAnchor(restored));
         for(int repeat=0;repeat<10;++repeat) {
             view.workspace.selectTab(1);view.workspace.selectTab(0);QVERIFY(settleReaderViewport(window));
-            QVERIFY(QMetaObject::invokeMethod(window,"saveReadingPosition"));
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveReadingPosition"));
             const auto current=view.workspace.viewState(reader).value("viewportAnchor").toMap();
             QCOMPARE(current.value("page"),saved.value("page"));QVERIFY2(stableAnchor(current),"Repeated tab restoration must not accumulate reading drift");
         }
-        QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,8),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,8),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));
         list->setProperty("contentY",list->property("originY").toDouble()+std::max(0.0,list->property("contentHeight").toDouble()-list->height()));
         QTest::qWait(30);auto *last=visualItem(window->contentItem(),"pdfPage8");QVERIFY(last);
         const double trailing=list->height()-last->mapToItem(list,QPointF(0,last->height())).y();
@@ -3885,36 +3885,42 @@ void ReaderChecks::focusModePreservesChromeEditorsAndFittedReading() {
     QTemporaryDir scratch;QVERIFY(scratch.isValid());
     const auto path=scratch.filePath("focus.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
     NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);window->resize(width,700);
-    window->setProperty("appearance",appearance);window->setProperty("reduceMotion",reducedMotion);
+    readerSurfaceForTest(window)->setProperty("appearance",appearance);readerSurfaceForTest(window)->setProperty("reduceMotion",reducedMotion);
     auto *action=window->findChild<QObject *>("focusModeAction");QVERIFY(action);QVERIFY(!action->property("enabled").toBool());
-    QVERIFY(QMetaObject::invokeMethod(window,"toggleFocusReadingMode"));QVERIFY(!window->property("focusReadingMode").toBool());
+    QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"toggleFocusReadingMode"));QVERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
     QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
     const auto secondPath=scratch.filePath("second-focus.pdf");QVERIFY(QFile::copy(path,secondPath));
     view.workspace.openFile(QUrl::fromLocalFile(secondPath));
     QTRY_VERIFY(view.workspace.activeReader()->pageCount()==3 && !view.workspace.activeReader()->pendingCommands());
     view.workspace.selectTab(0);QCOMPARE(view.workspace.activeReader(),reader);QVERIFY(settleReaderViewport(window));
-    window->setProperty("sidebarVisible",true);window->setProperty("sidebarTab","outline");
-    window->setProperty("aiPanelVisible",true);window->setProperty("searchQuery","Unsent local query");
-    window->setProperty("secondaryRow","lyra");QVERIFY(settleReaderViewport(window));
-    if(fitted)QVERIFY(QMetaObject::invokeMethod(window,"fitPage"));
-    else QVERIFY(QMetaObject::invokeMethod(window,"changeZoom",Q_ARG(QVariant,1.15),Q_ARG(QVariant,180),Q_ARG(QVariant,160)));
+    readerSurfaceForTest(window)->setProperty("sidebarVisible",true);readerSurfaceForTest(window)->setProperty("sidebarTab","outline");
+    readerSurfaceForTest(window)->setProperty("aiPanelVisible",true);readerSurfaceForTest(window)->setProperty("searchQuery","Unsent local query");
+    readerSurfaceForTest(window)->setProperty("secondaryRow","lyra");QVERIFY(settleReaderViewport(window));
+    if(fitted)QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"fitPage"));
+    else QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,1.15),Q_ARG(QVariant,180),Q_ARG(QVariant,160)));
     QVERIFY(settleReaderViewport(window));
-    QVERIFY(QMetaObject::invokeMethod(window,"navigate",Q_ARG(QVariant,1),Q_ARG(QVariant,120)));QVERIFY(settleReaderViewport(window));
+    QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,1),Q_ARG(QVariant,120)));QVERIFY(settleReaderViewport(window));
     auto *canvas=visualItem(window->contentItem(),"documentCanvas");QVERIFY(canvas);
     const auto anchor=[&]{QVariant v;QMetaObject::invokeMethod(canvas,"viewportAnchor",Q_RETURN_ARG(QVariant,v),Q_ARG(QVariant,0));return v.toMap();};
-    const auto before=anchor();const auto zoom=window->property("zoom");const auto fit=reader->fitPresentation();const auto frame=window->geometry();
+    const auto before=anchor();const auto zoom=readerSurfaceForTest(window)->property("zoom");const auto fit=reader->fitPresentation();const auto frame=window->geometry();
     auto *sidebar=visualItem(window->contentItem(),"readerSidebar");auto *dock=visualItem(window->contentItem(),"aiDock");QVERIFY(sidebar && dock);
     auto *title=visualItem(window->contentItem(),"focusModeTitleBar"),*exit=visualItem(window->contentItem(),"focusModeExit");QVERIFY(title && exit);
     auto *tab=visualItem(window->contentItem(),"readerTabRow"),*tools=visualItem(window->contentItem(),"primaryTools");QVERIFY(tab && tools);
     auto *secondary=visualItem(window->contentItem(),"secondaryTools");QVERIFY(secondary);
-    auto enter=[&]{return QMetaObject::invokeMethod(window,"setFocusReadingMode",Q_ARG(QVariant,true));};
+    auto enter=[&]{return QMetaObject::invokeMethod(readerSurfaceForTest(window),"setFocusReadingMode",Q_ARG(QVariant,true));};
     QVERIFY(enter());QTRY_VERIFY(title->isVisible() && !tab->isVisible() && !tools->isVisible() && !secondary->isVisible());
-    QVERIFY(settleReaderViewport(window));QCOMPARE(window->geometry(),frame);QCOMPARE(window->property("zoom"),zoom);QCOMPARE(reader->fitPresentation(),fit);
+    // The focus title bar still delegates native window dragging through the pane.
+    QVERIFY(settleReaderViewport(window));QTest::qWait(30);
+    auto *moveArea=visualItem(window->contentItem(),"focusWindowMoveArea");QVERIFY(moveArea && moveArea->isVisible());
+    const auto dragPoint=moveArea->mapToScene(moveArea->boundingRect().center()).toPoint();
+    QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,dragPoint);
+    QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,dragPoint);
+    QVERIFY(settleReaderViewport(window));QCOMPARE(window->geometry(),frame);QCOMPARE(readerSurfaceForTest(window)->property("zoom"),zoom);QCOMPARE(reader->fitPresentation(),fit);
     QCOMPARE(anchor().value("page"),before.value("page"));QVERIFY(std::abs(anchor().value("y").toDouble()-before.value("y").toDouble())<.5);
-    QVERIFY(window->property("sidebarVisible").toBool());QVERIFY(window->property("aiPanelVisible").toBool());
-    QCOMPARE(window->property("sidebarTab").toString(),QString("outline"));QCOMPARE(window->property("secondaryRow").toString(),QString("lyra"));
-    QCOMPARE(window->property("searchQuery").toString(),QString("Unsent local query"));
+    QVERIFY(readerSurfaceForTest(window)->property("sidebarVisible").toBool());QVERIFY(readerSurfaceForTest(window)->property("aiPanelVisible").toBool());
+    QCOMPARE(readerSurfaceForTest(window)->property("sidebarTab").toString(),QString("outline"));QCOMPARE(readerSurfaceForTest(window)->property("secondaryRow").toString(),QString("lyra"));
+    QCOMPARE(readerSurfaceForTest(window)->property("searchQuery").toString(),QString("Unsent local query"));
     for(const auto &name:{"leftSidebarDrawer","searchSidebarDrawer","editSidebarDrawer","fillSidebarDrawer","aiSidebarDrawer"}) {
         auto *drawer=visualItem(window->contentItem(),name);QVERIFY(drawer);QVERIFY(!drawer->property("expanded").toBool());
     }
@@ -3922,26 +3928,26 @@ void ReaderChecks::focusModePreservesChromeEditorsAndFittedReading() {
     QQmlComponent component(&view.engine);component.setData("import QtQuick; import QtQuick.Controls; TextArea { width:200; height:60; text: \"Local draft\" }",QUrl());
     QScopedPointer<QObject> editing(component.create());QVERIFY2(editing,qPrintable(component.errorString()));
     auto *editor=qobject_cast<QQuickItem *>(editing.data());QVERIFY(editor);editor->setParentItem(window->contentItem());editor->forceActiveFocus();
-    QTRY_VERIFY(editor->hasActiveFocus());QTest::keyClick(window,Qt::Key_Escape);QVERIFY(window->property("focusReadingMode").toBool());
+    QTRY_VERIFY(editor->hasActiveFocus());QTest::keyClick(window,Qt::Key_Escape);QVERIFY(readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     QCOMPARE(editor->property("text").toString(),QString("Local draft"));
     QQmlComponent popup(&view.engine);popup.setData("import QtQuick; import QtQuick.Controls; Dialog { modal:true; standardButtons:Dialog.Cancel }",QUrl());
     QScopedPointer<QObject> dialog(popup.create());QVERIFY2(dialog,qPrintable(popup.errorString()));
     dialog->setProperty("parent",QVariant::fromValue(window->contentItem()));QVERIFY(QMetaObject::invokeMethod(dialog.data(),"open"));
     QSignalSpy dialogClosed(dialog.data(),SIGNAL(closed()));QVERIFY(dialogClosed.isValid());
     QTRY_VERIFY(dialog->property("visible").toBool());QTest::keyClick(window,Qt::Key_Escape);
-    QTRY_VERIFY(!dialog->property("visible").toBool());QTRY_COMPARE(dialogClosed.count(),1);QVERIFY(window->property("focusReadingMode").toBool());
+    QTRY_VERIFY(!dialog->property("visible").toBool());QTRY_COMPARE(dialogClosed.count(),1);QVERIFY(readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     // This temporary Dialog has no application focus-restoration owner. Qt 6.8
     // can leave focus on its closed content; establish the live-editor precondition
     // independently before testing that the real exit button preserves it.
     editor->forceActiveFocus();QTRY_VERIFY(editor->hasActiveFocus());
     QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,exit->mapToScene(QPointF(exit->width()/2,exit->height()/2)).toPoint());
-    QTRY_VERIFY(!window->property("focusReadingMode").toBool());QVERIFY(editor->hasActiveFocus());
+    QTRY_VERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());QVERIFY(editor->hasActiveFocus());
     QVERIFY(settleReaderViewport(window));QVERIFY(tab->isVisible() && tools->isVisible() && secondary->isVisible());
     QCOMPARE(visualItem(window->contentItem(),"readerSidebar"),sidebar);QCOMPARE(visualItem(window->contentItem(),"aiDock"),dock);
-    QCOMPARE(window->property("zoom"),zoom);QCOMPARE(reader->fitPresentation(),fit);QCOMPARE(editor->property("text").toString(),QString("Local draft"));
+    QCOMPARE(readerSurfaceForTest(window)->property("zoom"),zoom);QCOMPARE(reader->fitPresentation(),fit);QCOMPARE(editor->property("text").toString(),QString("Local draft"));
     QCOMPARE(anchor().value("page"),before.value("page"));QVERIFY(std::abs(anchor().value("y").toDouble()-before.value("y").toDouble())<.5);
-    editing.reset();QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(window,"focusReadingView"));
-    QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    editing.reset();QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"focusReadingView"));
+    QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     // Qt can retain a header field as activeFocusItem after its chrome is hidden.
     // That invisible editor must not swallow the mode's Escape or page keys.
     auto *search=visualItem(window->contentItem(),"searchField");QVERIFY(search);
@@ -3949,40 +3955,40 @@ void ReaderChecks::focusModePreservesChromeEditorsAndFittedReading() {
         search->forceActiveFocus();QTRY_VERIFY(search->hasActiveFocus());
         QVERIFY(enter());QTRY_VERIFY(!search->isVisible());
         QTRY_VERIFY(!search->hasActiveFocus());
-        QVERIFY(!window->property("readingTextInputActive").toBool());
-        QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+        QVERIFY(!readerSurfaceForTest(window)->property("readingTextInputActive").toBool());
+        QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     }
     // A retained hidden Interleaf scope has its own Escape handler. It must yield
     // focus on entry instead of swallowing the mode's key before Shortcut dispatch.
     auto *hiddenCard=visualItem(window->contentItem(),"aiRegionCard");QVERIFY(hiddenCard);QVERIFY(!hiddenCard->isVisible());
     hiddenCard->forceActiveFocus();QTRY_VERIFY(hiddenCard->hasActiveFocus());
     QVERIFY(enter());QTRY_VERIFY(!hiddenCard->hasActiveFocus());
-    QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     // A real resize still feeds the existing fit policy after the mode transition.
     if(fitted) {
-        const auto old=window->property("zoomPercent").toDouble();const auto oldHeight=window->height();
+        const auto old=readerSurfaceForTest(window)->property("zoomPercent").toDouble();const auto oldHeight=window->height();
         window->resize(window->width(),oldHeight+200);QVERIFY(settleReaderViewport(window));
-        if(window->height()>oldHeight)QTRY_VERIFY(window->property("zoomPercent").toDouble()>old);
+        if(window->height()>oldHeight)QTRY_VERIFY(readerSurfaceForTest(window)->property("zoomPercent").toDouble()>old);
         else qInfo()<<"Compositor retained the tiled height; native resize fitting is not measured by this case.";
     }
-    QVERIFY(enter());view.workspace.newTab();QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    QVERIFY(enter());view.workspace.newTab();QTRY_VERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     view.workspace.selectTab(0);QTRY_COMPARE(reader,view.workspace.activeReader());QVERIFY(settleReaderViewport(window));
-    QVERIFY(enter());view.workspace.selectTab(1);QTRY_VERIFY(view.workspace.activeReader()!=reader);QVERIFY(settleReaderViewport(window));QVERIFY(window->property("focusReadingMode").toBool());
-    view.workspace.selectTab(0);QTRY_COMPARE(view.workspace.activeReader(),reader);QVERIFY(window->property("focusReadingMode").toBool());
+    QVERIFY(enter());view.workspace.selectTab(1);QTRY_VERIFY(view.workspace.activeReader()!=reader);QVERIFY(settleReaderViewport(window));QVERIFY(readerSurfaceForTest(window)->property("focusReadingMode").toBool());
+    view.workspace.selectTab(0);QTRY_COMPARE(view.workspace.activeReader(),reader);QVERIFY(readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     QVERIFY(settleReaderViewport(window));
     auto *cancelKey=window->findChild<QObject *>("readingCancelShortcut");QVERIFY(cancelKey);
-    if(window->property("documentKeysEnabled").toBool())QTest::keyClick(window,Qt::Key_Escape);
+    if(readerSurfaceForTest(window)->property("documentKeysEnabled").toBool())QTest::keyClick(window,Qt::Key_Escape);
     else {
         QVERIFY(!cancelKey->property("enabled").toBool());
         qInfo()<<"Native shortcut focus unavailable after tab activation; exercise the cancellation command. Native keyboard acceptance is separate.";
-        QVERIFY(QMetaObject::invokeMethod(window,"cancelReadingInteraction"));
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"cancelReadingInteraction"));
     }
-    QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    QTRY_VERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     // Commands that reveal chrome leave the mode instead of focusing hidden controls.
-    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(window,"focusSearch"));QTRY_VERIFY(!window->property("focusReadingMode").toBool());QVERIFY(window->property("searchVisible").toBool());
-    const bool sidebarWasVisible=window->property("sidebarVisible").toBool();
-    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(window,"toggleSidebar"));QVERIFY(!window->property("focusReadingMode").toBool());QCOMPARE(window->property("sidebarVisible").toBool(),!sidebarWasVisible);
-    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(window,"showAiPanel",Q_ARG(QVariant,true)));QVERIFY(!window->property("focusReadingMode").toBool());QVERIFY(window->property("aiPanelVisible").toBool());
-    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(window,"focusPageNumber"));QTRY_VERIFY(!window->property("focusReadingMode").toBool());
+    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"focusSearch"));QTRY_VERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());QVERIFY(readerSurfaceForTest(window)->property("searchVisible").toBool());
+    const bool sidebarWasVisible=readerSurfaceForTest(window)->property("sidebarVisible").toBool();
+    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"toggleSidebar"));QVERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());QCOMPARE(readerSurfaceForTest(window)->property("sidebarVisible").toBool(),!sidebarWasVisible);
+    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showAiPanel",Q_ARG(QVariant,true)));QVERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());QVERIFY(readerSurfaceForTest(window)->property("aiPanelVisible").toBool());
+    QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"focusPageNumber"));QTRY_VERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     auto *number=visualItem(window->contentItem(),"pageNumber");QVERIFY(number);QTRY_VERIFY(number->hasActiveFocus());
 }

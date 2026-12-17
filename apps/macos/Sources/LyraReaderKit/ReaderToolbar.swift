@@ -592,8 +592,7 @@ final class TabStripPressGuardView: NSView {
 /// An explicit empty tab-bar region owns window dragging and the titlebar double-click action;
 /// tab/close/open buttons keep their own pointer handling, and document drags continue to select
 /// text in the Metal canvas.
-/// The explicit drag surface of a custom titlebar row. Focus Mode's title row reuses it after
-/// the tab strip is hidden, so the same drag-to-move and double-click behaviour survives.
+/// In Focus Mode this surface covers only the narrow top edge.
 struct ReaderWindowDragArea: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { ReaderTitlebarDragView() }
     func updateNSView(_ nsView: NSView, context: Context) {}

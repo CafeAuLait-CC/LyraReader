@@ -59,6 +59,10 @@ struct HorizontalDocumentViewport<Content: View>: NSViewRepresentable {
             host = NSHostingView(rootView: content)
             host.sizingOptions = []
             super.init(frame: .zero)
+            // ReaderWindow lays out the chrome. AppKit would otherwise push the
+            // canvas down by the transparent titlebar's height in Focus Mode.
+            host.safeAreaRegions = []
+            automaticallyAdjustsContentInsets = false
             drawsBackground = false
             borderType = .noBorder
             hasVerticalScroller = false
