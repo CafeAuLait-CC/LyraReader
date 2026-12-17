@@ -166,11 +166,17 @@ public struct SettingsView: View {
         }
         SettingsRule()
         SettingsGroup("Region conversations") {
-            LyraReadingSegmentedPicker(title: "Region conversations", selection: Binding(
-                get: { regionStyle == RegionConversationStyle.parchment.rawValue },
-                set: { regionStyle = ($0 ? RegionConversationStyle.parchment : .window).rawValue }
-            ), first: "Window", second: "Parchment", firstIcon: "macwindow", secondIcon: "note.text")
-            SettingsHint("Change the look of region conversations without changing their contents.")
+            HStack(alignment: .top, spacing: 12) {
+                ForEach(RegionConversationStyle.allCases) { style in
+                    SettingsPreviewChoice(caption: aiReadingLabel(style.title),
+                                          selected: regionStyle == style.rawValue,
+                                          choose: { regionStyle = style.rawValue }) {
+                        RegionConversationPreview(parchment: style == .parchment)
+                    }
+                    .accessibilityIdentifier("settings.region.\(style.rawValue)")
+                }
+            }
+            .help(aiReadingLabel("Change the look of region conversations without changing their contents."))
         }
     }
 
@@ -217,8 +223,6 @@ private struct PaperChoice: View {
     let mode: PaperAppearance
     let selected: Bool
     let choose: () -> Void
-    @State private var hovered = false
-
     private var caption: String {
         switch mode {
         case .original: aiReadingLabel("Original")
@@ -229,35 +233,95 @@ private struct PaperChoice: View {
     }
 
     var body: some View {
-        Button(action: choose) {
-            VStack(spacing: 8) {
-                ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 7).fill(LyraReaderTheme.canvasBg)
-                    VStack(spacing: 0) {
-                        LyraReaderTheme.toolbarBg.frame(height: 14)
-                        HStack(spacing: 0) {
-                            LyraReaderTheme.sidebarBg.frame(width: 21)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("Aa").font(.system(size: 20, weight: .medium, design: .serif))
-                                ForEach([0.94, 1.0, 0.72], id: \.self) { fraction in
-                                    GeometryReader { g in
-                                        Capsule().fill().opacity(0.44).frame(width: g.size.width * fraction)
-                                    }.frame(height: 2)
-                                }
+        SettingsPreviewChoice(caption: caption, selected: selected, choose: choose) {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 7).fill(LyraReaderTheme.canvasBg)
+                VStack(spacing: 0) {
+                    LyraReaderTheme.toolbarBg.frame(height: 14)
+                    HStack(spacing: 0) {
+                        LyraReaderTheme.sidebarBg.frame(width: 21)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Aa").font(.system(size: 20, weight: .medium, design: .serif))
+                            ForEach([0.94, 1.0, 0.72], id: \.self) { fraction in
+                                GeometryReader { g in
+                                    Capsule().fill().opacity(0.44).frame(width: g.size.width * fraction)
+                                }.frame(height: 2)
                             }
-                            .foregroundStyle(Color(nsColor: mode.displayColor(.black)))
-                            .padding(.horizontal, 9).padding(.vertical, 7)
-                            .background(Color(nsColor: mode.displayColor(.white)))
-                            .padding(.horizontal, 8).padding(.top, 6)
                         }
+                        .foregroundStyle(Color(nsColor: mode.displayColor(.black)))
+                        .padding(.horizontal, 9).padding(.vertical, 7)
+                        .background(Color(nsColor: mode.displayColor(.white)))
+                        .padding(.horizontal, 8).padding(.top, 6)
                     }
                 }
-                .frame(height: 82)
-                .clipShape(RoundedRectangle(cornerRadius: 7))
-                .environment(\.colorScheme, mode.colorScheme)
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(
-                    selected ? LyraReaderTheme.accent : hovered ? LyraReaderTheme.controlBorder : LyraReaderTheme.border,
-                    lineWidth: selected ? 2 : 1))
+            }
+            .environment(\.colorScheme, mode.colorScheme)
+        }
+    }
+}
+
+private struct RegionConversationPreview: View {
+    let parchment: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                LyraAIIcon().frame(width: 11, height: 11).foregroundStyle(LyraReaderTheme.accent)
+                Text("Lyra").font(.system(size: 9, weight: .semibold))
+                Spacer()
+                Image(systemName: "ellipsis")
+                Image(systemName: "chevron.up")
+            }
+            .font(.system(size: 7, weight: .semibold))
+            .foregroundStyle(LyraReaderTheme.textPrimary)
+            VStack(alignment: .leading, spacing: 3) {
+                Capsule().frame(height: 2)
+                Capsule().frame(width: 96, height: 2)
+            }
+            .foregroundStyle(LyraReaderTheme.textSecondary.opacity(0.45))
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: parchment ? 1 : 4)
+                    .fill(parchment ? LyraReaderTheme.raisedBg.opacity(0.45) : LyraReaderTheme.fieldBg)
+                    .overlay(alignment: .bottom) {
+                        if parchment {
+                            LyraReaderTheme.controlBorder.frame(height: 0.7)
+                        } else {
+                            RoundedRectangle(cornerRadius: 4).strokeBorder(LyraReaderTheme.controlBorder, lineWidth: 0.7)
+                        }
+                    }
+                Image(systemName: "arrow.up").font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(LyraReaderTheme.onAccent)
+                    .frame(width: 16, height: 14)
+                    .background(LyraReaderTheme.accent, in: RoundedRectangle(cornerRadius: 4))
+            }
+            .frame(height: 14)
+        }
+        .padding(.leading, 11).padding(.trailing, 16).padding(.vertical, 9)
+        .frame(maxWidth: 178)
+        .background(RegionConversationBackground(parchment: parchment))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(LyraReaderTheme.canvasBg)
+        .accessibilityHidden(true)
+    }
+}
+
+private struct SettingsPreviewChoice<Preview: View>: View {
+    let caption: String
+    let selected: Bool
+    let choose: () -> Void
+    @ViewBuilder let preview: Preview
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: choose) {
+            VStack(spacing: 8) {
+                preview
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 82)
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(
+                        selected ? LyraReaderTheme.accent : hovered ? LyraReaderTheme.controlBorder : LyraReaderTheme.border,
+                        lineWidth: selected ? 2 : 1))
                 Text(caption).font(.system(size: 12, weight: selected ? .semibold : .regular))
                     .foregroundStyle(selected ? LyraReaderTheme.accent : LyraReaderTheme.textPrimary)
                     .lineLimit(2).multilineTextAlignment(.center)

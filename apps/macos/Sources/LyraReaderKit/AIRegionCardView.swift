@@ -80,12 +80,7 @@ struct AIRegionCardView: View {
         // paragraphs independently after that measurement, especially below the window edge.
         .environment(\.readingStableTextLayout, true)
         .foregroundStyle(LyraReaderTheme.textPrimary)
-        .background {
-            if parchment { RegionNotePaper() }
-            else { RoundedRectangle(cornerRadius: 10).fill(LyraReaderTheme.raisedBg)
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(LyraReaderTheme.border))
-                .shadow(color: .black.opacity(0.06), radius: 4, y: 2) }
-        }
+        .background(RegionConversationBackground(parchment: parchment))
         .padding(.vertical, 8)
         .fixedSize(horizontal: false, vertical: true)
         .onChange(of: targetHeight, initial: true) { _, height in
@@ -667,6 +662,20 @@ final class AIRegionCanvasHost: NSView {
     }
 }
 
+/// Shared by the reading card and the style chooser in Settings.
+struct RegionConversationBackground: View {
+    let parchment: Bool
+
+    var body: some View {
+        if parchment {
+            RegionNotePaper()
+        } else {
+            RoundedRectangle(cornerRadius: 10).fill(LyraReaderTheme.raisedBg)
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(LyraReaderTheme.border))
+                .shadow(color: .black.opacity(0.06), radius: 4, y: 2)
+        }
+    }
+}
 
 /// A quiet sheet of note paper inside the PDF split. Decoration stays behind the
 /// content so it cannot intercept selection, scrolling, or the fixed composer.
