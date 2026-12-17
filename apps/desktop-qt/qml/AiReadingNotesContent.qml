@@ -513,7 +513,7 @@ Pane {
         }
     }
     Connections {
-        target: notes.thoughtsFailureTicket ? notes.app : null
+        target: notes.thoughtsFailureTicket ? (typeof notes.app.nativeWindow === "undefined" ? notes.app : notes.app.nativeWindow) : null
         function onFrameSwapped() { Qt.callLater(notes.tryRevealThoughtsFailure); }
     }
     Connections {

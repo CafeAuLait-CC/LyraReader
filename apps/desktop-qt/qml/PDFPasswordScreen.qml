@@ -6,6 +6,7 @@ Popup {
     id: prompt
     objectName: "pdfPasswordScreen"
     required property var app
+    readonly property var ownerWindow: typeof app.nativeWindow === "undefined" ? app : app.nativeWindow
     property var owner: null
     property double generation: -1
     property bool submitting: false
@@ -13,7 +14,7 @@ Popup {
     property int editorEpoch: 0
     readonly property bool busy: owner ? owner.loading : false
     // An item in the owning window, including its tab/tool/menu chrome; no new surface.
-    parent: app.contentItem.parent
+    parent: ownerWindow.contentItem.parent
     x: 0; y: 0; width: parent.width; height: parent.height
     padding: 0; margins: 0
     popupType: Popup.Item

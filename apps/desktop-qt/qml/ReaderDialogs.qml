@@ -361,7 +361,7 @@ Item {
         const initialFile=app.session.urlForLocalPath(suggestion.path);
         save.selectedFile=initialFile;
         save.open();
-        saveNavigation.setSaveName(save,app,initialFile,true);
+        saveNavigation.setSaveName(save,app.nativeWindow,initialFile,true);
         save.adjustingFormat=false;
     }
     FileDialog {
@@ -372,13 +372,13 @@ Item {
         function updateFormat() {
             if(adjustingFormat || app.exportKind!=="annotation-text" || !suggestion)return;
             const suffix=selectedNameFilter.index===1 ? "csv" : "md";
-            const current=app.session.localPath(saveNavigation.currentSaveFile(save,app));
+            const current=app.session.localPath(saveNavigation.currentSaveFile(save,app.nativeWindow));
             const previous=current===suggestion.markdown || current===suggestion.csv;
             const separator=Math.max(current.lastIndexOf("/"),current.lastIndexOf("\\"));
             const dot=current.lastIndexOf(".");
             const stem=dot>separator+1 ? current.slice(0,dot) : current;
             selectedFile=app.session.urlForLocalPath(!current.length || previous ? suggestion[suffix==="md" ? "markdown" : "csv"] : stem+"."+suffix);
-            saveNavigation.setSaveName(save,app,selectedFile,false);
+            saveNavigation.setSaveName(save,app.nativeWindow,selectedFile,false);
         }
         Connections {
             target:save.selectedNameFilter

@@ -39,6 +39,7 @@ private:
     struct Window {
         QPointer<WorkspaceController> workspace;
         QPointer<QWindow> window;
+        QPointer<QObject> surface;
         bool enabled=true;
         QList<QPointer<ReaderController>> readers;
     };
