@@ -14,6 +14,7 @@ package final class ReaderChromeMarkerView: NSView {
         case scrollIndicatorLane
         /// The page-number pill, another overlay the mode hides.
         case pageHUD
+        case focusExitHint
         case secondaryToolbar
         case secondaryRowSlot
         case editingInspector

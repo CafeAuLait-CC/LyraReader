@@ -91,6 +91,7 @@
 "Prereading document… AI will be ready shortly." = "Prereading document… AI will be ready shortly.";
 "Prereading in progress…" = "Prereading in progress…";
 "Prereading progress" = "Prereading progress";
+"Press Esc to exit Focus Mode" = "Press Esc to exit Focus Mode";
 "Previous results" = "Previous results";
 "Printing failed: the highlighted page text could not be read" = "Printing failed: the highlighted page text could not be read";
 "Read across languages" = "Read across languages";
@@ -160,6 +161,8 @@
 "Translation incomplete" = "Translation incomplete";
 "Translations" = "Translations";
 "Try another search or clear the search field." = "Try another search or clear the search field.";
+"Turn off Focus Mode" = "Turn off Focus Mode";
+"Turn off Focus Mode (Esc)" = "Turn off Focus Mode (Esc)";
 "Unlock" = "Unlock";
 "Update from conversation" = "Update from conversation";
 "Updating ideas…" = "Updating ideas…";

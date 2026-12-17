@@ -354,6 +354,54 @@
         }
       }
     },
+    "Press Esc to exit Focus Mode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press Esc to exit Focus Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按 Esc 退出专注阅读"
+          }
+        }
+      }
+    },
+    "Turn off Focus Mode": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off Focus Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出专注阅读"
+          }
+        }
+      }
+    },
+    "Turn off Focus Mode (Esc)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off Focus Mode (Esc)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出专注阅读（Esc）"
+          }
+        }
+      }
+    },
     "Copy": {
       "localizations": {
         "en": {

@@ -470,8 +470,15 @@ extension ReaderChecks {
         }
         checkDragTargets()
         let region = harness.host.convert(hover.bounds, from: hover)
-        require(region.width < 100 && region.height <= TabRowLayout.height,
-                "the hover area is confined to the traffic lights (\(region))")
+        require(region.width <= 120 && region.height <= TabRowLayout.height,
+                "the hover area is confined to the corner controls (\(region))")
+        guard let hint = harness.chromeRect(.focusExitHint) else {
+            fail("FAIL: missing Focus Mode exit hint")
+        }
+        require(abs(hint.midX - canvasRect.midX) < 1 && hint.maxY > canvasRect.maxY - 60,
+                "the Escape hint is centered at the bottom")
+        let hintPoint = harness.host.convert(CGPoint(x: hint.midX, y: hint.midY), to: harness.host.superview)
+        require(harness.host.hitTest(hintPoint) === harness.canvas, "the hint passes clicks to the document")
         let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
             .compactMap { harness.window.standardWindowButton($0) }
         require(hover.trackingAreas.contains { $0.options.contains([.mouseEnteredAndExited, .inVisibleRect]) },
@@ -479,12 +486,21 @@ extension ReaderChecks {
         hover.setHover(false)
         require(buttons.count == 3 && buttons.allSatisfy { $0.isHidden },
                 "the native buttons are hidden away from the corner")
+        require(hover.exitButton.isHidden, "the exit button starts hidden")
         hover.setHover(true)
+        let exitRect = harness.host.convert(hover.exitButton.bounds, from: hover.exitButton)
+        require(!hover.exitButton.isHidden && hover.exitButton.image != nil
+                && exitRect.minX > TabRowLayout.trafficLightsTrailingEdge && region.contains(exitRect),
+                "hover reveals the exit icon beside the native buttons")
         require(buttons.allSatisfy { !$0.isHidden && region.contains(harness.host.convert($0.bounds, from: $0)) },
                 "hover reveals the three native buttons inside the tracking area")
         require(harness.canvasRect == canvasRect, "revealing controls does not shift the canvas")
         hover.setHover(false)
-        require(buttons.allSatisfy { $0.isHidden }, "leaving the corner hides the buttons again")
+        require(hover.exitButton.isHidden && buttons.allSatisfy { $0.isHidden },
+                "leaving the corner hides all four buttons")
+        try await eventually("the hint fades without leaving Focus Mode", {
+            harness.chromeView(.focusExitHint) == nil && state.focusReadingMode
+        })
         defaults.set(false, forKey: FocusModeChrome.borderPreference)
         try await eventually("borderless mode gives the whole window to the canvas", {
             harness.canvasRect == harness.host.bounds && state.viewportSizePt == harness.host.bounds.size
@@ -567,6 +583,28 @@ extension ReaderChecks {
         // The draft has now been proven to survive Focus Mode and Escape. Resolve it before the
         // tab switches: an unresolved recovered draft deliberately blocks document changes.
         state.contentTextRecovery = nil
+
+        for bordered in [true, false] {
+            defaults.set(bordered, forKey: FocusModeChrome.borderPreference)
+            state.enterFocusReadingMode()
+            try await eventually("re-entering Focus Mode shows the hint again", {
+                harness.hoverArea != nil && harness.chromeView(.focusExitHint) != nil
+            })
+            guard let area = harness.hoverArea else { fail("FAIL: missing exit control") }
+            area.setHover(true)
+            let button = area.exitButton
+            let hitPoint = button.convert(CGPoint(x: button.bounds.midX, y: button.bounds.midY),
+                                          to: harness.host.superview)
+            require(harness.host.hitTest(hitPoint) === button,
+                    "the exit button receives hits above the drag strip")
+            button.performClick(nil)
+            try await eventually("clicking exit restores the toolbar and removes the hint", {
+                !state.focusReadingMode && harness.chromeView(.toolbar) != nil
+                    && harness.chromeView(.focusExitHint) == nil && harness.hoverArea == nil
+            })
+            require(buttons.allSatisfy { !$0.isHidden }, "clicking exit restores the native buttons")
+        }
+        defaults.set(true, forKey: FocusModeChrome.borderPreference)
 
         // A tab switch and a document switch keep the presentation state.
         require(state.newTab(url: second), "a second tab opens in the focus-mode window")
