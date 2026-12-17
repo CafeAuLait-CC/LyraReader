@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import LyraReaderBindings
-import LyraReaderKit
+@testable import LyraReaderKit
 import SwiftUI
 
 // Settings > AI Test Connection checks. The success path uses the Rust mock provider (no socket);
@@ -320,18 +320,18 @@ extension ReaderChecks {
         let tester = AIConnectionTestModel(service: service)
         let window = try hostSettings(store: fixture.store, tester: tester)
         defer { closeSettings(window) }
-        let startButton = try await waitForButton(titled: "Test Connection", in: window)
+        let startButton = try await waitForButton(titled: aiReadingLabel("Test Connection"), in: window)
         require(startButton.isEnabled, "the Test Connection button starts enabled")
         tester.start(settings: try fixture.store.providerSettings(), apiKey: "sk-connection-check")
         try await Task.sleep(for: .milliseconds(180))
         require(tester.isRunning, "the hanging test is still running")
-        let runningButton = try await waitForButton(titled: "Test Connection", in: window)
+        let runningButton = try await waitForButton(titled: aiReadingLabel("Test Connection"), in: window)
         require(!runningButton.isEnabled,
                 "the Test Connection button is disabled while the test is running")
         tester.cancel()
         try await Task.sleep(for: .milliseconds(120))
         require(!tester.isRunning, "Cancel ends the connection test")
-        let cancelledButton = try await waitForButton(titled: "Test Connection", in: window)
+        let cancelledButton = try await waitForButton(titled: aiReadingLabel("Test Connection"), in: window)
         require(cancelledButton.isEnabled, "the Test Connection button is enabled again after Cancel")
         require(service.lastHandle?.cancelled == true, "Cancel cancels the worker's handle")
         print("PASS: the Test Connection button is disabled while running and Cancel re-enables it")

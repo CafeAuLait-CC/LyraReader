@@ -96,6 +96,9 @@ struct LyraReaderApp: App {
         Settings {
             SettingsView(registry: appDelegate.registry)
         }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .defaultSize(width: 816, height: 584)
     }
 }
 

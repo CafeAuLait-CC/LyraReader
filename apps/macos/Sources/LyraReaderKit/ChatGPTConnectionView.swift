@@ -5,7 +5,7 @@ struct ChatGPTConnectionView: View {
     @ObservedObject var accounts: ChatGPTAccountStore
 
     var body: some View {
-        Section("ChatGPT account") {
+        SettingsGroup("ChatGPT account") {
             Text("Connect your ChatGPT plan")
                 .font(.headline)
             Text("Use an eligible ChatGPT plan for LyraReader's AI features. Approve plan usage in your browser; usage is shared with your plan and its limits. No API key is needed.")
@@ -50,7 +50,7 @@ struct ChatGPTConnectionView: View {
                     Button("Cancel") { accounts.cancelSignIn() }
                 } else {
                     Button("Continue with ChatGPT") { accounts.signIn() }
-                        .buttonStyle(.borderedProminent).tint(.black).foregroundStyle(.white)
+                        .buttonStyle(ReaderPanelButtonStyle(prominent: true)).frame(width: 200)
                         .disabled(accounts.isSigningOut)
                     if !accounts.accounts.isEmpty {
                         Button("Add Account…") { accounts.signIn(addAccount: true) }
