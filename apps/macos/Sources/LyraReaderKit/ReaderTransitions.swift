@@ -4,12 +4,10 @@ import SwiftUI
 /// Native frame probes let regression checks measure the chrome SwiftUI actually lays out.
 package final class ReaderChromeMarkerView: NSView {
     package enum Kind {
-        /// The tab strip and primary toolbar, and the Focus Mode title row that replaces them.
+        /// The tab strip and primary toolbar.
         /// Their frames are how the Focus Mode checks prove what the window is showing.
         case tabStrip
         case toolbar
-        case focusBar
-        case focusExitButton
         /// The sidebar drawer's layout footprint (zero while Focus Mode hides it).
         case sidebarSlot
         /// The scroll indicator's real layout lane (absent while Focus Mode hides it).

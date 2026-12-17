@@ -14,6 +14,7 @@ public struct SettingsView: View {
     @AppStorage(AppState.cacheBudgetSettingKey) private var cacheBudgetMB = AppState.defaultTileCacheBudgetMB
     @AppStorage(ReadingLayoutPreferences.layoutKey) private var layoutRaw = ReaderLayoutMode.continuous.rawValue
     @AppStorage(ReadingLayoutPreferences.gapKey) private var pageGapPt = Double(ReadingLayoutPreferences.defaultGapPt)
+    @AppStorage(FocusModeChrome.borderPreference) private var showsFocusBorder = true
     @AppStorage(RegionConversationStyle.preferenceKey) private var regionStyle = RegionConversationStyle.parchment.rawValue
     /// The AI panel's hint can open this window directly on the AI tab with the base-URL field
     /// focused; the route is shared so the hint does not need a settings-window reference.
@@ -84,6 +85,12 @@ public struct SettingsView: View {
                      + "Both settings are remembered for the reader and apply to every window immediately.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Picker("Focus Mode", selection: $showsFocusBorder) {
+                    Text("Narrow Border").tag(true)
+                    Text("Borderless").tag(false)
+                }
+                .pickerStyle(.segmented)
             }
             .formStyle(.grouped)
             .tag(AISettingsRoute.Tab.reading)

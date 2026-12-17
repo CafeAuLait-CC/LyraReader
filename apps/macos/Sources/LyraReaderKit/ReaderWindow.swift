@@ -72,6 +72,7 @@ private struct ReaderConfirmationModifier: ViewModifier {
 public struct ReaderWindow: View {
     @ObservedObject private var state: AppState
     @ObservedObject private var documentKnowledge: AIDocumentKnowledge
+    @AppStorage(FocusModeChrome.borderPreference) private var showsFocusBorder = true
     @ObservedObject private var appearance = ReadingAppearanceStore.shared
     /// Documents arriving at *this* window: its own coordinator, so a drop on its canvas becomes a
     /// tab here and nowhere else. Files dropped on the canvas also drive its hover hint.
@@ -130,11 +131,22 @@ public struct ReaderWindow: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            // Split out of `body` on purpose: the tab strip, toolbar, focus title row, drawers,
-            // labels and transition hosts together were one expression past the Swift type
-            // checker's budget. Same views, same order, smaller groups to check.
             readerTopChrome
             readerContent
+                .modifier(FocusModeFrame(active: state.focusReadingMode, bordered: showsFocusBorder))
+        }
+        .overlay(alignment: .topLeading) {
+            if state.focusReadingMode {
+                ZStack(alignment: .topLeading) {
+                    ReaderWindowDragArea()
+                        .frame(maxWidth: .infinity)
+                        .frame(height: FocusModeChrome.dragHeight)
+                    if integratesTitlebar {
+                        FocusModeHoverArea()
+                            .frame(width: FocusModeChrome.hoverWidth, height: TabRowLayout.height)
+                    }
+                }
+            }
         }
         .frame(minWidth: minimumContentWidth, minHeight: 600)
         .background(LyraReaderTheme.windowBg)
@@ -144,8 +156,7 @@ public struct ReaderWindow: View {
                 DocumentEditedReporter(isEdited: state.tabs.indices.contains { state.tabHasUnsavedChanges($0) })
             }
         }
-        // Escape is the discoverable second exit. The monitor is active only while Focus Mode
-        // is on and leaves text editors, sheets and other windows to their own Escape handling.
+        // Text editors, sheets and other windows keep their own Escape handling.
         .background(FocusModeEscapeHandler(isActive: state.focusReadingMode) {
             state.exitFocusReadingMode()
         })
@@ -173,7 +184,7 @@ public struct ReaderWindow: View {
         }
         // A window that is closing while focused leaves no window-level mode behind, and the
         // Escape monitor above is dismantled with this view. Clearing the flag also makes a
-        // reattached view start from the ordinary chrome instead of a title-row-only window.
+        // reattached view start from the ordinary chrome instead of an empty frame.
         .onDisappear { state.exitFocusReadingMode() }
         .onChange(of: state.document?.url) { _, _ in documentKnowledge.invalidate() }
         .onChange(of: aiAssistant.targetLanguage) { _, language in
@@ -326,16 +337,9 @@ public struct ReaderWindow: View {
         }
     }
 
-    /// The window's top chrome: the tab strip and primary toolbar, or the minimal title row
-    /// Focus Mode leaves in their place. Traffic lights and the native window frame are AppKit's
-    /// in either case; this view owns only the SwiftUI content row beneath them.
     @ViewBuilder
     private var readerTopChrome: some View {
-        if state.focusReadingMode {
-            // Removing the tab strip and toolbar from the hierarchy removes them from the
-            // accessibility tree as well, and the canvas starts where the toolbar used to end.
-            FocusModeTitleBar(state: state)
-        } else {
+        if !state.focusReadingMode {
             TabStrip(state: state)
                 .padding(.leading, integratesTitlebar ? TabRowLayout.tabStripLeadingInset : 0)
                 .background(LyraReaderTheme.tabbarBg)
@@ -399,7 +403,7 @@ public struct ReaderWindow: View {
                 preservesHorizontalAnchor: state.effectiveContentEditInspectorVisible
                     || state.effectiveFillSignInspectorVisible,
                 onViewport: { size, canvasWidth in
-                    state.setViewportSize(size, canvasWidth: canvasWidth)
+                    state.setViewportSize(size, canvasWidth: canvasWidth, focusBorder: showsFocusBorder)
                 },
                 onHorizontalScroll: { state.setHorizontalViewportOrigin($0) }
             ) { canvas }
