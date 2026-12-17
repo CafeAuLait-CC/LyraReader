@@ -59,5 +59,5 @@ ColumnLayout {
             visible:inventory.checked;Layout.fillWidth:true;Layout.preferredHeight:120;contentWidth:availableWidth;clip:true
             Label {width:parent.width;wrapMode:Text.Wrap;color:trail.colors.textSecondary;text:qsTr("The explicit request preview shows the context, instructions, model and generation settings sent to the selected endpoint. Depending on the action, context includes selected/page text, retrieved passages or eligible prior conversation. Region images are included only when enabled for the selected model. The PDF file and embedded attachments are not uploaded. Local audit metadata is never added to a request.")}
         }
-    
+
 }
