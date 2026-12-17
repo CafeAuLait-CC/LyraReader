@@ -10,6 +10,10 @@ bool contains(const QString &key);
 void put(const QString &key,const QImage &image);
 void clearPrefix(const QString &prefix);
 int costKiB();
+constexpr int minimumBudgetMiB=16,maximumBudgetMiB=1024,budgetStepMiB=16;
+int budgetMiB();
+bool validBudgetMiB(int value);
+bool setBudgetMiB(int value);
 constexpr int maximumKiB=96*1024;
 // Reductions of completed main-canvas rasters, retained across working-set eviction.
 // Unlike the general CPU LRU, these entries retain their source-payload budget lease.

@@ -4,6 +4,7 @@
 #include "RecentCoverCache.h"
 #include "DateFormatting.h"
 #include "RenderBudget.h"
+#include "RasterCache.h"
 #include <QPrinter>
 #include <QPrintDialog>
 #include <QPointer>
@@ -11,6 +12,8 @@
 #include <QDir>
 #include <QUuid>
 #include <QSettings>
+#include <QLockFile>
+#include <QStandardPaths>
 #include <QJsonArray>
 #include <QJSValue>
 #include <QJsonDocument>
@@ -44,6 +47,7 @@ namespace {
 QList<WorkspaceController *> &workspaces() {static QList<WorkspaceController *> all;return all;}
 QVariantMap &readingPresetState() {static QVariantMap state;return state;}
 qulonglong &readingPresetRevision() {static qulonglong revision=0;return revision;}
+qulonglong &cacheBudgetRevision() {static qulonglong revision=0;return revision;}
 qulonglong &focusBorderRevision() {static qulonglong revision=0;return revision;}
 qulonglong &regionStyleRevision() {static qulonglong revision=0;return revision;}
 // UI-owned retry state: a failed settings flush must not turn a later same-value
@@ -237,6 +241,11 @@ WorkspaceController::WorkspaceController(QObject *parent,CredentialStore *creden
     connect(m_preview,&PreviewController::externalRequested,this,&WorkspaceController::openExternal);
     QSettings settings;
     m_recent = normalizedRecents(settings.value(QStringLiteral("reader/recentDocuments")).toList());
+    const auto budget=pageCacheBudgetMiB();
+    const bool supported=pageCacheBudgetSupported();
+    if(!supported)qWarning("lyra-reader-preferences: unknown page-cache budget retained; using the default");
+    if(!RasterCache::setBudgetMiB(supported ? budget.toInt() : RasterCache::maximumKiB/1024))
+        qWarning("lyra-reader-preferences: the validated page-cache budget could not be applied");
     workspaces().append(this);
     appendTab();
 }
@@ -1045,6 +1054,48 @@ void WorkspaceController::setPreference(const QString &key,const QVariant &value
     QSettings settings;
     const auto plain=value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
     settings.setValue(QStringLiteral("reader/preferences/")+key,plain);
+}
+QVariantMap WorkspaceController::pageCacheBudgetRules() const {
+    return {{QStringLiteral("minimum"),RasterCache::minimumBudgetMiB},{QStringLiteral("maximum"),RasterCache::maximumBudgetMiB},
+        {QStringLiteral("step"),RasterCache::budgetStepMiB},{QStringLiteral("defaultValue"),RasterCache::maximumKiB/1024}};
+}
+QVariant WorkspaceController::pageCacheBudgetMiB() const {
+    const auto value=preference(QStringLiteral("pageCacheBudgetMiB"),RasterCache::maximumKiB/1024);
+    if(value.metaType()==QMetaType::fromType<int>() || value.metaType()==QMetaType::fromType<uint>()
+            || value.metaType()==QMetaType::fromType<qlonglong>() || value.metaType()==QMetaType::fromType<qulonglong>()) {
+        bool ok=false;const auto parsed=value.toLongLong(&ok);
+        if(ok && parsed>=RasterCache::minimumBudgetMiB && parsed<=RasterCache::maximumBudgetMiB
+                && RasterCache::validBudgetMiB(int(parsed)))return int(parsed);
+    }
+    if(value.metaType()==QMetaType::fromType<QString>()) {
+        bool ok=false;const int parsed=value.toString().toInt(&ok);
+        if(ok && QString::number(parsed)==value.toString() && RasterCache::validBudgetMiB(parsed))return parsed;
+    }
+    return value;
+}
+bool WorkspaceController::pageCacheBudgetSupported() const {
+    const auto value=pageCacheBudgetMiB();return value.metaType()==QMetaType::fromType<int>() && RasterCache::validBudgetMiB(value.toInt());
+}
+QString WorkspaceController::renderingVersion() const {return tr("Qt Quick %1 · PDFium").arg(QString::fromLatin1(qVersion()));}
+QString WorkspaceController::applyPageCacheBudget(int value,const QVariant &expected) {
+    if(!RasterCache::validBudgetMiB(value))return tr("Choose a supported page-cache budget.");
+    const auto folder=QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    if(folder.isEmpty() || !QDir().mkpath(folder))return tr("The page-cache preference directory is unavailable.");
+    QLockFile lease(QDir(folder).filePath(QStringLiteral("page-cache-preference.lock")));lease.setStaleLockTime(0);
+    if(!lease.tryLock(0))return tr("Another window is saving the page-cache budget. Try again.");
+    QSettings settings;settings.sync();
+    if(settings.status()!=QSettings::NoError)return tr("The saved cache preference could not be read. Its value was kept.");
+    const auto plain=expected.metaType()==QMetaType::fromType<QJSValue>() ? expected.value<QJSValue>().toVariant() : expected;
+    if(pageCacheBudgetMiB()!=plain)return tr("The page-cache budget changed in another window. Reopen Settings before saving.");
+    settings.setValue(QStringLiteral("reader/preferences/pageCacheBudgetMiB"),value);settings.sync();
+    if(settings.status()!=QSettings::NoError)return tr("The page-cache budget could not be saved. Try again when saving is available.");
+    // The LRU is native GUI-thread state. Visible scene items retain their own pixels.
+    if(!RasterCache::setBudgetMiB(value))return tr("The page-cache budget could not be applied.");
+    lease.unlock(); // Notifications may synchronously apply a newer preference.
+    const auto revision=++cacheBudgetRevision();QList<QPointer<WorkspaceController>> recipients;
+    for(auto *workspace:workspaces())recipients.append(workspace);
+    for(const auto &workspace:recipients){if(revision!=cacheBudgetRevision())break;if(workspace)emit workspace->pageCacheBudgetChanged();}
+    return {};
 }
 bool WorkspaceController::focusModeBorder() const {
     const auto value=preference(QStringLiteral("showFocusModeBorder"),true);

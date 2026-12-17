@@ -1675,6 +1675,7 @@ Page {
     function showSettings() {
         dialogs.settingsDialog.open();
     }
+    function showSettingsPage(id){dialogs.settingsDialog.openPage(id);}
     function showAuditTrail(){dialogs.settingsDialog.openAudit();}
     function showDocumentInformation() {
         currentReader.submit("document_info");
@@ -3229,7 +3230,7 @@ Page {
                                 enabled: !!savedNotes.entries.length && !savedNotes.command
                                 onClicked: savedNotes.copyAll()
                             }
-                            LyraToolButton { symbol: "settings"; text: qsTr("Lyra AI settings"); onClicked: root.showSettings() }
+                            LyraToolButton { symbol: "settings"; text: qsTr("Lyra AI settings"); onClicked: root.showSettingsPage("ai") }
                             LyraToolButton {
                                 objectName: "closeAiPanel"; symbol: "close"
                                 text: qsTr("Close AI panel (Ctrl+Shift+A)")

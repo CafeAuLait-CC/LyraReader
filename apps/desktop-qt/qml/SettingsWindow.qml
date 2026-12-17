@@ -52,6 +52,31 @@ ApplicationWindow {
         ? qsTr("Reasoning settings changed in another window. Cancel and reopen Settings before saving.")
         : reasoningInspection.valid ? "" : reasoningInspection.message
     readonly property bool reasoningBlocksSave:providerSettingsVisible && reasoningEdited && (!reasoningInspection.valid || reasoningConflict)
+    property string selectedPage:"reading"
+    readonly property var settingsPages:[{id:"reading",title:qsTr("Reading"),icon:"view"},
+        {id:"performance",title:qsTr("Performance"),icon:"settings"},
+        {id:"ai",title:qsTr("Connection"),icon:"chat"},
+        {id:"workflow",title:qsTr("Reading workflow"),icon:"note"},
+        {id:"requests",title:qsTr("Request history"),icon:"history"}]
+    readonly property string pageTitle:{for(const page of settingsPages)if(page.id===selectedPage)return page.title;return "";}
+    readonly property bool compactNavigation:width<680
+    property var initialCacheBudget:undefined
+    property bool initialCacheBudgetSupported:false
+    property bool cacheBudgetEdited:false
+    readonly property var cacheBudgetRules:app.session ? app.session.pageCacheBudgetRules : ({})
+    function selectPage(id) {
+        if(!settingsPages.some(page=>page.id===id))return false;
+        if(selectedPage!==id){selectedPage=id;Qt.callLater(function(){if(settingsScroll.contentItem)settingsScroll.contentItem.contentY=0;});}
+        if(id==="requests")auditDialog.reload();
+        return true;
+    }
+    function revealSetting(item) {
+        let section=item;
+        while(section && typeof section.settingsSection==="undefined")section=section.parent;
+        if(section)selectPage(section.settingsSection);
+        settingsContent.ensurePolished();settingsScroll.revealItem(item);
+    }
+    function openPage(id) {if(selectPage(id))open();}
     property bool auditOnOpen: false
     objectName:"settingsWindow"
     required property var app
@@ -94,6 +119,10 @@ ApplicationWindow {
         appearance.currentIndex=["light","dark","system"].indexOf(app.appearance);
         reduceMotion.checked=app.reduceMotion;
         initialFocusBorder=app.showFocusModeBorder;focusBorder.checked=initialFocusBorder;
+        initialCacheBudget=app.session ? app.session.pageCacheBudgetMiB : undefined;
+        initialCacheBudgetSupported=!!app.session && app.session.pageCacheBudgetSupported;
+        cacheBudget.value=initialCacheBudgetSupported ? initialCacheBudget : cacheBudgetRules.defaultValue || 0;
+        cacheBudgetEdited=false;
         paper.currentIndex=app.readingPresetIndex(app.paperAppearance);
         gap.value=app.pageGap;baseUrl.text=app.aiSettings.baseUrl || "http://localhost:11434/v1";
         modelName.text=app.aiSettings.model || "";
@@ -114,7 +143,7 @@ ApplicationWindow {
         loadPrereadingDraft();prereadingPolicyEdited=false;
         apiKey.clear();
         const saved=app.session ? app.session.preference("auxiliarySettingsGeometry",{}) : ({});
-        if(!policy.prepare(settings,ownerWindow,saved,560,650)){auditOnOpen=false;app.operationStatus=qsTr("The Settings window could not find an available display.");return;}
+        if(!policy.prepare(settings,ownerWindow,saved,816,608)){auditOnOpen=false;app.operationStatus=qsTr("The Settings window could not find an available display.");return;}
         policy.present(app.auxiliaryWindowOwner);
     }
     function openAudit() {
@@ -193,6 +222,12 @@ ApplicationWindow {
                     ? qsTr("The saved review preference could not be read and was kept. Recover it before replacing it.")
                     : qsTr("The reading workflow could not be saved. The stored values were kept; try again when saving is available.");
             return;
+        }
+        if(cacheBudgetEdited && (!initialCacheBudgetSupported || cacheBudget.value!==initialCacheBudget)) {
+            const error=app.session ? app.session.applyPageCacheBudget(cacheBudget.value,initialCacheBudget)
+                : qsTr("Page-cache settings are unavailable.");
+            if(error.length){connectionError=error;return;}
+            initialCacheBudget=cacheBudget.value;initialCacheBudgetSupported=true;cacheBudgetEdited=false;
         }
         const selectedPaper=app.readingPresets[paper.currentIndex];
         const selectedAppearance=["light","dark","system"][appearance.currentIndex];
@@ -277,13 +312,57 @@ ApplicationWindow {
         policy.cancelPresentation();
         auditOnOpen=false;
         if(app.session)app.session.setPreference("auxiliarySettingsGeometry",policy.geometry());
-        auditDialog.close();apiKey.clear();policy.returnFocus();
+        auditDialog.cancelAll();inlineClear.close();apiKey.clear();policy.returnFocus();
     }
-    Shortcut {sequence:"Escape";onActivated:{if(auditDialog.visible)auditDialog.cancelTop();else settings.close();}}
+    Shortcut {sequence:"Escape";onActivated:{if(inlineClear.visible)inlineClear.reject();else if(auditDialog.blocking)auditDialog.cancelTop();else settings.close();}}
     AuditDialog {id:auditDialog;host:settings;colors:settings.colors;session:settings.app.session}
+    function confirmAuditClear(){inlineClear.open();}
+    AuditClearConfirmation {id:inlineClear;objectName:"inlineClearAuditConfirmation";host:settings;colors:settings.colors;controller:auditDialog.store}
     ColumnLayout {
         anchors.fill:parent
         anchors.margins:16
+        RowLayout {
+            Layout.fillWidth:true;Layout.fillHeight:true;spacing:0
+            Rectangle {
+                Layout.fillHeight:true;Layout.preferredWidth:settings.compactNavigation?52:188
+                color:settings.colors.sidebarBg
+                ColumnLayout {
+                    anchors.fill:parent;anchors.margins:8;spacing:4
+                    RowLayout {
+                        Layout.fillWidth:true;Layout.preferredHeight:52
+                        LyraToolButton {objectName:"settingsClose";theme:settings.colors;symbol:"close";text:qsTr("Close settings");onClicked:settings.close()}
+                        Label {visible:!settings.compactNavigation;text:qsTr("Settings");font.pixelSize:18;font.weight:Font.DemiBold;color:settings.colors.textPrimary}
+                    }
+                    Repeater {
+                        id:pageButtons
+                        model:settings.settingsPages
+                        LyraToolButton {
+                            required property var modelData
+                            required property int index
+                            objectName:"settingsNav"+modelData.id
+                            theme:settings.colors;symbol:modelData.icon;text:modelData.title
+                            Layout.fillWidth:true;Layout.preferredHeight:38
+                            display:settings.compactNavigation?AbstractButton.IconOnly:AbstractButton.TextBesideIcon
+                            selected:settings.selectedPage===modelData.id
+                            font.pixelSize:13;focusPolicy:Qt.StrongFocus
+                            Accessible.role:Accessible.PageTab;Accessible.selected:selected
+                            onClicked:settings.selectPage(modelData.id)
+                            Keys.onUpPressed:if(index>0){settings.selectPage(settings.settingsPages[index-1].id);pageButtons.itemAt(index-1).forceActiveFocus(Qt.TabFocusReason);}
+                            Keys.onDownPressed:if(index+1<settings.settingsPages.length){settings.selectPage(settings.settingsPages[index+1].id);pageButtons.itemAt(index+1).forceActiveFocus(Qt.TabFocusReason);}
+                        }
+                    }
+                    Item {Layout.fillHeight:true}
+                }
+            }
+            Rectangle {Layout.fillHeight:true;implicitWidth:1;color:settings.colors.separator}
+            ColumnLayout {
+                Layout.fillWidth:true;Layout.fillHeight:true;spacing:0
+                Item {
+                    Layout.fillWidth:true;Layout.preferredHeight:60
+                    Label {anchors.left:parent.left;anchors.leftMargin:24;anchors.verticalCenter:parent.verticalCenter
+                        text:settings.pageTitle;font.pixelSize:22;font.weight:Font.DemiBold;color:settings.colors.textPrimary}
+                    MouseArea {anchors.fill:parent;onPressed:settings.startSystemMove()}
+                }
         AiReadingScrollView {
             id: settingsScroll
             objectName: "settingsScroll"
@@ -294,13 +373,16 @@ ApplicationWindow {
             onAvailableWidthChanged:settings.revealFocusedControl()
             Connections {target:settingsScroll.contentItem;function onContentHeightChanged(){settings.revealFocusedControl();}}
             ColumnLayout {
+                id:settingsContent
                 width: settingsScroll.availableWidth
                 spacing: 12
-                Label {
-                    textFormat: Text.PlainText
-                    text: qsTr("Reading")
-                    font.weight: Font.DemiBold
-                }
+                ColumnLayout {
+                    Layout.leftMargin:settings.compactNavigation?8:24
+                    Layout.rightMargin:settings.compactNavigation?8:24
+                    property string settingsSection:"reading"
+                    Layout.fillWidth:true
+                    visible:settings.selectedPage==="reading"
+                    spacing:12
                 ComboBox {
                     id: appearance
                     objectName:"settingsAppearance"
@@ -319,9 +401,19 @@ ApplicationWindow {
                 }
                 LyraCheckBox {
                     id: focusBorder; objectName: "settingsFocusModeBorder"
+                    visible:settings.width<720
                     colors:settings.colors; Layout.fillWidth:true
                     text:qsTr("Show Focus Mode Border")
                     Accessible.description:qsTr("Keep a small frame around the document in Focus Mode.")
+                }
+                LyraReadingSegmentedPicker {
+                    objectName:"settingsFocusBorderPicker"
+                    app:settings.app;visible:settings.width>=720
+                    Layout.fillWidth:true
+                    choices:[{title:qsTr("Narrow Border")},{title:qsTr("Borderless")}]
+                    currentIndex:focusBorder.checked?0:1
+                    onActivated:function(index){focusBorder.checked=index===0;}
+                    Accessible.name:qsTr("Focus Mode border")
                 }
                 ComboBox {
                     id: paper
@@ -349,6 +441,7 @@ ApplicationWindow {
                 Label {text:qsTr("Region conversations")}
                 ComboBox {
                     id:regionStyle;objectName:"settingsRegionConversationStyle"
+                    visible:settings.width<720
                     Layout.fillWidth:true
                     model:app.regionConversationStyles;textRole:"title"
                     currentIndex:app.regionConversationStyleIndex(app.regionConversationStyle)
@@ -356,6 +449,19 @@ ApplicationWindow {
                     Accessible.name:qsTr("Region conversation style")
                     Accessible.description:displayText
                     onActivated:settings.regionStyleEdited=true
+                }
+                RowLayout {
+                    Layout.fillWidth:true;visible:settings.width>=720;spacing:12
+                    Repeater {
+                        model:2
+                        SettingsStylePreview {
+                            required property int index
+                            objectName:index===0?"settingsRegionWindowPreview":"settingsRegionParchmentPreview"
+                            Layout.fillWidth:true;Layout.minimumWidth:120
+                            colors:settings.colors;parchment:index===1;selected:regionStyle.currentIndex===index
+                            onClicked:{regionStyle.currentIndex=index;regionStyle.activated(index);}
+                        }
+                    }
                 }
                 Label {
                     Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:settings.colors.textSecondary
@@ -376,6 +482,48 @@ ApplicationWindow {
                         value: app.pageGap
                     }
                 }
+
+                }
+                ColumnLayout {
+                    Layout.leftMargin:settings.compactNavigation?8:24
+                    Layout.rightMargin:settings.compactNavigation?8:24
+                    property string settingsSection:"performance"
+                    Layout.fillWidth:true
+                    visible:settings.selectedPage==="performance"
+                    spacing:12
+                Label {text:qsTr("Page cache");font.weight:Font.DemiBold;color:settings.colors.textPrimary}
+                RowLayout {
+                    Layout.fillWidth:true
+                    Label {text:qsTr("Cache budget");color:settings.colors.textPrimary;Layout.fillWidth:true}
+                    SpinBox {
+                        id:cacheBudget;objectName:"settingsPageCacheBudget"
+                        from:settings.cacheBudgetRules.minimum || 0;to:settings.cacheBudgetRules.maximum || 0
+                        stepSize:settings.cacheBudgetRules.step || 1;editable:false
+                        enabled:!!settings.app.session && !!settings.cacheBudgetRules.minimum
+                        textFromValue:function(value,locale){return qsTr("%1 MiB").arg(value);}
+                        Accessible.name:qsTr("Page cache budget")
+                        onValueModified:settings.cacheBudgetEdited=true
+                    }
+                }
+                Label {Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;font.pixelSize:11;color:settings.colors.textSecondary
+                    text:qsTr("A larger cache keeps more recently rendered pages ready. Visible pages remain available when the cache removes its copy.")}
+                Label {objectName:"settingsPageCacheUnknown";visible:!settings.initialCacheBudgetSupported && !settings.cacheBudgetEdited
+                    text:qsTr("The saved cache budget is unrecognized. It is kept unless you choose a new value.")
+                    Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;color:settings.colors.warningFg}
+                Button {objectName:"settingsCacheDefault";text:qsTr("Use default");enabled:cacheBudget.enabled
+                    onClicked:{cacheBudget.value=settings.cacheBudgetRules.defaultValue;settings.cacheBudgetEdited=true;}}
+                Rectangle {Layout.fillWidth:true;implicitHeight:1;color:settings.colors.separator}
+                Label {text:qsTr("Rendering engine");font.weight:Font.DemiBold;color:settings.colors.textPrimary}
+                Label {text:settings.app.session?settings.app.session.renderingVersion:"";textFormat:Text.PlainText;wrapMode:Text.Wrap;Layout.fillWidth:true;color:settings.colors.textSecondary}
+
+                }
+                ColumnLayout {
+                    Layout.leftMargin:settings.compactNavigation?8:24
+                    Layout.rightMargin:settings.compactNavigation?8:24
+                    property string settingsSection:"ai"
+                    Layout.fillWidth:true
+                    visible:settings.selectedPage==="ai"
+                    spacing:12
                 Label {
                     textFormat: Text.PlainText
                     text: qsTr("AI Assistant")
@@ -383,66 +531,6 @@ ApplicationWindow {
                     Layout.topMargin: 12
                 }
                 Button {objectName:"openAuditTrail";text:qsTr("Local audit trail…");onClicked:auditDialog.open()}
-                Label {text:qsTr("Reading workflow");font.weight:Font.DemiBold;textFormat:Text.PlainText;Layout.topMargin:8}
-                Label {text:qsTr("Document prereading");textFormat:Text.PlainText}
-                ComboBox {
-                    id:prereadingPolicy;objectName:"settingsAiPrereadingPolicy"
-                    Layout.fillWidth:true
-                    model:[qsTr("Ask before reading"),qsTr("Always read first"),qsTr("Never read first")]
-                    displayText:currentIndex>=0 ? currentText : qsTr("Unrecognized saved preference")
-                    Accessible.name:qsTr("Document prereading")
-                    Accessible.description:displayText+". "+qsTr("During prereading, other AI requests wait. Ordinary PDF reading remains available.")
-                    onActivated:{settings.prereadingPolicyEdited=true;settings.outputLanguageSaveError="";}
-                }
-                Label {
-                    Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;font.pixelSize:11
-                    color:prereadingPolicy.currentIndex<0 ? settings.colors.warningFg : settings.colors.textSecondary
-                    text:prereadingPolicy.currentIndex<0
-                        ? qsTr("The saved prereading preference is unrecognized and is kept until you choose a value.")
-                        : qsTr("During prereading, other AI requests wait. Ordinary PDF reading remains available. Applies when you save.")
-                }
-                LyraCheckBox {
-                    id:reviewBeforeSending
-                    objectName:"settingsAiReviewBeforeSending"
-                    colors:settings.colors
-                    text:qsTr("Review before sending")
-                    tristate:settings.unknownReviewBeforeSending
-                    Accessible.description:settings.unknownReviewBeforeSending
-                        ? qsTr("Unrecognized saved review preference. Choose a value to replace it.")
-                        : checked ? qsTr("Review tasks in a separate window before sending.")
-                            : qsTr("Generate and Ask send their prepared task directly.")
-                    onClicked:{settings.reviewBeforeSendingEdited=true;settings.outputLanguageSaveError="";}
-                }
-                Label {
-                    Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText
-                    text:settings.unknownReviewBeforeSending
-                        ? qsTr("The saved review preference is unrecognized and is kept until you choose a value. Tasks require review in the meantime.")
-                        : qsTr("Review sidebar tasks and Interleaf questions in a separate window. When off, Generate or Ask sends directly. Applies when you save.")
-                    font.pixelSize:11;color:settings.unknownReviewBeforeSending ? settings.colors.warningFg : settings.colors.textSecondary
-                }
-                Label {text:qsTr("Output language (blank uses document language)");textFormat:Text.PlainText;wrapMode:Text.Wrap;Layout.fillWidth:true}
-                ReadingTextField {
-                    id:outputLanguage
-                    objectName:"settingsOutputLanguage"
-                    app:settings.app
-                    font.pixelSize:13;topPadding:5;bottomPadding:5
-                    Layout.fillWidth:true
-                    placeholderText:settings.unknownOutputLanguage ? qsTr("Unrecognized saved language") : qsTr("Document language")
-                    Accessible.name:qsTr("Default AI output language")
-                    onTextEdited:{settings.outputLanguageEdited=true;settings.outputLanguageSaveError="";}
-                }
-                Label {
-                    text:qsTr("Applies when you save. Existing translation targets are kept.")
-                    textFormat:Text.PlainText;wrapMode:Text.Wrap;Layout.fillWidth:true
-                    font.pixelSize:11;color:settings.colors.textSecondary
-                }
-                Label {
-                    objectName:"settingsOutputLanguageIssue"
-                    Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;font.pixelSize:11
-                    visible:settings.unknownOutputLanguage
-                    color:settings.colors.errorFg
-                    text:qsTr("The saved output language is unrecognized. Enter a language, or clear the field, to replace it. Other settings keep the saved value.")
-                }
                 Label {text:qsTr("Use AI with");textFormat:Text.PlainText}
                 LyraReadingSegmentedPicker {
                     objectName: "settingsAiConnectionMode"
@@ -751,14 +839,104 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                     }
                 }
+                }
+                ColumnLayout {
+                    Layout.leftMargin:settings.compactNavigation?8:24
+                    Layout.rightMargin:settings.compactNavigation?8:24
+                    property string settingsSection:"workflow"
+                    Layout.fillWidth:true
+                    visible:settings.selectedPage==="workflow"
+                    spacing:12
+                Label {text:qsTr("Reading workflow");font.weight:Font.DemiBold;textFormat:Text.PlainText;Layout.topMargin:8}
+                Label {text:qsTr("Document prereading");textFormat:Text.PlainText}
+                ComboBox {
+                    id:prereadingPolicy;objectName:"settingsAiPrereadingPolicy"
+                    Layout.fillWidth:true
+                    model:[qsTr("Ask before reading"),qsTr("Always read first"),qsTr("Never read first")]
+                    displayText:currentIndex>=0 ? currentText : qsTr("Unrecognized saved preference")
+                    Accessible.name:qsTr("Document prereading")
+                    Accessible.description:displayText+". "+qsTr("During prereading, other AI requests wait. Ordinary PDF reading remains available.")
+                    onActivated:{settings.prereadingPolicyEdited=true;settings.outputLanguageSaveError="";}
+                }
+                Label {
+                    Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;font.pixelSize:11
+                    color:prereadingPolicy.currentIndex<0 ? settings.colors.warningFg : settings.colors.textSecondary
+                    text:prereadingPolicy.currentIndex<0
+                        ? qsTr("The saved prereading preference is unrecognized and is kept until you choose a value.")
+                        : qsTr("During prereading, other AI requests wait. Ordinary PDF reading remains available. Applies when you save.")
+                }
+                LyraCheckBox {
+                    id:reviewBeforeSending
+                    objectName:"settingsAiReviewBeforeSending"
+                    colors:settings.colors
+                    text:qsTr("Review before sending")
+                    tristate:settings.unknownReviewBeforeSending
+                    Accessible.description:settings.unknownReviewBeforeSending
+                        ? qsTr("Unrecognized saved review preference. Choose a value to replace it.")
+                        : checked ? qsTr("Review tasks in a separate window before sending.")
+                            : qsTr("Generate and Ask send their prepared task directly.")
+                    onClicked:{settings.reviewBeforeSendingEdited=true;settings.outputLanguageSaveError="";}
+                }
+                Label {
+                    Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText
+                    text:settings.unknownReviewBeforeSending
+                        ? qsTr("The saved review preference is unrecognized and is kept until you choose a value. Tasks require review in the meantime.")
+                        : qsTr("Review sidebar tasks and Interleaf questions in a separate window. When off, Generate or Ask sends directly. Applies when you save.")
+                    font.pixelSize:11;color:settings.unknownReviewBeforeSending ? settings.colors.warningFg : settings.colors.textSecondary
+                }
+                Label {text:qsTr("Output language (blank uses document language)");textFormat:Text.PlainText;wrapMode:Text.Wrap;Layout.fillWidth:true}
+                ReadingTextField {
+                    id:outputLanguage
+                    objectName:"settingsOutputLanguage"
+                    app:settings.app
+                    font.pixelSize:13;topPadding:5;bottomPadding:5
+                    Layout.fillWidth:true
+                    placeholderText:settings.unknownOutputLanguage ? qsTr("Unrecognized saved language") : qsTr("Document language")
+                    Accessible.name:qsTr("Default AI output language")
+                    onTextEdited:{settings.outputLanguageEdited=true;settings.outputLanguageSaveError="";}
+                }
+                Label {
+                    text:qsTr("Applies when you save. Existing translation targets are kept.")
+                    textFormat:Text.PlainText;wrapMode:Text.Wrap;Layout.fillWidth:true
+                    font.pixelSize:11;color:settings.colors.textSecondary
+                }
+                Label {
+                    objectName:"settingsOutputLanguageIssue"
+                    Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;font.pixelSize:11
+                    visible:settings.unknownOutputLanguage
+                    color:settings.colors.errorFg
+                    text:qsTr("The saved output language is unrecognized. Enter a language, or clear the field, to replace it. Other settings keep the saved value.")
+                }
+
+                }
+                ColumnLayout {
+                    Layout.leftMargin:settings.compactNavigation?8:24
+                    Layout.rightMargin:settings.compactNavigation?8:24
+                    property string settingsSection:"requests"
+                    Layout.fillWidth:true
+                    visible:settings.selectedPage==="requests"
+                    spacing:12
+                AuditTrailContent {
+                    objectName:"settingsRequestHistory"
+                    Layout.fillWidth:true;Layout.preferredHeight:Math.max(440,settingsScroll.availableHeight-8)
+                    visible:!auditDialog.visible
+                    host:settings;colors:settings.colors;controller:auditDialog.store;session:settings.app.session
+                    onClearRequested:settings.confirmAuditClear()
+                }
+
+                }
+
+            }
+        }
+
             }
         }
 
         Label {
             objectName:"settingsWorkflowSaveIssue"
             Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText
-            visible:settings.outputLanguageSaveError.length>0
-            text:settings.outputLanguageSaveError
+            visible:settings.outputLanguageSaveError.length>0 || settings.connectionError.length>0
+            text:settings.outputLanguageSaveError || settings.connectionError
             color:settings.colors.errorFg
             Accessible.role:Accessible.AlertMessage
         }

@@ -1,5 +1,6 @@
 #include "ReaderChecks.h"
 #include "ReaderChecksSupport.h"
+#include <QLockFile>
 #include <QInputMethodEvent>
 
 void ReaderChecks::securePdfPasswordPromptRetriesTheSharedTypedFailure_data() {
@@ -716,7 +717,7 @@ void ReaderChecks::chatGptSettingsLabelsFitTheSmallestRestorableWindow() {
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window), "showSettings"));
         auto *settings = view.window->findChild<QQuickWindow *>("settingsWindow");
         QVERIFY(settings);
-        QTRY_VERIFY(settings->isVisible());
+        QTRY_VERIFY(settings->isVisible());QVERIFY(QMetaObject::invokeMethod(settings,"selectPage",Q_ARG(QVariant,"ai")));
         QTRY_COMPARE(settings->width(), 360);
         for (const auto *name : {"settingsAiConnectionModeSegment0", "settingsAiConnectionModeSegment1"}) {
             auto *checkBox = visualItem(settings->contentItem(),name);
@@ -2023,7 +2024,7 @@ void ReaderChecks::settingsReasoningControlsNameTheirValuesAndRevealKeyboardFocu
         MockChatServer sentinel;QVERIFY(sentinel.listen());auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
         const QVariant futureMode=route=="unknown-bool" ? QVariant(false) : route=="unknown-null" ? QVariant::fromValue(nullptr) : route=="unknown-object" ? QVariant(QVariantMap{{"future","keep"}}) : QVariant("future-mode");const bool unknown=route.startsWith("unknown");
         QVariantMap original{{"baseUrl",sentinel.baseUrl()},{"model","synthetic-settings-only"},{"reasoningMode",unknown?futureMode:QVariant("default")},{"reasoningEncoding",unknown?QVariant("future-encoding"):QVariant("none")},{"opaque",QVariantMap{{"keep",true}}}};if(route=="missing"){original.remove("reasoningMode");original.remove("reasoningEncoding");}workspace.setPreference("ai",original);readerSurfaceForTest(window)->setProperty("aiSettings",original);readerSurfaceForTest(window)->setProperty("appearance",dark?"dark":"light");
-        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());QVERIFY(QMetaObject::invokeMethod(settings,"selectPage",Q_ARG(QVariant,"ai")));settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);
         std::function<QQuickItem *(QQuickItem *,const QString &,const QString &)> find=[&](QQuickItem *item,const QString &name,const QString &first)->QQuickItem * {if(item->objectName()==name)return item;if(!first.isEmpty() && item->inherits("QQuickComboBox") && item->property("model").toStringList().value(0)==first)return item;if(name=="settingsPageGap" && item->inherits("QQuickSpinBox"))return item;for(auto *child:item->childItems())if(auto *found=find(child,name,first))return found;return nullptr;};
         auto *mode=find(settings->contentItem(),"settingsReasoningMode","default"),*encoding=find(settings->contentItem(),"settingsReasoningEncoding","none"),*gap=find(settings->contentItem(),"settingsPageGap",QString{});QVERIFY(mode && encoding && gap);
         const auto currentSettings=[&]{const auto value=readerSurfaceForTest(window)->property("aiSettings");return value.metaType()==QMetaType::fromType<QJSValue>()?value.value<QJSValue>().toVariant().toMap():value.toMap();};
@@ -3158,6 +3159,7 @@ void ReaderChecks::settingsProviderFieldsHaveVisibleBoundariesAndKeepDraftsPriva
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));
         auto *settings=window->findChild<QQuickWindow *>("settingsWindow");
         QVERIFY(settings);
+        QVERIFY(QMetaObject::invokeMethod(settings,"selectPage",Q_ARG(QVariant,"ai")));
         QSignalSpy frames(settings,&QQuickWindow::frameSwapped);
         settings->update();
         QTRY_VERIFY(settings->isExposed() && !frames.isEmpty());
@@ -3221,7 +3223,7 @@ void ReaderChecks::settingsProviderFieldsHaveVisibleBoundariesAndKeepDraftsPriva
         QCOMPARE(workspace.preference("ai",{}).toMap(),original);
         QCOMPARE(vault->requests.size(),0);
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));
-        QTRY_VERIFY(settings->isVisible());
+        QTRY_VERIFY(settings->isVisible());QVERIFY(QMetaObject::invokeMethod(settings,"selectPage",Q_ARG(QVariant,"ai")));
         QCOMPARE(visualItem(settings->contentItem(),"settingsBaseUrl")->property("text").toString(),original.value("baseUrl").toString());
         QCOMPARE(visualItem(settings->contentItem(),"settingsAiModel")->property("text").toString(),original.value("model").toString());
         QVERIFY(visualItem(settings->contentItem(),"settingsApiKey")->property("text").toString().isEmpty());
@@ -3237,7 +3239,7 @@ void ReaderChecks::settingsCheckboxesHaveVisibleBordersAndKeyboardFocus() {
         const auto luminance=[](const QColor &color){const auto linear=[](double channel){return channel<=.04045 ? channel/12.92 : std::pow((channel+.055)/1.055,2.4);};return .2126*linear(color.redF())+.7152*linear(color.greenF())+.0722*linear(color.blueF());};
         const auto contrast=[&](const QColor &a,const QColor &b){const auto x=luminance(a),y=luminance(b);return (qMax(x,y)+.05)/(qMin(x,y)+.05);};
         for(const char *name:{"settingsReduceMotion","settingsAiImageInput","settingsUseTemperature","settingsUseMaxTokens"}) {
-            auto *control=visualItem(settings->contentItem(),name);QVERIFY2(control,name);control->setProperty("checked",false);control->setFocus(false);auto *indicator=control->property("indicator").value<QQuickItem *>();QVERIFY(indicator);const auto normalBorder=QQmlProperty(indicator,"border.color").read().value<QColor>(),fill=indicator->property("color").value<QColor>();QVERIFY2(contrast(normalBorder,fill)>=3,qPrintable(QString("%1 normal border %2 on %3 has contrast %4").arg(name,normalBorder.name(),fill.name()).arg(contrast(normalBorder,fill))));
+            auto *control=visualItem(settings->contentItem(),name);QVERIFY2(control,name);QVERIFY(QMetaObject::invokeMethod(settings,"revealSetting",Q_ARG(QVariant,QVariant::fromValue<QObject *>(control))));QTRY_VERIFY(control->isVisible());control->setProperty("checked",false);control->setFocus(false);auto *indicator=control->property("indicator").value<QQuickItem *>();QVERIFY(indicator);const auto normalBorder=QQmlProperty(indicator,"border.color").read().value<QColor>(),fill=indicator->property("color").value<QColor>();QVERIFY2(contrast(normalBorder,fill)>=3,qPrintable(QString("%1 normal border %2 on %3 has contrast %4").arg(name,normalBorder.name(),fill.name()).arg(contrast(normalBorder,fill))));
             control->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(control->hasActiveFocus());QVERIFY(control->property("visualFocus").toBool());auto *ring=indicator->findChild<QQuickItem *>("checkboxFocusRing");QVERIFY(ring);QVERIFY(ring->isVisible());QCOMPARE(QQmlProperty(ring,"border.color").read().value<QColor>(),colors->property("focusRing").value<QColor>());QVERIFY(contrast(QQmlProperty(ring,"border.color").read().value<QColor>(),settings->color())>=3);
             QTest::keyClick(settings,Qt::Key_Space);const bool checked=control->property("checked").toBool();QVERIFY(checked);QCOMPARE(indicator->property("color").value<QColor>(),colors->property("selectedBg").value<QColor>());auto *mark=indicator->findChild<QQuickItem *>("checkboxMark");QVERIFY(mark);QVERIFY(mark->isVisible());QVERIFY(contrast(mark->property("strokeColor").value<QColor>(),indicator->property("color").value<QColor>())>=4.5);
             QTest::keyClick(settings,Qt::Key_Space);QVERIFY(!control->property("checked").toBool());
@@ -3308,7 +3310,7 @@ void ReaderChecks::readingSettingsAnnounceCurrentAndUnknownValues_data() {
 
 void ReaderChecks::readingSettingsAnnounceCurrentAndUnknownValues() {
         QFETCH(QString,control);QFETCH(QString,purpose);QFETCH(bool,dark);ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;auto *vault=new FakeCredentialStore;WorkspaceController workspace(nullptr,vault);QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
-        const QString appearance=dark?"dark":"light";readerSurfaceForTest(window)->setProperty("appearance",appearance);readerSurfaceForTest(window)->setProperty("paperAppearance","original");QVERIFY(workspace.applyRegionConversationStyle("parchment"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);auto *item=visualItem(settings->contentItem(),control);QVERIFY(item);auto *accessible=QAccessible::queryAccessibleInterface(item);QVERIFY(accessible);QCOMPARE(accessible->text(QAccessible::Name),purpose);
+        const QString appearance=dark?"dark":"light";readerSurfaceForTest(window)->setProperty("appearance",appearance);readerSurfaceForTest(window)->setProperty("paperAppearance","original");QVERIFY(workspace.applyRegionConversationStyle("parchment"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));auto *settings=window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);QTRY_VERIFY(settings->isVisible());settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);settings->resize(680,650);auto *item=visualItem(settings->contentItem(),control);QVERIFY(item);QVERIFY(QMetaObject::invokeMethod(settings,"revealSetting",Q_ARG(QVariant,QVariant::fromValue<QObject *>(item))));QTRY_VERIFY(item->isVisible());auto *accessible=QAccessible::queryAccessibleInterface(item);QVERIFY(accessible);QCOMPARE(accessible->text(QAccessible::Name),purpose);
         const QString initial=item->property("displayText").toString();QVERIFY(!initial.isEmpty());QVERIFY(!initial.contains("Unrecognized"));QCOMPARE(accessible->text(QAccessible::Description),initial);
         item->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(item->hasActiveFocus());QTest::keyClick(settings,Qt::Key_End);if(item->property("displayText").toString()==initial)QTest::keyClick(settings,Qt::Key_Home);QTRY_VERIFY(item->property("displayText").toString()!=initial);QCOMPARE(accessible->text(QAccessible::Description),item->property("displayText").toString());
         QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());QCOMPARE(readerSurfaceForTest(window)->property("appearance").toString(),appearance);QCOMPARE(readerSurfaceForTest(window)->property("paperAppearance").toString(),QString("original"));QCOMPARE(readerSurfaceForTest(window)->property("regionConversationStyle").toString(),QString("parchment"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(accessible->text(QAccessible::Description),initial);QVERIFY(settings->close());
@@ -4026,4 +4028,89 @@ void ReaderChecks::focusModePreservesChromeEditorsAndFittedReading() {
     QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showAiPanel",Q_ARG(QVariant,true)));QVERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());QVERIFY(readerSurfaceForTest(window)->property("aiPanelVisible").toBool());
     QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"focusPageNumber"));QTRY_VERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     auto *number=visualItem(window->contentItem(),"pageNumber");QVERIFY(number);QTRY_VERIFY(number->hasActiveFocus());
+}
+
+void ReaderChecks::nativePageCacheBudgetValidatesPersistsAndProtectsConcurrentDrafts() {
+    QSettings settings;const QString key="reader/preferences/pageCacheBudgetMiB";
+    const bool existed=settings.contains(key);const auto original=settings.value(key);const int previousBudget=RasterCache::budgetMiB();
+    const auto cleanup=qScopeGuard([&]{if(existed)settings.setValue(key,original);else settings.remove(key);settings.sync();RasterCache::setBudgetMiB(previousBudget);});
+    settings.remove(key);settings.sync();WorkspaceController first,peer;
+    QCOMPARE(first.pageCacheBudgetMiB().toInt(),96);QVERIFY(first.pageCacheBudgetSupported());QCOMPARE(RasterCache::budgetMiB(),96);
+    QVERIFY(!first.applyPageCacheBudget(17,96).isEmpty());QVERIFY(!settings.contains(key));
+    QVERIFY(first.applyPageCacheBudget(32,96).isEmpty());QCOMPARE(RasterCache::budgetMiB(),32);QCOMPARE(peer.pageCacheBudgetMiB().toInt(),32);
+    QVERIFY(!peer.applyPageCacheBudget(64,96).isEmpty());QCOMPARE(RasterCache::budgetMiB(),32);QCOMPARE(first.pageCacheBudgetMiB().toInt(),32);
+    const auto prefix=QUuid::createUuid().toString()+"/cache-budget/";const auto removeImages=qScopeGuard([&]{RasterCache::clearPrefix(prefix);});
+    QImage image(1280,1024,QImage::Format_ARGB32);image.fill(Qt::white);
+    for(int i=0;i<4;++i)RasterCache::put(prefix+QString::number(i),image);
+    for(int i=0;i<4;++i)QVERIFY(RasterCache::contains(prefix+QString::number(i)));
+    const auto visibleCopy=RasterCache::get(prefix+"0");
+    QVERIFY(first.applyPageCacheBudget(16,32).isEmpty());QVERIFY(RasterCache::costKiB()<=16*1024);
+    QVERIFY(!RasterCache::contains(prefix+"1"));QVERIFY(RasterCache::contains(prefix+"0"));QCOMPARE(visibleCopy.size(),QSize(1280,1024));QCOMPARE(visibleCopy.pixelColor(0,0),QColor(Qt::white));
+    for(const auto &foreign:QVariantList{17,QString("future-cache-policy"),QVariantMap{{"future",QVariantList{1,2,3}}}}) {
+        settings.setValue(key,foreign);settings.sync();QTest::ignoreMessage(QtWarningMsg,"lyra-reader-preferences: unknown page-cache budget retained; using the default");WorkspaceController unknown;
+        QVERIFY(!unknown.pageCacheBudgetSupported());QCOMPARE(unknown.pageCacheBudgetMiB(),foreign);QCOMPARE(RasterCache::budgetMiB(),96);QCOMPARE(settings.value(key),foreign);
+        QVERIFY(unknown.applyPageCacheBudget(64,foreign).isEmpty());QCOMPARE(RasterCache::budgetMiB(),64);
+    }
+    const auto folder=QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);QVERIFY(QDir().mkpath(folder));
+    QLockFile busy(QDir(folder).filePath("page-cache-preference.lock"));busy.setStaleLockTime(0);QVERIFY(busy.tryLock(0));
+    QVERIFY(!first.applyPageCacheBudget(32,64).isEmpty());QCOMPARE(RasterCache::budgetMiB(),64);busy.unlock();
+    QSignalSpy changed(&peer,&WorkspaceController::pageCacheBudgetChanged);
+    const auto replace=connect(&peer,&WorkspaceController::pageCacheBudgetChanged,&peer,[&]{if(peer.pageCacheBudgetMiB().toInt()==32)QVERIFY(peer.applyPageCacheBudget(64,32).isEmpty());});
+    QVERIFY(first.applyPageCacheBudget(32,64).isEmpty());QCOMPARE(first.pageCacheBudgetMiB().toInt(),64);QCOMPARE(peer.pageCacheBudgetMiB().toInt(),64);QCOMPARE(RasterCache::budgetMiB(),64);QVERIFY(!changed.isEmpty());disconnect(replace);
+    settings.setValue(key,QString("128"));settings.sync();WorkspaceController reopened;QVERIFY(reopened.pageCacheBudgetSupported());QCOMPARE(reopened.pageCacheBudgetMiB().toInt(),128);QCOMPARE(RasterCache::budgetMiB(),128);
+}
+
+void ReaderChecks::settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls_data() {
+    QTest::addColumn<bool>("dark");QTest::newRow("light")<<false;QTest::newRow("dark")<<true;
+}
+void ReaderChecks::settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls() {
+    QFETCH(bool,dark);
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|is not a function).*"));
+    ReadingPreferenceGuard preferences;ChatGptPreferenceGuard profiles;
+    QSettings saved;const QString cacheKey="reader/preferences/pageCacheBudgetMiB";
+    const bool hadCache=saved.contains(cacheKey);const auto oldCache=saved.value(cacheKey);const int oldBudget=RasterCache::budgetMiB();
+    const auto restore=qScopeGuard([&]{if(hadCache)saved.setValue(cacheKey,oldCache);else saved.remove(cacheKey);saved.sync();RasterCache::setBudgetMiB(oldBudget);});
+    saved.setValue(cacheKey,96);saved.setValue("chatGptPlan/connectionMode","apiKey");saved.remove("chatGptPlan/accounts");saved.sync();
+    NativeCorpus::Viewer view;QVERIFY(view.window);auto *surface=readerSurfaceForTest(view.window);
+    surface->setProperty("appearance",dark?"dark":"light");
+    QVERIFY(QMetaObject::invokeMethod(surface,"showSettings"));auto *settings=view.window->findChild<QQuickWindow *>("settingsWindow");QVERIFY(settings);
+    QTRY_VERIFY(settings->isVisible());settings->resize(816,650);settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);
+    const auto item=[&](const char *name){return visualItem(settings->contentItem(),name);};
+    const auto route=[&](const char *name){return QMetaObject::invokeMethod(settings,"selectPage",Q_ARG(QVariant,name));};
+    const QStringList pages{"reading","performance","ai","workflow","requests"};
+    QCOMPARE(settings->property("selectedPage").toString(),QString("reading"));
+    auto *first=item("settingsNavreading");QVERIFY(first);first->forceActiveFocus(Qt::TabFocusReason);
+    for(int i=1;i<pages.size();++i){QTest::keyClick(settings,Qt::Key_Down);QCOMPARE(settings->property("selectedPage").toString(),pages[i]);auto *button=item(qPrintable("settingsNav"+pages[i]));QVERIFY(button && button->hasActiveFocus());}
+    for(int i=pages.size()-2;i>=0;--i){QTest::keyClick(settings,Qt::Key_Up);QCOMPARE(settings->property("selectedPage").toString(),pages[i]);}
+    auto *preview=item("settingsRegionWindowPreview"),*parchment=item("settingsRegionParchmentPreview"),*border=item("settingsFocusBorderPickerSegment1");QVERIFY(preview && parchment && border);
+    QTRY_VERIFY(preview->isVisible() && parchment->isVisible() && border->isVisible());
+    const auto oldStyle=surface->property("regionConversationStyle").toString();
+    auto *choice=oldStyle=="window" ? parchment : preview;
+    QVERIFY(QMetaObject::invokeMethod(settings,"revealSetting",Q_ARG(QVariant,QVariant::fromValue<QObject *>(choice))));
+    choice->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(settings,Qt::Key_Space);QVERIFY(choice->property("selected").toBool());
+    border->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(settings,Qt::Key_Space);QVERIFY(!item("settingsFocusModeBorder")->property("checked").toBool());
+    QVERIFY(route("performance"));auto *budget=item("settingsPageCacheBudget");QVERIFY(budget && budget->isVisible());QCOMPARE(budget->property("value").toInt(),96);
+    budget->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(settings,Qt::Key_Up);QCOMPARE(budget->property("value").toInt(),112);
+    QVERIFY(settings->property("cacheBudgetEdited").toBool());QCOMPARE(view.workspace.pageCacheBudgetMiB().toInt(),96);
+    QVERIFY(route("workflow"));QVERIFY(item("settingsOutputLanguage")->isVisible());QVERIFY(!budget->isVisible());
+    QVERIFY(route("reading"));QVERIFY(choice->property("selected").toBool());QCOMPARE(surface->property("regionConversationStyle").toString(),oldStyle);
+    QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());QCOMPARE(view.workspace.pageCacheBudgetMiB().toInt(),96);QCOMPARE(surface->property("regionConversationStyle").toString(),oldStyle);
+    QVERIFY(QMetaObject::invokeMethod(surface,"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(route("performance"));QCOMPARE(budget->property("value").toInt(),96);
+    budget->setProperty("value",32);QVERIFY(QMetaObject::invokeMethod(budget,"valueModified"));
+    WorkspaceController peer;QVERIFY(peer.applyPageCacheBudget(64,96).isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(settings,"save"));QVERIFY(settings->isVisible());QVERIFY(settings->property("connectionError").toString().contains("another window"));QCOMPARE(view.workspace.pageCacheBudgetMiB().toInt(),64);
+    QVERIFY(settings->close());QVERIFY(QMetaObject::invokeMethod(surface,"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(budget->property("value").toInt(),64);
+    auto *reset=item("settingsCacheDefault");QVERIFY(reset);QVERIFY(QMetaObject::invokeMethod(reset,"clicked"));
+    QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(view.workspace.pageCacheBudgetMiB().toInt(),96);QCOMPARE(RasterCache::budgetMiB(),96);
+    QVERIFY(QMetaObject::invokeMethod(surface,"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(route("requests"));
+    auto *history=item("settingsRequestHistory");QVERIFY(history && history->isVisible());
+    auto *audit=settings->findChild<QObject *>("auditDialog");QVERIFY(audit);QVERIFY(!audit->property("visible").toBool());
+    auto *clear=settings->findChild<QObject *>("inlineClearAuditConfirmation");QVERIFY(clear);
+    settings->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),settings);
+    QVERIFY(QMetaObject::invokeMethod(settings,"confirmAuditClear"));QTRY_VERIFY(clear->property("opened").toBool());
+    QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!clear->property("visible").toBool());QVERIFY(settings->isVisible());
+    settings->resize(360,580);QVERIFY(route("ai"));auto *mode=item("settingsAiConnectionModeSegment0");QVERIFY(mode && mode->isVisible());
+    auto *label=mode->property("contentItem").value<QQuickItem *>();QVERIFY(label);const QFontMetricsF metrics(mode->property("font").value<QFont>());
+    QTRY_VERIFY2(metrics.horizontalAdvance(mode->property("text").toString())<=label->width()+1,"Connection choices must fit the compact sidebar layout");
+    QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());
 }
