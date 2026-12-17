@@ -90,7 +90,7 @@ struct LyraReaderApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1200, height: 800)
         .commands {
-            ReaderCommands()
+            ReaderCommands(registry: appDelegate.registry)
         }
 
         Settings {
@@ -113,12 +113,27 @@ struct LyraReaderApp: App {
 /// Shortcuts are registered where the commands are: the `.keyboardShortcut` calls below. The
 /// toolbar's Lyra button repeats ⇧⌘A; keep the two in sync when changing that chord.
 struct ReaderCommands: Commands {
+    let registry: ReaderWindowRegistry
+    // The AppKit field editor can outlive a SwiftUI focus change.
+    private var keyReader: ReaderSession? {
+        guard let window = NSApp.keyWindow else { return nil }
+        return registry.sessions.first { $0.window === window }
+    }
+
     @ObservedObject private var readingAppearance = ReadingAppearanceStore.shared
     @FocusedValue(\.readerSession) private var session
     @FocusedObject private var focusedState: AppState?
 
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
+            Button(aiReadingLabel(focusedState?.activeTabIndex == nil ? "Close Window" : "Close Tab")) {
+                if let session = keyReader {
+                    session.closeCurrentTabOrWindow()
+                } else {
+                    NSApp.keyWindow?.performClose(nil)
+                }
+            }
+            .keyboardShortcut("w", modifiers: .command)
             Button("Open…") { session?.commandState.showFileImporter = true }
                 .keyboardShortcut("o", modifiers: .command)
                 .disabled(session == nil)
@@ -223,7 +238,6 @@ struct ReaderCommands: Commands {
             // Split reading. The window widens by the new pane instead of narrowing the current
             // document; the second pane is another document or the Lyra workspace at full height.
             // ⌘\ is the split-editor convention; ⌥⌘\ chooses the assistant, ⇧⌘\ closes the split.
-            // The plain ⌘W stays AppKit's Close Window, which asks about both panes' drafts.
             Button("Split with Document…") { session?.presentSplitWithDocumentChooser() }
                 .keyboardShortcut("\\", modifiers: .command)
                 .disabled(session?.canSplitWithDocument != true)
@@ -283,6 +297,8 @@ struct ReaderCommands: Commands {
 
             Divider()
 
+            Button(aiReadingLabel("Find…")) { keyReader?.commandState.focusDocumentSearch() }
+                .keyboardShortcut("f", modifiers: .command)
             Button("Next Search Match") { session?.commandState.findNext() }
                 .keyboardShortcut("g", modifiers: .command)
                 .disabled(session == nil)

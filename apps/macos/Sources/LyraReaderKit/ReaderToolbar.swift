@@ -379,10 +379,7 @@ struct ReaderToolbar: View {
     private func search(compact: Bool) -> some View {
         HStack(spacing: 5) {
             Image(systemName: "magnifyingglass").foregroundStyle(LyraReaderTheme.iconSecondary)
-            TextField("Search", text: $state.searchQuery)
-                .textFieldStyle(.plain).font(.system(size: 12))
-                .frame(maxWidth: .infinity)
-                .onSubmit { state.pageOverviewVisible = false; state.runSearch() }
+            ReaderSearchField(state: state).frame(maxWidth: .infinity)
             if !state.searchQuery.isEmpty {
                 Button { state.clearSearch() } label: {
                     Image(systemName: "xmark.circle.fill")

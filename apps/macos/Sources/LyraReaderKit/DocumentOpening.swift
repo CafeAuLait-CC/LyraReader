@@ -554,6 +554,8 @@ public final class LyraReaderAppDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+    public func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
     /// Clicking the Dock icon with nothing on screen is the “reopen” request.
     ///
     /// The answer stays AppKit's default (`true`) so SwiftUI keeps restoring its own window —

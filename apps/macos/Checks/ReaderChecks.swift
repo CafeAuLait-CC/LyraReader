@@ -643,6 +643,10 @@ struct ReaderChecks {
         }
         // Same-window split reading on its own
         // (`LyraReaderChecks --check-split-reading .`).
+        if CommandLine.arguments.contains("--check-reader-keyboard") {
+            try await readerKeyboardChecks(root: fastRoot)
+            return
+        }
         if CommandLine.arguments.contains("--check-split-reading") {
             // Accept the root on either side of the flag, as the perf-trace check does.
             let root = checkRoot(CommandLine.arguments.dropFirst().first { !$0.hasPrefix("--") })
@@ -1389,6 +1393,7 @@ struct ReaderChecks {
             ("right-panel", {
                 try await rightPanelChecks(root: root)
             }),
+            ("reader-keyboard", { try await readerKeyboardChecks(root: root) }),
             ("split-reading", {
                 // Same-window split: the window grows instead of narrowing the document, the
                 // second document is independent, the Lyra pane reuses the assistant, and a

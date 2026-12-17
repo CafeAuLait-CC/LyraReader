@@ -9,6 +9,6 @@ let readerResources: Bundle = {
 }()
 
 /// Use the signed app's resource bundle, or SwiftPM's bundle in standalone native checks.
-func aiReadingLabel(_ key: String) -> String {
+package func aiReadingLabel(_ key: String) -> String {
     NSLocalizedString(key, bundle: readerResources, comment: "Lyra AI reading interface")
 }

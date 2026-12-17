@@ -102,6 +102,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
     /// The full-screen state a split is planned against. `nil` in production.
     public var splitFullScreenOverride: Bool?
 
+    private var readerKeyMonitor: Any?
     private var windowObservers: [NSObjectProtocol] = []
     private var titlebarLayout: ReaderTitlebarLayout?
     private var closeDelegate: ReaderWindowCloseDelegate?
@@ -456,6 +457,10 @@ public final class ReaderSession: ObservableObject, Identifiable {
         if window !== self.window {
             removeWindowObservers()
             self.window = window
+            readerKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let consumed = MainActor.assumeIsolated { self?.consumeReaderKey(event) == true }
+                return consumed ? nil : event
+            }
             let delegate = ReaderWindowCloseDelegate(session: self, previous: window.delegate)
             closeDelegate = delegate
             window.delegate = delegate
@@ -522,6 +527,8 @@ public final class ReaderSession: ObservableObject, Identifiable {
     }
 
     private func removeWindowObservers() {
+        if let readerKeyMonitor { NSEvent.removeMonitor(readerKeyMonitor) }
+        readerKeyMonitor = nil
         for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
         windowObservers.removeAll()
         titlebarLayout = nil

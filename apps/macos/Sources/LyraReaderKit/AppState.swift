@@ -379,6 +379,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// it closed, so the content keeps its geometry and an answer is not thrown away by a toggle.
     @Published public var rightPanelVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != rightPanelVisible { dismissals.set(.assistant, visible: rightPanelVisible) }
+            }
             if oldValue != rightPanelVisible, document != nil {
                 // Protect covered columns before SwiftUI reports the new viewport. Tile
                 // completions can rebuild the band between this write and onChange/layout.
@@ -405,6 +408,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// and only one right-hand drawer can be open at a time.
     @Published public private(set) var performancePanelVisible = false {
         didSet {
+            defer {
+                if oldValue != performancePanelVisible { dismissals.set(.performance, visible: performancePanelVisible) }
+            }
             guard oldValue != performancePanelVisible else { return }
             // Opening starts the 4 Hz sampling task; closing cancels it. The controller also
             // clears the snapshot, so closed means no timer and no retained sample.
@@ -421,7 +427,11 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// steps it so a "partly open" frame is a deterministic layout, not a race with the display
     /// link on a loaded runner.
     @Published public var transitionProgressOverride: ReaderTransitionProgress?
-    @Published public var searchSidebarVisible = false
+    var dismissals = ReaderDismissals()
+    @Published var searchFocusRequested = false
+    @Published public var searchSidebarVisible = false {
+        didSet { dismissals.set(.search, visible: searchSidebarVisible) }
+    }
     @Published public var showDocumentInformation = false
     // ── Form filling and document properties ───────────────────────────────────
     /// The AcroForm fields and facts read from the open document.
@@ -453,6 +463,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     @Published public private(set) var propertiesSaveInProgress = false
     @Published public var pageOverviewVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != pageOverviewVisible { dismissals.set(.overview, visible: pageOverviewVisible) }
+            }
             if pageOverviewVisible {
                 blurFormField()
                 cancelRegionSelection(reason: "Region selection cancelled: page overview opened.")
@@ -468,6 +481,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// layout row above it, so this is the value its show/hide transition animates.
     @Published public var annotationToolsVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != annotationToolsVisible { dismissals.set(.row(.annotations), visible: annotationToolsVisible) }
+            }
             if annotationToolsVisible {
                 closeOtherSecondaryRows(except: .annotations)
             } else {
@@ -482,6 +498,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// annotation, Edit and Export rows, so only one of them can be open.
     @Published public var fillAndSignVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != fillAndSignVisible { dismissals.set(.row(.fillAndSign), visible: fillAndSignVisible) }
+            }
             if fillAndSignVisible {
                 closeOtherSecondaryRows(except: .fillAndSign)
             } else {
@@ -495,6 +514,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// its own toolbar button's selected state.
     @Published public var exportVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != exportVisible { dismissals.set(.row(.export), visible: exportVisible) }
+            }
             if exportVisible { closeOtherSecondaryRows(except: .export) }
         }
     }
@@ -513,6 +535,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     @Published public var fillSignImageSize: FillSignImageSize = .medium
     @Published public var aiToolsVisible: Bool = false {
         didSet {
+            defer {
+                if oldValue != aiToolsVisible { dismissals.set(.row(.lyra), visible: aiToolsVisible) }
+            }
             if aiToolsVisible { closeOtherSecondaryRows(except: .lyra) }
             else {
                 cancelRegionSelection()
@@ -586,6 +611,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
 
     @Published public var contentEditEnabled = false {
         didSet {
+            defer {
+                if oldValue != contentEditEnabled { dismissals.set(.row(.contentEdit), visible: contentEditEnabled) }
+            }
             if contentEditEnabled, isXfaDocument {
                 contentEditEnabled = false
                 lastError = readOnlyReason
@@ -3403,7 +3431,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     /// Search state. A hit is shown by selecting its character range, so highlighting and
     /// scrolling come for free.
-    @Published public var searchQuery: String = ""
+    @Published public var searchQuery: String = "" {
+        didSet {
+            if oldValue != searchQuery {
+                dismissals.set(.search, visible: searchSidebarVisible || !searchQuery.isEmpty)
+            }
+        }
+    }
     @Published public private(set) var searchHits: [SearchHit] = []
     @Published public private(set) var currentHitIndex: Int?
     @Published public private(set) var isSearching = false
@@ -5534,6 +5568,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     /// Clearing invalidates in-flight work as well as the visible result list.
     public func clearSearch() {
+        searchFocusRequested = false
         let hadSearchSelection = currentHitIndex != nil
         searchQuery = ""
         runSearch()
