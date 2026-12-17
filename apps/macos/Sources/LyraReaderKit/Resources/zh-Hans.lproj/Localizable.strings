@@ -19,6 +19,7 @@
 "Apply suggestion" = "应用建议";
 "Ask about this document…" = "询问当前文档…";
 "Ask for each document" = "每篇文档询问";
+"Back" = "返回";
 "Base URL" = "基础网址";
 "Brief" = "简短";
 "Cache budget" = "缓存容量";
@@ -31,6 +32,7 @@
 "Close AI assistant" = "关闭 AI 助手";
 "Close Tab" = "关闭标签页";
 "Close Window" = "关闭窗口";
+"Close preview" = "关闭预览";
 "Close settings" = "关闭设置";
 "Close term explanation" = "关闭术语解释";
 "Collapsed" = "已收起";
@@ -43,6 +45,7 @@
 "Conversation updated · review new ideas" = "对话已更新 · 查看新的知识点建议";
 "Copied" = "已复制";
 "Copy" = "复制";
+"Copy citation entry" = "复制引用条目";
 "Copy reading notes" = "复制阅读笔记";
 "Copy result" = "复制结果";
 "Copy translation" = "复制译文";
@@ -74,8 +77,10 @@
 "Find…" = "查找…";
 "Finish & Make Note" = "结束并生成笔记";
 "French" = "法语";
+"From %@ · page %d" = "来自 %@ · 第 %d 页";
 "German" = "德语";
 "Get the shape of this document" = "了解这篇文档";
+"Go to page" = "前往该页";
 "High effort" = "高";
 "Invalid password" = "密码错误";
 "Japanese" = "日语";

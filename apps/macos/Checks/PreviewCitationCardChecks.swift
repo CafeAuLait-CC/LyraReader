@@ -2,17 +2,9 @@ import AppKit
 import LyraReaderKit
 
 extension ReaderChecks {
-    /// The citation card's type scale and its reduced header, asserted without a screenshot.
-    ///
-    /// The card is SwiftUI: its internals are not introspectable from the check process. What can
-    /// be asserted is the data the view is built from — the type roles and the header row arrays
-    /// — plus the model actions behind the buttons. The view derives every title/body style and
-    /// every header button from these values, so a regression that reintroduces a removed
-    /// control or flattens the hierarchy fails here.
     @MainActor static func previewCitationCardChecks(root: URL) async throws {
         previewCitationTypographyChecks()
         previewCitationTitleChecks()
-        previewCitationHeaderChecks()
         try await previewCitationHeaderActionChecks(root: root)
         print("PASS: citation card titles, typography and reduced header")
     }
@@ -26,6 +18,10 @@ extension ReaderChecks {
         let title = "AMASS: Archive of motion capture as surface shapes"
         let cases: [(String, String)] = [
             (amass, title),
+            ("[2] Z. Cao, G. Hidalgo, T. Simon, S.-E. Wei, and Y. Sheikh, "
+             + "“OpenPose: Realtime Multi-Person 2D Pose Estimation Using Part Affinity Fields,” "
+             + "IEEE Transactions on Pattern Analysis & Machine Intelligence, vol. 43, no. 01, pp. 172–186, 2021.",
+             "OpenPose: Realtime Multi-Person 2D Pose Estimation Using Part Affinity Fields"),
             (amass.replacingOccurrences(of: "“", with: "\"")
                 .replacingOccurrences(of: "”", with: "\""), title),
             (amass.replacingOccurrences(of: "motion capture", with: "motion\n capture"), title),
@@ -138,98 +134,42 @@ extension ReaderChecks {
         }
     }
 
-    // MARK: - Header contents
-
-    /// Exactly the controls the card still offers, in order. There is no pin, new-window or
-    /// "Full page" case, so none of the rows can reserve a slot for one.
-    @MainActor static func previewCitationHeaderChecks() {
-        let expected: [ReferencePreviewHeaderControl] =
-            [.back, .pageLink, .bibtex, .goToPage, .close]
-        require(ReferencePreviewHeaderControl.allCases == expected,
-                "the preview header contains exactly Back, page link, BibTeX, Go to page and Close")
-        let names = expected.map(\.rawValue).map { $0.lowercased() }
-        require(!names.contains { $0.contains("pin") },
-                "the header contains no pin control")
-        require(!names.contains { $0.contains("window") },
-                "the header contains no open-in-new-window control")
-        require(!names.contains { $0.contains("full") },
-                "the header contains no Full page control")
-
-        require(ReferencePreviewHeaderLayout.titleRowLeading == [.back],
-                "the title row leads with Back")
-        require(ReferencePreviewHeaderLayout.titleRowTrailing == [.close],
-                "the title row trails with Close alone; the pin/new-window gap is closed")
-        require(ReferencePreviewHeaderLayout.detailRowLeading == [.pageLink],
-                "the detail row leads with the page link")
-        require(ReferencePreviewHeaderLayout.detailRowTrailing(for: .reference) == [.bibtex, .goToPage],
-                "a citation's trailing row is packed as BibTeX then Go to page, with no Full page slot")
-        for kind in [AppState.ReferencePreviewKind.section, .figure, .page] {
-            require(ReferencePreviewHeaderLayout.detailRowTrailing(for: kind) == [.goToPage],
-                    "a \(kind) preview offers Go to page only")
-        }
-    }
-
-    // MARK: - The remaining controls do their jobs
-
-    /// Drive the model actions the five buttons call: jump + Back, close, and BibTeX. The buttons
-    /// are thin wrappers, so this is the same code path their actions take.
     @MainActor static func previewCitationHeaderActionChecks(root: URL) async throws {
-        let pasteboard = NSPasteboard.general
-        let savedItems = (pasteboard.pasteboardItems ?? []).map { item in
-            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
-        }
-        defer {
-            pasteboard.clearContents()
-            let items = savedItems.map { values in
-                let item = NSPasteboardItem()
-                for (type, data) in values { item.setData(data, forType: type) }
-                return item
-            }
-            pasteboard.writeObjects(items)
-        }
-
-        // BibTeX is still the citation card's copy affordance.
-        let copyState = AppState(engine: try RustEngine())
-        copyState.setViewportSize(CGSize(width: 900, height: 650))
-        copyState.newTab(url: root.appendingPathComponent("tests/fixtures/metadata-embedded.pdf"))
-        try await eventually("the citation card's metadata loads", {
-            !copyState.metadataLoading && copyState.metadata != nil
-        })
-        let entry = AppState.CitationEntry(
-            label: "[1]",
-            text: "Lovelace, A. Embedded Metadata. 2024.",
-            page: 0
-        )
-        copyState.openReferencePreview(page: 0, title: "[1]", from: "page 1",
-                                       kind: .reference, entries: [entry])
-        require(ReferencePreviewHeaderLayout.detailRowTrailing(for: .reference).contains(.bibtex),
-                "the citation card still offers BibTeX")
-        require(copyState.canCopyPreviewBibtex, "BibTeX is enabled when metadata exists")
-        require(copyState.copyPreviewBibtex(), "the BibTeX control's action copies the entry")
-        require(pasteboard.string(forType: .string) == copyState.metadataBibtex,
-                "BibTeX on the clipboard is the document's generated entry")
-
-        // Go to page / the page link jump, and Back returns.
-        let jumpState = AppState(engine: try RustEngine())
-        jumpState.setViewportSize(CGSize(width: 700, height: 500))
-        require(jumpState.open(url: root.appendingPathComponent("tests/fixtures/multipage.pdf")),
+        let state = AppState(engine: try RustEngine())
+        state.setViewportSize(CGSize(width: 700, height: 500))
+        require(state.open(url: root.appendingPathComponent("tests/fixtures/multipage.pdf")),
                 "the jump fixture opens")
-        jumpState.gotoPage(0)
-        let startPage = jumpState.currentPage
-        jumpState.openReferencePreview(page: 2, title: "[1]", from: "page 1",
+        state.gotoPage(0)
+        state.scroll(byScreenPoints: 80)
+        let start = state.scrollYPt
+        let entry = AppState.CitationEntry(label: "[1]", text: "A. Author, “A title,” 2024.", page: 2)
+        func openCard() {
+            state.openReferencePreview(page: 2, title: "[1]", from: "page 1",
                                        kind: .reference, entries: [entry])
-        require(ReferencePreviewHeaderLayout.detailRowTrailing(for: .reference).contains(.goToPage),
-                "the citation card still offers Go to page")
-        jumpState.jumpFromPreview(to: 2)
-        require(jumpState.currentPage == 3,
-                "Go to page still jumps to the preview's target page")
-        require(jumpState.canGoBack, "the jump is recorded for Back")
-        require(jumpState.goBack() && jumpState.currentPage == startPage,
-                "Back still returns to the reader's page")
-        jumpState.openReferencePreview(page: 2, title: "[1]", from: "page 1",
-                                       kind: .reference, entries: [entry])
-        jumpState.closeReferencePreview()
-        require(jumpState.referencePreview == nil,
-                "Close still dismisses the preview")
+        }
+        openCard()
+        state.togglePreviewNavigation()
+        require(state.currentPage == 3 && state.previewCanReturn, "Go to page becomes Back")
+        state.jumpFromPreview(to: 2)
+        require(state.backHistory.count == 1, "a duplicate jump cannot add another return step")
+        openCard()
+        require(state.previewCanReturn, "re-fitting the same card keeps the return destination")
+        state.togglePreviewNavigation()
+        require(state.scrollYPt == start && !state.canGoBack && !state.previewCanReturn,
+                "one Back restores the exact reading position")
+        state.togglePreviewNavigation()
+        state.togglePreviewNavigation()
+        require(state.scrollYPt == start && !state.canGoBack, "rapid paired clicks leave no extra history")
+        state.togglePreviewNavigation()
+        require(state.goBack() && !state.previewCanReturn && state.goForward() && state.previewCanReturn,
+                "keyboard Back and Forward update the current card")
+        state.closeReferencePreview()
+        openCard()
+        require(state.canGoBack && !state.previewCanReturn, "a reopened card ignores older history")
+        state.togglePreviewNavigation()
+        state.openReferencePreview(page: 1, title: "Page 2", from: "page 3", kind: .page)
+        require(!state.previewCanReturn, "a different preview starts with Go to page")
+        state.closeReferencePreview()
+        require(state.referencePreview == nil, "Close dismisses the preview")
     }
 }

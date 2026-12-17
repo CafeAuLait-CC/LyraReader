@@ -173,8 +173,8 @@ public enum ReferencePreviewLayout {
     public static let headingFontSize: CGFloat = ReferencePreviewTypography.titleFontSize
     public static let headingWeight: ReferencePreviewTextWeight = ReferencePreviewTypography.titleWeight
     public static let entrySpacingPt: CGFloat = 12
-    /// Card padding, scroll indicator, entry copy menu and the spacing beside it.
-    public static let textInsetPt: CGFloat = 52
+    /// Card padding, scroll indicator, copy feedback slot and spacing beside it.
+    public static let textInsetPt: CGFloat = 20 + 4 + 46 + 6
 
     public static func textColumnWidth(panelWidthPt: CGFloat) -> CGFloat {
         max(80, panelWidthPt - textInsetPt)
@@ -789,41 +789,37 @@ public final class ReferencePreviewPanelController {
     }
 }
 
-// MARK: - Header controls
+/// Keeping feedback local prevents one copy from changing every entry in a group.
+private struct PreviewEntryCopyButton: View {
+    let copy: () -> Bool
+    @State private var confirmation: UUID?
+    @State private var hovering = false
 
-/// Every interactive control the floating preview's header can show, in card order.
-///
-/// The header was reduced to the controls a reader still needs: navigation (Back, the page link,
-/// Go to page), the citation copy affordance (BibTeX) and Close. "Full page", the pin and "Open
-/// in New Window" were removed from the card; there is deliberately no case for any of them, so
-/// the header cannot reserve a slot for one.
-public enum ReferencePreviewHeaderControl: String, CaseIterable, Equatable, Sendable {
-    case back
-    case pageLink
-    case bibtex
-    case goToPage
-    case close
-}
-
-/// The card's header rows as data.
-///
-/// Modelling the rows here (rather than hand-writing a fixed set of buttons) is what lets the
-/// native checks assert the card's controls exactly, including that two adjacent controls are
-/// followed by no placeholder for a removed one. The trailing row is packed: its only spacing is
-/// the `HStack`'s, and the buttons are rendered from the array in declaration order.
-public enum ReferencePreviewHeaderLayout {
-    public static let titleRowLeading: [ReferencePreviewHeaderControl] = [.back]
-    public static let titleRowTrailing: [ReferencePreviewHeaderControl] = [.close]
-    public static let detailRowLeading: [ReferencePreviewHeaderControl] = [.pageLink]
-
-    /// The right-hand controls of the detail row. A citation can copy its BibTeX; every kind can
-    /// jump to the target page.
-    public static func detailRowTrailing(
-        for kind: AppState.ReferencePreviewKind
-    ) -> [ReferencePreviewHeaderControl] {
-        switch kind {
-        case .reference: return [.bibtex, .goToPage]
-        case .section, .figure, .page: return [.goToPage]
+    var body: some View {
+        Button {
+            if copy() { confirmation = UUID() }
+        } label: {
+            Group {
+                if confirmation != nil {
+                    Text(aiReadingLabel("Copied")).font(.system(size: 11, weight: .medium))
+                } else {
+                    Image(systemName: "doc.on.doc").font(.system(size: 13))
+                }
+            }
+            .foregroundStyle(LyraReaderTheme.accent)
+            .frame(width: 46, height: 22)
+            .background(hovering ? LyraReaderTheme.accentSoft : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .help(aiReadingLabel("Copy citation entry"))
+        .accessibilityLabel(confirmation == nil ? aiReadingLabel("Copy citation entry") : aiReadingLabel("Copied"))
+        .task(id: confirmation) {
+            guard confirmation != nil else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            confirmation = nil
         }
     }
 }
@@ -858,94 +854,50 @@ struct ReferencePreviewPanelContent: View {
         }
     }
 
-    private func header(_ preview: AppState.ReferencePreview) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                ForEach(ReferencePreviewHeaderLayout.titleRowLeading, id: \.self) { control in
-                    headerControl(control, preview: preview)
-                }
-                Text(preview.title).font(.headline).lineLimit(1)
-                Spacer(minLength: 0)
-                ForEach(ReferencePreviewHeaderLayout.titleRowTrailing, id: \.self) { control in
-                    headerControl(control, preview: preview)
-                }
-            }
-            HStack(spacing: 4) {
-                Text("From \(preview.source) ·")
-                    .font(.caption).foregroundStyle(.secondary)
-                ForEach(ReferencePreviewHeaderLayout.detailRowLeading, id: \.self) { control in
-                    headerControl(control, preview: preview)
-                }
-                Spacer()
-                ForEach(ReferencePreviewHeaderLayout.detailRowTrailing(for: preview.kind),
-                        id: \.self) { control in
-                    headerControl(control, preview: preview)
-                }
-            }
-            .font(.caption)
-        }
-    }
+    @State private var hoveringNavigation = false
+    @State private var hoveringClose = false
 
-    /// One header control. Every button the card renders comes from
-    /// ``ReferencePreviewHeaderLayout``; there are no hand-written pin, new-window or Full page
-    /// buttons left to take an invisible slot in a row.
-    @ViewBuilder
-    private func headerControl(
-        _ control: ReferencePreviewHeaderControl,
-        preview: AppState.ReferencePreview
-    ) -> some View {
-        switch control {
-        case .back:
-            // The one control that undoes a jump the preview started. It stays visible
-            // (disabled) so the affordance does not appear only after it is needed, and
-            // "Go to page" keeps the panel open precisely so this button remains reachable.
-            Button {
-                state.goBack()
-            } label: {
-                Label("Back", systemImage: "chevron.left")
-                    .labelStyle(.titleAndIcon)
+    private func header(_ preview: AppState.ReferencePreview) -> some View {
+        let returning = state.previewCanReturn
+        return VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(preview.title).font(.headline).lineLimit(1)
+                    Text(String(format: aiReadingLabel("From %@ · page %d"), preview.source, preview.page + 1))
+                        .font(.system(size: 11))
+                        .foregroundStyle(LyraReaderTheme.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+                Button { state.togglePreviewNavigation() } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: returning ? "arrow.uturn.backward" : "arrow.right")
+                        Text(aiReadingLabel(returning ? "Back" : "Go to page"))
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(hoveringNavigation ? LyraReaderTheme.accentHover : LyraReaderTheme.accent)
+                    .frame(width: 102, height: 28)
+                    .background(LyraReaderTheme.accentSoft, in: RoundedRectangle(cornerRadius: 7))
+                    .overlay(RoundedRectangle(cornerRadius: 7)
+                        .stroke(LyraReaderTheme.accentBorder.opacity(hoveringNavigation ? 0.5 : 0.12)))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringNavigation = $0 }
+                Button { state.closeReferencePreview() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(LyraReaderTheme.iconPrimary)
+                        .frame(width: 26, height: 26)
+                        .background(hoveringClose ? LyraReaderTheme.hoverBg : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { hoveringClose = $0 }
+                .accessibilityLabel(aiReadingLabel("Close preview"))
             }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(!state.canGoBack)
-            .help(state.canGoBack
-                  ? "Return to where you were before this jump"
-                  : "No preview jump to go back from")
-        case .pageLink:
-            // The page number is a jump target in every preview, including the text-only
-            // section one; the explicit "Go to page" button below stays for discoverability.
-            Button("page \(preview.page + 1)") {
-                state.jumpFromPreview(to: preview.page)
-            }
-            .buttonStyle(.link)
-            .font(.caption)
-        case .bibtex:
-            // Copying the generated entry is a citation action: only a `.reference` preview has
-            // bibliography entries. The control is absent for every other kind and disabled
-            // (not moved) when the document has no metadata.
-            Button {
-                state.copyPreviewBibtex()
-            } label: {
-                Label("BibTeX", systemImage: "doc.on.doc")
-            }
-            .font(.caption)
-            .disabled(!state.canCopyPreviewBibtex)
-            .help(state.canCopyPreviewBibtex
-                  ? "Copy this document's generated BibTeX (the same entry Document Information copies)"
-                  : "No BibTeX is available for this document")
-            .accessibilityLabel("Copy BibTeX")
-        case .goToPage:
-            Button("Go to page") {
-                state.jumpFromPreview(to: preview.page)
-            }
-        case .close:
-            Button {
-                state.closeReferencePreview()
-            } label: {
-                Image(systemName: "xmark")
-            }
-            .buttonStyle(.plain)
-            .help("Close preview")
+            LyraReaderTheme.separator.frame(height: 1)
         }
     }
 
@@ -982,25 +934,10 @@ struct ReferencePreviewPanelContent: View {
                                 .textSelection(.enabled)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        Spacer(minLength: 0)
-                        // The explicit copy affordance next to the (already selectable) text.
-                        // BibTeX is the document's generated entry, so it is offered only when
-                        // metadata exists; copying the entry text always works.
-                        Menu {
-                            Button("Copy Entry Text") {
-                                state.copyPreviewEntryText(entry.citationEntry)
-                            }
-                            Button("Copy BibTeX") {
-                                state.copyPreviewBibtex()
-                            }
-                            .disabled(!state.canCopyPreviewBibtex)
-                        } label: {
-                            Image(systemName: "doc.on.doc")
+                        PreviewEntryCopyButton {
+                            state.copyPreviewEntryText(entry.citationEntry)
                         }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        .help("Copy this entry")
-                        .accessibilityLabel("Copy citation entry")
+                        .id(entry.text)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -1043,12 +980,6 @@ struct ReferencePreviewPanelContent: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Button {
-                state.jumpFromPreview(to: preview.page)
-            } label: {
-                Label("Go to page \(preview.page + 1)", systemImage: "arrow.right")
-            }
-            .buttonStyle(.link)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

@@ -19,6 +19,7 @@
 "Apply suggestion" = "Apply suggestion";
 "Ask about this document…" = "Ask about this document…";
 "Ask for each document" = "Ask for each document";
+"Back" = "Back";
 "Base URL" = "Base URL";
 "Brief" = "Brief";
 "Cache budget" = "Cache budget";
@@ -31,6 +32,7 @@
 "Close AI assistant" = "Close AI assistant";
 "Close Tab" = "Close Tab";
 "Close Window" = "Close Window";
+"Close preview" = "Close preview";
 "Close settings" = "Close settings";
 "Close term explanation" = "Close term explanation";
 "Collapsed" = "Collapsed";
@@ -43,6 +45,7 @@
 "Conversation updated · review new ideas" = "Conversation updated · review new ideas";
 "Copied" = "Copied";
 "Copy" = "Copy";
+"Copy citation entry" = "Copy citation entry";
 "Copy reading notes" = "Copy reading notes";
 "Copy result" = "Copy result";
 "Copy translation" = "Copy translation";
@@ -74,8 +77,10 @@
 "Find…" = "Find…";
 "Finish & Make Note" = "Finish & Make Note";
 "French" = "French";
+"From %@ · page %d" = "From %@ · page %d";
 "German" = "German";
 "Get the shape of this document" = "Get the shape of this document";
+"Go to page" = "Go to page";
 "High effort" = "High effort";
 "Invalid password" = "Invalid password";
 "Japanese" = "Japanese";

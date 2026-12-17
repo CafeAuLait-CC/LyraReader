@@ -2270,7 +2270,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             sectionTitle: sectionTitle,
             sectionReference: sectionReference
         )
-        if requested != referencePreview { previewLookupEpoch &+= 1 }
+        if requested != referencePreview {
+            previewLookupEpoch &+= 1
+            previewReturnDepth = nil
+        }
         previewEpoch &+= 1
         let request = previewEpoch
         referencePreviewPages = []
@@ -2360,40 +2363,25 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         referencePreviewLoading = false
         referencePreviewError = nil
         referencePreviewScrollYPt = 0
+        previewReturnDepth = nil
         referencePreview = nil
         referencePreviewPages = []
     }
 
     // MARK: - Preview actions (T4.8)
 
-    /// Whether a citation preview can copy a BibTeX entry.
-    ///
-    /// Only a `.reference` preview has bibliography entries, and the only BibTeX the app can
-    /// generate is the open document's (the same string Document Information shows). A printed
-    /// bibliography entry is unstructured text, not recognised metadata, so there is nothing
-    /// honest to synthesise for the cited work when the document itself has no metadata.
-    public var canCopyPreviewBibtex: Bool {
-        referencePreview?.kind == .reference && canCopyMetadataBibtex
+    // Track the history entry belonging to this card only. Back/Forward can
+    // cross this point via keyboard shortcuts while the card stays open.
+    private var previewReturnDepth: Int?
+    public var previewCanReturn: Bool {
+        guard let previewReturnDepth else { return false }
+        return backHistory.count == previewReturnDepth && canGoBack
     }
 
-    /// Copies the open document's generated BibTeX from a citation preview: the **same** payload
-    /// `copyMetadataBibtex` puts on the clipboard. Returns `false` — and leaves the clipboard
-    /// alone — when this is not a citation preview or no metadata (and therefore no entry) is
-    /// available; the status line says which.
-    @discardableResult
-    public func copyPreviewBibtex() -> Bool {
-        guard referencePreview?.kind == .reference else {
-            statusMessage = "BibTeX is available only from a citation preview"
-            return false
-        }
-        guard canCopyMetadataBibtex else {
-            statusMessage = "No BibTeX is available for this document"
-            return false
-        }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(metadataBibtex, forType: .string)
-        statusMessage = "Copied \(metadataBibtex.count) characters of BibTeX"
-        return true
+    public func togglePreviewNavigation() {
+        guard let preview = referencePreview else { return }
+        if previewCanReturn { goBack() }
+        else { jumpFromPreview(to: preview.page) }
     }
 
     /// Copies one bibliography entry's text. The panel already lets the reader select the text;
@@ -2409,7 +2397,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return false
         }
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(entry.text, forType: .string)
+        guard NSPasteboard.general.setString(entry.text, forType: .string) else { return false }
         statusMessage = "Copied \(entry.text.count) characters of entry text"
         return true
     }
@@ -2465,7 +2453,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// scroll restoration out of the stack.
     public func jumpFromPreview(to page: Int) {
         guard let document, page >= 0, page < document.pageCount else { return }
+        let targetsCard = referencePreview?.page == page
+        guard !targetsCard || !previewCanReturn else { return }
         recordReaderLocation()
+        previewReturnDepth = targetsCard ? backHistory.count : nil
         gotoPage(page)
     }
 
@@ -2496,6 +2487,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // Keep the pre-change no-op when there is no history, so closing a document that never
         // recorded a jump does not publish an empty-array change.
         guard !backHistory.isEmpty || !forwardHistory.isEmpty else { return }
+        previewReturnDepth = nil
         navigationHistory.clear()
         refreshNavigationHistoryMirrors()
     }
