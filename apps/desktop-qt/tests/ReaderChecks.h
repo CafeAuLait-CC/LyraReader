@@ -114,6 +114,8 @@ private slots:
     void contentDraftAppliesBeforeAnInactiveTabIsReordered();
     void qmlPreferencesPersistAsValuesAcrossAProcessRestart();
     void nativePageCacheBudgetValidatesPersistsAndProtectsConcurrentDrafts();
+    void assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts_data();
+    void assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts();
     void settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls_data();
     void settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls();
     void focusModePreservesChromeEditorsAndFittedReading_data();

@@ -419,3 +419,43 @@ void ReaderChecks::splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheir
     QVERIFY(a->data().value("marks").toMap().value("annotations").toList().isEmpty());
     QVERIFY(window->close());QTRY_VERIFY(window.isNull());
 }
+
+void ReaderChecks::assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts_data() {
+    QTest::addColumn<bool>("dark");QTest::newRow("light")<<false;QTest::newRow("dark")<<true;
+}
+void ReaderChecks::assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts() {
+    QFETCH(bool,dark);ReadingPreferenceGuard preferences;
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Cannot anchor|is not a function).*"));
+    QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto oldCache=qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");
+    const auto restore=qScopeGuard([&]{qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",oldCache);});qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",scratch.filePath("cache").toUtf8());
+    const auto path=scratch.filePath("history-workspace.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+    MockChatServer sentinel;QVERIFY(sentinel.listen());NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+    auto *surface=readerSurfaceForTest(window);surface->setProperty("reduceMotion",true);surface->setProperty("appearance",dark?"dark":"light");
+    surface->setProperty("aiSettings",QVariantMap{{"baseUrl",sentinel.baseUrl()},{"model","synthetic-history-only"}});
+    view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());
+    QVERIFY(QMetaObject::invokeMethod(surface,"openAiWorkspace",Q_ARG(QVariant,"chat")));
+    auto *panel=surface->findChild<QObject *>("aiPanel");QVERIFY(panel);
+    auto *frame=visualItem(window->contentItem(),"aiHistoryWorkspace"),*scrim=visualItem(window->contentItem(),"aiHistoryScrim");QVERIFY(frame && scrim);
+    QPointer<QQuickItem> composer=visualItem(window->contentItem(),"aiQuestion");QVERIFY(composer);QTRY_VERIFY(composer->isVisible());
+    window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);composer->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(composer->hasActiveFocus());
+    for(const auto ch:QString("Synthetic retained history draft"))QTest::keyClick(window,ch.toLatin1());const auto draft=composer->property("text").toString();QCOMPARE(draft,QString("Synthetic retained history draft"));
+    const auto cursor=composer->property("cursorPosition");QTRY_COMPARE(reader->pendingCommands(),0);
+    QVERIFY(!frame->property("canPin").toBool());QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(frame->property("expanded").toBool());QTRY_VERIFY(scrim->isVisible());
+    QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(composer && composer==visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);
+    // A real outside click dismisses only the overlay and keeps the same editor.
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,scrim->mapToScene(QPointF(scrim->width()-8,20)).toPoint());QTRY_VERIFY(!scrim->isVisible());
+    QCOMPARE(composer->property("cursorPosition"),cursor);QCOMPARE(composer->property("text").toString(),draft);
+    QVERIFY(currentWindowSplit(window,"lyra"));window->resize(1900,950);QVERIFY(QMetaObject::invokeMethod(window,"resizeSplitPrimary",Q_ARG(QVariant,1000)));
+    QTRY_VERIFY(frame->property("canPin").toBool());QTRY_VERIFY(frame->property("expanded").toBool());QVERIFY(!scrim->isVisible());
+    QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(composer.data(),visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);
+    const auto expandedWidth=visualItem(window->contentItem(),"aiHistoryWorkspaceDetail")->width();
+    QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(!frame->property("expanded").toBool());QVERIFY(visualItem(window->contentItem(),"aiHistoryWorkspaceDetail")->width()>expandedWidth+180);
+    QVERIFY(QMetaObject::invokeMethod(surface,"openAiWorkspace",Q_ARG(QVariant,"summary")));QTRY_VERIFY(!frame->property("expanded").toBool());
+    QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(frame->property("expanded").toBool());QTRY_COMPARE(reader->pendingCommands(),0);
+    QVERIFY(QMetaObject::invokeMethod(surface,"openAiWorkspace",Q_ARG(QVariant,"chat")));QTRY_VERIFY(!frame->property("expanded").toBool());
+    QCOMPARE(composer.data(),visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);
+    window->resize(1100,850);QVERIFY(QMetaObject::invokeMethod(window,"resizeSplitPrimary",Q_ARG(QVariant,720)));QTRY_VERIFY(!frame->property("canPin").toBool());QVERIFY(!frame->property("expanded").toBool());
+    QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(scrim->isVisible());QVERIFY(QMetaObject::invokeMethod(panel,"dismissHistory"));QTRY_VERIFY(!scrim->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_COMPARE(window->property("splitMode").toString(),QString{});
+    QCOMPARE(composer.data(),visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);QCOMPARE(sentinel.requests.size(),0);
+}

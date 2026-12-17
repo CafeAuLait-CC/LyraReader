@@ -2840,6 +2840,7 @@ Page {
         onActivated: root.redo()
     }
     function cancelReadingInteraction() {
+        if(aiContent.dismissHistory())return;
         if (focusReadingMode) {
             // Text editors own Escape; leaving the mode must not clear tools or selection.
             if (readingTextInputActive) return;
@@ -3203,25 +3204,11 @@ Page {
                                 color: theme.textPrimary; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight
                             }
                             LyraToolButton {
-                                objectName: aiContent.workspace === "chat" ? "openAiChatHistory" : "openAiTaskHistory"
-                                symbol: "history"; text: aiContent.workspace === "chat" ? qsTr("Conversation history") : qsTr("Task history")
-                                visible: root.aiPanelMode === "assistant" && aiContent.workspace !== "translation"
-                                enabled: !aiContent.running && !root.currentReader.pendingCommands
-                                onClicked: aiContent.openHistory()
-                            }
-                            LyraToolButton {
                                 id: taskMoreButton
                                 objectName: "aiTaskMore"
                                 symbol: "more"; text: aiContent.workspace === "translation" ? qsTr("More translation actions") : qsTr("More summary actions")
                                 visible: root.aiPanelMode === "assistant" && (aiContent.referenceSummary || aiContent.referenceTranslation) && !aiContent.taskHistoryShown
                                 onClicked: aiContent.openTaskMore(taskMoreButton)
-                            }
-                            LyraToolButton {
-                                objectName: "clearAiConversation"
-                                symbol: "new-conversation"; text: qsTr("New conversation")
-                                visible: root.aiPanelMode === "assistant" && aiContent.workspace === "chat"
-                                enabled: !aiContent.running && (!!aiContent.viewState.chatSession || !!aiContent.input.chatQuestion)
-                                onClicked: aiContent.startNewChat()
                             }
                             LyraToolButton {
                                 objectName: "copyAiReadingNotes"
@@ -3230,7 +3217,7 @@ Page {
                                 enabled: !!savedNotes.entries.length && !savedNotes.command
                                 onClicked: savedNotes.copyAll()
                             }
-                            LyraToolButton { symbol: "settings"; text: qsTr("Lyra AI settings"); onClicked: root.showSettingsPage("ai") }
+                            LyraToolButton { visible:root.aiPanelMode!=="assistant" || aiContent.workspace==="translation"; symbol: "settings"; text: qsTr("Lyra AI settings"); onClicked: root.showSettingsPage("ai") }
                             LyraToolButton {
                                 objectName: "closeAiPanel"; symbol: "close"
                                 text: qsTr("Close AI panel (Ctrl+Shift+A)")

@@ -139,7 +139,7 @@ void ReaderChecks::documentChatReopensSeparateLocalConversations() {
             QVERIFY(QMetaObject::invokeMethod(list,"positionViewAtIndex",Q_ARG(int,index),Q_ARG(int,0)));
             QQuickItem *row=nullptr;QTRY_VERIFY((row=visualItem(list,QString("aiSavedChatRow%1").arg(index))));
             QCOMPARE(row->property("conversationId").toString(),id);
-            QVERIFY(qobject_cast<QQuickItem *>(history)->height()<=180);
+            QVERIFY(qobject_cast<QQuickItem *>(history)->height()>180);
             QVERIFY(QMetaObject::invokeMethod(row,"clicked"));
             QTRY_COMPARE(reader->aiState().value("chatSession").toString(),id);QTRY_COMPARE(reader->pendingCommands(),0);
         };
@@ -1197,8 +1197,8 @@ void ReaderChecks::readingSidebarListsSharedNotesAndTaskHistoryWithoutSending() 
         QVERIFY(QMetaObject::invokeMethod(sidebar,"cancelEditing"));QTRY_VERIFY(!reader->hasUnsavedReadingNotes());QTRY_COMPARE(reader->pendingCommands(),0);
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"openAiWorkspace",Q_ARG(QVariant,"summary")));
         auto *history=visualItem(window->contentItem(),"aiTaskHistory");QVERIFY(history);auto *open=visualItem(window->contentItem(),"openAiTaskHistory");QVERIFY(open);
-        QVERIFY(QMetaObject::invokeMethod(open,"clicked"));QTRY_VERIFY(history->isVisible());QTRY_COMPARE(reader->pendingCommands(),0);
-        QQuickItem *saved=nullptr;QTRY_VERIFY((saved=visualItem(history,"aiTaskHistoryRow0")));QVERIFY(QMetaObject::invokeMethod(saved,"clicked"));
+        QVERIFY(QMetaObject::invokeMethod(open,"clicked"));QTRY_VERIFY(visualItem(window->contentItem(),"aiHistoryDrawer")->isVisible());QTRY_COMPARE(reader->pendingCommands(),0);
+        QQuickItem *saved=nullptr;QTRY_VERIFY((saved=visualItem(window->contentItem(),"aiTaskHistoryRow0")));QVERIFY(QMetaObject::invokeMethod(saved,"clicked"));
         QTRY_VERIFY(visualItem(history,"aiSavedTaskContent")->property("text").toString().contains("Synthetic finding"));
         if(!evidence.isEmpty()){QTest::qWait(60);QVERIFY(window->grabWindow().save(evidence+"-history-"+QString::fromLatin1(QTest::currentDataTag())+".png"));}
         auto *back=visualItem(history,"backToCurrentAiTask");QVERIFY(back);QVERIFY(QMetaObject::invokeMethod(back,"clicked"));QTRY_VERIFY(!history->isVisible());
