@@ -83,8 +83,7 @@ public struct ReaderWindow: View {
     private let previewPanels: ReferencePreviewPanelController
     private let integratesTitlebar: Bool
     /// The narrowest width this pane accepts. The app's own window uses 900 (the design's
-    /// minimum); the split root pins the primary pane explicitly and lets a second pane be
-    /// narrower, so it passes 0 there.
+    /// minimum). In a split the root sets the minimum for both panes together.
     private let minimumContentWidth: CGFloat
     /// The primary pane's assistant drawer in a Lyra split. The same assistant is rendered at
     /// full height beside it, so drawing the drawer too would duplicate the content (and its
@@ -94,8 +93,7 @@ public struct ReaderWindow: View {
     /// Whether this pane should report `isDocumentEdited` to the window. In a document split the
     /// split root combines both panes instead, so a clean pane cannot hide the other's drafts.
     private let reportsWindowEdited: Bool
-    /// Whether this pane draws the full main toolbar. A narrow second document pane uses
-    /// ``ReaderCompactPaneHeader`` instead, which cannot overflow at its minimum width.
+    /// A document split owns one shared toolbar and both tab strips at its root.
     private let showsMainToolbar: Bool
     /// Tracked so a toggle made while the window edge is being dragged changes layout at once
     /// instead of animating against the pointer (see ``WindowLiveResizeReporter``).
@@ -131,7 +129,7 @@ public struct ReaderWindow: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            readerTopChrome
+            if showsMainToolbar { readerTopChrome }
             readerContent
                 .modifier(FocusModeFrame(active: state.focusReadingMode, bordered: showsFocusBorder))
         }
@@ -148,7 +146,7 @@ public struct ReaderWindow: View {
                 }
             }
         }
-        .frame(minWidth: minimumContentWidth, minHeight: 600)
+        .frame(minWidth: minimumContentWidth, minHeight: showsMainToolbar ? 600 : 0)
         .background(LyraReaderTheme.windowBg)
         .background(WindowLiveResizeReporter { isLiveResizing = $0 })
         .background {
@@ -288,9 +286,7 @@ public struct ReaderWindow: View {
         ReaderSidePanel(
             isVisible: assistantDrawerVisible,
             contentWidth: state.rightPanelWidthPt,
-            // A pinned transition progress is a measurement seam for the drawer being drawn;
-            // when the Lyra split owns the assistant there is no drawer to reveal.
-            progressOverride: suppressesAssistantDrawer ? nil : state.transitionProgressOverride?.panel,
+            progressOverride: state.transitionProgressOverride?.panel,
             accessibilityLabel: "AI assistant panel",
             onResizeBegan: { state.beginRightPanelResize() },
             onResize: { state.resizeRightPanel(to: $0) },
@@ -299,11 +295,7 @@ public struct ReaderWindow: View {
             AIAssistantRightPanelContent(
                 state: state,
                 model: aiAssistant,
-                // Master keeps the hidden drawer's assistant active in Focus Mode; the one
-                // addition here is that a Lyra split must not run a second hidden copy of the
-                // assistant beside its full-height pane.
-                isActive: !suppressesAssistantDrawer
-                    && state.rightPanelVisible && state.document != nil
+                isActive: state.rightPanelVisible && state.document != nil
             )
         }
         .animation(panelAnimation, value: state.rightPanelVisible)
@@ -344,14 +336,8 @@ public struct ReaderWindow: View {
                 .padding(.leading, integratesTitlebar ? TabRowLayout.tabStripLeadingInset : 0)
                 .background(LyraReaderTheme.tabbarBg)
                 .background(ReaderChromeMarkerHost(kind: .tabStrip))
-            if showsMainToolbar {
-                ReaderToolbar(state: state)
-                    .background(ReaderChromeMarkerHost(kind: .toolbar))
-            } else {
-                // A split pane can be narrower than the compact main toolbar; this keeps the
-                // same 46 pt height so both panes' canvases start on one line.
-                ReaderCompactPaneHeader(state: state)
-            }
+            ReaderToolbar(state: state)
+                .background(ReaderChromeMarkerHost(kind: .toolbar))
         }
     }
 
@@ -420,7 +406,7 @@ public struct ReaderWindow: View {
                 SearchResultSidebar(state: state).frame(width: ReaderChrome.sidebarTotalWidthPt)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
-            assistantDrawer
+            if !suppressesAssistantDrawer { assistantDrawer }
             if state.performancePanelVisible { performanceDrawer }
             // The two inspectors share the right-hand slot, so they also share the
             // test seam that pins the panel's progress. The override applies only to

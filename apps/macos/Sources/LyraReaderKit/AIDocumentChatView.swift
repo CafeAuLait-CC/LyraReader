@@ -25,9 +25,8 @@ public struct AIDocumentChatView: View {
     public var body: some View {
         VStack(spacing: 0) {
             if onAsk == nil { header; Divider() }
-            else { Label("Current document · \(state.document?.pageCount ?? 0) pages", systemImage: "doc.text").font(.caption).padding(12) }
             conversation
-            Divider()
+            if onAsk == nil { Divider() }
             composer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -130,24 +129,22 @@ public struct AIDocumentChatView: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Image(systemName: "text.bubble").font(.system(size: 26, weight: .light))
-                .foregroundStyle(LyraReaderTheme.accent).padding(.bottom, 8)
-            Text("Ask the whole document")
-                .font(.callout.weight(.semibold))
-            Text("Ask a question or choose a suggestion below. Answers link back to passages in this document.")
-                .font(.caption)
-                .foregroundStyle(LyraReaderTheme.textSecondary)
+            LyraAIIcon().frame(width: 32, height: 32).padding(.bottom, 8)
+            Text(aiReadingLabel("Ask about this document"))
+                .font(.system(size: 19, weight: .semibold))
+            Text(aiReadingLabel("Answers link back to passages in this document."))
+                .font(.callout).foregroundStyle(LyraReaderTheme.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
             if !model.settings.canUseAI {
-                Text("Connect an AI provider in Settings > AI first. The key stays in the macOS Keychain.")
-                    .font(.caption2)
-                    .foregroundStyle(LyraReaderTheme.warningFg)
+                Text(aiReadingLabel("Connect an AI provider in Settings to continue."))
+                    .font(.caption).padding(.top, 6)
+                    .foregroundStyle(LyraReaderTheme.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
-        .background(LyraReaderTheme.raisedBg, in: RoundedRectangle(cornerRadius: 8))
+        .padding(.top, 18)
     }
 
     // MARK: - Turns
@@ -414,9 +411,9 @@ public struct AIDocumentChatView: View {
             .padding(.bottom, 8)
         }
         .frame(height: 96)
-        .background(LyraReaderTheme.fieldBg, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(LyraReaderTheme.controlBorder))
-        .padding(14)
+        .background(LyraReaderTheme.fieldBg, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(LyraReaderTheme.controlBorder))
+        .padding(16)
         .background(LyraReaderTheme.panelBg)
         .background(AIDocumentChatComposerMarkerHost())
     }

@@ -4903,6 +4903,20 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         schedulePositionSave()
     }
 
+    /// Temporarily shrink an oversized page to the column. Never enlarge a
+    /// page past its pre-split zoom when the column grows again.
+    func fitSplitColumn(originalZoom: Int, restoring: Bool = false) {
+        guard document != nil else { return }
+        var target = originalZoom
+        if !restoring {
+            guard let page = pageFitGeometry(), viewportSizePt.width > 1,
+                  let fit = fitWidthZoomPercent(fittingContentPt: page.widthToFitPt,
+                                                intoViewportPt: viewportSizePt.width) else { return }
+            target = min(originalZoom, fit)
+        }
+        if zoomPercent != target { applyZoomPreset(target, anchoring: .viewportTop) }
+    }
+
     /// Fits the current page — the current spread row in facing mode — to the viewport width,
     /// leaving ``zoomPresetInsetPt`` on each side. Vertical scrolling stays available.
     ///

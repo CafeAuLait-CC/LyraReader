@@ -48,11 +48,6 @@ public enum ReaderSplitPane: String, Equatable, Sendable {
 }
 
 /// The window's content root: the ordinary single reader, or two panes with a split divider.
-///
-/// The primary pane is the unchanged ``ReaderWindow``. The second surface is either a second
-/// ``ReaderWindow`` (its own session state, compact header, tab strip and canvas) or
-/// ``AIAssistantSplitPane``, which hosts the same `AIAssistantRightPanelContent` the right-hand
-/// drawer uses. Nothing in the AI pipeline is reimplemented here.
 public struct ReaderSplitRoot: View {
     /// Observed for the split state only. The primary state is observed inside ``ReaderWindow``;
     /// re-rendering this root on every scroll would rebuild both panes' outer trees.
@@ -89,92 +84,152 @@ public struct ReaderSplitRoot: View {
     }
 
     private func splitBody(_ split: ReaderSplitState) -> some View {
-        HStack(spacing: 0) {
-            switch split.mode {
-            case .document:
-                if session.splitPanesSwapped {
-                    secondaryDocumentPane(split, integratesTitlebar: true)
-                    divider(split)
-                    primaryDocumentPane(split, integratesTitlebar: false)
-                } else {
-                    primaryDocumentPane(split, integratesTitlebar: true)
-                    divider(split)
-                    secondaryDocumentPane(split, integratesTitlebar: false)
+        GeometryReader { proxy in
+            let total = proxy.size.width
+            let first = split.plan.primaryWidth(in: total, fraction: session.splitFraction)
+            let swapped = session.splitPanesSwapped
+            let left = swapped ? total - first - split.plan.dividerWidth : first
+            VStack(spacing: 0) {
+                // The shared document header belongs to both panes. If either
+                // document is in Focus Mode, its tab strip and toolbar must
+                // disappear with that document's other chrome; otherwise Focus
+                // Mode would keep a 44 pt tab row and its toolbar above the page.
+                if let second = split.secondaryState {
+                    SplitDocumentHeader(primary: session.state, secondary: second) {
+                        documentHeader(left: left, second: second)
+                    }
                 }
-            case .lyra:
-                primaryDocumentPane(split, integratesTitlebar: true, suppressesAssistantDrawer: true)
-                divider(split)
-                lyraPane()
+                HStack(spacing: 0) {
+                    if swapped {
+                        secondaryDocumentPane(split)
+                    } else {
+                        primaryDocumentPane(split, first: first)
+                    }
+                    Rectangle().fill(LyraReaderTheme.separator)
+                        .frame(width: split.plan.dividerWidth)
+                        .background(ReaderSplitDividerMarker())
+                    if swapped {
+                        primaryDocumentPane(split, first: first)
+                    } else if split.mode == .lyra {
+                        lyraPane()
+                    } else {
+                        secondaryDocumentPane(split)
+                    }
+                }
+                .overlay(alignment: .leading) {
+                    SplitResizeHandle(
+                        onDrag: { x in
+                            session.resizeSplit(primaryWidth: swapped ? total - x - split.plan.dividerWidth : x,
+                                                windowWidth: total)
+                        },
+                        onReset: { session.resetSplitRatio() }
+                    )
+                    .frame(width: 11).frame(maxHeight: .infinity)
+                    .offset(x: left - 5)
+                }
+            }
+            .task(id: [first, total]) {
+                // Coalesce live resize events and wait for both viewports to report.
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                session.fitSplitColumns()
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(minWidth: split.plan.minimumContentWidth, minHeight: 600)
         .background {
-            if split.mode == .document, let secondary = split.secondaryState {
+            if let secondary = split.secondaryState {
                 SplitDocumentEditedReporter(primary: session.state, secondary: secondary)
             }
         }
     }
 
-    /// The primary pane keeps the exact width the window had before the split. The frame is
-    /// applied *outside* ``ReaderWindow`` so its own tabs, sidebar, drawers and canvas see the
-    /// same width they saw before; the second pane takes the remaining room.
-    private func primaryDocumentPane(_ split: ReaderSplitState, integratesTitlebar: Bool,
-                                     suppressesAssistantDrawer: Bool = false) -> some View {
+    private func documentHeader(left: CGFloat, second: AppState) -> some View {
+        let swapped = session.splitPanesSwapped
+        return VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                tabs(swapped ? second : session.state, pane: swapped ? .secondary : .primary)
+                    .padding(.leading, TabRowLayout.tabStripLeadingInset)
+                    .frame(width: left)
+                LyraReaderTheme.separator.frame(width: 1, height: TabRowLayout.height)
+                tabs(swapped ? session.state : second, pane: swapped ? .primary : .secondary)
+                HStack(spacing: 2) {
+                    Button(action: session.swapSplitPanes) {
+                        Image(systemName: "arrow.left.arrow.right").frame(width: 28, height: 30)
+                    }
+                    .help(aiReadingLabel("Swap split panes")).accessibilityLabel(aiReadingLabel("Swap split panes"))
+                    Button(action: session.closeSplit) {
+                        Image(systemName: "xmark").frame(width: 28, height: 30)
+                    }
+                    .help(aiReadingLabel("Close split")).accessibilityLabel(aiReadingLabel("Close split"))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(LyraReaderTheme.iconSecondary)
+                .padding(.trailing, 8)
+            }
+            .background(LyraReaderTheme.tabbarBg)
+            SplitToolbar(state: session.commandState)
+                .id(session.activeSplitPane)
+        }
+        .background(ReaderChromeMarkerHost(kind: .tabStrip))
+    }
+
+    private func tabs(_ state: AppState, pane: ReaderSplitPane) -> some View {
+        TabStrip(state: state, paneActive: session.activeSplitPane == pane)
+            .background(ReaderSplitPaneMarker(label: "Document tabs", value: nil,
+                                              onActivate: { session.activateSplitPane(pane) }))
+    }
+
+    private func primaryDocumentPane(_ split: ReaderSplitState, first: CGFloat) -> some View {
         ReaderWindow(
-            state: session.state,
-            opener: session.opener,
-            previewPanels: session.previewPanels,
-            integratesTitlebar: integratesTitlebar,
-            aiAssistant: aiAssistant,
-            minimumContentWidth: 0,
-            suppressesAssistantDrawer: suppressesAssistantDrawer,
-            // In a document split the combined reporter below owns the window's edited dot; in
-            // Lyra mode this primary reader is the only document.
-            reportsWindowEdited: split.mode != .document
+            state: session.state, opener: session.opener, previewPanels: session.previewPanels,
+            integratesTitlebar: split.mode == .lyra, aiAssistant: aiAssistant, minimumContentWidth: 0,
+            suppressesAssistantDrawer: split.mode == .lyra, showsMainToolbar: split.mode == .lyra,
+            reportsWindowEdited: split.mode == .lyra
         )
-        .frame(width: split.plan.primaryWidth)
+        .frame(width: first)
         .background(ReaderSplitPaneMarker(label: "Primary reading pane", value: nil,
                                           onActivate: { session.activateSplitPane(.primary) }))
     }
 
-    private func secondaryDocumentPane(_ split: ReaderSplitState,
-                                       integratesTitlebar: Bool) -> some View {
-        Group {
-            if let secondaryState = split.secondaryState,
-               let secondaryOpener = split.secondaryOpener {
-                ReaderWindow(
-                    state: secondaryState,
-                    opener: secondaryOpener,
-                    previewPanels: split.secondaryPreviewPanels ?? .shared,
-                    integratesTitlebar: integratesTitlebar,
-                    minimumContentWidth: ReaderSplitGeometry.minimumDocumentPaneWidth,
-                    showsMainToolbar: false,
-                    reportsWindowEdited: false
-                )
-            } else {
-                Color.clear
-            }
+    @ViewBuilder
+    private func secondaryDocumentPane(_ split: ReaderSplitState) -> some View {
+        if let state = split.secondaryState, let opener = split.secondaryOpener {
+            ReaderWindow(
+                state: state, opener: opener, previewPanels: split.secondaryPreviewPanels ?? .shared,
+                minimumContentWidth: 0, showsMainToolbar: false, reportsWindowEdited: false
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ReaderSplitPaneMarker(label: "Secondary reading pane", value: nil,
+                                              onActivate: { session.activateSplitPane(.secondary) }))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(ReaderSplitPaneMarker(label: "Secondary reading pane", value: nil,
-                                          onActivate: { session.activateSplitPane(.secondary) }))
     }
 
     private func lyraPane() -> some View {
         AIAssistantSplitPane(state: session.state, model: aiAssistant,
                              onClose: { session.closeSplit() })
-            .frame(minWidth: ReaderSplitGeometry.minimumLyraPaneWidth,
-                   maxWidth: .infinity, maxHeight: .infinity)
-            .background(ReaderSplitPaneMarker(label: "Lyra split pane", value: nil,
-                                              onActivate: nil))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(ReaderSplitPaneMarker(label: "Lyra split pane", value: nil, onActivate: nil))
     }
+}
 
-    private func divider(_ split: ReaderSplitState) -> some View {
-        ReaderSplitDivider(
-            canSwap: split.mode == .document,
-            onSwap: { session.swapSplitPanes() },
-            onClose: { session.closeSplit() }
-        )
+/// Observes both documents so Focus Mode collapses the shared tab/toolbar
+/// row even though `ReaderSplitRoot` itself must not re-render on every scroll.
+private struct SplitDocumentHeader<Content: View>: View {
+    @ObservedObject var primary: AppState
+    @ObservedObject var secondary: AppState
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if !primary.focusReadingMode && !secondary.focusReadingMode { content() }
+    }
+}
+
+private struct SplitToolbar: View {
+    @ObservedObject var state: AppState
+    var body: some View {
+        if !state.focusReadingMode {
+            ReaderToolbar(state: state)
+                .background(ReaderChromeMarkerHost(kind: .toolbar))
+        }
     }
 }
 
@@ -197,72 +252,47 @@ private struct SplitDocumentEditedReporter: View {
     }
 }
 
-/// The clear seam between the panes, with the split's own controls at its top.
-///
-/// It is a real lane, not an overlay: it gets 22 pt of window width (included in the geometry
-/// plan), draws two hairlines and keeps the swap/close buttons out of either pane's tab strip.
-/// The lane itself is decorative; both buttons are labelled for VoiceOver.
-private struct ReaderSplitDivider: View {
-    let canSwap: Bool
-    let onSwap: () -> Void
-    let onClose: () -> Void
+/// The visual divider is one point. A wider transparent target keeps dragging
+/// easy without adding a column of controls between the pages.
+private struct SplitResizeHandle: NSViewRepresentable {
+    let onDrag: (CGFloat) -> Void
+    let onReset: () -> Void
 
-    var body: some View {
-        VStack(spacing: 4) {
-            if canSwap {
-                ReaderSplitDividerButton(icon: "arrow.left.arrow.right",
-                                         label: "Swap split panes",
-                                         help: "Swap the two reading panes",
-                                         action: onSwap)
-            }
-            ReaderSplitDividerButton(icon: "xmark",
-                                     label: "Close split",
-                                     help: "Close the split and return to one document",
-                                     action: onClose)
-            Rectangle()
-                .fill(LyraReaderTheme.separator)
-                .frame(width: 1)
-                .frame(maxHeight: .infinity)
-                .padding(.top, 4)
-                .accessibilityHidden(true)
-        }
-        .padding(.top, 8)
-        .padding(.bottom, 6)
-        .frame(width: ReaderSplitGeometry.dividerWidth)
-        .background(LyraReaderTheme.canvasBg)
-        .overlay(alignment: .leading) {
-            Rectangle().fill(LyraReaderTheme.separator).frame(width: 1)
-                .accessibilityHidden(true)
-        }
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(LyraReaderTheme.separator).frame(width: 1)
-                .accessibilityHidden(true)
-        }
-        .background(ReaderSplitDividerMarker())
+    func makeNSView(context: Context) -> Handle {
+        let view = Handle()
+        view.setAccessibilityElement(true)
+        view.setAccessibilityRole(.splitter)
+        view.setAccessibilityLabel(aiReadingLabel("Resize split"))
+        return view
     }
-}
+    func updateNSView(_ view: Handle, context: Context) {
+        view.onDrag = onDrag
+        view.onReset = onReset
+    }
 
-private struct ReaderSplitDividerButton: View {
-    let icon: String
-    let label: String
-    let help: String
-    let action: () -> Void
-    @State private var hovered = false
+    final class Handle: NSView {
+        var onDrag: ((CGFloat) -> Void)?
+        var onReset: (() -> Void)?
+        private var offset: CGFloat = 0
 
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(hovered ? LyraReaderTheme.accent : LyraReaderTheme.iconSecondary)
-                .frame(width: 18, height: 18)
-                .background(hovered ? LyraReaderTheme.hoverBg : .clear,
-                            in: RoundedRectangle(cornerRadius: 4))
-                .contentShape(RoundedRectangle(cornerRadius: 4))
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func accessibilityPerformIncrement() -> Bool { adjust(16) }
+        override func accessibilityPerformDecrement() -> Bool { adjust(-16) }
+        private func adjust(_ delta: CGFloat) -> Bool {
+            onDrag?(convert(NSPoint(x: bounds.midX, y: 0), to: nil).x - 0.5 + delta)
+            return true
         }
-        .buttonStyle(.plain)
-        .onHover { hovered = $0 }
-        .help(help)
-        .accessibilityLabel(label)
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func mouseDown(with event: NSEvent) {
+            offset = event.locationInWindow.x - convert(NSPoint(x: bounds.midX, y: 0), to: nil).x
+            if event.clickCount == 2 { onReset?() }
+        }
+        override func mouseDragged(with event: NSEvent) {
+            onDrag?(event.locationInWindow.x - offset - 0.5)
+        }
     }
 }
 
@@ -298,37 +328,45 @@ struct AIAssistantSplitPane: View {
     /// answer history stay untouched.
     private var workspaceBar: some View {
         ViewThatFits(in: .horizontal) {
-            workspaceRow(labelled: true)
-            workspaceRow(labelled: false)
+            workspaceRow(icons: true, titles: true)
+            workspaceRow(icons: false, titles: true)
+            workspaceRow(icons: true, titles: false)
         }
         .padding(.horizontal, 8)
-        .frame(height: 40)
-        .background(LyraReaderTheme.toolbarBg)
+        .frame(height: TabRowLayout.height)
+        .background(LyraReaderTheme.tabbarBg)
         .overlay(alignment: .bottom) {
             LyraReaderTheme.separator.frame(height: 1)
         }
     }
 
-    private func workspaceRow(labelled: Bool) -> some View {
+    private func workspaceRow(icons: Bool, titles: Bool) -> some View {
         HStack(spacing: 2) {
             LyraAIIcon()
                 .frame(width: 20, height: 20)
                 .padding(.horizontal, 4)
                 .accessibilityHidden(true)
             ForEach(AIAssistantTab.allCases) { tab in
+                let selected = model.selectedTab == tab
+                let title = aiReadingLabel(tab.title)
                 Button { model.selectedTab = tab } label: {
-                    if labelled {
-                        ReaderToolbarLabel(title: tab.title, id: "split.lyra.\(tab.rawValue)") {
-                            Image(systemName: tab.icon)
-                        }
-                    } else {
-                        Image(systemName: tab.icon)
+                    HStack(spacing: 5) {
+                        if icons { Image(systemName: tab.icon) }
+                        if titles { Text(title) }
+                    }
+                    .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? LyraReaderTheme.textPrimary : LyraReaderTheme.textSecondary)
+                    .fixedSize()
+                    .padding(.horizontal, 9)
+                    .frame(height: TabRowLayout.height)
+                    .contentShape(Rectangle())
+                    .overlay(alignment: .bottom) {
+                        if selected { LyraReaderTheme.accent.frame(height: 2) }
                     }
                 }
-                .lyraToolStyle(selected: model.selectedTab == tab)
-                .help(tab.title)
-                .accessibilityLabel(tab.title)
-                .accessibilityValue(model.selectedTab == tab ? "Selected" : "")
+                .buttonStyle(.plain)
+                .help(title).accessibilityLabel(title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
             Spacer(minLength: 2)
             Button(action: onClose) {
@@ -339,8 +377,8 @@ struct AIAssistantSplitPane: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Close split")
-            .accessibilityLabel("Close split")
+            .help(aiReadingLabel("Close split"))
+            .accessibilityLabel(aiReadingLabel("Close split"))
         }
     }
 }
@@ -373,88 +411,6 @@ struct AIReadingWorkspaceMarker: NSViewRepresentable {
 
     func updateNSView(_ nsView: AIAssistantSplitWorkspaceMarkerView, context: Context) {
         nsView.update(tab)
-    }
-}
-
-/// The compact header for a narrow second reader pane.
-///
-/// The full ``ReaderToolbar`` needs about 700 pt for its compact row; a split pane can legitimately
-/// be 320 pt when the screen limits the window. Rather than clip the toolbar, the second pane
-/// shows the reading controls that still make sense at that width — zoom and search — at exactly
-/// the main toolbar's height, so the two canvases start on the same line.
-struct ReaderCompactPaneHeader: View {
-    /// The main toolbar's 32 pt controls plus its 7 pt vertical padding.
-    static let height: CGFloat = 46
-
-    @ObservedObject var state: AppState
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Button { state.zoomOut() } label: { Image(systemName: "minus") }
-                .lyraToolStyle()
-                .help("Zoom out (⌘−)")
-                .accessibilityLabel("Zoom out")
-            LyraReaderMenu(title: "Zoom", items: [
-                LyraReaderMenuItem("Actual Size (100%)", icon: "1.magnifyingglass", shortcut: "⌘0") { state.zoomActual() },
-                LyraReaderMenuItem("Fit Width", icon: "arrow.left.and.right", shortcut: "⌘9") { state.zoomFitWidth() },
-                LyraReaderMenuItem("Fit Page", icon: "arrow.up.left.and.arrow.down.right", shortcut: "⇧⌘9") { state.zoomFitPage() },
-                LyraReaderMenuItem("Zoom In", icon: "plus.magnifyingglass", shortcut: "⌘+") { state.zoomIn() },
-                LyraReaderMenuItem("Zoom Out", icon: "minus.magnifyingglass", shortcut: "⌘−") { state.zoomOut() },
-            ]) {
-                HStack(spacing: 4) {
-                    Text("\(state.zoomPercent)%").monospacedDigit().fixedSize()
-                    Image(systemName: "chevron.down").font(.system(size: 8))
-                }
-                .font(.system(size: 12))
-                .frame(minWidth: 52, minHeight: 32)
-            }
-            Button { state.zoomIn() } label: { Image(systemName: "plus") }
-                .lyraToolStyle()
-                .help("Zoom in (⌘+)")
-                .accessibilityLabel("Zoom in")
-            Spacer(minLength: 6)
-            compactSearch
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .frame(height: Self.height)
-        .background(LyraReaderTheme.toolbarBg)
-        .overlay(alignment: .bottom) {
-            LyraReaderTheme.separator.frame(height: 1)
-        }
-        .lyraToolStyle()
-    }
-
-    private var compactSearch: some View {
-        HStack(spacing: 5) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(LyraReaderTheme.iconSecondary)
-            TextField("Search", text: $state.searchQuery)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .onSubmit {
-                    state.pageOverviewVisible = false
-                    state.runSearch()
-                }
-            if !state.searchQuery.isEmpty {
-                Button { state.clearSearch() } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(LyraReaderTheme.iconSecondary)
-                        .frame(width: 20, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-                .help("Clear search")
-            }
-        }
-        .padding(.leading, 9)
-        .padding(.trailing, 5)
-        .frame(minWidth: 96, maxWidth: 190, minHeight: 32, maxHeight: 32)
-        .background(LyraReaderTheme.fieldBg, in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6)
-            .strokeBorder(LyraReaderTheme.controlBorder, lineWidth: 0.5))
     }
 }
 
@@ -533,8 +489,7 @@ struct ReaderSplitPaneMarker: NSViewRepresentable {
     }
 }
 
-/// A pane-sized decorative marker for the divider lane (the lane itself has no accessibility
-/// element; its two buttons are the labelled controls).
+/// Reports the visible divider width independently of its wider pointer target.
 public final class ReaderSplitDividerMarkerView: NSView {
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

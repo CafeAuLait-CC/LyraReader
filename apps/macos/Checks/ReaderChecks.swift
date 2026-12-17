@@ -1390,9 +1390,7 @@ struct ReaderChecks {
                 try await rightPanelChecks(root: root)
             }),
             ("split-reading", {
-                // Same-window split: the window grows instead of narrowing the document, the
-                // second document is independent, the Lyra pane reuses the assistant, and a
-                // narrow screen clamps the second pane rather than the primary document.
+                // Two resizable reading columns or a document with its Lyra workspace.
                 try await splitReadingChecks(root: root)
             }),
             ("performance-panel", {
