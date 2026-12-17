@@ -5,36 +5,43 @@ import SwiftUI
 /// Focus / reading mode: the View menu command, its shortcut, the chrome it hides, the reading
 /// state it must not disturb, and the Escape exit.
 ///
-/// The suite has three halves:
+/// The suite has three parts:
 ///
 /// * pure state checks for the mode, the shortcut's collision rules and the chrome-height maths
 ///   that separates "Focus Mode hid a toolbar" from "the window was resized";
-/// * hosted-window checks that enter and leave the mode through the same `AppState` methods the
-///   menu and the title-row button call, measure the real AppKit frames of the chrome markers,
+/// * hosted-window checks that enter and leave the mode through the menu’s `AppState` methods,
+///   measure the real AppKit frames of the chrome markers, check native button visibility,
 ///   and drive a real Escape key event through the local monitor;
-/// * source checks that the View menu (and only it) registers the command and that the title-row
-///   control carries its accessibility label and Escape hint.
+/// * source checks for the View menu command and its keyboard shortcut.
 @MainActor
 private final class FocusModeHarness {
     let state: AppState
     let model: AIAssistantModel
-    let host: NSHostingView<ReaderWindow>
-    let window: NSWindow
+    let host: NSHostingView<AnyView>
+    let titlebar: ReaderTitlebarLayout
+    let window: ReaderChecks.DragRecordingWindow
     private(set) var canvas: MetalCanvasView?
 
-    init(state: AppState, model: AIAssistantModel) {
+    init(state: AppState, model: AIAssistantModel, defaults: UserDefaults) {
         self.state = state
         self.model = model
-        self.host = NSHostingView(rootView: ReaderWindow(
+        self.host = NSHostingView(rootView: AnyView(ReaderWindow(
             state: state,
             opener: DocumentOpenCoordinator(state: state),
+            integratesTitlebar: true,
             aiAssistant: model
-        ))
+        ).defaultAppStorage(defaults).ignoresSafeArea(.container, edges: .top)))
         // The reader's minimum window: the mode may not force a larger frame, and it must work
         // when a sidebar and the assistant together leave only a narrow canvas.
-        self.window = NSWindow(
+        self.window = ReaderChecks.DragRecordingWindow(
             contentRect: CGRect(x: 120, y: 120, width: 900, height: 620),
-            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+            styleMask: [.titled, .resizable, .closable, .miniaturizable, .fullSizeContentView],
+            backing: .buffered, defer: false)
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.isMovable = false
+        titlebar = ReaderTitlebarLayout(window: window)
         // The suite closes the window itself in the "close while focused" step; AppKit's default
         // release-on-close would leave the harness's reference dangling for `defer`.
         window.isReleasedWhenClosed = false
@@ -67,7 +74,9 @@ private final class FocusModeHarness {
         host.layoutSubtreeIfNeeded()
         guard let canvas else { return .zero }
         if let clip = canvas.enclosingScrollView?.contentView {
+            // A full-size clip can still contain a canvas shifted by AppKit's titlebar inset.
             return host.convert(clip.bounds, from: clip)
+                .intersection(host.convert(canvas.bounds, from: canvas))
         }
         return host.convert(canvas.bounds, from: canvas)
     }
@@ -103,6 +112,15 @@ private final class FocusModeHarness {
         host.layoutSubtreeIfNeeded()
         guard let drag = find(host) else { return nil }
         return host.convert(drag.bounds, from: drag)
+    }
+
+    var hoverArea: FocusModeHoverArea.TrackingView? {
+        func find(_ view: NSView) -> FocusModeHoverArea.TrackingView? {
+            if let found = view as? FocusModeHoverArea.TrackingView { return found }
+            return view.subviews.lazy.compactMap { find($0) }.first
+        }
+        host.layoutSubtreeIfNeeded()
+        return find(host)
     }
 
     func findEscapeMonitor() -> FocusModeEscapeHandler.MonitorView? {
@@ -180,16 +198,6 @@ extension ReaderChecks {
                 "Escape in a text editor is the editor's own cancel, not Focus Mode's exit")
         require(!FocusModeEscape.isTextEditingResponder(NSView()),
                 "a plain view does not own Escape")
-        require(!FocusModeChrome.exitAccessibilityLabel.isEmpty,
-                "the focus control has a spoken label")
-        require(FocusModeChrome.exitAccessibilityHint.contains("Escape"),
-                "the focus control's hint names the Escape exit")
-        require(FocusModeChrome.exitHelp.contains("Esc"),
-                "the focus control's tooltip names the Escape exit")
-        require(FocusModeChrome.exitAccessibilityIdentifier == "focusMode.exit",
-                "the focus control keeps a stable accessibility identifier")
-        require(FocusModeChrome.escapeKeyHint == "esc",
-                "the visible title-row hint spells the Escape key")
     }
 
     // MARK: - State
@@ -297,6 +305,9 @@ extension ReaderChecks {
                     + "(got \(fitted.scrollYPt), want \(fittedScroll))")
         require(abs(fitted.fittedPageExtraGapPt - fittedSpacing) < 0.5,
                 "the Focus Mode layout change keeps the fitted-page spacing")
+        fitted.setViewportSize(CGSize(width: 1_149, height: 758), focusBorder: false)
+        require(fitted.zoomPercent == fittedZoom && abs(fitted.scrollYPt - fittedScroll) < 0.5,
+                "switching to borderless keeps Fit Page zoom and offset")
         fitted.exitFocusReadingMode()
         fitted.setViewportSize(CGSize(width: 900, height: 700))
         require(fitted.zoomPercent == fittedZoom && abs(fitted.scrollYPt - fittedScroll) < 0.5,
@@ -322,14 +333,11 @@ extension ReaderChecks {
     private static func focusModeSourceChecks(root: URL) throws {
         let appSource: String
         let windowSource: String
-        let focusSource: String
         do {
             appSource = try String(contentsOf: root.appendingPathComponent(
                 "apps/macos/Sources/LyraReader/LyraReaderApp.swift"), encoding: .utf8)
             windowSource = try String(contentsOf: root.appendingPathComponent(
                 "apps/macos/Sources/LyraReaderKit/ReaderWindow.swift"), encoding: .utf8)
-            focusSource = try String(contentsOf: root.appendingPathComponent(
-                "apps/macos/Sources/LyraReaderKit/FocusReadingMode.swift"), encoding: .utf8)
         } catch {
             fail("FAIL: could not read the focus-mode sources: \(error)")
         }
@@ -353,12 +361,8 @@ extension ReaderChecks {
                 "the hidden sidebar leaves the accessibility tree")
         require(windowSource.contains("if state.showsScrollIndicatorLane"),
                 "the scroll lane is removed by Focus Mode")
-        require(focusSource.contains(".accessibilityLabel(FocusModeChrome.exitAccessibilityLabel)"),
-                "the exit control is labelled for VoiceOver")
-        require(focusSource.contains(".accessibilityHint(FocusModeChrome.exitAccessibilityHint)"),
-                "the exit control's hint says Escape leaves the mode")
-        require(focusSource.contains(".help(FocusModeChrome.exitHelp)"),
-                "the exit control has a pointer tooltip")
+        require(appSource.contains("Toggle(\"Show Focus Mode Border\""),
+                "the View menu lets the reader switch between framed and borderless")
     }
 
     // MARK: - Hosted window
@@ -382,7 +386,7 @@ extension ReaderChecks {
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = AIAssistantModel(settings: AISettingsStore(
             defaults: defaults, keyStore: InMemoryAPIKeyStore(key: nil)))
-        let harness = FocusModeHarness(state: state, model: model)
+        let harness = FocusModeHarness(state: state, model: model, defaults: defaults)
         defer { harness.close() }
         try await harness.mount()
         state.setDisplayCalibration(.uncalibratedDefault)
@@ -421,6 +425,7 @@ extension ReaderChecks {
         let beforeViewport = state.viewportSizePt
         let beforeCanvas = harness.canvasRect
         let beforePanelWidth = harness.panelTotalWidth
+        let presentation = NSApp.presentationOptions
         let beforeFrame = harness.window.frame
         let beforeMinSize = harness.window.contentMinSize
         require(beforeViewport.width > 0 && beforeCanvas.width > 0,
@@ -428,45 +433,69 @@ extension ReaderChecks {
 
         state.toggleFocusReadingMode()
         require(state.focusReadingMode, "the View menu's toggle enters Focus Mode")
-        try await eventually("Focus Mode replaces the tab strip and toolbar with its title row", {
+        try await eventually("Focus Mode removes the tab strip and toolbar", {
             harness.host.layoutSubtreeIfNeeded()
-            return harness.chromeView(.focusBar) != nil
+            return harness.hoverArea != nil
                 && harness.chromeView(.tabStrip) == nil
                 && harness.chromeView(.toolbar) == nil
-                && harness.chromeView(.focusExitButton) != nil
                 && harness.chromeView(.scrollIndicatorLane) == nil
                 && harness.chromeView(.pageHUD) == nil
                 && abs(harness.panelTotalWidth) < 0.5
                 && (harness.chromeRect(.sidebarSlot)?.width ?? 1) < 0.5
-                && abs(state.viewportSizePt.width - harness.host.bounds.width) < 2
+                && abs(state.viewportSizePt.width - (harness.host.bounds.width - 12)) < 2
         })
-        guard let focusBar = harness.chromeRect(.focusBar),
-              let exitButton = harness.chromeRect(.focusExitButton) else {
-            fail("FAIL: the focus title row and its exit control have no measured frames")
-        }
         let canvasRect = harness.canvasRect
-        require(abs(focusBar.height - FocusModeChrome.titleBarHeight) < 0.5,
-                "the focus title row keeps the 44 pt tab-row height (got \(focusBar.height))")
-        require(focusBar.width >= harness.host.bounds.width - 1,
-                "the focus title row spans the window (got \(focusBar.width))")
-        require(!focusBar.intersects(canvasRect),
-                "the focus title row does not overlap the canvas")
-        require(abs(focusBar.maxY - canvasRect.minY) < 1 || abs(canvasRect.maxY - focusBar.minY) < 1,
-                "the canvas begins at the focus title row's edge "
-                    + "(bar \(focusBar), canvas \(canvasRect))")
-        require(exitButton.width > 0 && exitButton.height > 0,
-                "the exit affordance has a real, non-zero frame")
-        require(focusBar.insetBy(dx: -0.5, dy: -0.5).contains(exitButton),
-                "the exit affordance sits inside the reserved title row, not over the page")
-        guard let dragArea = harness.dragAreaRect() else {
-            fail("FAIL: the focus title row has no window drag area")
+        require(canvasRect == harness.host.bounds.insetBy(dx: 6, dy: 6),
+                "a 6 pt frame surrounds all four sides (canvas \(canvasRect), host \(harness.host.bounds))")
+        require(NSApp.presentationOptions == presentation,
+                "Focus Mode leaves the system menu bar and Dock alone")
+        guard let hover = harness.hoverArea, let dragArea = harness.dragAreaRect() else {
+            fail("FAIL: missing focus hover area or drag edge")
         }
-        require(dragArea.width > 20 && abs(dragArea.height - FocusModeChrome.titleBarHeight) < 0.5,
-                "the focus title row keeps the native drag-to-move area "
-                    + "(\(dragArea.width) x \(dragArea.height))")
-        require(canvasRect.height > beforeCanvas.height + 20,
-                "hiding the toolbar and tab strip gives their height to the document "
-                    + "(\(beforeCanvas.height) → \(canvasRect.height))")
+        require(dragArea.width == harness.host.bounds.width && dragArea.height == 24,
+                "window dragging is confined to the top edge")
+        func checkDragTargets() {
+            let host = harness.host
+            for x in [CGFloat(12), host.bounds.midX, host.bounds.maxX - 12] {
+                let window = harness.window
+                let point = host.convert(CGPoint(x: x, y: 16), to: nil)
+                window.resetDrags()
+                window.sendEvent(tabHitEvent(.leftMouseDown, at: point, in: window))
+                window.sendEvent(tabHitEvent(.leftMouseUp, at: point, in: window))
+                require(window.dragEvents == [point],
+                        "pressing near the top edge starts a window drag at x=\(x)")
+            }
+            let below = host.convert(CGPoint(x: host.bounds.midX, y: 32), to: host.superview)
+            require(host.hitTest(below) === harness.canvas, "the canvas receives presses below the drag strip")
+        }
+        checkDragTargets()
+        let region = harness.host.convert(hover.bounds, from: hover)
+        require(region.width < 100 && region.height <= TabRowLayout.height,
+                "the hover area is confined to the traffic lights (\(region))")
+        let buttons = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton]
+            .compactMap { harness.window.standardWindowButton($0) }
+        require(hover.trackingAreas.contains { $0.options.contains([.mouseEnteredAndExited, .inVisibleRect]) },
+                "the corner tracks pointer entry and exit")
+        hover.setHover(false)
+        require(buttons.count == 3 && buttons.allSatisfy { $0.isHidden },
+                "the native buttons are hidden away from the corner")
+        hover.setHover(true)
+        require(buttons.allSatisfy { !$0.isHidden && region.contains(harness.host.convert($0.bounds, from: $0)) },
+                "hover reveals the three native buttons inside the tracking area")
+        require(harness.canvasRect == canvasRect, "revealing controls does not shift the canvas")
+        hover.setHover(false)
+        require(buttons.allSatisfy { $0.isHidden }, "leaving the corner hides the buttons again")
+        defaults.set(false, forKey: FocusModeChrome.borderPreference)
+        try await eventually("borderless mode gives the whole window to the canvas", {
+            harness.canvasRect == harness.host.bounds && state.viewportSizePt == harness.host.bounds.size
+        })
+        checkDragTargets()
+        defaults.set(true, forKey: FocusModeChrome.borderPreference)
+        try await eventually("turning the border back on restores all four insets", {
+            harness.canvasRect == canvasRect && state.viewportSizePt == canvasRect.size
+        })
+        require(canvasRect.height > beforeCanvas.height + 70,
+                "the canvas gains the height of both top rows minus the frame")
         require(state.viewportSizePt.width > beforeViewport.width + 200,
                 "hiding the sidebar, assistant and scroll lane gives their width to the document "
                     + "(\(beforeViewport.width) → \(state.viewportSizePt.width))")
@@ -474,10 +503,6 @@ extension ReaderChecks {
                 "the canvas still receives a click at its centre while focused")
         require(harness.window.styleMask.contains(.resizable),
                 "the focus window keeps its resizable style")
-        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            require(harness.window.standardWindowButton(button)?.isHidden == false,
-                    "the native \(button) control remains available in Focus Mode")
-        }
         require(harness.window.frame == beforeFrame,
                 "entering Focus Mode keeps the existing window frame")
         require(harness.window.contentMinSize == beforeMinSize,
@@ -510,13 +535,14 @@ extension ReaderChecks {
             return !state.focusReadingMode
                 && harness.chromeView(.tabStrip) != nil
                 && harness.chromeView(.toolbar) != nil
-                && harness.chromeView(.focusBar) == nil
+                && harness.hoverArea == nil
                 && harness.chromeView(.scrollIndicatorLane) != nil
                 && harness.chromeView(.pageHUD) != nil
                 && (harness.chromeRect(.sidebarSlot)?.width ?? 0) > 250
                 && abs(harness.panelTotalWidth - beforePanelWidth) < 0.5
                 && abs(state.viewportSizePt.width - beforeViewport.width) < 2
         })
+        require(buttons.allSatisfy { !$0.isHidden }, "Escape restores the native buttons")
         require(abs(state.viewportSizePt.width - beforeViewport.width) < 2,
                 "leaving Focus Mode restores the canvas width")
         require(state.zoomPercent == beforeZoom && abs(state.scrollYPt - beforeScroll) < 0.01,
@@ -549,14 +575,14 @@ extension ReaderChecks {
         try await eventually("the first tab returns", { state.document?.pageCount == 1 })
         state.enterFocusReadingMode()
         try await eventually("focus mode is active before the tab switch", {
-            harness.chromeView(.focusBar) != nil && harness.chromeView(.tabStrip) == nil
+            harness.hoverArea != nil && harness.chromeView(.tabStrip) == nil
         })
         state.selectTab(1)
         try await eventually("switching tabs keeps Focus Mode and hides its chrome", {
             harness.host.layoutSubtreeIfNeeded()
             return state.focusReadingMode
                 && state.document?.pageCount == 3
-                && harness.chromeView(.focusBar) != nil
+                && harness.hoverArea != nil
                 && harness.chromeView(.tabStrip) == nil
                 && harness.chromeView(.toolbar) == nil
         })
@@ -565,7 +591,7 @@ extension ReaderChecks {
         state.selectTab(0)
         try await eventually("switching back keeps Focus Mode", {
             state.focusReadingMode && state.document?.pageCount == 1
-                && harness.chromeView(.focusBar) != nil
+                && harness.hoverArea != nil
         })
         require(abs(state.scrollYPt - beforeScroll) < 1,
                 "the first tab's reading offset survives the focus-mode tab switch "
@@ -573,7 +599,7 @@ extension ReaderChecks {
         require(state.newTab(url: second), "a document switch can open while focused")
         try await eventually("opening a document while focused keeps the mode", {
             state.focusReadingMode && state.document?.pageCount == 3
-                && harness.chromeView(.focusBar) != nil
+                && harness.hoverArea != nil
         })
         try await escapeThroughInstalledMonitor(harness)
         try await eventually("Escape exits Focus Mode after a document switch", {
@@ -581,7 +607,7 @@ extension ReaderChecks {
         })
         require(state.tabs.count == 3, "the tabs opened during Focus Mode remain open")
 
-        // Fit Page is the case where the mode's title-row swap must not be treated as a resize.
+        // Fit Page is the case where a change of chrome must not be treated as a resize.
         state.selectTab(0)
         try await eventually("the fitted tab is active", { state.document?.pageCount == 1 })
         state.zoomFitPage()
@@ -589,7 +615,7 @@ extension ReaderChecks {
         let focusedFitScroll = state.scrollYPt
         state.enterFocusReadingMode()
         try await eventually("the fitted document is in Focus Mode", {
-            state.focusReadingMode && harness.chromeView(.focusBar) != nil
+            state.focusReadingMode && harness.hoverArea != nil
         })
         require(state.zoomPercent == focusedFitZoom,
                 "entering Focus Mode keeps a Fit Page percentage")
@@ -610,17 +636,16 @@ extension ReaderChecks {
         state.contentTextRecovery = nil
         state.enterFocusReadingMode()
         try await eventually("the window is focused before it closes", {
-            state.focusReadingMode && harness.chromeView(.focusBar) != nil
+            state.focusReadingMode && harness.hoverArea != nil
         })
-        // A real window resize while focused: the native frame still changes and the focus
-        // title row stays in place. The reader's frame is never forced; the user asked for it.
+        // A real window resize while focused: the native frame still changes.
         let focusedHeight = harness.canvasRect.height
         harness.window.setContentSize(CGSize(width: 960, height: 660))
         harness.window.contentView?.layoutSubtreeIfNeeded()
         try await eventually("the focused window still accepts a resize", {
             harness.host.layoutSubtreeIfNeeded()
             return state.focusReadingMode
-                && harness.chromeView(.focusBar) != nil
+                && harness.hoverArea != nil
                 && abs(harness.canvasRect.height - focusedHeight) > 10
                 && harness.window.frame.width >= 959
         })

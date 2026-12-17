@@ -110,6 +110,7 @@ struct LyraReaderApp: App {
 /// Shortcuts are registered where the commands are: the `.keyboardShortcut` calls below. The
 /// toolbar's Lyra button repeats ⇧⌘A; keep the two in sync when changing that chord.
 struct ReaderCommands: Commands {
+    @AppStorage(FocusModeChrome.borderPreference) private var showsFocusBorder = true
     @ObservedObject private var readingAppearance = ReadingAppearanceStore.shared
     @FocusedValue(\.readerSession) private var session
     @FocusedObject private var focusedState: AppState?
@@ -189,6 +190,7 @@ struct ReaderCommands: Commands {
             .keyboardShortcut(FocusModeShortcut.key,
                               modifiers: FocusModeShortcut.modifiers)
             .disabled(focusedState?.canToggleFocusReadingMode != true)
+            Toggle("Show Focus Mode Border", isOn: $showsFocusBorder)
             Picker("Paper Appearance", selection: $readingAppearance.mode) {
                 ForEach(PaperAppearance.allCases) { mode in Text(mode.title).tag(mode) }
             }
