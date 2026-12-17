@@ -270,7 +270,7 @@ Page {
     }
     // Restore and the first fit use settled chrome geometry, independently of
     // animation frames. User-initiated panel toggles animate after restoration.
-    readonly property bool immediatePanelLayout: reduceMotion || positionRestoring || windowGeometryChanging
+    readonly property bool immediatePanelLayout: reduceMotion || positionRestoring || windowGeometryChanging || (!!splitHost && splitHost.splitLayoutChanging)
     readonly property bool sidePanelMotionActive: leftDrawer.moving || editDrawer.moving || fillDrawer.moving || searchDrawer.moving || aiDrawer.moving
     function toggleAiWorkspace(value) {
         const notes = value === "notes";
@@ -1230,6 +1230,20 @@ Page {
         // Persist the resolved percentage. Legacy fitting records are resolved once
         // on restore. Width-only panel movement never reactivates a preset.
         fitting = false;
+        return true;
+    }
+    function fitSplitColumn(originalPercent, restoring) {
+        if(!currentReader.pageCount || !Number.isFinite(originalPercent) || originalPercent<=0)return false;
+        const row=canvas.rows[canvas.pageRows[currentPage]];
+        if(!row || !row.pages.length || pageList.width<=49)return false;
+        const left=Math.min.apply(null,row.pages.map(p=>p.left));
+        const right=Math.max.apply(null,row.pages.map(p=>p.left+p.width));
+        const fit=currentReader.fitPercent(false,right-left,row.bottom-row.top,pageList.width-48,pageList.height,calibrationFactor);
+        if(!restoring && !fit)return false;
+        const percent=restoring ? originalPercent : Math.min(originalPercent,fit);
+        if(Math.abs(zoomPercent-percent)>.000001) {
+            fitting=false;changeZoom(percent/100*calibrationFactor,pageList.width/2,0);
+        }
         return true;
     }
     function fitWidth() { applyFit("width"); }

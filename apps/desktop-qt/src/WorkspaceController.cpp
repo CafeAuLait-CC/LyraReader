@@ -285,14 +285,20 @@ QVariantMap WorkspaceController::splitWindowPlan(const QString &mode)const {
     auto *window=readerWindow();
     if(!window || !window->screen() || (mode!=QStringLiteral("document") && mode!=QStringLiteral("lyra")))
         return {{QStringLiteral("ok"),false}};
-    const double primary=window->width(),available=window->screen()->availableGeometry().width();
-    const double minimum=mode==QStringLiteral("document")?320:360;
-    const double preferred=mode==QStringLiteral("document")?primary:std::clamp(primary*.5,480.,640.);
-    const double second=std::min(preferred,available-primary-22);
-    const bool ok=std::isfinite(primary) && primary>=320 && std::isfinite(second) && second>=minimum
-        && window->visibility()!=QWindow::FullScreen;
-    return {{QStringLiteral("ok"),ok},{QStringLiteral("primaryWidth"),primary},{QStringLiteral("secondaryWidth"),second},
-        {QStringLiteral("totalWidth"),primary+22+second},{QStringLiteral("availableWidth"),available}};
+    const double original=window->width(),available=window->screen()->availableGeometry().width();
+    const bool document=mode==QStringLiteral("document");
+    const double minimumPrimary=document?360:720,minimumSecondary=360,divider=1;
+    const double minimumWindow=std::max(900.,minimumPrimary+divider+minimumSecondary);
+    const double preferred=document?original:std::clamp(original*.5,480.,640.);
+    const double ideal=std::max(minimumWindow,original+divider+preferred);
+    const bool valid=std::isfinite(original) && original>=1 && std::isfinite(available) && available>=minimumWindow;
+    const double total=valid?std::min(ideal,available):minimumWindow,usable=total-divider;
+    const double desired=document?usable*.5:(available<ideal?usable*.65:original);
+    const double first=std::clamp(std::round(desired),minimumPrimary,usable-minimumSecondary);
+    const bool ok=valid && window->visibility()!=QWindow::FullScreen;
+    return {{QStringLiteral("ok"),ok},{QStringLiteral("primaryWidth"),first},{QStringLiteral("secondaryWidth"),usable-first},
+        {QStringLiteral("totalWidth"),total},{QStringLiteral("availableWidth"),available},
+        {QStringLiteral("wasClamped"),valid && available<ideal}};
 }
 QVariantList WorkspaceController::tabTransferTargets()const {
     QVariantList result;QHash<QWindow *,int> windowNumbers;

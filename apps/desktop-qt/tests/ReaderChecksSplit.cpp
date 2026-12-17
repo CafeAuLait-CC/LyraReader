@@ -61,18 +61,42 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
     QTRY_VERIFY(a->pageCount()==3 && !a->loading() && !a->pendingCommands());QVERIFY(settleReaderViewport(window));
     const auto readerWindows=[] {int count=0;for(auto *w:QGuiApplication::topLevelWindows())if(w->isVisible() && w->objectName()==QStringLiteral("readerWindow"))++count;return count;};
     primary->setProperty("fitting",false);primary->setProperty("zoom",1.25);
-    QVERIFY(QMetaObject::invokeMethod(primary,"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,100)));QVERIFY(settleReaderViewport(window));
+    QVERIFY(QMetaObject::invokeMethod(primary,"navigate",Q_ARG(QVariant,1),Q_ARG(QVariant,100)));QVERIFY(settleReaderViewport(window));
     QVERIFY(QMetaObject::invokeMethod(primary,"saveReadingPosition"));const auto position=first->viewState(a);
     const auto windowCount=readerWindows();QVERIFY(currentWindowSplit(window));
     QVERIFY(QMetaObject::invokeMethod(primary,"saveReadingPosition"));
-    QCOMPARE(primary->property("currentPage").toInt(),2);QCOMPARE(primary->property("zoom").toDouble(),1.25);
-    QVERIFY(qAbs(first->viewState(a).value("offset").toDouble()-position.value("offset").toDouble())<2);
+    QCOMPARE(primary->property("currentPage").toInt(),1);
+    QTRY_VERIFY(primary->property("zoom").toDouble()<1.25 && primary->property("zoom").toDouble()>0);
+    QVERIFY(settleReaderViewport(window));QVERIFY(QMetaObject::invokeMethod(primary,"saveReadingPosition"));
+    // Temporary fitting changes the pixel offset; the PDF point at the top stays fixed.
+    const auto beforeAnchor=position.value("viewportAnchor").toMap(),afterAnchor=first->viewState(a).value("viewportAnchor").toMap();
+    QCOMPARE(afterAnchor.value("page"),beforeAnchor.value("page"));QVERIFY(qAbs(afterAnchor.value("y").toDouble()-beforeAnchor.value("y").toDouble())<2);
     auto *secondary=secondarySurface(window);auto *second=paneSession(secondary);QVERIFY(second && second!=first);
     QCOMPARE(second->readerWindow(),window.data());QCOMPARE(first->readerSurface(),primary);QCOMPARE(second->readerSurface(),secondary);
     QVERIFY(first->tabTransferTargets().isEmpty());QVERIFY(second->tabTransferTargets().isEmpty());
     QCOMPARE(readerWindows(),windowCount);QVERIFY(qobject_cast<QQuickItem *>(secondary));QVERIFY(!qobject_cast<QQuickWindow *>(secondary));
+    // An untouched temporary fit restores the pre-split zoom and outline.
+    QPointer<QObject> firstSecondary(secondary);
+    QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_VERIFY(!secondarySurface(window) && firstSecondary.isNull());
+    QCOMPARE(primary->property("zoom").toDouble(),1.25);QVERIFY(primary->property("sidebarVisible").toBool());
+    auto *normalTabs=visualItem(qobject_cast<QQuickItem *>(primary),"readerTabRow"),*normalTools=visualItem(qobject_cast<QQuickItem *>(primary),"primaryTools");
+    QVERIFY(normalTabs && normalTools && normalTabs->isVisible() && normalTools->isVisible());
+    QVERIFY2(normalTabs->mapRectToScene(normalTabs->boundingRect()).bottom()<=normalTools->mapRectToScene(normalTools->boundingRect()).top()+.5,"Returning from split must keep tabs above the main toolbar");
+    QVERIFY(currentWindowSplit(window));secondary=secondarySurface(window);second=paneSession(secondary);QVERIFY(second);
+    QTRY_VERIFY(primary->property("zoom").toDouble()<1.25);
     second->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *b=second->activeReader();
     QTRY_VERIFY(b->pageCount()==1 && !b->pendingCommands());QVERIFY(a!=b);QVERIFY(a->documentHandle()!=b->documentHandle());
+    auto *sharedHeader=window->findChild<QQuickItem *>("sharedDocumentHeader");QVERIFY(sharedHeader && sharedHeader->isVisible());
+    auto *divider=visualItem(window->contentItem(),"readerSplitDivider"),*resize=visualItem(window->contentItem(),"readerSplitResizeHandle");QVERIFY(divider && resize);
+    QCOMPARE(divider->width(),1.0);QCOMPARE(resize->width(),11.0);
+    const double initialWidth=window->property("primaryWidth").toDouble();
+    const auto resizePoint=[&] {return resize->mapToScene(QPointF(resize->width()/2,140)).toPoint();};
+    const auto press=resizePoint();QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,press);QTest::mouseMove(window,press+QPoint(80,0),30);QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,press+QPoint(80,0));
+    QTRY_VERIFY(window->property("primaryWidth").toDouble()>initialWidth+60);
+    QVERIFY(window->property("primaryWidth").toDouble()>=360);QVERIFY(window->property("secondaryWidth").toDouble()>=360);
+    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,resizePoint());QTRY_VERIFY(qAbs(window->property("primaryWidth").toDouble()-initialWidth)<1);
+    resize->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Left);QTRY_VERIFY(window->property("primaryWidth").toDouble()<initialWidth-10);
+    QTest::keyClick(window,Qt::Key_Home);QTRY_VERIFY(qAbs(window->property("primaryWidth").toDouble()-initialWidth)<1);QCOMPARE(primary->property("currentPage").toInt(),1);
     for(auto *pane:{primary,secondary}){pane->setProperty("reduceMotion",true);pane->setProperty("fitting",false);}
     primary->setProperty("zoom",1.25);secondary->setProperty("zoom",.75);
     QVERIFY(QMetaObject::invokeMethod(primary,"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,0)));
@@ -86,10 +110,30 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
     QVERIFY(!primary->property("documentKeysEnabled").toBool());const auto aZoom=primary->property("zoom").toDouble();
     QTest::keyClick(window,Qt::Key_Plus,Qt::ControlModifier);QTRY_VERIFY(secondary->property("zoom").toDouble()>.75);QCOMPARE(primary->property("zoom").toDouble(),aZoom);
     primary->setProperty("appearance","light");secondary->setProperty("appearance","dark");
+    auto *toolbarHost=window->property("sharedToolbarHost").value<QQuickItem *>();QVERIFY(toolbarHost);
+    const auto visibleToolbars=[&] {int count=0;for(auto *item:toolbarHost->childItems())if(item->objectName()=="primaryTools" && item->isVisible())++count;return count;};
     for(auto *pane:{primary,secondary}) {
-        auto *button=visualItem(qobject_cast<QQuickItem *>(pane),"viewMenuButton");QVERIFY(button);
-        QCOMPARE(button->property("theme").value<QObject *>(),pane->property("colors").value<QObject *>());
+        QVERIFY(QMetaObject::invokeMethod(window,"activatePane",Q_ARG(QVariant,QVariant::fromValue(pane))));
+        QTRY_COMPARE(visibleToolbars(),1);
+        for(auto *owner:{primary,secondary}) {
+            QVariant slot;QVERIFY(QMetaObject::invokeMethod(window,"tabHostFor",Q_RETURN_ARG(QVariant,slot),Q_ARG(QVariant,QVariant::fromValue(owner))));
+            auto *tabHost=qobject_cast<QQuickItem *>(slot.value<QObject *>());QVERIFY(tabHost);auto *tab=visualItem(tabHost,"readerTab0");QVERIFY(tab);
+            QCOMPARE(tab->property("emphasized").toBool(),owner==pane);
+        }
+        for(auto *tools:toolbarHost->childItems())if(tools->objectName()=="primaryTools") {
+            auto *owner=tools->property("readerOwner").value<QObject *>();QVERIFY(owner);
+            QCOMPARE(tools->isVisible(),owner==pane);
+            if(tools->isVisible())QVERIFY(sharedHeader->mapRectToScene(sharedHeader->boundingRect()).adjusted(-.5,-.5,.5,.5).contains(tools->mapRectToScene(tools->boundingRect())));
+            auto *button=visualItem(tools,"viewMenuButton");QVERIFY(button);
+            QCOMPARE(button->property("theme").value<QObject *>(),owner->property("colors").value<QObject *>());
+        }
     }
+    const auto focusZoom=secondary->property("zoom").toDouble();
+    QVERIFY(QMetaObject::invokeMethod(secondary,"setFocusReadingMode",Q_ARG(QVariant,true)));QTRY_VERIFY(!sharedHeader->isVisible());
+    QCOMPARE(visibleToolbars(),0);QCOMPARE(secondary->property("zoom").toDouble(),focusZoom);
+    QVERIFY(QMetaObject::invokeMethod(secondary,"setFocusReadingMode",Q_ARG(QVariant,false)));QTRY_VERIFY(sharedHeader->isVisible());
+    primary->setProperty("zoom",1.1);QVERIFY(QMetaObject::invokeMethod(window,"resizeSplitPrimary",Q_ARG(QVariant,370.0)));QTest::qWait(200);
+    QCOMPARE(primary->property("zoom").toDouble(),1.1);QVERIFY(QMetaObject::invokeMethod(window,"resetSplitRatio"));
     if(window->rendererInterface()->graphicsApi()!=QSGRendererInterface::Software) {
         for(auto *pane:{primary,secondary}) {
             pane->setProperty("paperAppearance","original");
@@ -107,7 +151,7 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
     QCOMPARE(primary->property("currentPage").toInt(),2);QCOMPARE(secondary->property("zoom").toDouble(),bZoom);
     QVERIFY(qobject_cast<QQuickItem *>(secondary)->x()<qobject_cast<QQuickItem *>(primary)->x());
     QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_VERIFY(!secondarySurface(window));QVERIFY(window->isVisible());
-    QCOMPARE(first->activeReader(),a);QCOMPARE(a->documentHandle(),aHandle);QCOMPARE(primary->property("currentPage").toInt(),2);
+    QCOMPARE(first->activeReader(),a);QCOMPARE(a->documentHandle(),aHandle);QCOMPARE(primary->property("currentPage").toInt(),2);QCOMPARE(primary->property("zoom").toDouble(),1.1);QVERIFY(primary->property("sidebarVisible").toBool());
     QVERIFY(window->close());QTRY_VERIFY(window.isNull());
 }
 
@@ -341,7 +385,9 @@ void ReaderChecks::splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheir
     // Changing the command owner from a tab keeps tab keyboard navigation,
     // while Copy must use the passage belonging to that pane.
     for(auto *pane:{primary,secondary}) {
-        auto *tab=visualItem(qobject_cast<QQuickItem *>(pane),"tabSurface0");QVERIFY(tab);
+        QVariant slot;QVERIFY(QMetaObject::invokeMethod(window,"tabHostFor",Q_RETURN_ARG(QVariant,slot),Q_ARG(QVariant,QVariant::fromValue(pane))));
+        auto *tabHost=qobject_cast<QQuickItem *>(slot.value<QObject *>());QVERIFY(tabHost);
+        auto *tab=visualItem(tabHost,"tabSurface0");QVERIFY(tab);
         const auto at=tab->mapToScene(QPointF(tab->width()/2,tab->height()/2)).toPoint();
         QVERIFY(QRect(QPoint(),window->size()).contains(at));
         const auto zoom=pane->property("zoom").toDouble();

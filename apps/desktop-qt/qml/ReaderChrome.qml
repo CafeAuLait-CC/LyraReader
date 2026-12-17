@@ -12,8 +12,10 @@ ColumnLayout {
     property string nativeTabToken: ""
     spacing: 0
     property int tabDragCancelEpoch:0
-    implicitHeight: app.focusReadingMode ? 0 : 90
-    visible: !app.focusReadingMode
+    readonly property bool sharedDocument: !!app.splitHost && app.splitHost.sharedDocumentChrome
+    readonly property real presentationWidth: sharedDocument ? app.splitHost.width : app.width
+    implicitHeight: app.focusReadingMode || sharedDocument ? 0 : 90
+    visible: !app.focusReadingMode && !sharedDocument
     function startNativeTabDrag(reader) {
         nativeTabToken = app.session.prepareNativeTabDrag(reader);
         if (nativeTabToken.length)
@@ -71,10 +73,17 @@ ColumnLayout {
             onDropped: function(drop) { chrome.tabDropped(drop, null, true); }
         }
     }
+    // Stable layout slots keep the original order when their live controls return.
+    Item {id:normalTabs;Layout.fillWidth:true;Layout.preferredHeight:44}
+    Item {id:normalToolbar;Layout.fillWidth:true;Layout.preferredHeight:46}
     Rectangle {
-        Layout.fillWidth: true
-        Layout.preferredHeight: 44
+        anchors.fill:parent
+        id:tabRow
         objectName: "readerTabRow"
+        readonly property var readerOwner: app
+        readonly property var colors: app.colors
+        parent:chrome.sharedDocument ? app.splitHost.tabHostFor(app) : normalTabs
+        TapHandler {acceptedButtons:Qt.AllButtons;onPressedChanged:if(pressed && app.splitHost)app.splitHost.activatePane(app)}
         visible: !app.focusReadingMode
         color: app.colors.tabbarBg
         RowLayout {
@@ -159,12 +168,13 @@ ColumnLayout {
                     // currentIndex while documents finish loading. The workspace
                     // remains the source of truth for the actual active reader.
                     readonly property bool selected: index === (app.session ? app.session.activeIndex : 0)
+                    readonly property bool emphasized: selected && (!chrome.sharedDocument || app.commandActive)
                     width: tabStrip.tabWidth
                     height: 40
                     y: 4
                     topLeftRadius: 7
                     topRightRadius: 7
-                    color: selected ? app.colors.raisedBg : tabMouse.containsMouse ? app.colors.hoverBg : "transparent"
+                    color: selected ? Qt.rgba(app.colors.raisedBg.r,app.colors.raisedBg.g,app.colors.raisedBg.b,emphasized ? 1 : .55) : tabMouse.containsMouse ? app.colors.hoverBg : "transparent"
                     RowLayout {
                         anchors.fill: parent
                         anchors.leftMargin: 12
@@ -175,7 +185,7 @@ ColumnLayout {
                             text: modelData.title
                             elide: Text.ElideRight
                             Layout.fillWidth: true
-                            color: tab.selected ? app.colors.textPrimary : app.colors.textSecondary
+                            color: tab.emphasized ? app.colors.textPrimary : app.colors.textSecondary
                             font.pixelSize: 12
                         }
                         BusyIndicator {
@@ -251,7 +261,7 @@ ColumnLayout {
                         anchors.bottom: parent.bottom
                         width: parent.width
                         height: 2
-                        visible: tab.selected || tabMouse.activeFocus
+                        visible: tab.emphasized || (tabMouse.activeFocus && app.commandActive)
                         color: tabMouse.activeFocus ? app.colors.focusRing : app.colors.accent
                     }
                 }
@@ -323,9 +333,13 @@ ColumnLayout {
         }
     }
     ToolBar {
+        anchors.fill:parent
         id: primaryTools
         objectName: "primaryTools"
-        visible: !app.focusReadingMode
+        readonly property var readerOwner: app
+        readonly property var colors: app.colors
+        parent:chrome.sharedDocument ? app.splitHost.sharedToolbarHost : normalToolbar
+        visible: !app.focusReadingMode && (!chrome.sharedDocument || app.commandActive)
         padding: 0
         Layout.fillWidth: true
         Layout.preferredHeight: 46
@@ -336,11 +350,11 @@ ColumnLayout {
             anchors.fill: parent
             anchors.leftMargin: 10
             anchors.rightMargin: 10
-            spacing: app.width < 1000 ? 3 : 7
+            spacing: chrome.presentationWidth < 1000 ? 3 : 7
             RowLayout {
                 id: navigationTools
                 objectName: "primaryNavigationTools"
-                spacing: app.width < 1000 ? 3 : 7
+                spacing: chrome.presentationWidth < 1000 ? 3 : 7
                 LyraToolButton {
                     symbol: "sidebar"
                     text: qsTr("Toggle sidebar (Ctrl+B)")
@@ -493,14 +507,14 @@ ColumnLayout {
             Item {
                 id: categorySpace
                 objectName: "primaryCategorySpace"
-                visible: !app.compactPane
+                visible: !app.compactPane || chrome.sharedDocument
                 Layout.fillWidth: true
                 Layout.minimumWidth: 5 * 34 + 4 * categoryTools.spacing
                 implicitHeight: 32
                 Row {
                     id: categoryTools
                     objectName: "primaryCategoryTools"
-                    spacing: app.width < 1000 ? 3 : 7
+                    spacing: chrome.presentationWidth < 1000 ? 3 : 7
                     readonly property bool compact: labelledWidth > categorySpace.width
                     readonly property real labelledWidth: annotateButton.labelledWidth + editButton.labelledWidth + fillButton.labelledWidth + exportButton.labelledWidth + lyraButton.labelledWidth + 4 * spacing
                     // Equal outer-row spacing cancels at the two boundaries. The
@@ -576,7 +590,7 @@ ColumnLayout {
             }
             RowLayout {
                 objectName: "primaryTrailingTools"
-                spacing: app.width < 1000 ? 3 : 7
+                spacing: chrome.presentationWidth < 1000 ? 3 : 7
                 LyraToolButton {
                     id: moreCommandsButton
                     objectName: "moreCommands"
@@ -657,7 +671,7 @@ ColumnLayout {
                 }
                 Label {
                     textFormat: Text.PlainText
-                    visible: (app.originalReadOnly || app.xfaReadOnly) && app.width >= 1000
+                    visible: (app.originalReadOnly || app.xfaReadOnly) && chrome.presentationWidth >= 1000
                     text: app.xfaReadOnly ? qsTr("XFA · read only") : qsTr("Signed · edits to copy")
                     color: app.colors.textSecondary
                     font.pixelSize: 11
@@ -670,15 +684,15 @@ ColumnLayout {
                 LyraToolButton {
                     id: searchButton
                     objectName:"searchButton"
-                    visible:app.width<850
+                    visible:chrome.presentationWidth<850
                     symbol:"search";text:qsTr("Search document (Ctrl+F)")
                     onClicked:app.focusSearch()
                 }
                 TextField {
-                    visible:app.width>=850
+                    visible:chrome.presentationWidth>=850
                     id: searchField
                     objectName: "searchField"
-                    Layout.preferredWidth: app.width < 850 ? 120 : app.width < 1000 ? 135 : 220
+                    Layout.preferredWidth: chrome.presentationWidth < 850 ? 120 : chrome.presentationWidth < 1000 ? 135 : 220
                     Layout.minimumWidth: 100
                     implicitHeight: 30
                     placeholderText: qsTr("Search document")
