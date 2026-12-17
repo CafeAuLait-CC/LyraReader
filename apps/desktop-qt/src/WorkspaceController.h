@@ -130,7 +130,7 @@ private:
     void connectReader(ReaderController *reader);
     static QString readerTransferBlockReason(const ReaderController *reader,bool allowEmpty);
     void remember(ReaderController *reader);
-    void rememberCover(ReaderController *reader,double scale);
+    void rememberCover(ReaderController *reader,double scale,bool allowFallback=false);
     // The saved reading position follows the engine identity (lyra-reader-session reading_position).
     void carryReadingPosition(ReaderController *reader,const QVariantMap &previousIdentity);
     void pruneReadingPositions() const;

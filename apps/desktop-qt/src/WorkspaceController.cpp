@@ -33,6 +33,7 @@
 #include <QDateTime>
 #include <QFutureWatcher>
 #include <QThreadPool>
+#include <QThread>
 #include <QtConcurrentRun>
 #include <atomic>
 #include <cmath>
@@ -68,7 +69,7 @@ QVariantList normalizedRecents(const QVariantList &entries) {
     }
     return result;
 }
-QThreadPool *coverPool() {static QThreadPool pool;static const bool ready=[] {pool.setMaxThreadCount(1);return true;}();Q_UNUSED(ready);return &pool;}
+QThreadPool *coverPool() {static QThreadPool pool;static const bool ready=[] {pool.setMaxThreadCount(1);pool.setThreadPriority(QThread::LowPriority);return true;}();Q_UNUSED(ready);return &pool;}
 std::atomic_int &coverJobs(){static std::atomic_int jobs{0};return jobs;}
 // ── Saved reading positions ──────────────────────────────────────────────────────────────────
 // The identity rule (DocumentId primary, content-SHA alias, canonical-path fallback, one-time
@@ -337,7 +338,7 @@ void WorkspaceController::connectReader(ReaderController *reader) {
     m_readerConnections.insert(reader,{
         connect(reader,&ReaderController::documentChanged,this,&WorkspaceController::tabsChanged),
         connect(reader,&ReaderController::loadingChanged,this,&WorkspaceController::tabsChanged),
-        connect(reader,&ReaderController::openFinished,this,[this,reader](bool success){if(success)remember(reader);}),
+        connect(reader,&ReaderController::openFinished,this,[this,reader](bool success){if(success){remember(reader);rememberCover(reader,1,true);}}),
         connect(reader,&ReaderController::passwordOpenCancelled,this,[this,reader]{
             // A cancelled secure prompt never publishes an empty failed document tab.
             const auto index=m_tabs.indexOf(reader);
@@ -766,27 +767,51 @@ void WorkspaceController::remember(ReaderController *reader) {
     settings.setValue(QStringLiteral("reader/recentDocuments"),entries);
     publishRecents(entries);
 }
-void WorkspaceController::rememberCover(ReaderController *reader,double scale) {
+void WorkspaceController::rememberCover(ReaderController *reader,double scale,bool allowFallback) {
     const auto generation=reader->documentGeneration();const auto id=reader->data().value(QStringLiteral("document_id")).toString();
-    if(!RecentCoverCache::validDocumentId(id))return;
-    auto pixels=reader->cachedPage(0,scale,true);const int quality=pixels.isNull()?1:2;
-    if(pixels.isNull())pixels=reader->cachedBackdrop(0);
-    if(pixels.isNull() || pixels.width()>512 || pixels.height()>1024)return;
+    const auto source=reader->renderSource();
+    if(!RecentCoverCache::validDocumentId(id) || !source || reader->pages().isEmpty())return;
+    auto pixels=reader->cachedPage(0,scale,true);int quality=2;
+    if(pixels.isNull() || pixels.width()>512 || pixels.height()>1024){pixels=reader->cachedBackdrop(0);quality=1;}
+    const bool fallback=pixels.isNull();
+    if(fallback && !allowFallback)return;
+    const auto page=reader->pages().first().toMap();
+    const double width=page.value(QStringLiteral("width")).toDouble(),height=page.value(QStringLiteral("height")).toDouble();
+    if(fallback && (!std::isfinite(width) || !std::isfinite(height) || width<=0 || height<=0))return;
     const auto previous=m_coverAttempts.value(reader);
-    if(previous.first==generation && previous.second>=quality)return;
-    if(coverJobs().fetch_add(1)>=4){coverJobs().fetch_sub(1);return;}
-    auto retained=ResidentImage::retain(pixels);
-    if(retained.isNull()){coverJobs().fetch_sub(1);return;}
+    // Quality zero is one pending bounded-pool retry, not a completed cover.
+    if(previous.first==generation && (previous.second==0 || previous.second>=quality))return;
+    if(coverJobs().fetch_add(1)>=4) {
+        coverJobs().fetch_sub(1);m_coverAttempts.insert(reader,{generation,0});
+        QTimer::singleShot(200,this,[this,owner=QPointer<ReaderController>(reader),source,generation,scale,allowFallback] {
+            if(!owner || owner->documentGeneration()!=generation || owner->renderSource()!=source)return;
+            if(m_coverAttempts.value(owner)!=qMakePair(generation,0))return;
+            m_coverAttempts.remove(owner);rememberCover(owner,scale,allowFallback);
+        });
+        return;
+    }
+    // Reserve before the fallback's Rust/PDFium allocation. The requested page-0
+    // image is at most 280x376; the same 512x1024 envelope bounds cached inputs.
+    auto reservation=fallback ? RenderBudget::reserve(RenderBudget::Kind::Resident,512LL*1024*4) : RenderBudget::Lease{};
+    auto retained=fallback ? ResidentImage{} : ResidentImage::retain(pixels);
+    if((fallback && !reservation) || (!fallback && retained.isNull())){coverJobs().fetch_sub(1);return;}
     m_coverAttempts.insert(reader,{generation,quality});
     const auto url=reader->fileUrl().toString();QPointer<ReaderController> owner(reader);
+    const auto cancelled=std::make_shared<std::atomic_bool>(false);
     auto *watcher=new QFutureWatcher<QPair<QString,QString>>(this);
-    connect(watcher,&QFutureWatcher<QPair<QString,QString>>::finished,this,[this,watcher,owner,generation,id,url] {
+    connect(reader,&ReaderController::documentReset,watcher,[cancelled]{cancelled->store(true);});
+    connect(reader,&QObject::destroyed,watcher,[cancelled]{cancelled->store(true);});
+    connect(this,&QObject::destroyed,watcher,[cancelled]{cancelled->store(true);});
+    connect(watcher,&QFutureWatcher<QPair<QString,QString>>::finished,this,[this,watcher,owner,source,generation,id,url,quality] {
         const auto result=watcher->result();watcher->deleteLater();
+        if(!owner || owner->documentGeneration()!=generation || owner->renderSource()!=source)return;
+        const auto attempt=m_coverAttempts.value(owner);
+        if(attempt.first==generation && attempt.second>quality)return;
         if(!result.second.isEmpty()) {
             qWarning().noquote()<<"lyra-reader-recent-cover:"<<result.second;
-            if(owner && m_coverAttempts.value(owner).first==generation)m_coverAttempts.remove(owner);
+            if(attempt.first==generation && attempt.second==quality)m_coverAttempts.remove(owner);
         }
-        if(result.first.isEmpty() || !owner || owner->documentGeneration()!=generation || owner->fileUrl().toString()!=url
+        if(result.first.isEmpty() || owner->fileUrl().toString()!=url
                 || owner->data().value(QStringLiteral("document_id")).toString()!=id)return;
         QSettings settings;auto entries=normalizedRecents(settings.value(QStringLiteral("reader/recentDocuments")).toList());
         bool changed=false;
@@ -797,8 +822,18 @@ void WorkspaceController::rememberCover(ReaderController *reader,double scale) {
         }
         if(changed){settings.setValue(QStringLiteral("reader/recentDocuments"),entries);publishRecents(entries);}
     });
-    watcher->setFuture(QtConcurrent::run(coverPool(),[id,retained=std::move(retained)] {
+    watcher->setFuture(QtConcurrent::run(coverPool(),[id,source,width,height,fallback,cancelled,reservation=std::move(reservation),retained=std::move(retained)]() mutable {
         const auto finish=qScopeGuard([]{coverJobs().fetch_sub(1);});QString error;
+        if(cancelled->load())return qMakePair(QString{},QString{});
+        if(fallback) {
+            const double coverScale=std::min(280.0/width,376.0/height);
+            auto image=source->crop(0,QRectF(0,0,width,height),coverScale,true,false,&error);
+            if(image.isNull())return qMakePair(QString{},error);
+            if(image.width()>512 || image.height()>1024)return qMakePair(QString{},QStringLiteral("The recent cover exceeded its raster bounds."));
+            retained=ResidentImage::publish(std::move(reservation),std::move(image));
+            if(retained.isNull())return qMakePair(QString{},QStringLiteral("The recent cover could not reserve its pixels."));
+        }
+        if(cancelled->load())return qMakePair(QString{},QString{});
         const auto key=RecentCoverCache::write(id,retained.pixels,&error);return qMakePair(key,error);
     }));
 }

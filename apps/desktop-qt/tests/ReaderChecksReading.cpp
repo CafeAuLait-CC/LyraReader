@@ -1072,6 +1072,36 @@ void ReaderChecks::homeUsesCachedCoversAndMacLayout() {
     }
 
 void ReaderChecks::recentCoversReuseCompletedRastersWithoutReopeningSources() {
+        // A reader restored to a later page has never requested the first page.
+        // A cover still uses the immutable source after its original URL is moved.
+        {
+            QTemporaryDir late;QVERIFY(late.isValid());const auto path=late.filePath("late-page-cover.pdf");
+            QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",path));
+            WorkspaceController workspace;workspace.clearRecentDocuments();workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();
+            QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());
+            QVERIFY(QFile::rename(path,path+".moved"));reader->requestPage(7,.3,true);
+            QTRY_COMPARE(reader->pendingRasters(),0);QCOMPARE(reader->completedRasters(),qulonglong(1));
+            QVERIFY(reader->cachedPage(0,.3,true).isNull());QVERIFY(reader->cachedBackdrop(0).isNull());
+            QTRY_VERIFY_WITH_TIMEOUT(!workspace.recentDocuments().first().toMap().value("coverKey").toString().isEmpty(),10000);
+            QString error;const auto cover=RecentCoverCache::read(workspace.recentDocuments().first().toMap().value("coverKey").toString(),&error);
+            QVERIFY2(!cover.isNull(),qPrintable(error));QVERIFY(cover.width()<=280 && cover.height()<=376);
+            int ink=0;for(int y=0;y<cover.height();++y)for(int x=0;x<cover.width();++x)if(cover.pixelColor(x,y).lightness()<160)++ink;
+            QVERIFY2(ink>20,"The fallback cover must contain real page ink");QVERIFY(!QFileInfo::exists(path));
+            workspace.clearRecentDocuments();
+        }
+        {
+            QTemporaryDir burst;QVERIFY(burst.isValid());QList<std::shared_ptr<WorkspaceController>> readers;
+            WorkspaceController observer;observer.clearRecentDocuments();
+            for(int i=0;i<8;++i) {
+                const auto path=burst.filePath(QString("cover-%1.pdf").arg(i));QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
+                auto workspace=std::make_shared<WorkspaceController>();workspace->openFile(QUrl::fromLocalFile(path));readers.append(std::move(workspace));
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(observer.recentDocuments().size(),8,10000);
+            const auto complete=[&] {for(const auto &entry:observer.recentDocuments())if(entry.toMap().value("coverKey").toString().isEmpty())return false;return true;};
+            QTRY_VERIFY_WITH_TIMEOUT(complete(),10000);
+            for(const auto &workspace:readers)QCOMPARE(workspace->activeReader()->completedRasters(),qulonglong(0));
+            observer.clearRecentDocuments();QCoreApplication::processEvents();QVERIFY(observer.recentDocuments().isEmpty());
+        }
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("recent-cover.pdf");
         QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         WorkspaceController workspace;workspace.clearRecentDocuments();workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();
