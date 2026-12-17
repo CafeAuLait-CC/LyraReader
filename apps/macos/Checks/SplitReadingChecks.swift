@@ -337,9 +337,15 @@ extension ReaderChecks {
                 && harness.paneFrame(.primary) != nil
                 && harness.paneFrame(.secondary) != nil
         }
+        try await harness.waitForLayout("Focus Mode hides the shared document header") {
+            harness.allViews(ReaderChromeMarkerView.self).allSatisfy {
+                $0.kind != .tabStrip && $0.kind != .toolbar
+            }
+        }
         harness.state.exitFocusReadingMode()
         try await harness.waitForLayout("leaving Focus Mode restores the split's normal chrome") {
             !harness.state.focusReadingMode && harness.session.split != nil
+                && harness.allViews(ReaderChromeMarkerView.self).contains { $0.kind == .tabStrip }
         }
 
         // Closing the split restores the single pane and the pre-split window range.
