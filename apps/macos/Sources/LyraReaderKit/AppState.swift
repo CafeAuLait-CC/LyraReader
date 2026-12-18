@@ -433,6 +433,12 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
         didSet { dismissals.set(.search, visible: searchSidebarVisible) }
     }
     @Published public var showDocumentInformation = false
+    @Published public var showFileReduction = false
+
+    public var canReduceFileSize: Bool {
+        canFlattenDocument && !documentSignature.signed && !contentCommandInFlight
+            && !hasPendingAnnotationWrite && document?.url != nil && !showFileReduction
+    }
     // ── Form filling and document properties ───────────────────────────────────
     /// The AcroForm fields and facts read from the open document.
     @Published public private(set) var formInfo: FormInfo = .empty

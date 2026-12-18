@@ -58,6 +58,9 @@ development notes. In-place body-text editing and full content editing have sepa
 - **Annotate** — four sliding tool rows (Annotate, Edit, Fill & Sign, Export) with a contextual
   inspector; markup, ink, shapes, sticky notes, text boxes, stamps and image signatures, undo,
   crash recovery and verified writes into the original PDF.
+- **Reduce file size on macOS** — choose File → Reduce File Size… to preview a smaller copy.
+  Lossless preserves image samples and merges identical images. High, Medium and Low target
+  300, 150 and 72 ppi for eligible RGB images. Save As writes the previewed copy.
 - **Quit safely** — Save All / Discard All / Cancel across every window; resolved drafts are not
   restored, while a crash or SIGTERM still offers recovery.
 - **Edit pages** — rotate, delete, reorder, insert, extract, merge, split; redaction via

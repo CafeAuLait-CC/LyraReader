@@ -71,6 +71,8 @@ mod page_ops;
 #[cfg(feature = "pdfium")]
 mod redaction;
 #[cfg(feature = "pdfium")]
+pub mod reduction;
+#[cfg(feature = "pdfium")]
 mod rewrite;
 #[cfg(feature = "pdfium")]
 mod signature;
