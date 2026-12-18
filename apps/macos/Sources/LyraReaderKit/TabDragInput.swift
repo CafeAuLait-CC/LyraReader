@@ -41,6 +41,15 @@ final class TabDragInputView: NSView {
         return close.contains(local) ? nil : self
     }
 
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let state, let tabID, let window, !coordinator.isDragging else { return nil }
+        let anchor = NSRect(origin: window.convertPoint(toScreen: event.locationInWindow), size: .zero)
+        LyraReaderMenuPresenter.shared.show(
+            items: TabContextMenu.items(state: state, id: tabID), below: anchor, in: window,
+            owner: self, contextMenu: true, dismiss: {})
+        return nil
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let state, let tabID, state.tabs.contains(where: { $0.id == tabID }), let window else { return }
         if coordinator.isDragging { coordinator.cancelDrag(); coordinator.endDrag() }

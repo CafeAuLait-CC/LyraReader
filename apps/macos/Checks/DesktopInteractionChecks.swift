@@ -1,6 +1,16 @@
 import AppKit
-import LyraReaderKit
+@testable import LyraReaderKit
 import Foundation
+
+private final class DefinitionProbe: NSView {
+    var term: String?
+    var baseline: NSPoint?
+
+    override func showDefinition(for attrString: NSAttributedString?, at textBaselineOrigin: NSPoint) {
+        term = attrString?.string
+        baseline = textBaselineOrigin
+    }
+}
 
 extension ReaderChecks {
     // MARK: - Desktop interaction: context menus and the sidebar's new-window drop (T2.12)
@@ -16,11 +26,132 @@ extension ReaderChecks {
     /// list becomes tabs, a refused file changes nothing and says why, and the sidebar's drop
     /// routes through the registry rather than through pixels.
     @MainActor static func desktopInteractionChecks(a: URL, b: URL, linkFixture: URL) async throws {
+        try await tabContextMenuChecks(fixture: b)
         try await canvasContextMenuChecks(a: a)
+        try await annotationClipboardChecks(fixture: b)
         try await linkContextMenuChecks(path: linkFixture)
         try await thumbnailContextMenuChecks(b: b)
         try await sidebarNewWindowDropChecks(a: a, b: b)
         try await existingDropHardeningChecks(a: a, b: b)
+    }
+
+    @MainActor private static func tabContextMenuChecks(fixture: URL) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let urls = try (0..<4).map { index in
+            let url = directory.appendingPathComponent("tab-\(index).pdf")
+            try FileManager.default.copyItem(at: fixture, to: url)
+            return url
+        }
+        let state = AppState(engine: try RustEngine())
+        require(state.openDocuments(urls) == 4, "tab menu fixtures open")
+        let ids = state.tabs.map(\.id)
+        var revealed: URL?
+        let menu = TabContextMenu.items(state: state, id: ids[1]) { revealed = $0 }
+        menu.first { $0.title == "Show in Finder" }?.action()
+        require(revealed == urls[1] && state.activeTabID == ids[3],
+                "Show in Finder targets the background tab without selecting it")
+        state.closeTab(0)
+        menu.first { $0.title == "Close Tab" }?.action()
+        require(state.tabs.map(\.id) == Array(ids.suffix(2)) && state.activeTabID == ids[3],
+                "Close Tab follows the clicked tab even when indices shift")
+        require(state.addBookmarkAtCurrentPage() && state.newTab(url: urls[0])
+                    && state.addBookmarkAtCurrentPage() && state.newTab(url: urls[1]),
+                "two dirty tabs and a clean tab surround the survivor")
+        let keep = TabContextMenu.items(state: state, id: ids[2])
+        keep.first { $0.title == "Close Other Tabs" }?.action()
+        require(state.contentCloseRequested && state.activeTabID == ids[3],
+                "Close Other Tabs asks before closing an unsaved background tab")
+        state.cancelContentClose()
+        require(state.tabs.count == 4 && state.hasUnsavedDocumentChanges,
+                "cancelling keeps pending tabs and edits")
+        keep.first { $0.title == "Close Other Tabs" }?.action()
+        state.discardContentAndClose()
+        try await eventually("the next dirty tab gets its own confirmation") {
+            state.contentCloseRequested && state.document?.url == urls[0]
+        }
+        state.saveContentAndClose()
+        try await eventually("saving completes the batch and activates only the clicked tab") {
+            state.tabs.map(\.id) == [ids[2]] && state.activeTabID == ids[2]
+        }
+        require(TabContextMenu.items(state: state, id: ids[2]).last?.enabled == false,
+                "Close Other Tabs is disabled for a single tab")
+    }
+
+    @MainActor private static func annotationClipboardChecks(fixture: URL) async throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let state = AppState(engine: try RustEngine())
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("objects-\(UUID()).pdf")
+        try FileManager.default.copyItem(at: fixture, to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        state.setViewportSize(CGSize(width: 700, height: 2000))
+        require(state.open(url: url), "object clipboard fixture opens")
+        guard let page = state.canvasPageFrames.first(where: { $0.index == 1 }),
+              let image = TypedSignatureRenderer.pngData(name: "Test") else {
+            fail("missing clipboard fixture page or test image")
+        }
+        let center = CGPoint(x: 250, y: 300)
+        let target = CGPoint(x: page.leftPt + center.x, y: page.topPt + center.y)
+        require(state.placeStickyNote(page: 0, at: center), "clipboard note is placed")
+        state.updateEditingText("Sticky")
+        require(state.commitTextEditing() && state.placeTextBox(page: 0, at: center),
+                "clipboard text box is placed")
+        state.updateEditingText("Text")
+        let drawn = DrawnSignature(strokes: [[.zero, CGPoint(x: 1, y: 0.5)]], aspect: 4)
+        require(state.commitTextEditing()
+                && state.addDrawnSignature(drawn, page: 0, center: center)
+                && state.addStampAnnotation(page: 0, style: .approved, center: center)
+                && state.addSignatureAnnotation(page: 0, imageData: image, center: center)
+                && state.addPictureAnnotation(page: 0, imageData: image, center: center)
+                && state.addGeometryAnnotation(kind: .arrow, page: 0, lineStart: center,
+                                               lineEnd: CGPoint(x: 300, y: 320)),
+                "clipboard fixtures cover drawn signatures, stamps, images and lines")
+        let originals = state.annotations
+        for object in originals {
+            state.selectAnnotation(object.id)
+            require(state.copyAnnotation(to: board) && state.pasteAnnotation(at: target, from: board),
+                    "paste \(object.kind) on another page")
+            let copy = state.annotations.last!
+            require(copy.id != object.id && copy.fileIdentity == nil && copy.page == 1
+                    && state.selectedAnnotationID == copy.id && copy.kind == object.kind
+                    && copy.note == object.note && copy.color == object.color
+                    && copy.fontSize == object.fontSize && copy.stampStyle == object.stampStyle
+                    && copy.imageData == object.imageData && copy.strokeWidth == object.strokeWidth
+                    && copy.geometryBounds?.size == object.geometryBounds?.size,
+                    "the new independent object preserves appearance and contents")
+            state.undo()
+            require(state.annotations == originals, "one undo removes only the pasted object")
+        }
+        let stamp = originals.first { $0.kind == .stamp }!
+        state.selectAnnotation(stamp.id)
+        require(state.copyAnnotation(to: board)
+                && state.pasteAnnotationFromKeyboard(pointer: target, from: board)
+                && state.pasteAnnotationFromKeyboard(pointer: target, from: board)
+                && state.annotations.last?.shapeRect?.midX == center.x + 12,
+                "repeated keyboard paste offsets identical stamps")
+        state.undo()
+        let output = url.deletingPathExtension().appendingPathExtension("saved.pdf")
+        defer { try? FileManager.default.removeItem(at: output) }
+        let saved = await state.saveAnnotatedCopy(to: output)
+        require(saved, "the pasted stamp is writable alongside its source")
+        let reopened = AppState(engine: try RustEngine())
+        reopened.setViewportSize(CGSize(width: 700, height: 2000))
+        require(reopened.open(url: output), "the annotated copy reopens")
+        try await eventually("both independent stamps survive saving and reopening") {
+            Set(reopened.documentAnnotations.filter { $0.stampStyle == "approved" }.map(\.page)) == [0, 1]
+        }
+        require(reopened.copyAnnotation(at: target, to: board) && reopened.annotations.isEmpty
+                && !reopened.hasUnsavedDocumentChanges,
+                "copying a PDF-owned object does not adopt or dirty it")
+        require(reopened.pasteAnnotation(at: target, from: board)
+                && reopened.annotations.count == 1 && reopened.annotations[0].fileIdentity == nil,
+                "pasting a saved object never edits its PDF source")
+        board.clearContents()
+        board.setString("plain text", forType: .string)
+        require(!state.pasteAnnotation(at: target, from: board),
+                "a new system copy supersedes the reader clipboard")
     }
 
     // MARK: Canvas context menu
@@ -52,7 +183,8 @@ extension ReaderChecks {
         //    present because the pointer is over a page.
         let noSelection = CanvasContextMenu.items(state: state, at: point)
         let textActions: [CanvasContextMenuAction] = [
-            .copySelection, .highlightSelection, .addNoteToSelection,
+            .copySelection, .lookUpSelection, .findSelection, .highlightSelection, .underlineSelection,
+            .strikeoutSelection, .addNoteToSelection, .translateSelection,
         ]
         require(!noSelection.contains { textActions.contains($0.action) },
                 "a canvas menu with no selection offers no copy/highlight/note item")
@@ -67,7 +199,36 @@ extension ReaderChecks {
             return false
         }, "a right-click on a page offers page extraction")
 
-        // 2. A selection: the three text commands are there and enabled.
+        let blank = CGPoint(x: placement.leftPt + 100, y: placement.topPt + 400)
+        let gutter = CGPoint(x: placement.leftPt - 8, y: blank.y)
+        let offPage = CanvasContextMenu.items(state: state, at: gutter).map(\.action)
+        require(offPage == [.stickyNote, .textBox, .pen, .find, .fitWidth, .fitPage, .focusMode],
+                "gutters offer tools and reading controls without page operations")
+        for (action, tool) in [(CanvasContextMenuAction.stickyNote, AnnotationTool.note),
+                               (.textBox, .textBox), (.pen, .pen)] {
+            require(CanvasContextMenu.perform(action, state: state, at: gutter)
+                    && state.annotationTool == tool && state.annotationToolsVisible,
+                    "off-page tool arms without placing a mark")
+        }
+        let count = state.annotations.count
+        for (action, kind) in [(CanvasContextMenuAction.stickyNote, AppState.Annotation.Kind.stickyNote),
+                               (.textBox, .textBox)] {
+            require(CanvasContextMenu.perform(action, state: state, at: blank)
+                    && state.editingAnnotation?.kind == kind
+                    && state.editingAnnotation?.shapeRect?.contains(CGPoint(x: 100, y: 400)) == true,
+                    "on-page tool opens the editor at the pointer")
+            state.cancelTextEditing()
+            require(state.annotations.count == count, "cancelling leaves no blank mark")
+        }
+        require(CanvasContextMenu.perform(.bookmark, state: state, at: blank)
+                && state.bookmarks.contains { $0.page == 0 && $0.yPt == 400 },
+                "Add Bookmark Here uses the clicked page position")
+        require(CanvasContextMenu.perform(.focusMode, state: state, at: gutter)
+                && state.focusReadingMode && CanvasContextMenu.perform(.find, state: state, at: gutter)
+                && !state.focusReadingMode && state.searchFocusRequested,
+                "Find from a blank margin reveals the search field in focus mode")
+
+        // 2. A selection: the text commands are there and enabled.
         //
         // A drag, not a bare press: the first character of the fixture may sit under a mark
         // left by an earlier check in the full suite, and a plain press on a mark is a pending
@@ -95,6 +256,28 @@ extension ReaderChecks {
             require(item.isEnabled, "\(item.title) is enabled when there is a selection")
         }
 
+        let probe = DefinitionProbe(frame: NSRect(x: 0, y: 0, width: 700, height: 800))
+        let selection = state.selection
+        guard let term = state.selectedPassageText,
+              let line = state.selectionLine(at: point),
+              CanvasContextMenu.lookUpSelection(state: state, at: point, in: probe),
+              let baseline = probe.baseline else { fail("the selection reaches macOS Look Up") }
+        require(withSelection.contains { $0.title == "Look Up “\(term)”" }
+                && probe.term == term && state.selection == selection,
+                "Look Up sends the selected word to AppKit and keeps it selected")
+        require(abs(baseline.x - line.minX) < 0.01
+                && (line.minY...line.maxY).contains(probe.bounds.height - baseline.y),
+                "the definition baseline is on the clicked line in AppKit coordinates")
+        let outside = CanvasContextMenu.items(state: state, at: blank).map(\.action)
+        require(outside.contains(.stickyNote) && !outside.contains(.copySelection)
+                && !outside.contains(.lookUpSelection),
+                "an existing selection does not obscure the blank-area tools")
+        require(CanvasContextMenu.perform(.underlineSelection, state: state, at: point)
+                && state.annotations.last?.kind == .underline
+                && CanvasContextMenu.perform(.strikeoutSelection, state: state, at: point)
+                && state.annotations.last?.kind == .strikeout,
+                "the additional text markup commands use the selection")
+
         // 3. The commands are the existing ones: a highlight and a note land in the same
         //    `AppState.annotations` the toolbar writes, with the reader's note text.
         let highlightsBefore = state.annotations.count
@@ -119,7 +302,7 @@ extension ReaderChecks {
                 "the menu's copy command puts the selected text on the pasteboard")
 
         // 4. The AppKit menu is built from the same items, disables AppKit's auto-enabling, and
-        //    has no dead entries; a point outside every page has no menu at all.
+        //    has no dead entries.
         guard let menu = CanvasContextMenu.menu(
             state: state, at: point
         ) else { fatalError("FAIL: the canvas menu is missing where the page is") }
@@ -128,10 +311,24 @@ extension ReaderChecks {
                 "every item in the canvas menu is usable")
         require(menu.items.contains { $0.title == "Copy Selection" },
                 "the built menu carries the selection commands")
-        state.clearSelection()
-        require(CanvasContextMenu.menu(
-            state: state, at: CGPoint(x: -500, y: -500)
-        ) == nil, "a right-click away from every page offers no menu")
+        let query = state.selectedPassageText
+        require(CanvasContextMenu.perform(.findSelection, state: state, at: point)
+                && state.searchQuery == query && state.searchSidebarVisible,
+                "Find Selection searches the current document")
+        state.clearSearch()
+        require(CanvasContextMenu.menu(state: state, at: gutter) != nil,
+                "the canvas builds a menu even outside the paper")
+
+        require(state.placeStickyNote(page: 0, at: CGPoint(x: 100, y: 400))
+                && state.commitTextEditing(), "a sticky note is available for object copy")
+        let destination = CGPoint(x: blank.x + 100, y: blank.y + 100)
+        require(CanvasContextMenu.items(state: state, at: blank).contains { $0.action == .copyAnnotation }
+                && CanvasContextMenu.perform(.copyAnnotation, state: state, at: blank)
+                && CanvasContextMenu.items(state: state, at: destination).contains { $0.action == .pasteAnnotation }
+                && CanvasContextMenu.perform(.pasteAnnotation, state: state, at: destination)
+                && state.annotations.last?.shapeRect?.midX == 200
+                && state.annotations.last?.shapeRect?.midY == 500,
+                "the context menu copies the hit object and pastes at the new page point")
 
         // 5. No document: no page command at all.
         let emptyState = AppState(engine: try RustEngine())
@@ -149,7 +346,7 @@ extension ReaderChecks {
 
         let links = try await engine.links(0)
         guard let placement = state.canvasPageFrames.first(where: { $0.index == 0 }),
-            let link = links.first
+            let link = links.first(where: { $0.uri != nil })
         else { fatalError("FAIL: the link fixture has no link on page 1") }
 
         let linkBox = CGRect(x: link.xPt, y: link.yPt, width: link.widthPt, height: link.heightPt)
@@ -167,12 +364,11 @@ extension ReaderChecks {
         require(overLink.contains { $0.action == .openLink && $0.isEnabled },
                 "the link item appears when the pointer is over a link")
 
+        require(overLink.contains { $0.action == .copyLink },
+                "external links offer Copy Link")
+
         // Find a point on the same page outside every link box.
         var freePoint: CGPoint?
-        let pageBox = CGRect(
-            x: placement.leftPt, y: placement.topPt,
-            width: placement.widthPt, height: placement.heightPt
-        )
         outer: for y in stride(from: 4.0, to: placement.heightPt - 4, by: 8) {
             for x in stride(from: 4.0, to: placement.widthPt - 4, by: 8) {
                 let local = CGPoint(x: x, y: y)

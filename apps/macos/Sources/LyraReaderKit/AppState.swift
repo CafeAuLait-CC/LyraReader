@@ -664,9 +664,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     @Published public private(set) var rasterRedactionPrompt: RasterRedactionPrompt?
     private var pendingRasterRedaction: (command: ContentCommandRecord, page: Int, label: String)?
     private var contentRecoveryCommand: (command: ContentCommandRecord, page: Int, url: URL?)?
-    private var pendingContentClose: Int?
+    private var pendingContentClose: UUID?
     var commitContentText: (() -> Void)?
-    private var pendingWindowCloseAction: (() -> Void)?
+    private var pendingCloseContinuation: (() -> Void)?
     private var contentEditTask: Task<Bool,Never>?
     private var contentLoadToken = UUID()
 
@@ -6529,8 +6529,48 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return placed
     }
 
-    /// The one commit path for a placed stamp or signature: one cache write, then one undo step.
-    private func appendPlacedArtwork(_ annotation: Annotation) -> Bool {
+    /// Paste preserves page-space dimensions, but never the source PDF identity or thread.
+    func placeCopy(of source: Annotation, page: Int, at center: CGPoint) -> Bool {
+        guard let url = document?.url, source.kind.isPlacement,
+              let bounds = source.shapeRect ?? source.geometryBounds,
+              let box = placementBox(page: page, size: bounds.size, center: center) else { return false }
+        guard box.size == bounds.size else {
+            lastError = "The copied annotation is larger than this page."
+            return false
+        }
+        guard commitTextEditing() else { return false }
+        if annotationsURL == nil { loadAnnotations(for: url) }
+        let moved = source.translated(by: box.minX - bounds.minX, dy: box.minY - bounds.minY)
+        let copy = Annotation(
+            id: UUID(), kind: moved.kind, page: page, start: 0, end: 0,
+            color: moved.color, note: moved.note, createdAt: Date(),
+            inkPaths: moved.inkPaths, shapeRect: moved.shapeRect,
+            lineStart: moved.lineStart, lineEnd: moved.lineEnd, strokeWidth: moved.strokeWidth,
+            fontSize: moved.fontSize, textAlignment: moved.textAlignment,
+            stampStyle: moved.stampStyle, imageData: moved.imageData)
+        cancelRegionSelection()
+        cancelActiveAnnotationTool()
+        closeDocumentNote()
+        clearSelection()
+        selectedDocumentAnnotationID = nil
+        return appendPlacedArtwork(copy, pasted: true)
+    }
+
+    /// With the pointer outside the paper, use the largest visible page segment.
+    var visiblePastePoint: CGPoint? {
+        let viewport = visibleContentRect(viewportHeight: viewportHeightContentPt)
+        let regions = canvasPageSegments.map {
+            CGRect(x: $0.leftPt, y: $0.topPt, width: $0.widthPt, height: $0.heightPt)
+                .intersection(viewport)
+        }
+        guard let rect = regions.filter({ !$0.isEmpty }).max(by: {
+            $0.width * $0.height < $1.width * $1.height
+        }) else { return nil }
+        return CGPoint(x: rect.midX, y: rect.midY)
+    }
+
+    /// Commit one placement as a single cache write and undo step.
+    private func appendPlacedArtwork(_ annotation: Annotation, pasted: Bool = false) -> Bool {
         guard validateNewAnnotation(annotation), annotation.hasValidGeometry else { return false }
         var updated = annotations
         updated.append(annotation)
@@ -6542,7 +6582,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         selectedAnnotationID = annotation.id
         refreshSelectionOverlay()
         reloadVisiblePages()
-        if annotation.kind == .stamp {
+        if pasted {
+            statusMessage = "Pasted annotation"
+        } else if annotation.kind == .stamp {
             statusMessage = "Placed a stamp"
         } else if annotation.stampStyle == "image" {
             statusMessage = "Placed a picture"
@@ -14037,9 +14079,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return false
     }
 
-    /// Expands a fixed-size paper beside the clicked glyph without moving the document.
-    @discardableResult
-    public func openDocumentNote(at point: CGPoint) -> Bool {
+    func documentNoteHit(at point: CGPoint) -> DocumentAnnotation? {
         if let hit = pagePoint(atContentPoint: point) {
             let local = hit.point
             // Backwards, so the note drawn last — the one the reader can see on top — wins.
@@ -14056,17 +14096,21 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 let hit = noteHitRect(CGRect(x: box.xPt, y: box.yPt, width: box.widthPt, height: box.heightPt))
                 guard hit.contains(local) else { continue }
 
-                // A single click opens the file's own note paper, exactly as before: reading
-                // somebody's note must not silently rewrite it. Clicking the paper's body
-                // explicitly adopts it for editing.
-                showDocumentNote(annotation)
-                FileHandle.standardError.write(
-                    Data("lyra-reader-annot: opened note \(annotation.id) (\(annotation.drawing.rawValue)) on page \(annotation.page + 1)\n".utf8)
-                )
-                return true
+                return annotation
             }
         }
-        return false
+        return nil
+    }
+
+    /// Expands a fixed-size paper beside the clicked glyph without adopting the annotation.
+    @discardableResult
+    public func openDocumentNote(at point: CGPoint) -> Bool {
+        guard let annotation = documentNoteHit(at: point) else { return false }
+        showDocumentNote(annotation)
+        FileHandle.standardError.write(
+            Data("lyra-reader-annot: opened note \(annotation.id) (\(annotation.drawing.rawValue)) on page \(annotation.page + 1)\n".utf8)
+        )
+        return true
     }
 
     /// How far outside a note's own box a click still counts as hitting it, in points.
@@ -15439,16 +15483,60 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         FileHandle.standardError.write(Data("lyra-reader-tabs: \(message)\n".utf8))
     }
 
+    /// Resolve dirty documents first. A cancelled sheet leaves all still-open tabs alone.
+    /// Capture the original set so tabs opened while a save is running are never swept up.
+    func closeOtherTabs(keeping id: UUID) {
+        let others = Set(tabs.map(\.id)).subtracting([id])
+        closeOtherTabs(keeping: id, candidates: others)
+    }
+
+    private func closeOtherTabs(keeping id: UUID, candidates: Set<UUID>) {
+        guard containsTab(id: id), pendingContentClose == nil else { return }
+        if deferContentTransition({ [weak self] in
+            self?.closeOtherTabs(keeping: id, candidates: candidates)
+        }) { return }
+
+        if let dirty = tabs.indices.first(where: {
+            candidates.contains(tabs[$0].id) && tabHasUnsavedChanges($0)
+        }) {
+            let closingID = tabs[dirty].id
+            closeTab(dirty)
+            guard contentCloseRequested, activeTabID == closingID else { return }
+            pendingCloseContinuation = { [weak self] in
+                // Let SwiftUI finish dismissing the previous confirmation first.
+                DispatchQueue.main.async {
+                    guard let self, !self.containsTab(id: closingID) else { return }
+                    self.closeOtherTabs(keeping: id, candidates: candidates)
+                }
+            }
+            return
+        }
+
+        // Activate the survivor before removing clean tabs to avoid loading every neighbour.
+        guard let kept = tabs.firstIndex(where: { $0.id == id }) else { return }
+        selectTab(kept)
+        guard activeTabID == id else { return }
+        for index in tabs.indices.reversed() where candidates.contains(tabs[index].id) {
+            closeTab(index)
+        }
+    }
+
     public func closeTab(_ index: Int) {
         guard tabs.indices.contains(index) else { return }
-        if deferContentTransition({[weak self] in self?.closeTab(index)}) {return}
+        let id = tabs[index].id
+        if deferContentTransition({ [weak self] in
+            guard let self, let current = self.tabs.firstIndex(where: { $0.id == id }) else { return }
+            self.closeTab(current)
+        }) { return }
         if index != activeTabIndex, tabHasUnsavedChanges(index) {
             selectTab(index)
             guard activeTabIndex == index else { return }
         }
         if index == activeTabIndex, hasUnsavedDocumentChanges {
             flushPendingWrites()
-            pendingContentClose=index;contentCloseRequested=true;return
+            pendingContentClose = id
+            contentCloseRequested = true
+            return
         }
         if index == activeTabIndex {
             finishRegionCardsForDocumentSwitch(reason: "Tab closed. The region conversation was moved to Region questions.")
@@ -17855,6 +17943,27 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return rects.count
     }
 
+    /// The selected line under the pointer, in top-left canvas coordinates. Use the same
+    /// line for menu hit testing and the macOS definition popup, even across a page tear.
+    func selectionLine(at point: CGPoint) -> CGRect? {
+        guard !selectionCoveragePending, let hit = pagePoint(atContentPoint: point),
+              let fragment = selection?.fragment(on: hit.page) else { return nil }
+        let rects = selectionRects(page: hit.page, range: fragment.range, excluding: fragment.excluded)
+        if let line = rects.first(where: { $0.contains(hit.point) }) {
+            return viewRect(local: line, onPage: hit.page)
+        }
+        // Include the leading between adjacent selected lines, but not a column gutter.
+        for (upper, lower) in zip(rects, rects.dropFirst()) {
+            guard upper.maxY <= hit.point.y, hit.point.y <= lower.minY,
+                  lower.minY - upper.maxY <= max(upper.height, lower.height),
+                  hit.point.x >= max(upper.minX, lower.minX),
+                  hit.point.x <= min(upper.maxX, lower.maxX) else { continue }
+            let closest = hit.point.y - upper.maxY < lower.minY - hit.point.y ? upper : lower
+            return viewRect(local: closest, onPage: hit.page)
+        }
+        return nil
+    }
+
     /// Range→line boxes from the prepared Rust cache, with the Swift parity model as fallback.
     private func selectionRects(
         page: Int,
@@ -19509,7 +19618,7 @@ extension AppState {
     public func cancelContentClose() {
         contentCloseRequested = false
         pendingContentClose = nil
-        pendingWindowCloseAction = nil
+        pendingCloseContinuation = nil
     }
 
     /// Called by the native red close button. Continue through the same document close sheet
@@ -19519,14 +19628,17 @@ extension AppState {
             if self?.prepareWindowClose(continueClosing: continueClosing) == true { continueClosing() }
         }) { return false }
         guard let dirty = tabs.indices.first(where: { tabHasUnsavedChanges($0) }) else { return true }
-        pendingWindowCloseAction = continueClosing
         closeTab(dirty)
+        if contentCloseRequested { pendingCloseContinuation = continueClosing }
         return false
     }
 
     public func discardContentAndClose() {
-        guard let index = pendingContentClose else { return }
-        let continueClosing = pendingWindowCloseAction
+        guard let id = pendingContentClose, activeTabID == id, let index = activeTabIndex else {
+            cancelContentClose()
+            return
+        }
+        let continueClosing = pendingCloseContinuation
         cancelContentClose()
         discardPageEdits()
         flushPendingWrites()
@@ -19550,9 +19662,13 @@ extension AppState {
         continueClosing?()
     }
     public func saveContentAndClose() {
-        guard let index = pendingContentClose else { return }
+        guard let id = pendingContentClose, activeTabID == id else {
+            cancelContentClose()
+            return
+        }
         guard !closeRequiresReview else { reviewChangesBeforeClosing(); return }
-        contentCloseRequested = false
+        let continueClosing = pendingCloseContinuation
+        cancelContentClose()
         var destination: URL?
         let readOnly = isReadOnlyDocument
         // The original the drafts belong to, captured before a Save Edited Copy may switch the
@@ -19566,7 +19682,7 @@ extension AppState {
             destination = url
         }
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.activeTabID == id else { return }
             let saved: Bool
             if let destination {
                 // Route through the same copy writers as Save As: page/content edits first (they
@@ -19579,7 +19695,7 @@ extension AppState {
             } else {
                 saved = await saveDocumentToOriginal()
             }
-            guard saved else { return }
+            guard saved, activeTabID == id, let current = activeTabIndex else { return }
             if readOnly, let readOnlyOriginal {
                 // The copy now holds the changes. Record the same resolved-quit handshake the
                 // quit prompt uses, so opening the original later cannot restore the drafts that
@@ -19602,10 +19718,7 @@ extension AppState {
                 statusMessage = "Changes remain unsaved · the document is still open"
                 return
             }
-            let continueClosing = pendingWindowCloseAction
-            pendingWindowCloseAction = nil
-            pendingContentClose = nil
-            closeTab(index)
+            closeTab(current)
             continueClosing?()
         }
     }

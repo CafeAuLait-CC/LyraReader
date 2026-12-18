@@ -97,6 +97,11 @@ extension ReaderChecks {
         require(!third.mouseDownCanMoveWindow, "tab whitespace cannot start an AppKit window drag")
         let first = try await surface(ids[0], host: hosts[0])
         let clickStart = point(first, x: first.bounds.width - 40)
+        first.rightMouseDown(with: event(.rightMouseDown, view: first, screen: clickStart))
+        require(windows[0].childWindows?.contains { $0.accessibilityLabel() == "Document commands" } == true
+                && source.activeTabID == ids[2] && !coordinator.isDragging,
+                "right-clicking a background tab opens its menu without selecting or dragging")
+        LyraReaderMenuPresenter.shared.dismiss(owner: first)
         drag(first, from: clickStart, to: CGPoint(x: clickStart.x + 1, y: clickStart.y))
         require(source.activeTabIndex == 0 && source.tabs.map(\.id) == ids,
                 "a padding click with slight pointer movement selects without starting a drag")

@@ -66,12 +66,26 @@ extension ReaderSession {
 
     // Handle Find before AppKit's standard Find submenu or the field editor.
     // Only intercept plain Command shortcuts dispatched to this reader window.
-    func consumeReaderKey(_ event: NSEvent) -> Bool {
+    func consumeReaderKey(_ event: NSEvent, pasteboard: NSPasteboard = .general) -> Bool {
         guard event.type == .keyDown, let window, event.window === window,
               window.attachedSheet == nil else { return false }
         let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
         guard modifiers == .command else { return consumeReaderEscape(event) }
-        switch event.charactersIgnoringModifiers?.lowercased() {
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        switch key {
+        case "c", "v":
+            let reader = commandState
+            guard let canvas = reader.attachedCanvas, canvas.window === window,
+                  !(window.firstResponder is NSText), !(window.firstResponder is ContentEditorView),
+                  !reader.contentEditEnabled, !reader.pageOverviewVisible,
+                  reader.formFocusedFieldID == nil else { return false }
+            if key == "c" {
+                guard reader.selection == nil else { return false }
+                return reader.copyAnnotation(to: pasteboard)
+            }
+            guard reader.pasteAnnotationFromKeyboard(pointer: canvas.pointerContentPoint,
+                                                     from: pasteboard) else { return false }
+            window.makeFirstResponder(canvas)
         case "f" where commandState.document != nil:
             commandState.focusDocumentSearch()
         case "w":

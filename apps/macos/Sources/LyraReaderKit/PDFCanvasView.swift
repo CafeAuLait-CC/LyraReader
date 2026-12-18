@@ -1124,8 +1124,13 @@ public final class MetalCanvasView: NSView {
 
     // MARK: - Pointer
 
-    /// Converts an event location into content points (origin at the first page's top-left,
-    /// one unit per PDF point, independent of the zoom), which is the space the shell thinks in.
+    /// Keyboard paste can use the pointer even without a preceding mouse event.
+    var pointerContentPoint: CGPoint? {
+        guard let window else { return nil }
+        let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return visibleRect.contains(local) ? contentPoint(forViewPoint: local) : nil
+    }
+
     private func contentPoint(for event: NSEvent) -> CGPoint {
         contentPoint(forViewPoint: convert(event.locationInWindow, from: nil))
     }
@@ -1621,6 +1626,8 @@ public final class MetalCanvasView: NSView {
            let key = event.charactersIgnoringModifiers?.lowercased() {
             switch key {
             case "c":
+                guard window?.firstResponder === self,
+                      event.modifierFlags.intersection([.shift, .option, .control]).isEmpty else { return false }
                 onCopy?()
                 return true
             case "z":
