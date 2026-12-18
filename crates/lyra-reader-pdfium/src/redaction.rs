@@ -1335,7 +1335,7 @@ impl PathBox {
     }
 }
 
-fn compose(outer: [f64; 6], inner: [f64; 6]) -> [f64; 6] {
+pub(crate) fn compose(outer: [f64; 6], inner: [f64; 6]) -> [f64; 6] {
     [
         outer[0] * inner[0] + outer[2] * inner[1],
         outer[1] * inner[0] + outer[3] * inner[1],
@@ -1440,7 +1440,7 @@ fn page_resource_dicts(document: &Document, page_id: ObjectId) -> Vec<&Dictionar
     dictionaries
 }
 
-fn page_resources(document: &Document, page_id: ObjectId) -> Option<&Dictionary> {
+pub(crate) fn page_resources(document: &Document, page_id: ObjectId) -> Option<&Dictionary> {
     page_resource_dicts(document, page_id).into_iter().next()
 }
 
@@ -2838,7 +2838,7 @@ fn raster_row_bytes(stride: usize, width: std::ffi::c_int) -> Result<usize> {
     Ok(row_bytes)
 }
 
-fn matrix_operands(operands: &[Object]) -> Option<[f64; 6]> {
+pub(crate) fn matrix_operands(operands: &[Object]) -> Option<[f64; 6]> {
     let values: Vec<f64> = operands.iter().filter_map(number).collect();
     if values.len() < 6 {
         return None;

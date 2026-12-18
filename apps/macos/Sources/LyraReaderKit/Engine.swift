@@ -2095,6 +2095,9 @@ public protocol PDFEngine: AnyObject {
     func replaceWithFilledForm(_ values: [FormFieldValue]) async throws -> FormSaveReport
     /// The name to offer for a filled copy: `<name> (filled).pdf`.
     func suggestedFilledCopyURL(for url: URL) -> URL
+    func prepareReduction(_ quality: ReductionQuality) async throws -> ReductionPreview
+    func saveReducedCopy(_ preview: ReductionPreview, to url: URL) async throws
+
     /// Writes a **new** flattened PDF at `url`: annotation appearances and filled form widgets
     /// are painted into the page content, then the annotation tree and the `/AcroForm` entry are
     /// removed. The open document and the source file are never modified (a signed document is
@@ -2454,6 +2457,14 @@ public extension PDFEngine {
 
     func suggestedFilledCopyURL(for url: URL) -> URL {
         Self.suggestedCopyURL(for: url, suffix: "filled")
+    }
+
+    func prepareReduction(_ quality: ReductionQuality) async throws -> ReductionPreview {
+        throw CocoaError(.featureUnsupported)
+    }
+
+    func saveReducedCopy(_ preview: ReductionPreview, to url: URL) async throws {
+        throw CocoaError(.featureUnsupported)
     }
 
     func flattenToCopy(to url: URL) async throws -> FlattenReport {
@@ -3647,6 +3658,25 @@ public final class RustEngine: PDFEngine {
             return Self.suggestedCopyURL(for: url, suffix: "filled")
         }
         return URL(fileURLWithPath: document.suggestedFilledCopyPath())
+    }
+
+    public func prepareReduction(_ quality: ReductionQuality) async throws -> ReductionPreview {
+        guard let document else { throw CocoaError(.fileNoSuchFile) }
+        return try await reductionWorker.preview(document, quality: quality)
+    }
+
+    private let reductionWorker = ReductionWorker()
+
+    public func saveReducedCopy(_ preview: ReductionPreview, to url: URL) async throws {
+        guard let document else { throw CocoaError(.fileNoSuchFile) }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            rasterQueue.async {
+                continuation.resume(with: Result {
+                    try document.saveReducedCopy(preview: preview, destination: url.path)
+                })
+            }
+        }
+        invalidateCachedCopy(at: url)
     }
 
     public func flattenToCopy(to url: URL) async throws -> FlattenReport {

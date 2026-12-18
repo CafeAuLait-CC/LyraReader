@@ -828,6 +828,11 @@ struct ReaderChecks {
             print("Annotation export checks passed")
             return
         }
+        if CommandLine.arguments.contains("--check-reduction") {
+            let sample = CommandLine.arguments.dropFirst(2).first.map { URL(fileURLWithPath: $0) }
+            try await reductionChecks(sample: sample)
+            return
+        }
         // "Export as Flattened Copy" on its own (`LyraReaderChecks --check-flatten .`).
         if CommandLine.arguments.contains("--check-flatten") {
             let root = checkRoot(CommandLine.arguments.dropFirst(2).first)
@@ -1331,6 +1336,9 @@ struct ReaderChecks {
             }),
             ("annotation-export", {
                 try await annotationExportChecks(root: root)
+            }),
+            ("reduce-file-size", {
+                try await reductionChecks()
             }),
             ("flatten-copy", {
                 try await flattenChecks(root: root)
