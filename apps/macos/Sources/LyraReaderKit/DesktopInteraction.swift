@@ -1,6 +1,33 @@
 import AppKit
 import Foundation
 
+// MARK: - Document tab context menu
+
+@MainActor
+enum TabContextMenu {
+    static func items(
+        state: AppState, id: UUID,
+        reveal: @escaping (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+    ) -> [LyraReaderMenuItem] {
+        guard state.containsTab(id: id) else { return [] }
+        return [
+            LyraReaderMenuItem("Show in Finder", icon: "folder") { [weak state] in
+                guard let tab = state?.tabs.first(where: { $0.id == id }) else { return }
+                reveal(tab.url)
+            },
+            .separator("close"),
+            LyraReaderMenuItem("Close Tab", icon: "xmark") { [weak state] in
+                guard let state, let index = state.tabs.firstIndex(where: { $0.id == id }) else { return }
+                state.closeTab(index)
+            },
+            LyraReaderMenuItem("Close Other Tabs", icon: "rectangle.stack.badge.minus",
+                               enabled: state.tabs.count > 1) { [weak state] in
+                state?.closeOtherTabs(keeping: id)
+            },
+        ]
+    }
+}
+
 // MARK: - Page canvas context menu
 
 /// One command a right-click on the page offers.
@@ -10,11 +37,28 @@ import Foundation
 /// is the only place that turns a case into an `AppState` call, so a menu item cannot drift into
 /// a second implementation of copying, highlighting or page rotation.
 public enum CanvasContextMenuAction: Equatable, Sendable {
+    case copyAnnotation
+    case pasteAnnotation
     case copySelection
+    case lookUpSelection
+    case findSelection
     case highlightSelection
+    case underlineSelection
+    case strikeoutSelection
     case addNoteToSelection
     case translateSelection
     case openLink
+    case copyLink
+    case stickyNote
+    case textBox
+    case pen
+    case bookmark
+    case back
+    case forward
+    case find
+    case fitWidth
+    case fitPage
+    case focusMode
     case rotatePage(Int, clockwise: Bool)
     case extractPage(Int)
 }
@@ -34,69 +78,81 @@ public struct CanvasContextMenuItem: Equatable, Sendable {
 
 /// The page canvas' right-click menu, built from the reader's state and the right-click point.
 ///
-/// Grouping is the reader's mental model, top to bottom: what the menu can do to the text under
-/// the pointer, then where the link goes, then what it can do to the page. Empty groups are not
-/// emitted, so a right-click on the margin of a document with no selection offers the page
-/// operations alone, and a right-click in the gap between pages offers nothing (the caller then
-/// leaves AppKit's default menu alone).
+/// A selection owns only its highlighted rectangles. The rest of the canvas, including
+/// the gutters between pages, keeps the reading and annotation tools available.
 public enum CanvasContextMenu {
-    /// The menu's sections, in display order. Each section becomes one command group.
     @MainActor
     public static func sections(state: AppState, at point: CGPoint) -> [[CanvasContextMenuItem]] {
+        guard state.document != nil else { return [] }
+        func item(_ title: String, _ action: CanvasContextMenuAction) -> CanvasContextMenuItem {
+            CanvasContextMenuItem(title: title, action: action, isEnabled: true)
+        }
+
         var sections: [[CanvasContextMenuItem]] = []
+        let page = state.pageIndex(at: point)
+        var objects: [CanvasContextMenuItem] = []
+        if page != nil, state.movableAnnotation(at: point) != nil {
+            objects.append(item("Copy Object", .copyAnnotation))
+        }
+        if page != nil, state.canPasteAnnotation, AnnotationClipboard.read(from: .general) != nil {
+            objects.append(item("Paste Object", .pasteAnnotation))
+        }
+        if !objects.isEmpty { sections.append(objects) }
+        let selected = state.selectionLine(at: point) != nil
+        if selected {
+            var text = [item("Copy Selection", .copySelection)]
+            if let term = lookupTerm(state) {
+                let title = term.count <= 30 ? "Look Up “\(term)”" : "Look Up"
+                text.append(item(title, .lookUpSelection))
+            }
+            text.append(item("Find Selection in Document", .findSelection))
+            text.append(item(state.translationSelectionTitle, .translateSelection))
+            sections.append(text)
+            if state.canEditAnnotations {
+                sections.append([
+                    item("Highlight Selection", .highlightSelection),
+                    item("Underline Selection", .underlineSelection),
+                    item("Strikethrough Selection", .strikeoutSelection),
+                    item("Add Note to Selection…", .addNoteToSelection),
+                ])
+            }
+        }
+        if let link = state.link(at: point) {
+            var links = [item("Open Link", .openLink)]
+            if let uri = link.uri, !uri.isEmpty { links.append(item("Copy Link", .copyLink)) }
+            sections.append(links)
+        }
+        if selected { return sections }
 
-        // Text range. Every one of these calls a command that already exists: copySelection,
-        // addAnnotationFromSelection and addNoteFromSelection. The note one is last because it
-        // asks for text before it writes anything.
-        if state.selection != nil {
+        if state.canPlaceFillSignAnnotation && !state.contentEditEnabled {
             sections.append([
-                CanvasContextMenuItem(
-                    title: "Copy Selection", action: .copySelection, isEnabled: true),
-                CanvasContextMenuItem(
-                    title: "Highlight Selection", action: .highlightSelection, isEnabled: true),
-                CanvasContextMenuItem(
-                    title: "Add Note to Selection…", action: .addNoteToSelection, isEnabled: true),
-                CanvasContextMenuItem(
-                    title: state.translationSelectionTitle,
-                    action: .translateSelection,
-                    isEnabled: true),
+                item(page == nil ? "Sticky Note Tool" : "Add Sticky Note", .stickyNote),
+                item(page == nil ? "Text Box Tool" : "Add Text Box", .textBox),
+                item("Pen Tool", .pen),
             ])
         }
 
-        // A link is only offered where there is one. `link(at:)` answers from the same link cache
-        // a click uses, so the item cannot disagree with what the click would do.
-        if state.link(at: point) != nil {
+        var reading: [CanvasContextMenuItem] = []
+        if state.canGoBack { reading.append(item("Back", .back)) }
+        if state.canGoForward { reading.append(item("Forward", .forward)) }
+        reading.append(item("Find…", .find))
+        if page != nil && state.canEditAnnotations {
+            reading.append(item("Add Bookmark Here", .bookmark))
+        }
+        sections.append(reading)
+        sections.append([
+            item("Fit Width", .fitWidth),
+            item("Fit Page", .fitPage),
+            item(FocusModeShortcut.menuTitle(active: state.focusReadingMode), .focusMode),
+        ])
+
+        if let page, state.canPageEdit {
             sections.append([
-                CanvasContextMenuItem(title: "Open Link", action: .openLink, isEnabled: true),
+                item("Rotate Page 90° Clockwise", .rotatePage(page, clockwise: true)),
+                item("Rotate Page 90° Anticlockwise", .rotatePage(page, clockwise: false)),
+                item("Extract Page…", .extractPage(page)),
             ])
         }
-
-        // Page-level commands. The page is the one under the pointer, not the current page: a
-        // right-click is a statement about where the reader is pointing.
-        if let page = state.pageIndex(at: point) {
-            var pageItems: [CanvasContextMenuItem] = []
-            if state.canPageEdit {
-                pageItems.append(CanvasContextMenuItem(
-                    title: "Rotate Page 90° Clockwise",
-                    action: .rotatePage(page, clockwise: true),
-                    isEnabled: true
-                ))
-                pageItems.append(CanvasContextMenuItem(
-                    title: "Rotate Page 90° Anticlockwise",
-                    action: .rotatePage(page, clockwise: false),
-                    isEnabled: true
-                ))
-            }
-            if state.document != nil {
-                pageItems.append(CanvasContextMenuItem(
-                    title: "Extract Page…",
-                    action: .extractPage(page),
-                    isEnabled: true
-                ))
-            }
-            if !pageItems.isEmpty { sections.append(pageItems) }
-        }
-
         return sections
     }
 
@@ -106,12 +162,29 @@ public enum CanvasContextMenu {
         sections(state: state, at: point).flatMap { $0 }
     }
 
+    @MainActor
+    private static func lookupTerm(_ state: AppState) -> String? {
+        guard let text = state.selectedPassageText else { return nil }
+        let term = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        return term.isEmpty ? nil : term
+    }
+
+    @MainActor
+    static func lookUpSelection(state: AppState, at point: CGPoint, in view: NSView) -> Bool {
+        guard let line = state.selectionLine(at: point), let term = lookupTerm(state) else { return false }
+        // AppKit positions the dictionary overlay at the text baseline, measured from the
+        // bottom of the unflipped canvas. PDF selections provide line boxes, not baselines.
+        let font = NSFont.systemFont(ofSize: max(1, line.height * 0.85))
+        let baseline = NSPoint(x: line.minX, y: view.bounds.maxY - line.maxY - font.descender)
+        view.showDefinition(for: NSAttributedString(string: term, attributes: [.font: font]), at: baseline)
+        return true
+    }
+
     /// Runs one item through the command it names.
     ///
     /// Returns whether the command was handed the action; the page-edit commands stage their
     /// work asynchronously and report through `AppState.lastError`/`pageEditPendingSummary`, just
-    /// as the Pages menu does. A note item needs its text from the caller (a modal prompt in the
-    /// app), so `note` is required for exactly that case and ignored otherwise.
+    /// as the Pages menu does. The inline note editor supplies its own text in the app.
     @MainActor
     @discardableResult
     public static func perform(
@@ -120,14 +193,30 @@ public enum CanvasContextMenu {
         at point: CGPoint,
         note: String? = nil
     ) -> Bool {
+        guard state.document != nil else { return false }
         switch action {
+        case .copyAnnotation: return state.copyAnnotation(at: point)
+        case .pasteAnnotation: return state.pasteAnnotation(at: point)
+        case .lookUpSelection:
+            guard let canvas = state.attachedCanvas else { return false }
+            return lookUpSelection(state: state, at: point, in: canvas)
+        case .findSelection:
+            guard let text = state.selectedPassageText?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !text.isEmpty else { return false }
+            state.exitFocusReadingMode()
+            state.searchQuery = text
+            state.runSearch()
+            return true
         case .copySelection:
             guard state.selection != nil else { return false }
             state.copySelection()
             return true
         case .highlightSelection:
-            guard state.selection != nil else { return false }
-            return state.addAnnotationFromSelection(kind: .highlight)
+            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .highlight)
+        case .underlineSelection:
+            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .underline)
+        case .strikeoutSelection:
+            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .strikeout)
         case .addNoteToSelection:
             guard state.selection != nil, let note else { return false }
             return state.addNoteFromSelection(note: note)
@@ -137,6 +226,37 @@ public enum CanvasContextMenu {
         case .openLink:
             guard state.link(at: point) != nil else { return false }
             return state.followLink(at: point)
+        case .copyLink:
+            guard let uri = state.link(at: point)?.uri, !uri.isEmpty else { return false }
+            NSPasteboard.general.clearContents()
+            return NSPasteboard.general.setString(uri, forType: .string)
+        case .stickyNote, .textBox, .pen:
+            guard state.canPlaceFillSignAnnotation, !state.contentEditEnabled,
+                  state.commitTextEditing() else { return false }
+            state.cancelRegionSelection()
+            state.cancelActiveAnnotationTool()
+            if action != .pen, state.pageIndex(at: point) != nil {
+                return action == .stickyNote
+                    ? state.placeOrOpenStickyNote(atContentPoint: point)
+                    : state.placeOrOpenTextBox(atContentPoint: point)
+            }
+            state.exitFocusReadingMode()
+            if !state.annotationToolsVisible { state.toggleAnnotationTools() }
+            switch action {
+            case .stickyNote: state.annotationTool = .note
+            case .textBox: state.annotationTool = .textBox
+            default: state.annotationTool = .pen
+            }
+            return true
+        case .bookmark:
+            guard state.canEditAnnotations, let hit = state.pagePoint(atContentPoint: point) else { return false }
+            return state.addBookmark(onPage: hit.page, yPt: hit.point.y)
+        case .back: return state.goBack()
+        case .forward: return state.goForward()
+        case .find: state.focusDocumentSearch()
+        case .fitWidth: state.zoomFitWidth()
+        case .fitPage: state.zoomFitPage()
+        case .focusMode: state.toggleFocusReadingMode()
         case .rotatePage(let page, let clockwise):
             guard state.canPageEdit, state.document != nil else { return false }
             // Selecting the page first is the same step the thumbnail menu takes: the page
@@ -145,18 +265,17 @@ public enum CanvasContextMenu {
             state.rotateSelectedPages(clockwise: clockwise)
             return true
         case .extractPage(let page):
-            guard state.document != nil else { return false }
+            guard state.canPageEdit else { return false }
             state.selectPage(page, extending: false, toggling: false)
             state.presentExtractPagesPanel()
-            return true
         }
+        return true
     }
 
     /// Builds the AppKit-backed command list rendered by the LyraReader menu panel, or `nil` when
     /// there is nothing to offer. AppKit does not present this as a system menu.
     ///
-    /// Nothing to offer is a real answer: a right-click in the gap between two pages should not
-    /// pop an empty menu. Notes begin an inline editing session; the other commands run through
+    /// Notes begin an inline editing session; the other commands run through
     /// ``perform(_:state:at:note:)``.
     @MainActor
     public static func menu(
@@ -193,16 +312,39 @@ public enum CanvasContextMenu {
                 menuItem.isEnabled = item.isEnabled
                 let icon: String
                 switch item.action {
-                case .copySelection: icon = "doc.on.doc"
+                case .copySelection, .copyAnnotation: icon = "doc.on.doc"
+                case .pasteAnnotation: icon = "doc.on.clipboard"
+                case .lookUpSelection: icon = "book"
+                case .findSelection, .find: icon = "magnifyingglass"
                 case .highlightSelection: icon = "highlighter"
+                case .underlineSelection: icon = "underline"
+                case .strikeoutSelection: icon = "strikethrough"
                 case .addNoteToSelection: icon = "text.bubble"
                 case .translateSelection: icon = "character.bubble"
                 case .openLink: icon = "link"
+                case .copyLink: icon = "doc.on.doc"
+                case .stickyNote: icon = "note.text"
+                case .textBox: icon = "textformat.alt"
+                case .pen: icon = "pencil.tip"
+                case .bookmark: icon = "bookmark"
+                case .back: icon = "chevron.left"
+                case .forward: icon = "chevron.right"
+                case .fitWidth: icon = "arrow.left.and.right"
+                case .fitPage: icon = "arrow.up.left.and.arrow.down.right"
+                case .focusMode: icon = "viewfinder"
                 case .rotatePage(_, let clockwise): icon = clockwise ? "rotate.right" : "rotate.left"
                 case .extractPage: icon = "square.and.arrow.up"
                 }
                 menuItem.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
-                if item.action == .copySelection { menuItem.keyEquivalent = "c" }
+                switch item.action {
+                case .copySelection, .copyAnnotation: menuItem.keyEquivalent = "c"
+                case .pasteAnnotation: menuItem.keyEquivalent = "v"
+                case .find: menuItem.keyEquivalent = "f"
+                case .back: menuItem.keyEquivalent = "["
+                case .forward: menuItem.keyEquivalent = "]"
+                case .fitWidth: menuItem.keyEquivalent = "9"
+                default: break
+                }
                 menu.addItem(menuItem)
             }
         }

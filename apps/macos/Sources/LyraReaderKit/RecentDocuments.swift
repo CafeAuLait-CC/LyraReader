@@ -85,6 +85,12 @@ public struct RecentDocument: Codable, Identifiable, Equatable {
         systemDocuments?.noteNewRecentDocumentURL(url)
     }
 
+    /// Remove just this Home card. The system list only supports clearing all entries.
+    public func remove(_ entry: RecentDocument) {
+        entries.removeAll { $0.id == entry.id && $0.url == entry.url }
+        persist()
+    }
+
     public func clear() {
         entries = []
         persist()
@@ -202,6 +208,16 @@ struct ReaderHomeView: View {
                                 }.frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.plain).help(entry.url.lastPathComponent)
+                            .contentShape(Rectangle())
+                            .contextMenu {
+                                Button {
+                                    NSWorkspace.shared.activateFileViewerSelecting([entry.url])
+                                } label: { Label("Show in Finder", systemImage: "folder") }
+                                Divider()
+                                Button { recents.remove(entry) } label: {
+                                    Label("Remove from Recents", systemImage: "minus.circle")
+                                }
+                            }
                             .accessibilityLabel("Open recent PDF: \(entry.title)")
                         }
                     }

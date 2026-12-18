@@ -341,6 +341,8 @@ public final class MetalCanvasView: NSView {
     /// A double-click on a placed text annotation; true means the shell opened its editor and
     /// the gesture must not become text selection.
     public var onAnnotationDoubleClick: ((CGPoint) -> Bool)?
+    /// Select the word under the pointer if no object claimed the press.
+    public var onTextDoubleClick: ((CGPoint) -> Bool)?
     /// The text-box tool's double-click: place a box with its top-left at this content point, or
     /// open the box already under it. Returns whether the shell acted.
     public var onPlaceTextBox: ((CGPoint) -> Bool)?
@@ -393,8 +395,8 @@ public final class MetalCanvasView: NSView {
     /// The text-box tool owns a press from down to up, but only a double-click creates a box.
     /// The flag keeps a drag with the tool armed from falling through to text selection.
     private var textBoxPlacementPending = false
-    /// The press opened an editor on a double-click; the release must not also select text.
-    private var annotationDoubleClickConsumed = false
+    /// A double-click already opened an editor or selected a word. Swallow its drag and release.
+    private var doubleClickConsumed = false
     /// An eraser drag is in flight, and where its last sample landed (content points).
     private var eraserGestureActive = false
     private var eraserLastContentPoint: CGPoint?
@@ -869,21 +871,48 @@ public final class MetalCanvasView: NSView {
         if regionSelectionArmed {
             addCursorRect(bounds, cursor: .crosshair)
         } else {
-            for rect in pointingHandRects { addCursorRect(rect, cursor: .pointingHand) }
+            let hands = pointingHandRects
+            for rect in textCursorRects(excluding: hands) { addCursorRect(rect, cursor: .iBeam) }
+            for rect in hands { addCursorRect(rect, cursor: .pointingHand) }
         }
     }
 
     /// Native cursor rectangles follow the same zoom, centering and scroll transform as input.
     /// AppKit restores the normal cursor on exit; no process-wide cursor stack is retained.
     package var pointingHandRects: [CGRect] {
+        cursorRects(for: noteIconState?.pdfClickTargetRects ?? [])
+    }
+
+    /// Keep cursor rectangles disjoint so a link inside a text line always wins in AppKit.
+    package func textCursorRects(excluding hands: [CGRect]) -> [CGRect] {
+        let lines = cursorRects(for: noteIconState?.pdfTextRects ?? [])
+        guard !hands.isEmpty else { return lines }
+        var result: [CGRect] = []
+        for line in lines {
+            var start = line.minX
+            for hand in hands.filter({ $0.intersects(line) }).sorted(by: { $0.minX < $1.minX }) {
+                if start < hand.minX {
+                    result.append(CGRect(x: start, y: line.minY, width: hand.minX - start, height: line.height))
+                }
+                start = max(start, hand.maxX)
+            }
+            if start < line.maxX {
+                result.append(CGRect(x: start, y: line.minY, width: line.maxX - start, height: line.height))
+            }
+        }
+        return result
+    }
+
+    private func cursorRects(for rects: @autoclosure () -> [CGRect]) -> [CGRect] {
         guard annotationTool == .select, !regionSelectionArmed, !fillSignPlacementPending,
               zoom.isFinite, zoom > 0 else { return [] }
         let offset = max(0, (bounds.width - contentWidthPt * zoom) / 2)
-        return (noteIconState?.pdfClickTargetRects ?? []).compactMap { rect in
+        let clip = bounds.intersection(visibleRect)
+        return rects().compactMap { rect in
             let viewRect = CGRect(x: offset + rect.minX * zoom,
                                   y: bounds.height - (rect.maxY - scrollYPt) * zoom,
                                   width: rect.width * zoom, height: rect.height * zoom)
-                .intersection(bounds.intersection(visibleRect))
+                .intersection(clip)
             return viewRect.isNull || viewRect.isEmpty ? nil : viewRect
         }
     }
@@ -1124,8 +1153,13 @@ public final class MetalCanvasView: NSView {
 
     // MARK: - Pointer
 
-    /// Converts an event location into content points (origin at the first page's top-left,
-    /// one unit per PDF point, independent of the zoom), which is the space the shell thinks in.
+    /// Keyboard paste can use the pointer even without a preceding mouse event.
+    var pointerContentPoint: CGPoint? {
+        guard let window else { return nil }
+        let local = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        return visibleRect.contains(local) ? contentPoint(forViewPoint: local) : nil
+    }
+
     private func contentPoint(for event: NSEvent) -> CGPoint {
         contentPoint(forViewPoint: convert(event.locationInWindow, from: nil))
     }
@@ -1193,7 +1227,7 @@ public final class MetalCanvasView: NSView {
         pressLocation = convert(event.locationInWindow, from: nil)
         pointerMoved = false
         let content = contentPoint(for: event)
-        annotationDoubleClickConsumed = false
+        doubleClickConsumed = false
         // The cursor ring is an indicator, not part of the gesture: a press always takes the
         // same path with or without it, and the ring disappears while a drag is in flight.
         eraserRing.hideRing()
@@ -1217,7 +1251,7 @@ public final class MetalCanvasView: NSView {
         // ordinary press paths so the second press of the pair cannot start a move.
         if annotationTool == .select, event.clickCount == 2,
            onAnnotationDoubleClick?(content) == true {
-            annotationDoubleClickConsumed = true
+            doubleClickConsumed = true
             return
         }
 
@@ -1276,12 +1310,20 @@ public final class MetalCanvasView: NSView {
         // Selecting a mark is decided on the press, not after the drag slop: the mark is what
         // the reader aimed at, and waiting would let the text under it start a text selection.
         // Only an editable mark (one in the annotation cache) qualifies.
-        if annotationTool == .select,
-           annotationOverlay?.hitTestMark(atContentPoint: content,
-                                         toleranceViewPt: AnnotationGeometry.hitTolerancePt) != nil {
-            annotationSelectGesture = true
-            onPointerDown?(content)
-            return
+        if annotationTool == .select {
+            let mark = annotationOverlay?.hitTestMark(
+                atContentPoint: content, toleranceViewPt: AnnotationGeometry.hitTolerancePt)
+            if event.clickCount == 2, mark == nil || mark?.kind.isTextMarkup == true,
+               onTextDoubleClick?(content) == true {
+                doubleClickConsumed = true
+                syncInteraction()
+                return
+            }
+            if mark != nil {
+                annotationSelectGesture = true
+                onPointerDown?(content)
+                return
+            }
         }
 
         // Text selection waits: see `clickSlopPt`. Nothing about the model changes until the
@@ -1290,6 +1332,7 @@ public final class MetalCanvasView: NSView {
     }
 
     public override func mouseDragged(with event: NSEvent) {
+        if doubleClickConsumed { return }
         if regionGestureActive {
             extendRegionGesture(toContent: contentPoint(for: event))
             return
@@ -1413,8 +1456,8 @@ public final class MetalCanvasView: NSView {
             syncInteraction()
             return
         }
-        if annotationDoubleClickConsumed {
-            annotationDoubleClickConsumed = false
+        if doubleClickConsumed {
+            doubleClickConsumed = false
             pressLocation = nil
             pointerMoved = false
             return
@@ -1621,6 +1664,8 @@ public final class MetalCanvasView: NSView {
            let key = event.charactersIgnoringModifiers?.lowercased() {
             switch key {
             case "c":
+                guard window?.firstResponder === self,
+                      event.modifierFlags.intersection([.shift, .option, .control]).isEmpty else { return false }
                 onCopy?()
                 return true
             case "z":
@@ -2345,6 +2390,7 @@ public struct PDFCanvasView: NSViewRepresentable {
     private let onDeleteAnnotation: (() -> Bool)?
     private let onPlaceStickyNote: ((CGPoint) -> Bool)?
     private let onAnnotationDoubleClick: ((CGPoint) -> Bool)?
+    private let onTextDoubleClick: ((CGPoint) -> Bool)?
     private let onPlaceTextBox: ((CGPoint) -> Bool)?
     private let onPlaceStamp: ((CGPoint) -> Bool)?
     private let onPlaceSignature: ((CGPoint) -> Bool)?
@@ -2419,6 +2465,7 @@ public struct PDFCanvasView: NSViewRepresentable {
         onDeleteAnnotation: (() -> Bool)? = nil,
         onPlaceStickyNote: ((CGPoint) -> Bool)? = nil,
         onAnnotationDoubleClick: ((CGPoint) -> Bool)? = nil,
+        onTextDoubleClick: ((CGPoint) -> Bool)? = nil,
         onPlaceTextBox: ((CGPoint) -> Bool)? = nil,
         onPlaceStamp: ((CGPoint) -> Bool)? = nil,
         onPlaceSignature: ((CGPoint) -> Bool)? = nil,
@@ -2483,6 +2530,7 @@ public struct PDFCanvasView: NSViewRepresentable {
         self.onDeleteAnnotation = onDeleteAnnotation
         self.onPlaceStickyNote = onPlaceStickyNote
         self.onAnnotationDoubleClick = onAnnotationDoubleClick
+        self.onTextDoubleClick = onTextDoubleClick
         self.onPlaceTextBox = onPlaceTextBox
         self.onPlaceStamp = onPlaceStamp
         self.onPlaceSignature = onPlaceSignature
@@ -2586,6 +2634,7 @@ public struct PDFCanvasView: NSViewRepresentable {
         view.onDeleteAnnotation = onDeleteAnnotation
         view.onPlaceStickyNote = onPlaceStickyNote
         view.onAnnotationDoubleClick = onAnnotationDoubleClick
+        view.onTextDoubleClick = onTextDoubleClick
         view.onPlaceTextBox = onPlaceTextBox
         view.onPlaceStamp = onPlaceStamp
         view.onPlaceSignature = onPlaceSignature

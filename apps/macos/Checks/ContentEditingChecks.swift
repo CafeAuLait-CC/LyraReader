@@ -277,6 +277,7 @@ extension ReaderChecks {
       !state.tabs.contains(where: { $0.url == saved }), "explicit Discard closes the edited tab")
     let discardedSource = try Data(contentsOf: source)
     require(discardedSource == original, "discard never modifies the source PDF")
+    try await indentedParagraphChecks(scratch: scratch, view: view, event: event)
     try await contentImageContinuityChecks(scratch: scratch)
     for factor in [38.0 / 72.0, 1.0, 108.5 / 72.0] {
       try await hostedContentEditingChecks(root: root, source: source, calibrationFactor: factor)
@@ -286,6 +287,50 @@ extension ReaderChecks {
 }
 
 extension ReaderChecks {
+  @MainActor private static func indentedParagraphChecks(
+    scratch: URL, view: ContentEditorView, event: (NSEvent.EventType, CGPoint) -> NSEvent
+  ) async throws {
+    let file = scratch.appendingPathComponent("indented.pdf")
+    var media = CGRect(x: 0, y: 0, width: 600, height: 800)
+    let context = CGContext(file as CFURL, mediaBox: &media, nil)!
+    context.beginPDFPage(nil)
+    for (i, line) in ["Indented opening sentence of this paragraph",
+                      "continues at the normal left margin.",
+                      "Next paragraph starts here."].enumerated() {
+      context.textPosition = CGPoint(x: i == 1 ? 72 : 90, y: 720 - 15 * i)
+      let text = NSAttributedString(string: line, attributes: [.font: NSFont(name: "Helvetica", size: 12)!])
+      CTLineDraw(CTLineCreateWithAttributedString(text), context)
+    }
+    context.endPDFPage()
+    context.closePDF()
+    let state = AppState(engine: try RustEngine())
+    state.setViewportSize(view.bounds.size)
+    state.newTab(url: file)
+    state.toggleContentEditing()
+    await state.reloadContentObjects()
+    view.state = state
+    state.selectContentTool("select")
+    guard let item = state.contentEditPage?.items.first(where: { $0.text.hasPrefix("Indented") }),
+          let rect = state.viewRect(local: item.bounds.rect, onPage: 0),
+          let indent = item.first_line_indent else { fail("Missing indented content item") }
+    require(item.text.hasSuffix("margin.") && abs(indent - 18) < 1.5,
+            "the indented paragraph stops before the next first line")
+    for y in [rect.minY + 4, rect.maxY - 4] {
+      let point = CGPoint(x: rect.midX, y: y)
+      view.mouseMoved(with: event(.mouseMoved, point))
+      require(view.hoveredContentID == item.id, "both lines highlight the same Edit frame")
+      view.mouseDown(with: event(.leftMouseDown, point))
+      view.mouseUp(with: event(.leftMouseUp, point))
+    }
+    guard let editor = contentTextViews(view).first,
+          let style = editor.textStorage?.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
+            as? NSParagraphStyle else { fail("Missing paragraph style in the inline editor") }
+    require(abs(style.firstLineHeadIndent - indent * state.zoomFactor) < 0.01
+            && style.headIndent == 0 && editor.string.contains("paragraph continues"),
+            "one inline editor reflows the body with a first-line indent")
+    view.commitText()
+  }
+
   @MainActor private static func contentImageContinuityChecks(scratch: URL) async throws {
     let file = scratch.appendingPathComponent("image-continuity.pdf")
     var media = CGRect(x: 0, y: 0, width: 600, height: 800)

@@ -11,6 +11,8 @@ pub(super) struct Frame {
     bounds: ContentBox,
     #[serde(default)]
     lines: Vec<String>,
+    #[serde(default)]
+    first_line_indent: f64,
 }
 
 pub(super) fn frames(bytes: &[u8], index: u32) -> Result<Vec<Frame>> {
@@ -56,6 +58,7 @@ pub(super) fn take_frames(
             continue;
         }
         grouped.bounds = bounds;
+        grouped.first_line_indent = frame.first_line_indent.clamp(0.0, bounds.width);
         let mut index = 0;
         items.retain(|_| {
             let keep = !chosen.contains(&index);
@@ -129,26 +132,36 @@ pub(super) fn update(
         frames.retain(|f| f.digest != old_digest || !contains(f.bounds, item.bounds));
     }
     match command {
-        ContentCommand::ReplaceText { text, bounds, .. }
-        | ContentCommand::InsertText { text, bounds, .. }
-            if !text.trim().is_empty() =>
-        {
-            frames.push(Frame {
-                digest: digest(text),
-                bounds: *bounds,
-                lines: written_lines.iter().map(|line| digest(line)).collect(),
-            })
+        ContentCommand::ReplaceText {
+            text,
+            bounds,
+            alignment,
+            ..
         }
+        | ContentCommand::InsertText {
+            text,
+            bounds,
+            alignment,
+            ..
+        } if !text.trim().is_empty() => frames.push(Frame {
+            digest: digest(text),
+            bounds: *bounds,
+            lines: written_lines.iter().map(|line| digest(line)).collect(),
+            first_line_indent: item
+                .filter(|_| *alignment == 0)
+                .map_or(0.0, |i| i.first_line_indent),
+        }),
         ContentCommand::Transform {
             bounds, rotation, ..
-        } if item.is_some_and(|i| i.kind == "text" && i.can_edit_text)
-            && rotation.abs() < 0.001 =>
-        {
-            frames.push(Frame {
-                digest: digest(&item.unwrap().text),
-                bounds: *bounds,
-                lines: item.unwrap().text.lines().map(digest).collect(),
-            })
+        } if rotation.abs() < 0.001 => {
+            if let Some(item) = item.filter(|i| i.kind == "text" && i.can_edit_text) {
+                frames.push(Frame {
+                    digest: digest(&item.text),
+                    bounds: *bounds,
+                    lines: item.text.lines().map(digest).collect(),
+                    first_line_indent: item.first_line_indent * bounds.width / item.bounds.width,
+                })
+            }
         }
         _ => {}
     }

@@ -18,12 +18,14 @@ extension ReaderChecks {
             timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
             context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
             isARepeat: false, keyCode: 53)!
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
         func command(_ letter: String, code: UInt16) -> Bool {
             let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, characters: letter, charactersIgnoringModifiers: letter,
                 isARepeat: false, keyCode: code)!
-            return h.session.consumeReaderKey(event)
+            return h.session.consumeReaderKey(event, pasteboard: board)
         }
         reader.enterFocusReadingMode()
         reader.searchQuery = "existing"
@@ -32,6 +34,8 @@ extension ReaderChecks {
             guard let text = window.firstResponder as? NSTextView else { return false }
             return !reader.focusReadingMode && text.string == "existing" && text.selectedRange().length == 8
         }
+        require(!command("c", code: 8) && !command("v", code: 9),
+                "the search field keeps its text clipboard shortcuts")
         reader.runSearch()
         window.sendEvent(escape)
         try await h.waitForLayout("Escape in Find clears results, cancels pending work and returns to the canvas") {
@@ -60,6 +64,24 @@ extension ReaderChecks {
         require(h.session.consumeReaderEscape(escape) && !reader.searchSidebarVisible,
                 "a replaced toolbar leaves no stale Escape step")
         require(!h.session.consumeReaderEscape(escape), "an empty stack leaves Escape unhandled")
+        let source = reader.activeTabID
+        let sample = FileManager.default.temporaryDirectory.appendingPathComponent("keyboard-\(UUID()).pdf")
+        try FileManager.default.copyItem(at: root.appendingPathComponent("tests/fixtures/text-page.pdf"), to: sample)
+        defer { try? FileManager.default.removeItem(at: sample) }
+        require(reader.newTab(url: sample)
+                && reader.addStampAnnotation(page: 0, style: .approved, center: CGPoint(x: 150, y: 150)),
+                "a movable stamp is selected for keyboard copy")
+        window.makeFirstResponder(reader.attachedCanvas)
+        require(command("c", code: 8), "Command-C copies the selected object")
+        reader.selectTab(0)
+        let before = reader.annotations
+        require(reader.activeTabID == source && command("v", code: 9)
+                && reader.annotations.count == before.count + 1 && reader.annotations.last?.kind == .stamp,
+                "Command-V pastes the stamp into a different document")
+        reader.undo()
+        require(reader.annotations == before, "keyboard paste is one undo step")
+        reader.closeTab(1)
+        reader.discardContentAndClose()
         require(reader.newTab(url: root.appendingPathComponent("tests/fixtures/text-page.pdf")),
                 "the keyboard harness opens a second document")
         require(command("w", code: 13), "Command-W targets this window")

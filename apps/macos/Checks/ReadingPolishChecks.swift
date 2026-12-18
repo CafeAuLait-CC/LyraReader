@@ -57,6 +57,13 @@ extension ReaderChecks {
                 "recording Recents does not require reading or creating a source PDF")
         let restored = RecentDocumentStore(defaults: defaults, cacheDirectory: cache, systemDocuments: nil)
         require(restored.entries == history.entries, "Recents restores titles and order without opening source files")
+        try FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
+        let original = Data("preserve the source".utf8)
+        try original.write(to: first)
+        restored.remove(restored.entries[0])
+        let reopened = RecentDocumentStore(defaults: defaults, cacheDirectory: cache, systemDocuments: nil)
+        require(reopened.entries == [history.entries[1]] && (try? Data(contentsOf: first)) == original,
+                "removing one recent card persists and preserves its source and other cards")
         restored.clear()
         require(RecentDocumentStore(defaults: defaults, cacheDirectory: cache, systemDocuments: nil).entries.isEmpty,
                 "Clear persists an empty history instead of reimporting old entries")

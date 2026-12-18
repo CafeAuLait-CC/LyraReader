@@ -1990,8 +1990,13 @@ fn read_line_endings(path: &Path, password: Option<&str>) -> Option<HashMap<Stri
         let Ok(page) = document.get_dictionary(page_id) else {
             continue;
         };
-        let Some(annots) =
-            deref(&document, page.get(b"Annots").ok()?).and_then(|o| o.as_array().ok())
+        // /Annots is optional per page. An unmarked page must not discard the
+        // line endings collected on other pages or stop the scan early.
+        let Some(annots) = page
+            .get(b"Annots")
+            .ok()
+            .and_then(|object| deref(&document, object))
+            .and_then(|o| o.as_array().ok())
         else {
             continue;
         };

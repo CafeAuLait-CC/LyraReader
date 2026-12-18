@@ -2549,6 +2549,23 @@ mod tests {
     }
 
     #[test]
+    fn arrow_round_trips_between_pages_without_annotations() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let directory = scratch("sparse-arrow");
+        let source = crate::test_support::copy_fixture(&directory, "multipage.pdf", "source.pdf");
+        let destination = directory.join("saved.pdf");
+        let mut mark = arrow();
+        mark.page = PageIndex(1);
+        save_annotated_pdf(&source, &destination, &[mark], &[], None, SaveMode::Copy)
+            .expect("an unmarked page must not prevent arrow verification");
+        let pages = read_annotations(&destination, None, 3).expect("read saved arrow");
+        assert!(pages[1].iter().any(|record| record.line_arrow));
+    }
+
+    #[test]
     fn stroked_kinds_round_trip_with_bs_l_and_appearances() {
         if !crate::is_available() {
             eprintln!("skipping: PDFium unavailable");

@@ -116,6 +116,9 @@ pub struct ContentItem {
     pub reason: Option<String>,
     pub paths: Vec<Vec<usize>>,
     pub baseline: f64,
+    /// In display points, measured from the left edge of the body lines.
+    #[serde(default)]
+    pub first_line_indent: f64,
     pub link_page: Option<u32>,
     pub link_uri: Option<String>,
 }
@@ -339,6 +342,7 @@ fn collect(
         colour: [0, 0, 0, 255],
         can_edit_text: false,
         reason: None,
+        first_line_indent: 0.0,
         baseline: 0.0,
         link_page: None,
         link_uri: None,
@@ -438,15 +442,27 @@ fn group_paragraphs(items: &mut Vec<ContentItem>) {
     for line in lines {
         let matching = paragraphs.iter_mut().rev().find(|p| {
             let overlap = p.bounds.right().min(line.bounds.right()) - p.bounds.x.max(line.bounds.x);
+            // Only the first continuation may move left to establish the body margin.
+            // Moving right by an indent starts a new paragraph, even at normal leading.
+            let indent = p.bounds.x - line.bounds.x;
+            let first_line = !p.text.contains('\n')
+                && indent > 0.0
+                && indent <= line.size * 3.0
+                && p.bounds.width >= line.size * 4.0
+                && p.bounds.right() >= line.bounds.right() - line.size * 2.0;
             p.paths[0][..p.paths[0].len() - 1] == line.paths[0][..line.paths[0].len() - 1]
                 && (p.size - line.size).abs() < p.size * 0.15
                 && p.font == line.font
-                && (p.bounds.x - line.bounds.x).abs() < line.size * 1.2
+                && (indent.abs() < line.size * 0.6 || first_line)
                 && p.bounds.y - line.bounds.top() >= -line.size * 0.25
                 && p.bounds.y - line.bounds.top() < line.size * 0.8
                 && overlap > p.bounds.width.min(line.bounds.width) * 0.6
         });
         if let Some(p) = matching {
+            let indent = p.bounds.x - line.bounds.x;
+            if indent >= line.size * 0.6 {
+                p.first_line_indent = indent;
+            }
             merge_item(p, line, "\n");
         } else {
             paragraphs.push(line);
@@ -884,6 +900,7 @@ fn build_revision(
                 *size,
                 *colour,
                 *alignment,
+                item.map_or(0.0, |i| i.first_line_indent),
             )?;
             *written_lines = lines;
             // Sheet Y points upwards; the page's visible bottom is -height. Text stays
@@ -1269,6 +1286,7 @@ fn choose_font(doc: &mut PdfDocument<'_>, name: &str) -> Result<PdfFontToken> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn layout_text<'a>(
     doc: &PdfDocument<'a>,
     text: &str,
@@ -1277,6 +1295,7 @@ fn layout_text<'a>(
     size: f64,
     colour: [u8; 4],
     alignment: u8,
+    first_line_indent: f64,
 ) -> Result<(Vec<PdfPageTextObject<'a>>, Vec<String>)> {
     if !size.is_finite()
         || !(1.0..=512.0).contains(&size)
@@ -1307,6 +1326,13 @@ fn layout_text<'a>(
             probe.bounds().map_err(pdf_error)?.to_rect().width().value,
         ))
     };
+    let indent = |index: usize| {
+        if index == 0 && alignment == 0 {
+            first_line_indent.min((bounds.width - size).max(0.0))
+        } else {
+            0.0
+        }
+    };
     let mut lines = Vec::new();
     for paragraph in text.split('\n') {
         let mut line = String::new();
@@ -1316,7 +1342,7 @@ fn layout_text<'a>(
             } else {
                 format!("{line} {word}")
             };
-            if width(&candidate)? <= bounds.width {
+            if width(&candidate)? <= bounds.width - indent(lines.len()) {
                 line = candidate;
                 continue;
             }
@@ -1325,7 +1351,7 @@ fn layout_text<'a>(
             }
             for character in word.chars() {
                 let candidate = format!("{line}{character}");
-                if !line.is_empty() && width(&candidate)? > bounds.width {
+                if !line.is_empty() && width(&candidate)? > bounds.width - indent(lines.len()) {
                     lines.push(std::mem::take(&mut line));
                 }
                 line.push(character);
@@ -1350,7 +1376,7 @@ fn layout_text<'a>(
             + match alignment {
                 1 => (bounds.width - w) / 2.0,
                 2 => bounds.width - w,
-                _ => 0.0,
+                _ => indent(index),
             };
         let mut object = PdfPageTextObject::new(doc, line, font, PdfPoints::new(size as f32))
             .map_err(pdf_error)?;
