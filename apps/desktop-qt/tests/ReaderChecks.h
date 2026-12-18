@@ -113,6 +113,14 @@ private slots:
     void nativeTabDropDetachesOnlyOnItsExplicitTargetAndRechecksStaleHits();
     void contentDraftAppliesBeforeAnInactiveTabIsReordered();
     void qmlPreferencesPersistAsValuesAcrossAProcessRestart();
+    void nativePageCacheBudgetValidatesPersistsAndProtectsConcurrentDrafts();
+    void readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode_data();
+    void readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode();
+    void readerCloseKeysUseTheActivePaneAndProtectDirtyTabs();
+    void assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts_data();
+    void assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts();
+    void settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls_data();
+    void settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls();
     void focusModePreservesChromeEditorsAndFittedReading_data();
     void focusModePreservesChromeEditorsAndFittedReading();
     void readingPresetActionsUpdateDocumentsAndEmptyWindows_data();

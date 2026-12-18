@@ -15,6 +15,12 @@ void RasterCache::clearPrefix(const QString &prefix) {
     for(const auto &key:backdrops().keys())if(key.startsWith(prefix))backdrops().remove(key);
 }
 int RasterCache::costKiB() {return images().totalCost();}
+int RasterCache::budgetMiB() {return images().maxCost()/1024;}
+bool RasterCache::validBudgetMiB(int value) {return value>=minimumBudgetMiB && value<=maximumBudgetMiB && value%budgetStepMiB==0;}
+bool RasterCache::setBudgetMiB(int value) {
+    if(!validBudgetMiB(value))return false;
+    images().setMaxCost(value*1024);return true;
+}
 QImage RasterCache::backdrop(const QString &key) {auto *image=backdrops().object(key);return image ? image->pixels : QImage{};}
 bool RasterCache::hasBackdrop(const QString &key) {return backdrops().contains(key);}
 void RasterCache::putBackdrop(const QString &key,const ResidentImage &image) {

@@ -29,6 +29,7 @@ public:
     Q_INVOKABLE QVariantList imageSegments(double width,double deviceScale,const QString &paper) const;
     Q_INVOKABLE QUrl imageUrl(double width,double deviceScale,const QString &paper) const;
     Q_INVOKABLE void jump();
+    Q_INVOKABLE void navigatePage(int page);
     Q_INVOKABLE void openWindow();
     Q_INVOKABLE ReaderController *createWindowReader(QObject *owner);
 signals:

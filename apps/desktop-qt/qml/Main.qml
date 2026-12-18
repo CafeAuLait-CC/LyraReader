@@ -10,8 +10,8 @@ ApplicationWindow {
     objectName: "readerWindow"
     visible: true
     width: 1200; height: 820
-    minimumWidth: splitMode==="document" ? 662 : splitMode==="lyra" ? 702 : 640
-    minimumHeight: 440
+    minimumWidth: splitOpen ? splitMinimumWidth : 640
+    minimumHeight: splitOpen ? 600 : 440
     readonly property var session: typeof workspace !== "undefined" ? workspace : null
     readonly property alias readerPane: primary
     readonly property var secondaryPane: secondaryLoader.item
@@ -34,12 +34,77 @@ ApplicationWindow {
     property var splitPickerOwner: null
     property string pendingCloseKind: ""
     readonly property bool splitOpen: splitMode.length>0
-    readonly property real secondaryWidth: Math.max(0,width-primaryWidth-22)
+    readonly property real splitDividerWidth: 1
+    readonly property real splitMinimumPrimary: splitMode==="lyra" ? 720 : 360
+    readonly property real splitMinimumWidth: Math.max(900,splitMinimumPrimary+splitDividerWidth+360)
+    readonly property real secondaryWidth: Math.max(0,width-primaryWidth-splitDividerWidth)
+    property real splitFraction: .5
+    property real splitInitialFraction: .5
+    property bool splitRestoreSidebar: false
+    property bool splitLayoutChanging: false
+    property int splitLayoutEpoch: 0
+    property var splitColumnZooms: ({})
+    readonly property bool sharedDocumentChrome: splitMode==="document" && !!secondaryPane
+    readonly property alias sharedToolbarHost: sharedToolHost
+    function tabHostFor(pane) { return (pane===primary) !== splitSwapped ? sharedLeftTabs : sharedRightTabs; }
+    function boundPrimaryWidth(value) {
+        const usable=Math.max(1,width-splitDividerWidth);
+        if(usable<splitMinimumPrimary+360)return usable/2;
+        return Math.max(splitMinimumPrimary,Math.min(usable-360,Math.round(value)));
+    }
+    function resizeSplitPrimary(value) {
+        if(!splitOpen || width<splitMinimumWidth || !Number.isFinite(value))return;
+        primaryWidth=boundPrimaryWidth(value);splitFraction=primaryWidth/(width-splitDividerWidth);
+        splitColumnFit.restart();
+    }
+    function resetSplitRatio() {resizeSplitPrimary((width-splitDividerWidth)*splitInitialFraction);}
+    function fitSplitColumns(restoring) {
+        if(!splitOpen)return;
+        for(const item of [{key:"primary",pane:primary},{key:"secondary",pane:secondaryPane}]) {
+            const pane=item.pane;
+            if(!pane || !pane.currentReader.pageCount || pane.currentReader.loading || pane.positionRestoring)continue;
+            const reader=pane.currentReader;
+            let column=splitColumnZooms[item.key];
+            if(!column || column.reader!==reader || column.generation!==reader.documentGeneration) {
+                if(restoring)continue;
+                column={reader:reader,generation:reader.documentGeneration,original:pane.zoomPercent,applied:pane.zoomPercent};
+            }
+            // A reader's explicit zoom takes ownership back from automatic fitting.
+            if(Math.abs(column.applied-pane.zoomPercent)>.000001)continue;
+            if(pane.fitSplitColumn(column.original,!!restoring)) {
+                column.applied=pane.zoomPercent;splitColumnZooms[item.key]=column;
+            }
+        }
+        if(restoring)splitColumnZooms=({});
+    }
+    function beginSplitLayout() {
+        prepareChromeLayout();splitLayoutChanging=true;return ++splitLayoutEpoch;
+    }
+    function finishSplitLayout(epoch) {
+        Qt.callLater(function() {
+            if(epoch!==host.splitLayoutEpoch)return;
+            host.splitLayoutChanging=false;
+            primary.documentCanvas.viewportChanged();
+            if(secondaryPane)secondaryPane.documentCanvas.viewportChanged();
+            if(host.splitOpen)splitColumnFit.restart();
+        });
+    }
+    Timer {id:splitColumnFit;interval:120;onTriggered:host.fitSplitColumns(false)}
+    Connections {target:primary;function onCurrentReaderChanged(){splitColumnFit.restart();} function onPositionRestoringChanged(){splitColumnFit.restart();}}
+    Connections {target:primary.currentReader;function onDocumentChanged(){splitColumnFit.restart();}}
+    Connections {target:host.secondaryPane;function onCurrentReaderChanged(){splitColumnFit.restart();} function onPositionRestoringChanged(){splitColumnFit.restart();}}
+    Connections {target:host.secondaryPane ? host.secondaryPane.currentReader : null;function onDocumentChanged(){splitColumnFit.restart();}}
+
     readonly property bool passwordBlocking: primary.passwordPromptVisible || (!!secondaryPane && secondaryPane.passwordPromptVisible)
     title: activePane.title
     color: colors.windowBg
     palette: activePane.palette
-    menuBar: activePane.mainMenuBar
+    readonly property bool hasFocusPane: primary.focusReadingMode || (!!secondaryPane && secondaryPane.focusReadingMode)
+    menuBar: hasFocusPane ? null : activePane.mainMenuBar
+    function prepareChromeLayout() {
+        primary.documentCanvas.prepareFocusLayout(true);
+        if(secondaryPane)secondaryPane.documentCanvas.prepareFocusLayout(true);
+    }
 
     function activatePane(pane) {
         if(pane!==primary && pane!==secondaryPane)return;
@@ -57,6 +122,7 @@ ApplicationWindow {
     }
     function inputOwner(item) {
         while(item) {
+            if(typeof item.readerOwner!=="undefined" && (item.readerOwner===primary || item.readerOwner===secondaryPane))return item.readerOwner;
             if(item===primary)return primary;
             if(item===secondaryPane)return secondaryPane;
             item=item.parent;
@@ -64,7 +130,7 @@ ApplicationWindow {
         return null;
     }
     onWidthChanged: {
-        if(splitOpen && !splitIntent)primaryWidth=Math.max(320,Math.min(primaryWidth,width-22-(splitMode==="document"?320:360)));
+        if(splitOpen && !splitIntent){primaryWidth=boundPrimaryWidth((width-splitDividerWidth)*splitFraction);splitColumnFit.restart();}
     }
     onActiveFocusItemChanged: {
         const owner=inputOwner(activeFocusItem);
@@ -167,9 +233,15 @@ ApplicationWindow {
         if(!intent || intent.reader!==primary.currentReader || intent.generation!==primary.currentReader.documentGeneration) {
             cancelSplitOpen(qsTr("The document changed before the split was ready. Try again."));return false;
         }
-        const minimum=intent.mode==="document" ? 320 : 360;
-        const first=within ? (intent.mode==="document" ? (width-22)/2 : width-22-Math.min(480,Math.max(minimum,(width-22)*.4))) : intent.originalWidth;
-        if(first<320 || width-first-22<minimum){cancelSplitOpen(qsTr("This window is too narrow for two usable panes. Resize it and try again."));return false;}
+        const minimumPrimary=intent.mode==="lyra"?720:360;
+        const minimumWindow=Math.max(900,minimumPrimary+splitDividerWidth+360);
+        const usable=width-splitDividerWidth;
+        const plannedFraction=intent.plan.ok ? intent.plan.primaryWidth/(intent.plan.totalWidth-splitDividerWidth) : intent.mode==="document"?.5:.65;
+        const first=Math.max(minimumPrimary,Math.min(usable-360,Math.round(usable*plannedFraction)));
+        if(width<minimumWindow){cancelSplitOpen(qsTr("This window is too narrow for two usable panes. Resize it and try again."));return false;}
+        const layout=beginSplitLayout();
+        splitRestoreSidebar=primary.sidebarVisible;primary.sidebarVisible=false;
+        splitColumnZooms=({});splitFraction=first/usable;splitInitialFraction=splitFraction;
         if(intent.mode==="lyra") {
             primary.prepareSplitLayout();
             if(within)primary.fitting=false;
@@ -182,22 +254,22 @@ ApplicationWindow {
                 primary.assistantSurface.parent=lyraBody;
                 primary.assistantDetached=true;
             } finally {primary.assistantRelocating=false;}
-            splitIntent=null;return true;
+            splitIntent=null;finishSplitLayout(layout);return true;
         }
         const sibling=secondarySession || session.createPaneWorkspace();
-        if(!sibling){splitIntent=null;primary.operationStatus=qsTr("The second reader could not be opened. Your document stays here.");return false;}
+        if(!sibling){primary.sidebarVisible=splitRestoreSidebar;splitIntent=null;finishSplitLayout(layout);primary.operationStatus=qsTr("The second reader could not be opened. Your document stays here.");return false;}
         primary.prepareSplitLayout();
         if(within)primary.fitting=false;
         splitOriginalWidth=intent.originalWidth;splitRequestedWidth=width;splitWithinWindow=within;
         primaryWidth=first;splitMode=intent.mode;splitSwapped=false;activeSecondary=false;
-        secondarySession=sibling;splitIntent=null;return true;
+        secondarySession=sibling;splitIntent=null;finishSplitLayout(layout);return true;
     }
     Timer {
         id: splitConfigure
         interval: 300
         onTriggered: {
             const intent=host.splitIntent;if(!intent)return;
-            if(host.width>=intent.originalWidth+22+(intent.mode==="document" ? 320 : 360))host.finishSplitOpen(false);
+            if(intent.plan.ok && Math.abs(host.width-intent.plan.totalWidth)<2)host.finishSplitOpen(false);
             else splitFitDialog.open();
         }
     }
@@ -219,7 +291,7 @@ ApplicationWindow {
             objectName: "splitFitDescription"
             width: splitFitDialog.availableWidth
             textFormat: Text.PlainText
-            text: qsTr("The screen or window manager cannot add space beside this document. Splitting here will narrow its pane and keep the current zoom. You can also cancel and resize the window first.")
+            text: qsTr("The screen or window manager cannot add space beside this document. Splitting here will fit oversized pages to their columns until you choose another zoom. You can also cancel and resize the window first.")
             wrapMode: Text.WordWrap;color:host.colors.textPrimary
         }
         onAccepted: host.finishSplitOpen(true)
@@ -228,7 +300,7 @@ ApplicationWindow {
     function swapSplitPanes() {if(splitMode==="document")splitSwapped=!splitSwapped;}
     function closeLyraSplit(drawerVisible) {
         if(splitMode!=="lyra")return;
-        primary.prepareSplitLayout();primary.assistantRelocating=true;
+        const layout=beginSplitLayout();fitSplitColumns(true);primary.prepareSplitLayout();primary.assistantRelocating=true;
         try {
             primary.assistantDetached=false;
             primary.aiPanelVisible=true;
@@ -238,6 +310,7 @@ ApplicationWindow {
             activeSecondary=false;splitMode="";splitSwapped=false;
             if(!splitWithinWindow && Math.abs(width-splitRequestedWidth)<2)width=splitOriginalWidth;
         } finally {primary.assistantRelocating=false;}
+        if(splitRestoreSidebar)primary.sidebarVisible=true;splitRestoreSidebar=false;finishSplitLayout(layout);
         primary.focusReadingView();
     }
     function closeSplit() {
@@ -254,10 +327,11 @@ ApplicationWindow {
         if(!session.releasePaneWorkspace(closing)) {
             secondaryPane.operationStatus=qsTr("The second pane still has pending changes. Finish or cancel them before closing.");return;
         }
-        secondaryPane.retireSurface();
+        const layout=beginSplitLayout();fitSplitColumns(true);secondaryPane.retireSurface();
         primary.prepareSplitLayout();secondarySession=null;activeSecondary=false;splitMode="";splitSwapped=false;pendingCloseKind="";
         // Do not undo a manual user resize or a compositor layout decision.
         if(!splitWithinWindow && Math.abs(width-splitRequestedWidth)<2)width=splitOriginalWidth;
+        if(splitRestoreSidebar)primary.sidebarVisible=true;splitRestoreSidebar=false;finishSplitLayout(layout);
         primary.focusReadingView();
     }
     function requestPaneClose(pane) {
@@ -271,13 +345,27 @@ ApplicationWindow {
         if(secondaryPane){secondaryPane.prepareClose(event);if(!event.accepted)return;}
         primary.prepareClose(event);
     }
+    header: Item {
+        objectName:"sharedDocumentHeader"
+        visible:host.sharedDocumentChrome && !host.hasFocusPane
+        implicitHeight:visible?90:0
+        height:implicitHeight
+        Row {
+            width:parent.width;height:44
+            Item {id:sharedLeftTabs;width:host.splitSwapped?host.secondaryWidth:host.primaryWidth;height:44}
+            Rectangle {width:1;height:44;color:host.colors.separator}
+            Item {id:sharedRightTabs;width:Math.max(0,parent.width-sharedLeftTabs.width-1-64);height:44}
+            Item {id:sharedControlHost;width:64;height:44}
+        }
+        Item {id:sharedToolHost;y:44;width:parent.width;height:46}
+    }
     ReaderPane {
         id: primary
         clip:true
         nativeWindow: host;session: host.session;splitHost: host
         width: host.splitIntent ? host.splitIntent.originalWidth : host.splitOpen ? host.primaryWidth : host.width
         height: parent.height
-        x:host.splitSwapped ? host.secondaryWidth+22 : 0
+        x:host.splitSwapped ? host.secondaryWidth+host.splitDividerWidth : 0
         commandActive: host.activePane===primary
         windowInputBlocked: host.passwordBlocking
         TapHandler {acceptedButtons:Qt.AllButtons;onPressedChanged:if(pressed)host.activatePane(primary)}
@@ -287,41 +375,60 @@ ApplicationWindow {
         objectName: "readerSplitDivider"
         visible:host.splitOpen
         x:host.splitSwapped ? host.secondaryWidth : host.primaryWidth
-        width:22;height:parent.height;color:host.colors.sidebarBg
-        Rectangle{width:1;height:parent.height;color:host.colors.separator}
-        Rectangle{x:parent.width-1;width:1;height:parent.height;color:host.colors.separator}
-        Column {
-            y:8;width:parent.width;spacing:4
-            LyraToolButton {
-                objectName:"swapSplitPanes"
-                theme:host.colors;symbol:"swap-panes";text:qsTr("Swap split panes")
-                width:22;height:24;padding:3;icon.width:14;icon.height:14
-                visible:host.splitMode==="document" || (!!host.splitIntent && host.splitIntent.phase==="opening")
-                Accessible.name:qsTr("Swap split panes")
-                ToolTip.text:qsTr("Swap the two reading panes");ToolTip.visible:hovered
-                onClicked:host.swapSplitPanes()
-            }
-            LyraToolButton {
-                objectName:"closeReaderSplit"
-                theme:host.colors;symbol:"close";text:qsTr("Close split")
-                width:22;height:24;padding:3;icon.width:14;icon.height:14
-                Accessible.name:qsTr("Close split")
-                ToolTip.text:qsTr("Close the split and return to one document");ToolTip.visible:hovered
-                onClicked:host.closeSplit()
-            }
+        width:host.splitDividerWidth;height:parent.height;color:host.colors.separator
+    }
+    MouseArea {
+        id: splitResize
+        objectName: "readerSplitResizeHandle"
+        visible: host.splitOpen
+        x:seam.x-5;width:11;height:parent.height
+        z:80
+        cursorShape:Qt.SplitHCursor
+        property real pointerOffset:0
+        Accessible.role:Accessible.Pane
+        Accessible.name:qsTr("Resize split")
+        Accessible.description:qsTr("Drag to resize the panes. Double-click or press Home to reset. Arrow keys adjust the divider.")
+        activeFocusOnTab:true
+        onPressed: function(event){pointerOffset=event.x-5;forceActiveFocus(Qt.MouseFocusReason);}
+        onPositionChanged: function(event) {if(pressed){const left=mapToItem(host.contentItem,event.x,event.y).x-pointerOffset;host.resizeSplitPrimary(host.splitSwapped ? host.width-left-host.splitDividerWidth : left);}}
+        onDoubleClicked:host.resetSplitRatio()
+        Keys.onShortcutOverride: function(event) {if([Qt.Key_Left,Qt.Key_Right,Qt.Key_Home].indexOf(event.key)>=0)event.accepted=true;}
+        Keys.onLeftPressed:host.resizeSplitPrimary(host.primaryWidth+(host.splitSwapped?16:-16))
+        Keys.onRightPressed:host.resizeSplitPrimary(host.primaryWidth+(host.splitSwapped?-16:16))
+        Keys.onPressed: function(event) {if(event.key===Qt.Key_Home){host.resetSplitRatio();event.accepted=true;}else event.accepted=false;}
+    }
+    Row {
+        id:splitControls
+        parent:host.sharedDocumentChrome ? sharedControlHost : lyraControlHost
+        anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
+        width:host.sharedDocumentChrome?64:32;height:32;spacing:2
+        visible:host.splitOpen && (!host.sharedDocumentChrome || !host.hasFocusPane)
+        LyraToolButton {
+            objectName:"swapSplitPanes"
+            theme:host.colors;symbol:"swap-panes";text:qsTr("Swap split panes")
+            width:30;height:30;padding:7
+            visible:host.sharedDocumentChrome
+            onClicked:host.swapSplitPanes()
+        }
+        LyraToolButton {
+            objectName:"closeReaderSplit"
+            theme:host.colors;symbol:"close";text:qsTr("Close split")
+            width:30;height:30;padding:7
+            onClicked:host.closeSplit()
         }
     }
+
     Pane {
         id: lyraHost
         objectName:"lyraSplitHost"
         visible:host.splitMode==="lyra"
-        x:host.primaryWidth+22;width:host.secondaryWidth;height:parent.height
+        x:host.primaryWidth+host.splitDividerWidth;width:host.secondaryWidth;height:parent.height
         padding:0
         background:Rectangle {color:primary.colors.panelBg}
         RowLayout {
             id: lyraWorkspaces
             objectName:"lyraSplitWorkspaces"
-            anchors.top:parent.top;anchors.left:parent.left;anchors.right:parent.right
+            anchors.top:parent.top;anchors.left:parent.left;anchors.right:lyraControlHost.left
             height:40;spacing:2
             Repeater {
                 model:[{value:"summary",icon:"summary",label:qsTr("Summary")},
@@ -336,11 +443,12 @@ ApplicationWindow {
                     display:lyraHost.width>=560 ? AbstractButton.TextBesideIcon : AbstractButton.IconOnly
                     Layout.fillWidth:true;Layout.minimumWidth:32
                     selected:modelData.value==="notes" ? primary.aiPanelMode==="notes"
-                        : primary.aiPanelMode==="assistant" && primary.currentReader.aiState.input.view===modelData.value
+                        : primary.aiPanelMode==="assistant" && ((primary.currentReader.aiState.input || {}).view || "summary")===modelData.value
                     onClicked: if(modelData.value==="notes")primary.openReadingNotes();else primary.openAiWorkspace(modelData.value)
                 }
             }
         }
+        Item {id:lyraControlHost;anchors.right:parent.right;anchors.top:parent.top;width:32;height:40}
         Item {
             id: lyraBody
             objectName:"lyraSplitBody"
@@ -353,7 +461,7 @@ ApplicationWindow {
         active:!!host.secondarySession
         visible:host.splitMode==="document" || (!!host.splitIntent && host.splitIntent.phase==="opening")
         width:host.splitMode==="document" ? host.secondaryWidth : 0;height:parent.height
-        x:host.splitSwapped ? 0 : host.primaryWidth+22
+        x:host.splitSwapped ? 0 : host.primaryWidth+host.splitDividerWidth
         onLoaded: if(item)item.session=host.secondarySession
         sourceComponent: ReaderPane {
             id: second

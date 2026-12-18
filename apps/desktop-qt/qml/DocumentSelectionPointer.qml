@@ -102,6 +102,8 @@ SelectionGrabber {
         if(app.focusReadingMode){app.setFocusReadingMode(false);return;}
         retire(true);app.cancelReadingInteraction();
     }
+    Keys.onTabPressed: function(event) {event.accepted=app.focusReadingMode && app.focusModeExitControl();}
+    Keys.onBacktabPressed: function(event) {event.accepted=app.focusReadingMode && app.focusModeExitControl();}
     Keys.onPressed: function(event) {
         if(event.matches(StandardKey.Copy)){app.copySelection();event.accepted=true;}
         else if(event.matches(StandardKey.SelectAll)) {

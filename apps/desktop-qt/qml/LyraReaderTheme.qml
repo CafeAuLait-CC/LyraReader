@@ -34,6 +34,7 @@ QtObject {
     readonly property color separator: dark ? "#3C362E" : "#E5DFD5"
     readonly property color controlBorder: dark ? "#9A8B73" : "#8C8173"
     readonly property color pageEdge: dark ? "#5C5345" : "#C7BFAF"
+    readonly property color historyScrim: dark ? Qt.rgba(0,0,0,.1) : Qt.rgba(documentInk.r,documentInk.g,documentInk.b,.1)
     readonly property color coverShadow: dark ? Qt.rgba(0, 0, 0, .1) : Qt.rgba(documentInk.r, documentInk.g, documentInk.b, .04)
     readonly property color scrollThumb: dark ? "#8D806D" : "#837968"
     readonly property color scrollThumbHover: dark ? "#AD9A7A" : "#746653"

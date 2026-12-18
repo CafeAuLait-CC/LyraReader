@@ -1,6 +1,7 @@
 #include "ReaderChecks.h"
 #include "ReaderChecksSupport.h"
 #include "SelectionGrabber.h"
+#include <QInputMethodEvent>
 
 namespace {
 QObject *secondarySurface(QQuickWindow *window) {
@@ -61,18 +62,42 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
     QTRY_VERIFY(a->pageCount()==3 && !a->loading() && !a->pendingCommands());QVERIFY(settleReaderViewport(window));
     const auto readerWindows=[] {int count=0;for(auto *w:QGuiApplication::topLevelWindows())if(w->isVisible() && w->objectName()==QStringLiteral("readerWindow"))++count;return count;};
     primary->setProperty("fitting",false);primary->setProperty("zoom",1.25);
-    QVERIFY(QMetaObject::invokeMethod(primary,"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,100)));QVERIFY(settleReaderViewport(window));
+    QVERIFY(QMetaObject::invokeMethod(primary,"navigate",Q_ARG(QVariant,1),Q_ARG(QVariant,100)));QVERIFY(settleReaderViewport(window));
     QVERIFY(QMetaObject::invokeMethod(primary,"saveReadingPosition"));const auto position=first->viewState(a);
     const auto windowCount=readerWindows();QVERIFY(currentWindowSplit(window));
     QVERIFY(QMetaObject::invokeMethod(primary,"saveReadingPosition"));
-    QCOMPARE(primary->property("currentPage").toInt(),2);QCOMPARE(primary->property("zoom").toDouble(),1.25);
-    QVERIFY(qAbs(first->viewState(a).value("offset").toDouble()-position.value("offset").toDouble())<2);
+    QCOMPARE(primary->property("currentPage").toInt(),1);
+    QTRY_VERIFY(primary->property("zoom").toDouble()<1.25 && primary->property("zoom").toDouble()>0);
+    QVERIFY(settleReaderViewport(window));QVERIFY(QMetaObject::invokeMethod(primary,"saveReadingPosition"));
+    // Temporary fitting changes the pixel offset; the PDF point at the top stays fixed.
+    const auto beforeAnchor=position.value("viewportAnchor").toMap(),afterAnchor=first->viewState(a).value("viewportAnchor").toMap();
+    QCOMPARE(afterAnchor.value("page"),beforeAnchor.value("page"));QVERIFY(qAbs(afterAnchor.value("y").toDouble()-beforeAnchor.value("y").toDouble())<2);
     auto *secondary=secondarySurface(window);auto *second=paneSession(secondary);QVERIFY(second && second!=first);
     QCOMPARE(second->readerWindow(),window.data());QCOMPARE(first->readerSurface(),primary);QCOMPARE(second->readerSurface(),secondary);
     QVERIFY(first->tabTransferTargets().isEmpty());QVERIFY(second->tabTransferTargets().isEmpty());
     QCOMPARE(readerWindows(),windowCount);QVERIFY(qobject_cast<QQuickItem *>(secondary));QVERIFY(!qobject_cast<QQuickWindow *>(secondary));
+    // An untouched temporary fit restores the pre-split zoom and outline.
+    QPointer<QObject> firstSecondary(secondary);
+    QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_VERIFY(!secondarySurface(window) && firstSecondary.isNull());
+    QCOMPARE(primary->property("zoom").toDouble(),1.25);QVERIFY(primary->property("sidebarVisible").toBool());
+    auto *normalTabs=visualItem(qobject_cast<QQuickItem *>(primary),"readerTabRow"),*normalTools=visualItem(qobject_cast<QQuickItem *>(primary),"primaryTools");
+    QVERIFY(normalTabs && normalTools && normalTabs->isVisible() && normalTools->isVisible());
+    QVERIFY2(normalTabs->mapRectToScene(normalTabs->boundingRect()).bottom()<=normalTools->mapRectToScene(normalTools->boundingRect()).top()+.5,"Returning from split must keep tabs above the main toolbar");
+    QVERIFY(currentWindowSplit(window));secondary=secondarySurface(window);second=paneSession(secondary);QVERIFY(second);
+    QTRY_VERIFY(primary->property("zoom").toDouble()<1.25);
     second->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *b=second->activeReader();
     QTRY_VERIFY(b->pageCount()==1 && !b->pendingCommands());QVERIFY(a!=b);QVERIFY(a->documentHandle()!=b->documentHandle());
+    auto *sharedHeader=window->findChild<QQuickItem *>("sharedDocumentHeader");QVERIFY(sharedHeader && sharedHeader->isVisible());
+    auto *divider=visualItem(window->contentItem(),"readerSplitDivider"),*resize=visualItem(window->contentItem(),"readerSplitResizeHandle");QVERIFY(divider && resize);
+    QCOMPARE(divider->width(),1.0);QCOMPARE(resize->width(),11.0);
+    const double initialWidth=window->property("primaryWidth").toDouble();
+    const auto resizePoint=[&] {return resize->mapToScene(QPointF(resize->width()/2,140)).toPoint();};
+    const auto press=resizePoint();QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,press);QTest::mouseMove(window,press+QPoint(80,0),30);QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,press+QPoint(80,0));
+    QTRY_VERIFY(window->property("primaryWidth").toDouble()>initialWidth+60);
+    QVERIFY(window->property("primaryWidth").toDouble()>=360);QVERIFY(window->property("secondaryWidth").toDouble()>=360);
+    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,resizePoint());QTRY_VERIFY(qAbs(window->property("primaryWidth").toDouble()-initialWidth)<1);
+    resize->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Left);QTRY_VERIFY(window->property("primaryWidth").toDouble()<initialWidth-10);
+    QTest::keyClick(window,Qt::Key_Home);QTRY_VERIFY(qAbs(window->property("primaryWidth").toDouble()-initialWidth)<1);QCOMPARE(primary->property("currentPage").toInt(),1);
     for(auto *pane:{primary,secondary}){pane->setProperty("reduceMotion",true);pane->setProperty("fitting",false);}
     primary->setProperty("zoom",1.25);secondary->setProperty("zoom",.75);
     QVERIFY(QMetaObject::invokeMethod(primary,"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,0)));
@@ -86,10 +111,30 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
     QVERIFY(!primary->property("documentKeysEnabled").toBool());const auto aZoom=primary->property("zoom").toDouble();
     QTest::keyClick(window,Qt::Key_Plus,Qt::ControlModifier);QTRY_VERIFY(secondary->property("zoom").toDouble()>.75);QCOMPARE(primary->property("zoom").toDouble(),aZoom);
     primary->setProperty("appearance","light");secondary->setProperty("appearance","dark");
+    auto *toolbarHost=window->property("sharedToolbarHost").value<QQuickItem *>();QVERIFY(toolbarHost);
+    const auto visibleToolbars=[&] {int count=0;for(auto *item:toolbarHost->childItems())if(item->objectName()=="primaryTools" && item->isVisible())++count;return count;};
     for(auto *pane:{primary,secondary}) {
-        auto *button=visualItem(qobject_cast<QQuickItem *>(pane),"viewMenuButton");QVERIFY(button);
-        QCOMPARE(button->property("theme").value<QObject *>(),pane->property("colors").value<QObject *>());
+        QVERIFY(QMetaObject::invokeMethod(window,"activatePane",Q_ARG(QVariant,QVariant::fromValue(pane))));
+        QTRY_COMPARE(visibleToolbars(),1);
+        for(auto *owner:{primary,secondary}) {
+            QVariant slot;QVERIFY(QMetaObject::invokeMethod(window,"tabHostFor",Q_RETURN_ARG(QVariant,slot),Q_ARG(QVariant,QVariant::fromValue(owner))));
+            auto *tabHost=qobject_cast<QQuickItem *>(slot.value<QObject *>());QVERIFY(tabHost);auto *tab=visualItem(tabHost,"readerTab0");QVERIFY(tab);
+            QCOMPARE(tab->property("emphasized").toBool(),owner==pane);
+        }
+        for(auto *tools:toolbarHost->childItems())if(tools->objectName()=="primaryTools") {
+            auto *owner=tools->property("readerOwner").value<QObject *>();QVERIFY(owner);
+            QCOMPARE(tools->isVisible(),owner==pane);
+            if(tools->isVisible())QVERIFY(sharedHeader->mapRectToScene(sharedHeader->boundingRect()).adjusted(-.5,-.5,.5,.5).contains(tools->mapRectToScene(tools->boundingRect())));
+            auto *button=visualItem(tools,"viewMenuButton");QVERIFY(button);
+            QCOMPARE(button->property("theme").value<QObject *>(),owner->property("colors").value<QObject *>());
+        }
     }
+    const auto focusZoom=secondary->property("zoom").toDouble();
+    QVERIFY(QMetaObject::invokeMethod(secondary,"setFocusReadingMode",Q_ARG(QVariant,true)));QTRY_VERIFY(!sharedHeader->isVisible());
+    QCOMPARE(visibleToolbars(),0);QCOMPARE(secondary->property("zoom").toDouble(),focusZoom);
+    QVERIFY(QMetaObject::invokeMethod(secondary,"setFocusReadingMode",Q_ARG(QVariant,false)));QTRY_VERIFY(sharedHeader->isVisible());
+    primary->setProperty("zoom",1.1);QVERIFY(QMetaObject::invokeMethod(window,"resizeSplitPrimary",Q_ARG(QVariant,370.0)));QTest::qWait(200);
+    QCOMPARE(primary->property("zoom").toDouble(),1.1);QVERIFY(QMetaObject::invokeMethod(window,"resetSplitRatio"));
     if(window->rendererInterface()->graphicsApi()!=QSGRendererInterface::Software) {
         for(auto *pane:{primary,secondary}) {
             pane->setProperty("paperAppearance","original");
@@ -107,7 +152,7 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
     QCOMPARE(primary->property("currentPage").toInt(),2);QCOMPARE(secondary->property("zoom").toDouble(),bZoom);
     QVERIFY(qobject_cast<QQuickItem *>(secondary)->x()<qobject_cast<QQuickItem *>(primary)->x());
     QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_VERIFY(!secondarySurface(window));QVERIFY(window->isVisible());
-    QCOMPARE(first->activeReader(),a);QCOMPARE(a->documentHandle(),aHandle);QCOMPARE(primary->property("currentPage").toInt(),2);
+    QCOMPARE(first->activeReader(),a);QCOMPARE(a->documentHandle(),aHandle);QCOMPARE(primary->property("currentPage").toInt(),2);QCOMPARE(primary->property("zoom").toDouble(),1.1);QVERIFY(primary->property("sidebarVisible").toBool());
     QVERIFY(window->close());QTRY_VERIFY(window.isNull());
 }
 
@@ -341,7 +386,9 @@ void ReaderChecks::splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheir
     // Changing the command owner from a tab keeps tab keyboard navigation,
     // while Copy must use the passage belonging to that pane.
     for(auto *pane:{primary,secondary}) {
-        auto *tab=visualItem(qobject_cast<QQuickItem *>(pane),"tabSurface0");QVERIFY(tab);
+        QVariant slot;QVERIFY(QMetaObject::invokeMethod(window,"tabHostFor",Q_RETURN_ARG(QVariant,slot),Q_ARG(QVariant,QVariant::fromValue(pane))));
+        auto *tabHost=qobject_cast<QQuickItem *>(slot.value<QObject *>());QVERIFY(tabHost);
+        auto *tab=visualItem(tabHost,"tabSurface0");QVERIFY(tab);
         const auto at=tab->mapToScene(QPointF(tab->width()/2,tab->height()/2)).toPoint();
         QVERIFY(QRect(QPoint(),window->size()).contains(at));
         const auto zoom=pane->property("zoom").toDouble();
@@ -372,4 +419,103 @@ void ReaderChecks::splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheir
     QVERIFY(QMetaObject::invokeMethod(primary,"copySelection"));QCOMPARE(QGuiApplication::clipboard()->text(),copied.first());
     QVERIFY(a->data().value("marks").toMap().value("annotations").toList().isEmpty());
     QVERIFY(window->close());QTRY_VERIFY(window.isNull());
+}
+
+void ReaderChecks::assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts_data() {
+    QTest::addColumn<bool>("dark");QTest::newRow("light")<<false;QTest::newRow("dark")<<true;
+}
+void ReaderChecks::assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts() {
+    QFETCH(bool,dark);ReadingPreferenceGuard preferences;
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Cannot anchor|is not a function).*"));
+    QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto oldCache=qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");
+    const auto restore=qScopeGuard([&]{qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",oldCache);});qputenv("LYRA_READER_DOCUMENT_CACHE_DIR",scratch.filePath("cache").toUtf8());
+    const auto path=scratch.filePath("history-workspace.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+    MockChatServer sentinel;QVERIFY(sentinel.listen());NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+    auto *surface=readerSurfaceForTest(window);surface->setProperty("reduceMotion",true);surface->setProperty("appearance",dark?"dark":"light");
+    surface->setProperty("aiSettings",QVariantMap{{"baseUrl",sentinel.baseUrl()},{"model","synthetic-history-only"}});
+    view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());
+    QVERIFY(QMetaObject::invokeMethod(surface,"openAiWorkspace",Q_ARG(QVariant,"chat")));
+    auto *panel=surface->findChild<QObject *>("aiPanel");QVERIFY(panel);
+    auto *frame=visualItem(window->contentItem(),"aiHistoryWorkspace"),*scrim=visualItem(window->contentItem(),"aiHistoryScrim");QVERIFY(frame && scrim);
+    QPointer<QQuickItem> composer=visualItem(window->contentItem(),"aiQuestion");QVERIFY(composer);QTRY_VERIFY(composer->isVisible());
+    window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);composer->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(composer->hasActiveFocus());
+    for(const auto ch:QString("Synthetic retained history draft"))QTest::keyClick(window,ch.toLatin1());const auto draft=composer->property("text").toString();QCOMPARE(draft,QString("Synthetic retained history draft"));
+    const auto cursor=composer->property("cursorPosition");QTRY_COMPARE(reader->pendingCommands(),0);
+    QVERIFY(!frame->property("canPin").toBool());QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(frame->property("expanded").toBool());QTRY_VERIFY(scrim->isVisible());
+    QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(composer && composer==visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);
+    // A real outside click dismisses only the overlay and keeps the same editor.
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,scrim->mapToScene(QPointF(scrim->width()-8,20)).toPoint());QTRY_VERIFY(!scrim->isVisible());
+    QCOMPARE(composer->property("cursorPosition"),cursor);QCOMPARE(composer->property("text").toString(),draft);
+    QVERIFY(currentWindowSplit(window,"lyra"));window->resize(1900,950);QVERIFY(QMetaObject::invokeMethod(window,"resizeSplitPrimary",Q_ARG(QVariant,1000)));
+    QTRY_VERIFY(frame->property("canPin").toBool());QTRY_VERIFY(frame->property("expanded").toBool());QVERIFY(!scrim->isVisible());
+    QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(composer.data(),visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);
+    const auto expandedWidth=visualItem(window->contentItem(),"aiHistoryWorkspaceDetail")->width();
+    QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(!frame->property("expanded").toBool());QVERIFY(visualItem(window->contentItem(),"aiHistoryWorkspaceDetail")->width()>expandedWidth+180);
+    QVERIFY(QMetaObject::invokeMethod(surface,"openAiWorkspace",Q_ARG(QVariant,"summary")));QTRY_VERIFY(!frame->property("expanded").toBool());
+    QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(frame->property("expanded").toBool());QTRY_COMPARE(reader->pendingCommands(),0);
+    QVERIFY(QMetaObject::invokeMethod(surface,"openAiWorkspace",Q_ARG(QVariant,"chat")));QTRY_VERIFY(!frame->property("expanded").toBool());
+    QCOMPARE(composer.data(),visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);
+    window->resize(1100,850);QVERIFY(QMetaObject::invokeMethod(window,"resizeSplitPrimary",Q_ARG(QVariant,720)));QTRY_VERIFY(!frame->property("canPin").toBool());QVERIFY(!frame->property("expanded").toBool());
+    QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(scrim->isVisible());QVERIFY(QMetaObject::invokeMethod(panel,"dismissHistory"));QTRY_VERIFY(!scrim->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_COMPARE(window->property("splitMode").toString(),QString{});
+    QCOMPARE(composer.data(),visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);QCOMPARE(sentinel.requests.size(),0);
+}
+
+void ReaderChecks::readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode_data() {
+    QTest::addColumn<bool>("dark");QTest::newRow("light")<<false;QTest::newRow("dark")<<true;
+}
+void ReaderChecks::readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode() {
+    QFETCH(bool,dark);ReadingPreferenceGuard preferences;NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|is not a function).*"));
+    auto *surface=readerSurfaceForTest(window);surface->setProperty("reduceMotion",true);surface->setProperty("appearance",dark?"dark":"light");window->resize(1500,900);
+    view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());
+    window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QVERIFY(QMetaObject::invokeMethod(surface,"focusReadingView"));
+    QVERIFY(QMetaObject::invokeMethod(surface,"setSecondaryRow",Q_ARG(QVariant,"annotate"),Q_ARG(QVariant,false)));
+    surface->setProperty("annotationTool","ink");QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(surface->property("annotationTool").toString(),QString("select"));QCOMPARE(surface->property("secondaryRow").toString(),QString("annotate"));
+    QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(surface->property("secondaryRow").toString(),QString{});
+    QVERIFY(QMetaObject::invokeMethod(surface,"setSecondaryRow",Q_ARG(QVariant,"lyra"),Q_ARG(QVariant,false)));
+    QVERIFY(QMetaObject::invokeMethod(surface,"showAiPanel",Q_ARG(QVariant,true)));QVERIFY(surface->property("aiPanelVisible").toBool());
+    surface->setProperty("searchQuery","Synthetic query");QTest::keyClick(window,Qt::Key_F,Qt::ControlModifier);QTRY_VERIFY(surface->property("searchVisible").toBool());
+    QTRY_VERIFY((window->activeFocusItem() && QStringList{"searchField","panelSearchField"}.contains(window->activeFocusItem()->objectName())));
+    QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!surface->property("searchVisible").toBool());QCOMPARE(surface->property("searchQuery").toString(),QString{});QVERIFY(surface->property("aiPanelVisible").toBool());QCOMPARE(surface->property("secondaryRow").toString(),QString("lyra"));
+    QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!surface->property("aiPanelVisible").toBool());QCOMPARE(surface->property("secondaryRow").toString(),QString("lyra"));
+    QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(surface->property("secondaryRow").toString(),QString{});
+    // Explicit closes remove their entry instead of reviving an older drawer.
+    QVERIFY(QMetaObject::invokeMethod(surface,"setSecondaryRow",Q_ARG(QVariant,"export"),Q_ARG(QVariant,false)));
+    QVERIFY(QMetaObject::invokeMethod(surface,"showAiPanel",Q_ARG(QVariant,true)));QVERIFY(QMetaObject::invokeMethod(surface,"showAiPanel",Q_ARG(QVariant,false)));
+    QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(surface->property("secondaryRow").toString(),QString{});QVERIFY(!surface->property("aiPanelVisible").toBool());
+    surface->setProperty("overviewVisible",true);QVERIFY(QMetaObject::invokeMethod(surface,"setFocusReadingMode",Q_ARG(QVariant,true)));
+    QTest::keyClick(window,Qt::Key_F,Qt::ControlModifier);QTRY_VERIFY(!surface->property("focusReadingMode").toBool());QVERIFY(!surface->property("overviewVisible").toBool());
+    QTRY_VERIFY((window->activeFocusItem() && QStringList{"searchField","panelSearchField"}.contains(window->activeFocusItem()->objectName())));QTest::keyClick(window,Qt::Key_Escape);
+    QVERIFY(QMetaObject::invokeMethod(surface,"openAiWorkspace",Q_ARG(QVariant,"chat")));auto *question=visualItem(window->contentItem(),"aiQuestion");QVERIFY(question);question->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(question->hasActiveFocus());
+    QInputMethodEvent composition(QString("synthetic composition"),{});QCoreApplication::sendEvent(question,&composition);QTRY_VERIFY(question->property("inputMethodComposing").toBool());
+    QVERIFY(QMetaObject::invokeMethod(surface,"cancelReadingInteraction"));QVERIFY(surface->property("aiPanelVisible").toBool());QVERIFY(question->property("inputMethodComposing").toBool());
+    QInputMethodEvent stop;QCoreApplication::sendEvent(question,&stop);QTRY_VERIFY(!question->property("inputMethodComposing").toBool());
+    QVERIFY(QMetaObject::invokeMethod(surface,"showAiPanel",Q_ARG(QVariant,false)));QTRY_COMPARE(reader->pendingCommands(),0);
+}
+void ReaderChecks::readerCloseKeysUseTheActivePaneAndProtectDirtyTabs() {
+    ReadingPreferenceGuard preferences;QTemporaryDir scratch;QVERIFY(scratch.isValid());
+    const auto left=scratch.filePath("keys-primary.pdf"),right=scratch.filePath("keys-secondary.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",left));QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",right));
+    ReaderWindowFactory windows;QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *primary=readerSurfaceForTest(window);auto *first=paneSession(primary);first->openFile(QUrl::fromLocalFile(left));auto *a=first->activeReader();QTRY_VERIFY(a->pageCount()==1 && !a->pendingCommands());
+    QVERIFY(currentWindowSplit(window));QPointer<QObject> secondary=secondarySurface(window);auto *second=paneSession(secondary);QVERIFY(second);second->openFile(QUrl::fromLocalFile(right));QPointer<ReaderController> b(second->activeReader());QTRY_VERIFY(b->pageCount()==3 && !b->pendingCommands());
+    primary->setProperty("reduceMotion",true);secondary->setProperty("reduceMotion",true);
+    QVERIFY(QMetaObject::invokeMethod(primary,"setSecondaryRow",Q_ARG(QVariant,"export"),Q_ARG(QVariant,false)));QVERIFY(QMetaObject::invokeMethod(secondary,"setSecondaryRow",Q_ARG(QVariant,"annotate"),Q_ARG(QVariant,false)));
+    QVERIFY(QMetaObject::invokeMethod(window,"activatePane",Q_ARG(QVariant,QVariant::fromValue(secondary.data()))));window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QVERIFY(QMetaObject::invokeMethod(secondary,"focusReadingView"));
+    QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(secondary->property("secondaryRow").toString(),QString{});QCOMPARE(primary->property("secondaryRow").toString(),QString("export"));
+    b->submit("bookmark_create",{{"page",1},{"title","Synthetic close protection"},{"yPt",20}});QTRY_VERIFY(!b->pendingCommands() && b->hasUnsavedChanges());
+    QTest::keyClick(window,Qt::Key_W,Qt::ControlModifier);auto *dialog=secondary->findChild<QObject *>("closeChangesConfirmation");QVERIFY(dialog);QTRY_VERIFY(dialog->property("opened").toBool());QVERIFY(clickDialogButton(window,dialog,"Cancel"));QTRY_VERIFY(!dialog->property("visible").toBool());QCOMPARE(second->tabs().size(),1);QCOMPARE(first->activeReader(),a);
+    window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QVERIFY(QMetaObject::invokeMethod(secondary,"focusReadingView"));QTest::keyClick(window,Qt::Key_W,Qt::ControlModifier);QTRY_VERIFY(dialog->property("opened").toBool());QVERIFY(clickDialogButton(window,dialog,"Discard"));QTRY_VERIFY(b.isNull());QCOMPARE(first->activeReader(),a);QVERIFY(window->isVisible());
+    QVERIFY(secondary);QCOMPARE(second->tabs().size(),1);QCOMPARE(second->activeReader()->pageCount(),0);QVERIFY(QMetaObject::invokeMethod(secondary,"closeCurrentTabOrWindow"));QTRY_VERIFY(!window->property("activeSecondary").toBool());QCOMPARE(first->activeReader(),a);
+    QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_VERIFY(!secondarySurface(window));first->showHome();QCOMPARE(first->activeIndex(),-1);QVERIFY(QMetaObject::invokeMethod(primary,"focusReadingView"));
+    QTest::keyClick(window,Qt::Key_W,Qt::ControlModifier);QTRY_COMPARE(first->activeReader(),a);QVERIFY(window->isVisible());
+    QTest::keyClick(window,Qt::Key_W,Qt::ControlModifier);QTRY_COMPARE(first->tabs().size(),1);QTRY_COMPARE(first->activeReader()->pageCount(),0);QVERIFY(window->isVisible());
+
+    // QtTest can process target destruction between a key release and its
+    // following modifier releases. Guard these events individually.
+    QTest::keyPress(window,Qt::Key_W,Qt::ControlModifier);
+
+    if(window)QTest::keyRelease(window,Qt::Key_W);
+
+    if(window)QTest::keyRelease(window,Qt::Key_Control);
+    QTRY_VERIFY(window.isNull());
 }

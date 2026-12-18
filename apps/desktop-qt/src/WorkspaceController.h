@@ -15,6 +15,11 @@ class WorkspaceController : public QObject {
     Q_PROPERTY(QVariantMap readingPresetSnapshot READ readingPresetSnapshot NOTIFY readingPresetChanged)
     Q_PROPERTY(QVariantList regionConversationStyles READ regionConversationStyles CONSTANT)
     Q_PROPERTY(QString regionConversationStyle READ regionConversationStyle NOTIFY regionConversationStyleChanged)
+    Q_PROPERTY(bool focusModeBorder READ focusModeBorder NOTIFY focusModeBorderChanged)
+    Q_PROPERTY(QVariantMap pageCacheBudgetRules READ pageCacheBudgetRules CONSTANT)
+    Q_PROPERTY(QVariant pageCacheBudgetMiB READ pageCacheBudgetMiB NOTIFY pageCacheBudgetChanged)
+    Q_PROPERTY(bool pageCacheBudgetSupported READ pageCacheBudgetSupported NOTIFY pageCacheBudgetChanged)
+    Q_PROPERTY(QString renderingVersion READ renderingVersion CONSTANT)
     Q_PROPERTY(QVariantList tabs READ tabs NOTIFY tabsChanged)
     Q_PROPERTY(ReaderController *activeReader READ activeReader NOTIFY activeReaderChanged)
     Q_PROPERTY(int activeIndex READ activeIndex NOTIFY activeReaderChanged)
@@ -97,6 +102,13 @@ public:
     Q_INVOKABLE bool setAiReviewBeforeSending(bool enabled);
     Q_INVOKABLE bool setAiReadingWorkflow(const QVariantMap &changes);
     Q_INVOKABLE bool setAiOutputLanguage(const QString &language);
+    bool focusModeBorder() const;
+    QVariantMap pageCacheBudgetRules() const;
+    QVariant pageCacheBudgetMiB() const;
+    bool pageCacheBudgetSupported() const;
+    QString renderingVersion() const;
+    Q_INVOKABLE QString applyPageCacheBudget(int value,const QVariant &expected);
+    Q_INVOKABLE bool applyFocusModeBorder(bool enabled);
     Q_INVOKABLE QVariant preference(const QString &key, const QVariant &fallback = {}) const;
     Q_INVOKABLE void setPreference(const QString &key, const QVariant &value);
     Q_INVOKABLE QString localPath(const QUrl &url) const { return url.toLocalFile(); }
@@ -108,6 +120,8 @@ signals:
     void aiPrereadingPolicyChanged();
     void readingPresetChanged();
     void regionConversationStyleChanged();
+    void focusModeBorderChanged();
+    void pageCacheBudgetChanged();
     void tabsChanged();
     void printFinished(const QString &error);
     void closeTabRequested(int index);
@@ -126,7 +140,7 @@ private:
     void connectReader(ReaderController *reader);
     static QString readerTransferBlockReason(const ReaderController *reader,bool allowEmpty);
     void remember(ReaderController *reader);
-    void rememberCover(ReaderController *reader,double scale);
+    void rememberCover(ReaderController *reader,double scale,bool allowFallback=false);
     // The saved reading position follows the engine identity (lyra-reader-session reading_position).
     void carryReadingPosition(ReaderController *reader,const QVariantMap &previousIdentity);
     void pruneReadingPositions() const;

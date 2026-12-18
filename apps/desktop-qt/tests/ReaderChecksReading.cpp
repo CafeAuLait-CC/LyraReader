@@ -200,7 +200,7 @@ void ReaderChecks::referencePreviewTypographyFollowsTheCitationCard() {
                 signal changed()
                 function imageSegments(width,dpr,paper) { return []; }
                 function showEntry(index) { selectedEntry = index; }
-                function jump() { ++jumps; }
+                function navigatePage(page) { ++jumps; }
                 function close() { visible = false; changed(); }
             })",QUrl());
         auto *controller=component.create();QVERIFY2(controller,qPrintable(component.errorString()));controller->setParent(&view.engine);
@@ -220,23 +220,28 @@ void ReaderChecks::referencePreviewTypographyFollowsTheCitationCard() {
         QTRY_VERIFY(qAbs(body->mapToScene(QPointF()).x()-heading->mapToScene(QPointF()).x())<.5);
         QTRY_VERIFY(qAbs(body->width()-heading->width())<.5);
         auto *copy=visualItem(window->contentItem(),"referenceEntryCopy0");QVERIFY(copy);QVERIFY(copy->mapToScene(QPointF()).x()>=heading->mapToScene(QPointF(heading->width(),0)).x());
-        auto *back=visualItem(window->contentItem(),"previewBack"),*close=visualItem(window->contentItem(),"previewClose"),*page=visualItem(window->contentItem(),"previewPageLink"),*bibtex=visualItem(window->contentItem(),"previewBibtex"),*jump=visualItem(window->contentItem(),"previewGoToPage");
-        QVERIFY(back && close && page && bibtex && jump);QVERIFY(bibtex->isVisible());
-        QVERIFY(back->mapToScene(QPointF()).y()<page->mapToScene(QPointF()).y());QVERIFY(bibtex->mapToScene(QPointF()).x()<jump->mapToScene(QPointF()).x());
+        auto *close=visualItem(window->contentItem(),"previewClose"),*page=visualItem(window->contentItem(),"previewPageLink"),*source=visualItem(window->contentItem(),"previewSourcePageLink");
+        QVERIFY(close && page && source);
+        QVERIFY(!visualItem(window->contentItem(),"previewBack"));QVERIFY(!visualItem(window->contentItem(),"previewBibtex"));QVERIFY(!visualItem(window->contentItem(),"previewGoToPage"));
+        auto *targetButton=visualItem(window->contentItem(),"previewPageLinkButton"),*sourceButton=visualItem(window->contentItem(),"previewSourcePageLinkButton");QVERIFY(targetButton && sourceButton);
+        QVERIFY(targetButton->isVisible());QVERIFY(!sourceButton->isVisible());QVERIFY(source->property("current").toBool());
+        readerSurfaceForTest(window)->setProperty("currentPage",2);QTRY_VERIFY(!targetButton->isVisible());QVERIFY(sourceButton->isVisible());
+        readerSurfaceForTest(window)->setProperty("currentPage",0);QTRY_VERIFY(targetButton->isVisible());QVERIFY(!sourceButton->isVisible());
+        QCOMPARE(copy->width(),46.0);QCOMPARE(copy->height(),22.0);
         const auto *popup=panel->property("contentItem").value<QQuickItem *>();QVERIFY(popup);
         const auto contained=[&](QQuickItem *control) {
             const auto popupBounds=popup->mapRectToScene(QRectF(0,0,popup->width(),popup->height()));
             return popupBounds.adjusted(-.5,-.5,.5,.5).contains(control->mapRectToScene(QRectF(0,0,control->width(),control->height())));
         };
-        for(auto *control:{back,close,page,bibtex,jump,copy}) {
+        for(auto *control:{close,page,source,copy}) {
             QTRY_VERIFY2(contained(control),qPrintable(control->objectName()+" extends beyond the citation card"));
         }
         QVERIFY(QMetaObject::invokeMethod(heading->parentItem(),"clicked"));QCOMPARE(controller->property("selectedEntry").toInt(),0);
-        QVERIFY(QMetaObject::invokeMethod(page,"clicked"));QCOMPARE(controller->property("jumps").toInt(),1);
+        QVERIFY(QMetaObject::invokeMethod(targetButton,"clicked"));QCOMPARE(controller->property("jumps").toInt(),1);
         QVERIFY(QMetaObject::invokeMethod(copy,"clicked"));
-        auto *copyMenu=copy->findChild<QObject *>("referenceEntryCopyMenu0");QVERIFY(copyMenu);QTRY_VERIFY(copyMenu->property("opened").toBool());
-        auto *copyText=copy->findChild<QObject *>("referenceCopyText0"),*copyBibtex=copy->findChild<QObject *>("referenceCopyBibtex0");QVERIFY(copyText && copyBibtex);QVERIFY(!copyBibtex->property("enabled").toBool());
-        QVERIFY(QMetaObject::invokeMethod(copyText,"triggered"));QCOMPARE(QGuiApplication::clipboard()->text(),citation);QVERIFY(QMetaObject::invokeMethod(copyMenu,"close"));
+        QCOMPARE(QGuiApplication::clipboard()->text(),citation);QVERIFY(copy->property("confirmed").toBool());QCOMPARE(copy->property("text").toString(),QString("Copied"));
+        QTRY_VERIFY_WITH_TIMEOUT(!copy->property("confirmed").toBool(),3000);QCOMPARE(copy->width(),46.0);QCOMPARE(copy->height(),22.0);
+        QVERIFY(!copy->findChild<QObject *>("referenceEntryCopyMenu0"));
         auto *controls=visualItem(window->contentItem(),"previewControls");QVERIFY(controls);controls->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(controls->hasActiveFocus());
         QTest::keyClick(window,Qt::Key_F10,Qt::ShiftModifier);
         auto *additional=panel->findChild<QObject *>("previewAdditionalActions");QVERIFY(additional);QTRY_VERIFY(additional->property("opened").toBool());
@@ -1067,6 +1072,36 @@ void ReaderChecks::homeUsesCachedCoversAndMacLayout() {
     }
 
 void ReaderChecks::recentCoversReuseCompletedRastersWithoutReopeningSources() {
+        // A reader restored to a later page has never requested the first page.
+        // A cover still uses the immutable source after its original URL is moved.
+        {
+            QTemporaryDir late;QVERIFY(late.isValid());const auto path=late.filePath("late-page-cover.pdf");
+            QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",path));
+            WorkspaceController workspace;workspace.clearRecentDocuments();workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();
+            QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());
+            QVERIFY(QFile::rename(path,path+".moved"));reader->requestPage(7,.3,true);
+            QTRY_COMPARE(reader->pendingRasters(),0);QCOMPARE(reader->completedRasters(),qulonglong(1));
+            QVERIFY(reader->cachedPage(0,.3,true).isNull());QVERIFY(reader->cachedBackdrop(0).isNull());
+            QTRY_VERIFY_WITH_TIMEOUT(!workspace.recentDocuments().first().toMap().value("coverKey").toString().isEmpty(),10000);
+            QString error;const auto cover=RecentCoverCache::read(workspace.recentDocuments().first().toMap().value("coverKey").toString(),&error);
+            QVERIFY2(!cover.isNull(),qPrintable(error));QVERIFY(cover.width()<=280 && cover.height()<=376);
+            int ink=0;for(int y=0;y<cover.height();++y)for(int x=0;x<cover.width();++x)if(cover.pixelColor(x,y).lightness()<160)++ink;
+            QVERIFY2(ink>20,"The fallback cover must contain real page ink");QVERIFY(!QFileInfo::exists(path));
+            workspace.clearRecentDocuments();
+        }
+        {
+            QTemporaryDir burst;QVERIFY(burst.isValid());QList<std::shared_ptr<WorkspaceController>> readers;
+            WorkspaceController observer;observer.clearRecentDocuments();
+            for(int i=0;i<8;++i) {
+                const auto path=burst.filePath(QString("cover-%1.pdf").arg(i));QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
+                auto workspace=std::make_shared<WorkspaceController>();workspace->openFile(QUrl::fromLocalFile(path));readers.append(std::move(workspace));
+            }
+            QTRY_COMPARE_WITH_TIMEOUT(observer.recentDocuments().size(),8,10000);
+            const auto complete=[&] {for(const auto &entry:observer.recentDocuments())if(entry.toMap().value("coverKey").toString().isEmpty())return false;return true;};
+            QTRY_VERIFY_WITH_TIMEOUT(complete(),10000);
+            for(const auto &workspace:readers)QCOMPARE(workspace->activeReader()->completedRasters(),qulonglong(0));
+            observer.clearRecentDocuments();QCoreApplication::processEvents();QVERIFY(observer.recentDocuments().isEmpty());
+        }
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("recent-cover.pdf");
         QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         WorkspaceController workspace;workspace.clearRecentDocuments();workspace.openFile(QUrl::fromLocalFile(path));auto *reader=workspace.activeReader();

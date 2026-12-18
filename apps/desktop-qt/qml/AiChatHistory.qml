@@ -12,6 +12,8 @@ Pane {
     property var sessions: []
     property string failure: ""
     property bool opened: false
+    property bool persistentList:false
+    signal restored()
     visible: opened
     padding: 8
     background: Rectangle { color: app.colors.fieldBg }
@@ -26,7 +28,7 @@ Pane {
     }
     function restore(index) {
         if (!current() || command || reader.pendingCommands || reader.aiState.running || index < 0 || index >= sessions.length) return;
-        if (reader.reopenAiChat(sessions[index].id)) close();
+        if(reader.aiState.chatSession===sessions[index].id || reader.reopenAiChat(sessions[index].id)){if(!persistentList)close();restored();}
     }
     Connections {
         target: history.reader
@@ -49,15 +51,16 @@ Pane {
             required property var modelData
             required property int index
             readonly property string conversationId: modelData.id
+            readonly property bool selected:modelData.id===app.currentReader.aiState.chatSession
             objectName: "aiSavedChatRow" + index
             width: Math.max(0, sessionList.width - historyBar.gutterWidth)
             padding: 8
             enabled: !history.command && !app.currentReader.aiState.running
             Accessible.name: modelData.title
-            contentItem: Label { text: session.modelData.title; textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight; color: app.colors.textPrimary; font.pixelSize: 12 }
+            contentItem: Label { text: session.modelData.title; textFormat: Text.PlainText; wrapMode: Text.Wrap; maximumLineCount: 2; elide: Text.ElideRight; color: app.colors.textPrimary; font.pixelSize: 12; font.weight:session.selected?Font.Medium:Font.Normal }
             background: Rectangle {
                 radius: 5
-                color: session.down ? app.colors.pressedBg : session.hovered ? app.colors.hoverBg : "transparent"
+                color: session.down ? app.colors.pressedBg : session.selected?app.colors.accentSoft:session.hovered ? app.colors.hoverBg : "transparent"
                 border.width: session.visualFocus ? 2 : 0; border.color: app.colors.focusRing
             }
             onClicked: history.restore(index)

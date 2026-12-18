@@ -846,6 +846,16 @@ void ReaderChecks::referencesFiguresAndSectionsUseRealAsynchronousPreviews() {
         }
         QQuickItem *heading=nullptr;QTRY_VERIFY((heading=visualItem(window->contentItem(),"referenceEntryHeading0")));QCOMPARE(heading->property("text").toString(),entries.first().toMap().value("heading").toString());QVERIFY(visibleReadOnlyText(window->contentItem(),entries.first().toMap().value("text").toString()));
         QCOMPARE(readerSurfaceForTest(window)->property("pageList").value<QObject *>()->property("contentY").toDouble(),offset);
+        auto *surface=readerSurfaceForTest(window);QVERIFY(settleReaderViewport(window));
+        const auto frozenPreview=preview->model();const double sourceOffset=surface->property("pageList").value<QObject *>()->property("contentY").toDouble();
+        auto *history=window->findChild<NavigationController *>("navigationController");QVERIFY(history);
+        const int initialDepth=history->state().value("back").toList().size();
+        preview->navigatePage(1);QCOMPARE(surface->property("currentPage").toInt(),1);QCOMPARE(preview->model(),frozenPreview);QVERIFY(preview->visible());
+        QCOMPARE(history->state().value("back").toList().size(),initialDepth+1);
+        preview->navigatePage(1);QCOMPARE(history->state().value("back").toList().size(),initialDepth+1);
+        preview->navigatePage(0);QCOMPARE(surface->property("currentPage").toInt(),0);QCOMPARE(history->state().value("back").toList().size(),initialDepth);
+        QVERIFY(std::abs(surface->property("pageList").value<QObject *>()->property("contentY").toDouble()-sourceOffset)<2);
+        preview->navigatePage(-1);preview->navigatePage(400);QCOMPARE(surface->property("currentPage").toInt(),0);QCOMPARE(preview->model(),frozenPreview);
         auto *status=window->findChild<QObject *>("operationStatusLabel");QVERIFY(status);readerSurfaceForTest(window)->setProperty("operationStatus","Earlier export completed");
         preview->togglePin();const auto pinned=preview->model();preview->openAt(reader,0,10,10,100,100,1);QCOMPARE(preview->model(),pinned);
         QVERIFY(status->property("text").toString().contains("pinned"));QCOMPARE(readerSurfaceForTest(window)->property("operationStatus").toString(),QString("Earlier export completed"));

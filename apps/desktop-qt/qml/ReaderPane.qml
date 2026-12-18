@@ -35,7 +35,25 @@ Page {
             console.error("The reader surface could not attach to its owning window.");
     }
     title: currentReader.title === "LyraReader" ? "LyraReader" : currentReader.title + " — LyraReader"
-    background: Rectangle { color: theme.windowBg }
+    background: Rectangle { color: root.focusReadingMode ? theme.titlebarBg : theme.windowBg }
+    padding: focusReadingMode && showFocusModeBorder ? 6 : 0
+    readonly property bool showFocusModeBorder: session ? session.focusModeBorder : true
+    onShowFocusModeBorderChanged: if(canvas && focusReadingMode) {
+        canvas.prepareFocusLayout(true);canvas.viewportChanged();
+    }
+    function setFocusModeBorder(value) {
+        if(splitHost)splitHost.prepareChromeLayout();
+        else canvas.prepareFocusLayout(true);
+        if(!session || !session.applyFocusModeBorder(value)) {
+            operationStatus=qsTr("The Focus Mode border setting could not be saved.");return false;
+        }
+        return true;
+    }
+    function focusModeExitControl() {
+        if(!focusReadingMode)return false;
+        focusOverlay.focusExit();return true;
+    }
+    FocusModeOverlay {id:focusOverlay;parent:root;anchors.fill:parent;app:root}
     // Palette specification defaults to light; the user can opt into dark or system.
     required property var session
     readonly property var previewController: session ? session.preview : null
@@ -50,13 +68,45 @@ Page {
     readonly property var currentReader: session ? session.activeReader : reader
     // Presentation only: preserve drawer contents, tool state and document drafts.
     property bool focusReadingMode: false
+    property var readerDismissals:[]
+    function trackReaderLayer(kind,shown) {
+        const layers=readerDismissals.filter(layer=>kind==="row"?!layer.startsWith("row:"):layer!==kind);
+        if(shown)layers.push(kind==="row"?"row:"+secondaryRow:kind);
+        readerDismissals=layers;
+    }
+    function dismissLatestReaderLayer() {
+        if(!readerDismissals.length)return false;
+        const layer=readerDismissals[readerDismissals.length-1];
+        if(layer==="search"){closeSearch();return true;}
+        if(layer==="overview"){overviewVisible=false;focusReadingView();return true;}
+        if(layer==="assistant"){showAiPanel(false);return true;}
+        if(layer.startsWith("row:")) {
+            if(secondaryRow==="annotate" || secondaryRow==="fill") {
+                if(annotationTool!=="select" || fillTool.length || formToolActive || selectedAnnotation) {
+                    cancelErase();annotationDraft=null;redactionDraft=null;clearFillTool();annotationTool="select";formToolActive=false;selectedAnnotation=null;
+                    focusReadingView();return true;
+                }
+            } else if(secondaryRow==="edit") {
+                if(contentController.gesture || contentController.tool!=="select") {
+                    cancelContentGesture();contentController.gesture=null;contentController.tool="select";
+                    focusReadingView();return true;
+                }
+                if(contentController.selected){contentController.selected=null;focusReadingView();return true;}
+            }
+            setSecondaryRow("");focusReadingView();return true;
+        }
+        return false;
+    }
+    // The reading pane also exposes PDF selectedText. Native editors have a cursor.
     readonly property bool readingTextInputActive: !!activeFocusItem
+        && typeof activeFocusItem.cursorPosition === "number"
         && typeof activeFocusItem.selectedText !== "undefined"
         && (!focusReadingMode || (activeFocusItem.visible && activeFocusItem.enabled))
     readonly property bool effectiveOverviewVisible: overviewVisible && !focusReadingMode
     function setFocusReadingMode(enabled) {
         if ((enabled && currentReader.pageCount === 0) || focusReadingMode === enabled) return;
-        if (canvas) canvas.prepareFocusLayout();
+        if (splitHost) splitHost.prepareChromeLayout();
+        else if (canvas) canvas.prepareFocusLayout();
         focusReadingMode = enabled;
         // Retained hidden focus scopes can consume Escape before window shortcuts.
         // Visible editors keep ownership; only hidden/disabled chrome yields focus.
@@ -242,16 +292,20 @@ Page {
             item=item.parent;
         }
     }
-    onAiPanelVisibleChanged: if (!aiPanelVisible) {
+    onAssistantDetachedChanged:trackReaderLayer("assistant",aiPanelVisible && !assistantDetached)
+    onAiPanelVisibleChanged: {
+        trackReaderLayer("assistant",aiPanelVisible && !assistantDetached);
+        if (!aiPanelVisible) {
         if(assistantDetached && !assistantRelocating && splitHost) {
             splitHost.closeLyraSplit(false);
             aiContent.handleHidden();savedNotes.reset();
         }
         returnFocusFromAiPanel();
+        }
     }
     // Restore and the first fit use settled chrome geometry, independently of
     // animation frames. User-initiated panel toggles animate after restoration.
-    readonly property bool immediatePanelLayout: reduceMotion || positionRestoring || windowGeometryChanging
+    readonly property bool immediatePanelLayout: reduceMotion || positionRestoring || windowGeometryChanging || (!!splitHost && splitHost.splitLayoutChanging)
     readonly property bool sidePanelMotionActive: leftDrawer.moving || editDrawer.moving || fillDrawer.moving || searchDrawer.moving || aiDrawer.moving
     function toggleAiWorkspace(value) {
         const notes = value === "notes";
@@ -358,7 +412,7 @@ Page {
         aiPanelVisible = show;
         if (show && !assistantDetached && !assistantRelocating && width < 1200) searchVisible = false;
     }
-    onSearchVisibleChanged: if (!assistantDetached && searchVisible && width < 1200) aiPanelVisible = false
+    onSearchVisibleChanged: {trackReaderLayer("search",searchVisible);if (!assistantDetached && searchVisible && width < 1200) aiPanelVisible = false;}
     onWidthChanged: if (!assistantDetached && width < 1200 && aiPanelVisible && searchVisible) searchVisible = false
     function resizeAiPanel(value, save) {
         aiPanelWidth = Math.max(280, Math.min(520, value));
@@ -403,6 +457,7 @@ Page {
         if (secondaryRow!=="annotate" && secondaryRow!=="fill") {cancelErase();annotationTool="select";}
         if (secondaryRow==="edit") {overviewVisible=false;textViewVisible=false;contentController.reload();}
         else if (secondaryRow==="fill") currentReader.submit("forms");
+        trackReaderLayer("row",secondaryRow.length>0);
     }
     function toggleSecondaryRow(value) {setFocusReadingMode(false);setSecondaryRow(secondaryRow===value && !overviewVisible ? "" : value);}
     function setSecondaryRow(value,force) {
@@ -483,7 +538,7 @@ Page {
     property bool overviewVisible: false
     property bool textViewVisible: false
     readonly property real textViewZoom: accessibleTextView.textSize / 16
-    onOverviewVisibleChanged: if(overviewVisible) {aiRegionCard.close();textViewVisible=false;}
+    onOverviewVisibleChanged: {if(overviewVisible) {aiRegionCard.close();textViewVisible=false;}trackReaderLayer("overview",overviewVisible);}
     onTextViewVisibleChanged:if(textViewVisible)aiRegionCard.close()
     function setTextViewEnabled(show) {
         if(placedTextController.deferAction(function(){root.setTextViewEnabled(show);}))return;
@@ -1213,6 +1268,20 @@ Page {
         fitting = false;
         return true;
     }
+    function fitSplitColumn(originalPercent, restoring) {
+        if(!currentReader.pageCount || !Number.isFinite(originalPercent) || originalPercent<=0)return false;
+        const row=canvas.rows[canvas.pageRows[currentPage]];
+        if(!row || !row.pages.length || pageList.width<=49)return false;
+        const left=Math.min.apply(null,row.pages.map(p=>p.left));
+        const right=Math.max.apply(null,row.pages.map(p=>p.left+p.width));
+        const fit=currentReader.fitPercent(false,right-left,row.bottom-row.top,pageList.width-48,pageList.height,calibrationFactor);
+        if(!restoring && !fit)return false;
+        const percent=restoring ? originalPercent : Math.min(originalPercent,fit);
+        if(Math.abs(zoomPercent-percent)>.000001) {
+            fitting=false;changeZoom(percent/100*calibrationFactor,pageList.width/2,0);
+        }
+        return true;
+    }
     function fitWidth() { applyFit("width"); }
     function fitPage() { applyFit("page"); }
     function refit() { applyFit(fitPreset); }
@@ -1299,7 +1368,7 @@ Page {
     function closeSearch() {
         searchTimer.stop();
         searchRequestId = -1;
-        searchVisible = false;
+        searchVisible = false;searchQuery="";searchResults=[];searchIndex=-1;
         focusReadingView();
     }
     function stepSearch(delta) {
@@ -1490,6 +1559,21 @@ Page {
             }
         }
     }
+    property int previewReturnDepth: -1
+    readonly property bool previewCanReturn: previewReturnDepth >= 0 && navigationHistory.length === previewReturnDepth && canGoBack
+    function navigatePreviewPage(page, y) {
+        if (!previewController || !previewController.visible || page === currentPage || currentReader.loading || positionRestoring
+                || !Number.isInteger(page) || page < 0 || page >= currentReader.pageCount) return false;
+        const model = previewController.model;
+        if (page === model.from_page) {
+            if (previewCanReturn && navigationHistory[navigationHistory.length - 1].page === page) return goBack();
+            selection = null; navigate(page, 0); return true;
+        }
+        if (page !== model.page) return false;
+        if (previewCanReturn) { navigate(page, y); return true; }
+        if (!jumpFromPreview(page, y)) return false;
+        previewReturnDepth = navigationHistory.length; return true;
+    }
     function jumpFromPreview(page, y) {
         if(currentReader.loading || positionRestoring || !Number.isInteger(page) || page<0 || page>=currentReader.pageCount
                 || (y!==undefined && !Number.isFinite(y)))return false;
@@ -1546,12 +1630,14 @@ Page {
         target: root.previewController
         function onChanged() {
             root.previewStatus = "";
+            if (!root.previewController.visible) root.previewReturnDepth = -1;
         }
         function onStatusMessage(message) {
             root.previewStatus = message;
         }
         function onNavigateRequested(page, y) {
-            root.jumpFromPreview(page, y);
+            if (root.previewController.visible) root.navigatePreviewPage(page, y);
+            else root.jumpFromPreview(page, y);
         }
     }
     function showMergeDialog() {
@@ -1625,6 +1711,7 @@ Page {
     function showSettings() {
         dialogs.settingsDialog.open();
     }
+    function showSettingsPage(id){dialogs.settingsDialog.openPage(id);}
     function showAuditTrail(){dialogs.settingsDialog.openAudit();}
     function showDocumentInformation() {
         currentReader.submit("document_info");
@@ -2640,6 +2727,14 @@ Page {
         onTriggered: root.toggleFocusReadingMode()
     }
     Action {
+        id: focusModeBorderAction
+        objectName: "focusModeBorderAction"
+        text: qsTr("Show Focus Mode Border")
+        checkable: true
+        checked: root.showFocusModeBorder
+        onTriggered: root.setFocusModeBorder(checked)
+    }
+    Action {
         id: settingsAction
         objectName: "settingsAction"
         text: qsTr("Settings…")
@@ -2749,8 +2844,8 @@ Page {
     Shortcut {
         enabled: root.documentKeysEnabled
         sequence: "Ctrl+W"
-        onActivated: if (root.session)
-            root.requestCloseTab(root.session.activeIndex)
+        autoRepeat:false
+        onActivated:root.closeCurrentTabOrWindow()
     }
     Shortcut {
         enabled: root.documentKeysEnabled
@@ -2758,12 +2853,36 @@ Page {
         onActivated: if (root.session && root.session.tabs.length)
             root.selectReaderTab((root.session.activeIndex + 1) % root.session.tabs.length)
     }
+    function readerHasDocument(owner) {
+        return !!owner && (owner.fileUrl.toString().length>0 || owner.pageCount>0 || owner.loading
+            || owner.hasUnsavedChanges || owner.hasUnsavedReadingNotes || owner.chatDraftPending);
+    }
+    function lastDocumentTab(workspace) {
+        for(let i=workspace.tabs.length-1;i>=0;--i)if(readerHasDocument(workspace.tabs[i].reader))return i;
+        return -1;
+    }
+    function closeCurrentTabOrWindow() {
+        if(!session || session.tabTransferInProgress)return;
+        // Qt keeps one empty ReaderController after the final document closes.
+        // It is a homepage placeholder, rather than another document to replace.
+        if(session.activeIndex>=0 && (readerHasDocument(currentReader) || session.tabs.length>1)) {
+            requestCloseTab(session.activeIndex);return;
+        }
+        const parked=lastDocumentTab(session);
+        if(parked>=0){selectReaderTab(parked);return;}
+        if(splitHost && splitHost.splitMode==="document") {
+            const other=root===splitHost.readerPane?splitHost.secondaryPane:splitHost.readerPane;
+            if(other && lastDocumentTab(other.session)>=0){splitHost.activatePane(other);other.focusReadingView();return;}
+        }
+        nativeWindow.close();
+    }
     function focusSearch() {
+        if(currentReader.pageCount===0)return;
         if (secondaryRow==="edit" && contentController.deferAction({kind:"search"})) return;
-        setFocusReadingMode(false);
+        setFocusReadingMode(false);overviewVisible=false;
         if (editInspectorVisible || fillInspectorVisible) setSecondaryRow("",true);
         searchVisible=true;
-        Qt.callLater(function(){const field=findSearchField();if(field)field.forceActiveFocus();});
+        Qt.callLater(function(){const field=findSearchField();if(field && field.visible){field.forceActiveFocus();if(!field.inputMethodComposing)field.selectAll();}});
     }
     function findSearchField() {
         return chromeSearchField && chromeSearchField.visible ? chromeSearchField : searchPane.field;
@@ -2781,18 +2900,26 @@ Page {
         onActivated: root.redo()
     }
     function cancelReadingInteraction() {
+        if(aiContent.dismissHistory())return;
         if (focusReadingMode) {
             // Text editors own Escape; leaving the mode must not clear tools or selection.
             if (readingTextInputActive) return;
             setFocusReadingMode(false);
             return;
         }
-        if(documentCanvas.dragPreview.active || secondaryRow==="edit"){documentCanvas.dragPreview.cancel();cancelContentGesture();}
+        if(readerChrome.tabDragActive){cancelTabReorder();return;}
+        if(activeFocusItem && activeFocusItem.inputMethodComposing)return;
+        if(documentCanvas.dragPreview.active){documentCanvas.dragPreview.cancel();cancelContentGesture();return;}
         if(placedTextController.waitingForCreation)placedTextController.cancelPendingCreation();
         if(placedTextController.current){placedTextController.finish(true);return;}
         if(contentController.inlineEditing && contentController.textDraft){contentController.discard();return;}
         if(aiRegionCard.visible){aiRegionCard.close();return;}
         if(regionNotes.active){regionNotes.close();return;}
+        if(previewController && previewController.visible){previewController.close();return;}
+        if(regionSelecting){cancelRegionSelection();return;}
+        const input=activeFocusItem;
+        if(readingTextInputActive && input!==findSearchField() && (!input || input.objectName!=="aiQuestion"))return;
+        if(dismissLatestReaderLayer())return;
         root.cancelTabReorder();
         root.cancelRegionSelection();
         if (root.previewController && root.previewController.visible)
@@ -2810,6 +2937,7 @@ Page {
         enabled: root.documentKeysEnabled && (!root.focusReadingMode
             || !root.readingTextInputActive)
         sequence: "Escape"
+        autoRepeat:false
         onActivated: root.cancelReadingInteraction()
     }
     readonly property alias mainMenuBar: paneMenuBar
@@ -2874,6 +3002,7 @@ Page {
             objectName: "viewMenu"
             title: qsTr("&View")
             MenuItem { objectName: "focusModeMenuItem"; action: focusModeAction }
+            MenuItem { action: focusModeBorderAction }
             MenuItem {
                 objectName:"splitDocumentMenuItem";text:qsTr("Split with Another Document")
                 enabled:!!root.session && !!root.splitHost && !root.splitHost.splitOpen && root.currentReader.pageCount>0
@@ -3143,11 +3272,11 @@ Page {
                                 color: theme.textPrimary; font.pixelSize: 14; font.weight: Font.DemiBold; Layout.fillWidth: true; Layout.minimumWidth: 0; elide: Text.ElideRight
                             }
                             LyraToolButton {
-                                objectName: aiContent.workspace === "chat" ? "openAiChatHistory" : "openAiTaskHistory"
-                                symbol: "history"; text: aiContent.workspace === "chat" ? qsTr("Conversation history") : qsTr("Task history")
-                                visible: root.aiPanelMode === "assistant" && aiContent.workspace !== "translation"
-                                enabled: !aiContent.running && !root.currentReader.pendingCommands
-                                onClicked: aiContent.openHistory()
+                                objectName:"openLayeredSummaryHistory"
+                                symbol:"history";text:qsTr("Task history")
+                                visible:root.aiPanelMode==="assistant" && aiContent.workspace==="summary" && !aiContent.referenceSummary
+                                enabled:!aiContent.running && !root.currentReader.pendingCommands
+                                onClicked:aiContent.openHistory()
                             }
                             LyraToolButton {
                                 id: taskMoreButton
@@ -3157,20 +3286,13 @@ Page {
                                 onClicked: aiContent.openTaskMore(taskMoreButton)
                             }
                             LyraToolButton {
-                                objectName: "clearAiConversation"
-                                symbol: "new-conversation"; text: qsTr("New conversation")
-                                visible: root.aiPanelMode === "assistant" && aiContent.workspace === "chat"
-                                enabled: !aiContent.running && (!!aiContent.viewState.chatSession || !!aiContent.input.chatQuestion)
-                                onClicked: aiContent.startNewChat()
-                            }
-                            LyraToolButton {
                                 objectName: "copyAiReadingNotes"
                                 symbol: "copy"; text: qsTr("Copy reading notes")
                                 visible: root.aiPanelMode === "notes"
                                 enabled: !!savedNotes.entries.length && !savedNotes.command
                                 onClicked: savedNotes.copyAll()
                             }
-                            LyraToolButton { symbol: "settings"; text: qsTr("Lyra AI settings"); onClicked: root.showSettings() }
+                            LyraToolButton { visible:root.aiPanelMode!=="assistant" || aiContent.workspace==="translation"; symbol: "settings"; text: qsTr("Lyra AI settings"); onClicked: root.showSettingsPage("ai") }
                             LyraToolButton {
                                 objectName: "closeAiPanel"; symbol: "close"
                                 text: qsTr("Close AI panel (Ctrl+Shift+A)")

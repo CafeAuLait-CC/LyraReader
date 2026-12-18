@@ -147,6 +147,8 @@ Item {
         }
         onActiveFocusChanged: if (!activeFocus)
             finishKeyboardEdit()
+        Keys.onTabPressed: function(event) {event.accepted=app.focusReadingMode && app.focusModeExitControl();}
+        Keys.onBacktabPressed: function(event) {event.accepted=app.focusReadingMode && app.focusModeExitControl();}
         Keys.onPressed: function (event) {
             // These actions belong to the focused page, so text editors keep Control+A.
             if((event.modifiers & Qt.ControlModifier) && !(event.modifiers & (Qt.AltModifier|Qt.MetaModifier))) {

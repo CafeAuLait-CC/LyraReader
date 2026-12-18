@@ -58,8 +58,9 @@ Pane {
         if (!plan && payload && payload.visible) payload.close();
         if (reviewTicket) Qt.callLater(finishUiReview);
     }
-    onVisibleChanged: if (!visible && !presentationRelocating) handleHidden()
+    onVisibleChanged: {if (!visible && !presentationRelocating) handleHidden();else Qt.callLater(syncHistoryPresentation);}
     function handleHidden() {
+        if(historyFrame)historyFrame.overlayVisible=false;
         if(summaryIntentOwner){summaryIntentOwner.cancelDocumentSummaryReview();summaryIntentOwner=null;}
         reviewTicket=null;app.cancelAiTaskReview(owner,"assistant");
         if (summaryCatalog) summaryCatalog.close();
@@ -178,12 +179,33 @@ Pane {
         }
     }
     property bool taskHistoryShown: false
-    function openHistory() {
-        if (workspace === "chat") chatHistory.browse();
-        else if (workspace === "summary") {
-            taskHistoryShown = !taskHistoryShown;
-            if (taskHistoryShown) taskStore.reload("summary");
-        }
+    function openHistory(){
+        if(workspace==="summary" && !referenceSummary){taskHistoryShown=!taskHistoryShown;if(taskHistoryShown)taskStore.reload("summary");}
+        else historyFrame.toggle();
+    }
+    function dismissHistory(){return visible && historyFrame.dismiss();}
+    function syncHistoryPresentation() {
+        if(!historyFrame || !chatHistory || !taskStore)return;
+        if(!visible || !historyFrame.expanded){if(chatHistory.opened)chatHistory.close();return;}
+        if(workspace==="chat"){if(!chatHistory.opened)chatHistory.browse();}
+        else if(workspace==="summary" && !taskStore.loading && !taskStore.loaded)taskStore.reload("summary");
+    }
+    AiHistoryWorkspace {
+        id:historyFrame;objectName:"aiHistoryWorkspace"
+        anchors.fill:parent;app:aiPanel.app
+        active:aiPanel.workspace==="chat" || aiPanel.referenceSummary
+        chat:aiPanel.workspace==="chat";documentTitle:aiPanel.owner.title
+        canStartChat:!aiPanel.running && (!!aiPanel.viewState.chatSession || !!aiPanel.input.chatQuestion)
+        currentTask:!aiPanel.taskHistoryShown
+        onNewChatRequested:aiPanel.startNewChat()
+        onPresentationChanged:Qt.callLater(aiPanel.syncHistoryPresentation)
+        onCurrentTaskRequested:aiPanel.taskHistoryShown=false
+    }
+    Label {
+        parent:historyFrame.list;anchors.fill:parent
+        visible:aiPanel.workspace==="summary" && historyFrame.expanded && !taskStore.entries.length
+        text:taskStore.failure || (taskStore.loading?qsTr("Loading saved task results…"):qsTr("No saved task results"))
+        textFormat:Text.PlainText;wrapMode:Text.Wrap;color:aiPanel.app.colors.textSecondary;font.pixelSize:12
     }
     function inspectPayload() { payload.open(); }
     function openSummaryCatalog() { summaryCatalog.toggle(); }
@@ -203,7 +225,7 @@ Pane {
         if (review) Qt.callLater(finishUiReview);
     }
     function startNewChat() {
-        if (!running) { chatHistory.close(); owner.newAiChat(); }
+        if (!running) { historyFrame.picked(); owner.newAiChat(); }
     }
     function prepareReadingNoteUpdate(noteId) {
         const request = baseRequest("SummarizeDocument");
@@ -215,6 +237,7 @@ Pane {
     }
     onWorkspaceChanged: {
         if(workspace!=="summary" && summaryIntentOwner && !app.summaryTaskIsApproved(summaryIntentOwner)){summaryIntentOwner.cancelDocumentSummaryReview();summaryIntentOwner=null;}
+        Qt.callLater(syncHistoryPresentation);
         app.cancelAiTaskReview(owner,"assistant");
         taskHistoryShown = false; reviewTicket = null;
         if (chatHistory && workspace !== "chat") chatHistory.close();
@@ -223,9 +246,15 @@ Pane {
     }
     AiTaskStore { id: taskStore; app: aiPanel.app }
     AiTaskHistory {
+        id:taskHistoryView
+        parent:historyFrame.detail
+        listHost:historyFrame.active?historyFrame.list:null
+        listActive:aiPanel.workspace==="summary" && historyFrame.expanded
         app: aiPanel.app; store: taskStore
         anchors.fill: parent
         visible: aiPanel.taskHistoryShown && aiPanel.workspace === "summary"
+        onSelectionRequested:function(entry){selected=entry;aiPanel.taskHistoryShown=true;historyFrame.picked();}
+        onListRequested:historyFrame.setExpanded(true)
         onClosed: aiPanel.taskHistoryShown = false
         onKeepNote: function(id) { readingNotes.browse(id); }
         onCitation: function(link, plan) { aiPanel.followHistoryLink(link, plan); }
@@ -241,6 +270,7 @@ Pane {
     function resetSourceView() {
         if(summaryIntentOwner){summaryIntentOwner.cancelDocumentSummaryReview();summaryIntentOwner=null;}
         if (locateContext) cancelLocate();
+        if(historyFrame){historyFrame.overlayVisible=false;Qt.callLater(syncHistoryPresentation);}
         taskHistoryShown = false; reviewTicket = null; keepTicket = null; lastKeptNoteId = "";
         dismissNotice();
         if (payload && payload.visible) payload.close();
@@ -457,6 +487,7 @@ Pane {
     }
     Loader {
         id: summaryTaskLoader
+        parent:historyFrame.detail
         anchors.fill: parent
         active: aiPanel.referenceSummary
         visible: active && !aiPanel.taskHistoryShown
@@ -464,11 +495,13 @@ Pane {
     }
     Loader {
         id: translationTaskLoader
+        parent:historyFrame.detail
         anchors.fill: parent
         active: aiPanel.referenceTranslation
         sourceComponent: AiTranslationTask { app: aiPanel.app; panel: aiPanel }
     }
     ColumnLayout {
+        parent:historyFrame.detail
         anchors.fill: parent
         visible: !aiPanel.taskHistoryShown && !aiPanel.referenceSummary && !aiPanel.referenceTranslation
         spacing: aiPanel.workspace === "chat" ? 0 : aiPanel.compact ? 3 : 6
@@ -775,8 +808,9 @@ Pane {
         }
         AiChatHistory {
             id: chatHistory
-            app: aiPanel.app
-            Layout.fillWidth: true; Layout.preferredHeight: implicitHeight; Layout.maximumHeight: 180
+            parent:historyFrame.list;anchors.fill:parent
+            app: aiPanel.app;persistentList:true
+            onRestored:historyFrame.picked()
         }
         AiConversation {
             id: conversation

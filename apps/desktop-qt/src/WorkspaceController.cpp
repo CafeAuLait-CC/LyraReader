@@ -4,6 +4,7 @@
 #include "RecentCoverCache.h"
 #include "DateFormatting.h"
 #include "RenderBudget.h"
+#include "RasterCache.h"
 #include <QPrinter>
 #include <QPrintDialog>
 #include <QPointer>
@@ -11,6 +12,8 @@
 #include <QDir>
 #include <QUuid>
 #include <QSettings>
+#include <QLockFile>
+#include <QStandardPaths>
 #include <QJsonArray>
 #include <QJSValue>
 #include <QJsonDocument>
@@ -33,6 +36,7 @@
 #include <QDateTime>
 #include <QFutureWatcher>
 #include <QThreadPool>
+#include <QThread>
 #include <QtConcurrentRun>
 #include <atomic>
 #include <cmath>
@@ -43,6 +47,8 @@ namespace {
 QList<WorkspaceController *> &workspaces() {static QList<WorkspaceController *> all;return all;}
 QVariantMap &readingPresetState() {static QVariantMap state;return state;}
 qulonglong &readingPresetRevision() {static qulonglong revision=0;return revision;}
+qulonglong &cacheBudgetRevision() {static qulonglong revision=0;return revision;}
+qulonglong &focusBorderRevision() {static qulonglong revision=0;return revision;}
 qulonglong &regionStyleRevision() {static qulonglong revision=0;return revision;}
 // UI-owned retry state: a failed settings flush must not turn a later same-value
 // Save into a no-op before the native readers have received the durable value.
@@ -67,7 +73,7 @@ QVariantList normalizedRecents(const QVariantList &entries) {
     }
     return result;
 }
-QThreadPool *coverPool() {static QThreadPool pool;static const bool ready=[] {pool.setMaxThreadCount(1);return true;}();Q_UNUSED(ready);return &pool;}
+QThreadPool *coverPool() {static QThreadPool pool;static const bool ready=[] {pool.setMaxThreadCount(1);pool.setThreadPriority(QThread::LowPriority);return true;}();Q_UNUSED(ready);return &pool;}
 std::atomic_int &coverJobs(){static std::atomic_int jobs{0};return jobs;}
 // ── Saved reading positions ──────────────────────────────────────────────────────────────────
 // The identity rule (DocumentId primary, content-SHA alias, canonical-path fallback, one-time
@@ -235,6 +241,11 @@ WorkspaceController::WorkspaceController(QObject *parent,CredentialStore *creden
     connect(m_preview,&PreviewController::externalRequested,this,&WorkspaceController::openExternal);
     QSettings settings;
     m_recent = normalizedRecents(settings.value(QStringLiteral("reader/recentDocuments")).toList());
+    const auto budget=pageCacheBudgetMiB();
+    const bool supported=pageCacheBudgetSupported();
+    if(!supported)qWarning("lyra-reader-preferences: unknown page-cache budget retained; using the default");
+    if(!RasterCache::setBudgetMiB(supported ? budget.toInt() : RasterCache::maximumKiB/1024))
+        qWarning("lyra-reader-preferences: the validated page-cache budget could not be applied");
     workspaces().append(this);
     appendTab();
 }
@@ -283,14 +294,20 @@ QVariantMap WorkspaceController::splitWindowPlan(const QString &mode)const {
     auto *window=readerWindow();
     if(!window || !window->screen() || (mode!=QStringLiteral("document") && mode!=QStringLiteral("lyra")))
         return {{QStringLiteral("ok"),false}};
-    const double primary=window->width(),available=window->screen()->availableGeometry().width();
-    const double minimum=mode==QStringLiteral("document")?320:360;
-    const double preferred=mode==QStringLiteral("document")?primary:std::clamp(primary*.5,480.,640.);
-    const double second=std::min(preferred,available-primary-22);
-    const bool ok=std::isfinite(primary) && primary>=320 && std::isfinite(second) && second>=minimum
-        && window->visibility()!=QWindow::FullScreen;
-    return {{QStringLiteral("ok"),ok},{QStringLiteral("primaryWidth"),primary},{QStringLiteral("secondaryWidth"),second},
-        {QStringLiteral("totalWidth"),primary+22+second},{QStringLiteral("availableWidth"),available}};
+    const double original=window->width(),available=window->screen()->availableGeometry().width();
+    const bool document=mode==QStringLiteral("document");
+    const double minimumPrimary=document?360:720,minimumSecondary=360,divider=1;
+    const double minimumWindow=std::max(900.,minimumPrimary+divider+minimumSecondary);
+    const double preferred=document?original:std::clamp(original*.5,480.,640.);
+    const double ideal=std::max(minimumWindow,original+divider+preferred);
+    const bool valid=std::isfinite(original) && original>=1 && std::isfinite(available) && available>=minimumWindow;
+    const double total=valid?std::min(ideal,available):minimumWindow,usable=total-divider;
+    const double desired=document?usable*.5:(available<ideal?usable*.65:original);
+    const double first=std::clamp(std::round(desired),minimumPrimary,usable-minimumSecondary);
+    const bool ok=valid && window->visibility()!=QWindow::FullScreen;
+    return {{QStringLiteral("ok"),ok},{QStringLiteral("primaryWidth"),first},{QStringLiteral("secondaryWidth"),usable-first},
+        {QStringLiteral("totalWidth"),total},{QStringLiteral("availableWidth"),available},
+        {QStringLiteral("wasClamped"),valid && available<ideal}};
 }
 QVariantList WorkspaceController::tabTransferTargets()const {
     QVariantList result;QHash<QWindow *,int> windowNumbers;
@@ -336,7 +353,7 @@ void WorkspaceController::connectReader(ReaderController *reader) {
     m_readerConnections.insert(reader,{
         connect(reader,&ReaderController::documentChanged,this,&WorkspaceController::tabsChanged),
         connect(reader,&ReaderController::loadingChanged,this,&WorkspaceController::tabsChanged),
-        connect(reader,&ReaderController::openFinished,this,[this,reader](bool success){if(success)remember(reader);}),
+        connect(reader,&ReaderController::openFinished,this,[this,reader](bool success){if(success){remember(reader);rememberCover(reader,1,true);}}),
         connect(reader,&ReaderController::passwordOpenCancelled,this,[this,reader]{
             // A cancelled secure prompt never publishes an empty failed document tab.
             const auto index=m_tabs.indexOf(reader);
@@ -765,27 +782,51 @@ void WorkspaceController::remember(ReaderController *reader) {
     settings.setValue(QStringLiteral("reader/recentDocuments"),entries);
     publishRecents(entries);
 }
-void WorkspaceController::rememberCover(ReaderController *reader,double scale) {
+void WorkspaceController::rememberCover(ReaderController *reader,double scale,bool allowFallback) {
     const auto generation=reader->documentGeneration();const auto id=reader->data().value(QStringLiteral("document_id")).toString();
-    if(!RecentCoverCache::validDocumentId(id))return;
-    auto pixels=reader->cachedPage(0,scale,true);const int quality=pixels.isNull()?1:2;
-    if(pixels.isNull())pixels=reader->cachedBackdrop(0);
-    if(pixels.isNull() || pixels.width()>512 || pixels.height()>1024)return;
+    const auto source=reader->renderSource();
+    if(!RecentCoverCache::validDocumentId(id) || !source || reader->pages().isEmpty())return;
+    auto pixels=reader->cachedPage(0,scale,true);int quality=2;
+    if(pixels.isNull() || pixels.width()>512 || pixels.height()>1024){pixels=reader->cachedBackdrop(0);quality=1;}
+    const bool fallback=pixels.isNull();
+    if(fallback && !allowFallback)return;
+    const auto page=reader->pages().first().toMap();
+    const double width=page.value(QStringLiteral("width")).toDouble(),height=page.value(QStringLiteral("height")).toDouble();
+    if(fallback && (!std::isfinite(width) || !std::isfinite(height) || width<=0 || height<=0))return;
     const auto previous=m_coverAttempts.value(reader);
-    if(previous.first==generation && previous.second>=quality)return;
-    if(coverJobs().fetch_add(1)>=4){coverJobs().fetch_sub(1);return;}
-    auto retained=ResidentImage::retain(pixels);
-    if(retained.isNull()){coverJobs().fetch_sub(1);return;}
+    // Quality zero is one pending bounded-pool retry, not a completed cover.
+    if(previous.first==generation && (previous.second==0 || previous.second>=quality))return;
+    if(coverJobs().fetch_add(1)>=4) {
+        coverJobs().fetch_sub(1);m_coverAttempts.insert(reader,{generation,0});
+        QTimer::singleShot(200,this,[this,owner=QPointer<ReaderController>(reader),source,generation,scale,allowFallback] {
+            if(!owner || owner->documentGeneration()!=generation || owner->renderSource()!=source)return;
+            if(m_coverAttempts.value(owner)!=qMakePair(generation,0))return;
+            m_coverAttempts.remove(owner);rememberCover(owner,scale,allowFallback);
+        });
+        return;
+    }
+    // Reserve before the fallback's Rust/PDFium allocation. The requested page-0
+    // image is at most 280x376; the same 512x1024 envelope bounds cached inputs.
+    auto reservation=fallback ? RenderBudget::reserve(RenderBudget::Kind::Resident,512LL*1024*4) : RenderBudget::Lease{};
+    auto retained=fallback ? ResidentImage{} : ResidentImage::retain(pixels);
+    if((fallback && !reservation) || (!fallback && retained.isNull())){coverJobs().fetch_sub(1);return;}
     m_coverAttempts.insert(reader,{generation,quality});
     const auto url=reader->fileUrl().toString();QPointer<ReaderController> owner(reader);
+    const auto cancelled=std::make_shared<std::atomic_bool>(false);
     auto *watcher=new QFutureWatcher<QPair<QString,QString>>(this);
-    connect(watcher,&QFutureWatcher<QPair<QString,QString>>::finished,this,[this,watcher,owner,generation,id,url] {
+    connect(reader,&ReaderController::documentReset,watcher,[cancelled]{cancelled->store(true);});
+    connect(reader,&QObject::destroyed,watcher,[cancelled]{cancelled->store(true);});
+    connect(this,&QObject::destroyed,watcher,[cancelled]{cancelled->store(true);});
+    connect(watcher,&QFutureWatcher<QPair<QString,QString>>::finished,this,[this,watcher,owner,source,generation,id,url,quality] {
         const auto result=watcher->result();watcher->deleteLater();
+        if(!owner || owner->documentGeneration()!=generation || owner->renderSource()!=source)return;
+        const auto attempt=m_coverAttempts.value(owner);
+        if(attempt.first==generation && attempt.second>quality)return;
         if(!result.second.isEmpty()) {
             qWarning().noquote()<<"lyra-reader-recent-cover:"<<result.second;
-            if(owner && m_coverAttempts.value(owner).first==generation)m_coverAttempts.remove(owner);
+            if(attempt.first==generation && attempt.second==quality)m_coverAttempts.remove(owner);
         }
-        if(result.first.isEmpty() || !owner || owner->documentGeneration()!=generation || owner->fileUrl().toString()!=url
+        if(result.first.isEmpty() || owner->fileUrl().toString()!=url
                 || owner->data().value(QStringLiteral("document_id")).toString()!=id)return;
         QSettings settings;auto entries=normalizedRecents(settings.value(QStringLiteral("reader/recentDocuments")).toList());
         bool changed=false;
@@ -796,8 +837,18 @@ void WorkspaceController::rememberCover(ReaderController *reader,double scale) {
         }
         if(changed){settings.setValue(QStringLiteral("reader/recentDocuments"),entries);publishRecents(entries);}
     });
-    watcher->setFuture(QtConcurrent::run(coverPool(),[id,retained=std::move(retained)] {
+    watcher->setFuture(QtConcurrent::run(coverPool(),[id,source,width,height,fallback,cancelled,reservation=std::move(reservation),retained=std::move(retained)]() mutable {
         const auto finish=qScopeGuard([]{coverJobs().fetch_sub(1);});QString error;
+        if(cancelled->load())return qMakePair(QString{},QString{});
+        if(fallback) {
+            const double coverScale=std::min(280.0/width,376.0/height);
+            auto image=source->crop(0,QRectF(0,0,width,height),coverScale,true,false,&error);
+            if(image.isNull())return qMakePair(QString{},error);
+            if(image.width()>512 || image.height()>1024)return qMakePair(QString{},QStringLiteral("The recent cover exceeded its raster bounds."));
+            retained=ResidentImage::publish(std::move(reservation),std::move(image));
+            if(retained.isNull())return qMakePair(QString{},QStringLiteral("The recent cover could not reserve its pixels."));
+        }
+        if(cancelled->load())return qMakePair(QString{},QString{});
         const auto key=RecentCoverCache::write(id,retained.pixels,&error);return qMakePair(key,error);
     }));
 }
@@ -1003,6 +1054,71 @@ void WorkspaceController::setPreference(const QString &key,const QVariant &value
     QSettings settings;
     const auto plain=value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant() : value;
     settings.setValue(QStringLiteral("reader/preferences/")+key,plain);
+}
+QVariantMap WorkspaceController::pageCacheBudgetRules() const {
+    return {{QStringLiteral("minimum"),RasterCache::minimumBudgetMiB},{QStringLiteral("maximum"),RasterCache::maximumBudgetMiB},
+        {QStringLiteral("step"),RasterCache::budgetStepMiB},{QStringLiteral("defaultValue"),RasterCache::maximumKiB/1024}};
+}
+QVariant WorkspaceController::pageCacheBudgetMiB() const {
+    const auto value=preference(QStringLiteral("pageCacheBudgetMiB"),RasterCache::maximumKiB/1024);
+    if(value.metaType()==QMetaType::fromType<int>() || value.metaType()==QMetaType::fromType<uint>()
+            || value.metaType()==QMetaType::fromType<qlonglong>() || value.metaType()==QMetaType::fromType<qulonglong>()) {
+        bool ok=false;const auto parsed=value.toLongLong(&ok);
+        if(ok && parsed>=RasterCache::minimumBudgetMiB && parsed<=RasterCache::maximumBudgetMiB
+                && RasterCache::validBudgetMiB(int(parsed)))return int(parsed);
+    }
+    if(value.metaType()==QMetaType::fromType<QString>()) {
+        bool ok=false;const int parsed=value.toString().toInt(&ok);
+        if(ok && QString::number(parsed)==value.toString() && RasterCache::validBudgetMiB(parsed))return parsed;
+    }
+    return value;
+}
+bool WorkspaceController::pageCacheBudgetSupported() const {
+    const auto value=pageCacheBudgetMiB();return value.metaType()==QMetaType::fromType<int>() && RasterCache::validBudgetMiB(value.toInt());
+}
+QString WorkspaceController::renderingVersion() const {return tr("Qt Quick %1 · PDFium").arg(QString::fromLatin1(qVersion()));}
+QString WorkspaceController::applyPageCacheBudget(int value,const QVariant &expected) {
+    if(!RasterCache::validBudgetMiB(value))return tr("Choose a supported page-cache budget.");
+    const auto folder=QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    if(folder.isEmpty() || !QDir().mkpath(folder))return tr("The page-cache preference directory is unavailable.");
+    QLockFile lease(QDir(folder).filePath(QStringLiteral("page-cache-preference.lock")));lease.setStaleLockTime(0);
+    if(!lease.tryLock(0))return tr("Another window is saving the page-cache budget. Try again.");
+    QSettings settings;settings.sync();
+    if(settings.status()!=QSettings::NoError)return tr("The saved cache preference could not be read. Its value was kept.");
+    const auto plain=expected.metaType()==QMetaType::fromType<QJSValue>() ? expected.value<QJSValue>().toVariant() : expected;
+    if(pageCacheBudgetMiB()!=plain)return tr("The page-cache budget changed in another window. Reopen Settings before saving.");
+    settings.setValue(QStringLiteral("reader/preferences/pageCacheBudgetMiB"),value);settings.sync();
+    if(settings.status()!=QSettings::NoError)return tr("The page-cache budget could not be saved. Try again when saving is available.");
+    // The LRU is native GUI-thread state. Visible scene items retain their own pixels.
+    if(!RasterCache::setBudgetMiB(value))return tr("The page-cache budget could not be applied.");
+    lease.unlock(); // Notifications may synchronously apply a newer preference.
+    const auto revision=++cacheBudgetRevision();QList<QPointer<WorkspaceController>> recipients;
+    for(auto *workspace:workspaces())recipients.append(workspace);
+    for(const auto &workspace:recipients){if(revision!=cacheBudgetRevision())break;if(workspace)emit workspace->pageCacheBudgetChanged();}
+    return {};
+}
+bool WorkspaceController::focusModeBorder() const {
+    const auto value=preference(QStringLiteral("showFocusModeBorder"),true);
+    if(value.metaType()==QMetaType::fromType<bool>())return value.toBool();
+    // Native QSettings INI round trips booleans as canonical strings in a fresh process.
+    if(value.metaType()==QMetaType::fromType<QString>() && (value.toString()==QStringLiteral("true") || value.toString()==QStringLiteral("false")))
+        return value.toString()==QStringLiteral("true");
+    qWarning("lyra-reader-preferences: invalid Focus Mode border value retained; using the visible-frame default");
+    return true;
+}
+bool WorkspaceController::applyFocusModeBorder(bool enabled) {
+    QSettings settings;
+    settings.setValue(QStringLiteral("reader/preferences/showFocusModeBorder"),enabled);
+    settings.sync();
+    if(settings.status()!=QSettings::NoError)return false;
+    const auto revision=++focusBorderRevision();
+    QList<QPointer<WorkspaceController>> recipients;
+    for(auto *workspace:workspaces())recipients.append(workspace);
+    for(const auto &workspace:recipients) {
+        if(revision!=focusBorderRevision())break;
+        if(workspace)emit workspace->focusModeBorderChanged();
+    }
+    return true;
 }
 QString WorkspaceController::writeTextFile(const QUrl &url,const QString &text) {
     if (!url.isLocalFile()) return tr("Choose a local destination.");
