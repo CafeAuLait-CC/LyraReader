@@ -1206,6 +1206,78 @@ void ReaderChecks::fiveSecondaryRowsAndNativeContentEditingUseTheSharedTransacti
         ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE_WITH_TIMEOUT(reopened.pageCount(),1,10000);QTRY_COMPARE_WITH_TIMEOUT(reopened.pendingCommands(),0,10000);reopened.requestText(0);QTRY_VERIFY_WITH_TIMEOUT(reopened.textPages().value("0").toMap().value("text").toString().contains("Linux edit"),10000);
     }
 
+void ReaderChecks::reduceFileSizeSavesOnlyTheMeasuredCopy() {
+    // Same two independent 800 x 600 RGB streams at 2 x 1.5 inches as the Mac checks.
+    QByteArray pixels(800*600*3, Qt::Uninitialized);
+    for (int i=0; i<pixels.size(); ++i) pixels[i]=char((i*37) ^ (i>>8));
+    const QByteArray image="<< /Type /XObject /Subtype /Image /Width 800 /Height 600 /ColorSpace /DeviceRGB "
+                           "/BitsPerComponent 8 /Length 1440000 >>\nstream\n"+pixels+"\nendstream";
+    const QByteArray commands="q 144 0 0 108 0 0 cm /A Do Q q 144 0 0 108 144 0 cm /B Do Q";
+    const QList<QByteArray> objects{
+        "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 108] /Resources << /XObject << /A 5 0 R /B 6 0 R >> >> /Contents 4 0 R >>",
+        "<< /Length "+QByteArray::number(commands.size())+" >>\nstream\n"+commands+"\nendstream",image,image};
+    QByteArray pdf="%PDF-1.7\n", xref="xref\n0 7\n0000000000 65535 f \n";
+    int number=0;
+    for(const auto &object:objects) {
+        xref+=QByteArray::number(pdf.size()).rightJustified(10,'0')+" 00000 n \n";
+        pdf+=QByteArray::number(++number)+" 0 obj\n"+object+"\nendobj\n";
+    }
+    pdf+=xref+"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n"+QByteArray::number(pdf.size())+"\n%%EOF\n";
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    QFile input(scratch.filePath("source.pdf"));
+    QVERIFY(input.open(QIODevice::WriteOnly));
+    QCOMPARE(input.write(pdf),pdf.size());
+    input.close();
+    NativeCorpus::Viewer view;
+    QVERIFY(view.window);
+    view.workspace.openFile(QUrl::fromLocalFile(input.fileName()));
+    auto *reader=view.workspace.activeReader();
+    QTRY_COMPARE_WITH_TIMEOUT(reader->pageCount(),1,10000);
+    QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+    auto *action=view.window->findChild<QObject *>("reduceFileSizeMenuItem");
+    auto *dialog=view.window->findChild<QObject *>("fileReductionDialog");
+    QVERIFY(action && dialog && action->property("enabled").toBool());
+    auto preview=[&]{return dialog->property("preview").toMap();};
+    for(int choice:{1,2,3,0}) {
+        QVERIFY(QMetaObject::invokeMethod(action,"triggered"));
+        QTRY_VERIFY(dialog->property("visible").toBool());
+        QCOMPARE(dialog->property("choice").toInt(),1);
+        QTRY_VERIFY_WITH_TIMEOUT(dialog->property("smaller").toBool(),15000);
+        const auto firstTicket=preview().value("ticket");
+        if(choice!=1) {
+            QVERIFY(QMetaObject::invokeMethod(dialog,"choose",Q_ARG(QVariant,choice)));
+            QVERIFY(!dialog->property("smaller").toBool());
+            QTRY_VERIFY_WITH_TIMEOUT(dialog->property("smaller").toBool(),15000);
+            QVERIFY(preview().value("ticket")!=firstTicket);
+        }
+        const auto measured=preview();
+        QCOMPARE(measured.value("original").toLongLong(),pdf.size());
+        const auto copy=scratch.filePath(QString::number(choice)+".pdf");
+        QVERIFY(QMetaObject::invokeMethod(dialog,"writeCopy",Q_ARG(QVariant,QUrl::fromLocalFile(copy))));
+        QTRY_VERIFY_WITH_TIMEOUT(!dialog->property("visible").toBool(),15000);
+        QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        QFile output(copy);
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        QCOMPARE(output.size(),measured.value("reduced").toLongLong());
+        const auto bytes=output.readAll();
+        QCOMPARE(bytes.contains("DCTDecode"),choice!=0);
+        if(choice) {
+            const auto widths=QList<int>{800,600,300,144};
+            QVERIFY(bytes.contains("/Width "+QByteArray::number(widths.at(choice))));
+        }
+    }
+    QVERIFY(QMetaObject::invokeMethod(action,"triggered"));
+    QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));
+    QTest::qWait(150);
+    QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+    QVERIFY(preview().isEmpty());
+    QVERIFY(input.open(QIODevice::ReadOnly));
+    QCOMPARE(input.readAll(),pdf);
+    QVERIFY(!reader->hasUnsavedChanges());
+}
+
 void ReaderChecks::exportRowProvidesEightCommandsAndFreezesTheChosenDocument() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/export-source.pdf";
         QVERIFY(QFile::copy(root+"/tests/fixtures/flatten.pdf",path));QFile source(path);QVERIFY(source.open(QIODevice::ReadOnly));const auto original=source.readAll();source.close();

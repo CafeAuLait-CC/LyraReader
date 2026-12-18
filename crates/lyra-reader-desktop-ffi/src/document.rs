@@ -32,6 +32,7 @@ pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
 }
 
 pub struct DesktopDocument {
+    reduction: crate::reduction::Reduction,
     external_monitor: Mutex<crate::external_document::Monitor>,
     pub(super) engine: RwLock<Arc<LyraReaderDocument>>,
     pub(super) layout: RwLock<DocumentLayout>,
@@ -631,6 +632,7 @@ impl DesktopDocument {
             layout: RwLock::new(original_layout.clone()),
             edits: Mutex::new(crate::pages::PageEdits::default()),
             original_path: path.to_path_buf(),
+            reduction: Default::default(),
             recovery_status: Mutex::new(Value::Null),
             password: password.map(str::to_owned),
             ai: Mutex::new(None),
@@ -1240,6 +1242,29 @@ impl DesktopDocument {
             )),
             "save_forms" => {
                 value(d.save_filled_form_copy(text(&r, "destination")?, arg(&r, "values")?))
+            }
+            "reduction_cancel" => self.reduction.cancel(&r),
+            "reduction_preview" | "save_reduced_copy" => {
+                let pending = match &_write_guard {
+                    Some(edits) => edits.pending(),
+                    None => lyra_reader_core::sync::lock(&self.edits)
+                        .map_err(|e| e.to_string())?
+                        .pending(),
+                };
+                if self.original_signature.signed
+                    || !same_path(Path::new(&d.path()), &self.original_path)
+                    || pending
+                    || lyra_reader_core::sync::lock(&self.marks)
+                        .map_err(|e| e.to_string())?
+                        .pdf_dirty()
+                {
+                    return Err("Open a saved, unsigned PDF before reducing its size.".into());
+                }
+                if op == "reduction_preview" {
+                    self.reduction.prepare(&d, &r)
+                } else {
+                    self.reduction.save(&d, &r, text(&r, "destination")?)
+                }
             }
             // Like the macOS export, flatten the active PDF's saved bytes, not the
             // annotation/form drafts. The shared writer owns baking and preservation.
@@ -5481,6 +5506,43 @@ mod tests {
         assert_eq!(
             fixture.open().command(json!({"op":"marks"})).unwrap()["page_pending"],
             false
+        );
+    }
+
+    #[test]
+    fn reduction_never_saves_superseded_or_dirty_previews() {
+        let fixture = Fixture::new("flatten.pdf");
+        let original = fs::read(&fixture.path).unwrap();
+        let doc = fixture.open();
+        let destination = fixture.directory.join("reduced.pdf");
+        let preview = |ticket| {
+            doc.command(json!({"op":"reduction_preview","quality":"high","ticket":ticket}))
+        };
+        let save = |ticket| {
+            doc.command(json!({"op":"save_reduced_copy","ticket":ticket,"destination":destination}))
+        };
+        assert_eq!(preview(1).unwrap()["original"], original.len());
+        doc.command(json!({"op":"reduction_cancel","ticket":3}))
+            .unwrap();
+        assert!(preview(2).is_err());
+        assert!(save(1).is_err());
+        preview(4).unwrap();
+        assert!(save(1).is_err());
+        assert!(
+            doc.command(json!({"op":"save_reduced_copy","ticket":4,"destination":fixture.path}))
+                .is_err()
+        );
+        doc.command(json!({"op":"mark_create","entry":{"kind":"textBox","page":0,"version":1,"rect":{"x":20,"y":20,"width":100,"height":30},"fontSize":14,"note":"Unsaved draft","color":"#000000ff"}})).unwrap();
+        assert!(save(4).unwrap_err().contains("saved, unsigned"));
+        assert!(preview(5).is_err());
+        assert!(!destination.exists());
+        assert_eq!(fs::read(&fixture.path).unwrap(), original);
+        let signed = Fixture::new("signed-signature.pdf");
+        assert!(
+            signed
+                .open()
+                .command(json!({"op":"reduction_preview","quality":"low","ticket":1}))
+                .is_err()
         );
     }
 

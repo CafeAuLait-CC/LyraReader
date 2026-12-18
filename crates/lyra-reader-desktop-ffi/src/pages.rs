@@ -54,13 +54,16 @@ impl PageEdits {
             warning: state.recovery_error.clone(),
         });
     }
+    pub(super) fn pending(&self) -> bool {
+        self.view.as_ref().is_some_and(|v| v.pending)
+    }
     pub fn annotate_state(
         &self,
         mut state: Value,
         _document: &LyraReaderDocument,
         _original: &Path,
     ) -> Value {
-        state["page_pending"] = json!(self.view.as_ref().is_some_and(|v| v.pending));
+        state["page_pending"] = json!(self.pending());
         state["page_session_active"] = json!(self.control.is_some());
         state["can_page_undo"] = json!(self.view.as_ref().is_some_and(|v| v.can_undo));
         state["can_page_redo"] = json!(self.view.as_ref().is_some_and(|v| v.can_redo));

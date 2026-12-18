@@ -2956,6 +2956,14 @@ Page {
             }
             MenuItem { action: saveDocumentAction }
             MenuItem { action: saveDocumentAsAction }
+            MenuItem {
+                objectName: "reduceFileSizeMenuItem"
+                text: qsTr("Reduce File Size…")
+                enabled: currentReader.pageCount > 0 && !currentReader.loading && !root.originalReadOnly
+                         && !root.xfaReadOnly && !root.infoData.is_encrypted && !root.pageEditBusy
+                         && !root.pendingDocumentSave && !currentReader.pendingCommands
+                onTriggered: dialogs.reduceFileSize()
+            }
             MenuItem { objectName:"reloadDocumentMenuItem";text:qsTr("Reload from Disk…");enabled:currentReader.pageCount>0 && !currentReader.pendingCommands && !externalReload.ticket;onTriggered:externalReload.check(true) }
             MenuSeparator {}
             MenuItem {

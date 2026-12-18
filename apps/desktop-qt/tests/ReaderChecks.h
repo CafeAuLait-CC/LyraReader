@@ -734,6 +734,7 @@ private slots:
     void textGeometryKeepsTheInspectorClosedUntilARecoverableFailure();
     void everyLyraRowExitClosesItsDrawerAndRetainsTheWorkspace();
     void fiveSecondaryRowsAndNativeContentEditingUseTheSharedTransaction();
+    void reduceFileSizeSavesOnlyTheMeasuredCopy();
     void exportRowProvidesEightCommandsAndFreezesTheChosenDocument();
     void formValuesActionSavesWithVerifiedBackupAndKeepsTheReaderUsable();
     void formReplacementConfirmationRejectsAReopenedReader();

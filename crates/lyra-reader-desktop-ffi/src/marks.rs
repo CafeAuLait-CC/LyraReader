@@ -1476,6 +1476,9 @@ impl Marks {
         self.redo.clear();
         Ok(())
     }
+    pub(super) fn pdf_dirty(&self) -> bool {
+        self.pending.dirty || !self.deletions.is_empty() || !self.hidden_ink.is_empty()
+    }
     pub fn state(&self, document: &LyraReaderDocument) -> Result<Value, String> {
         let file = document.annotations().map_err(|e| e.to_string())?;
         let mut own = vec![];
@@ -1538,7 +1541,7 @@ impl Marks {
             .collect();
         let file = crate::artwork::file_annotations(file)?;
         Ok(
-            json!({"annotations":own,"file_annotations":file,"bookmarks":bookmarks,"bookmark_presentation":bookmark_presentations,"can_undo":!self.undo.is_empty(),"can_redo":!self.redo.is_empty(),"preserved":self.entries.iter().filter(|e|matches!(e,Entry::Opaque(_))).count(),"error":self.error.as_ref().or(self.source_error.as_ref()),"path":self.path,"pdf_dirty":self.pending.dirty || !self.deletions.is_empty() || !self.hidden_ink.is_empty(),"pending_deletions":self.deletions.len(),"cache_notice":self.cache.as_ref().and_then(|c|c.preserved_version.as_ref()).map(|path|format!("Previous PDF version recovery data was kept in {}",path.display()))}),
+            json!({"annotations":own,"file_annotations":file,"bookmarks":bookmarks,"bookmark_presentation":bookmark_presentations,"can_undo":!self.undo.is_empty(),"can_redo":!self.redo.is_empty(),"preserved":self.entries.iter().filter(|e|matches!(e,Entry::Opaque(_))).count(),"error":self.error.as_ref().or(self.source_error.as_ref()),"path":self.path,"pdf_dirty":self.pdf_dirty(),"pending_deletions":self.deletions.len(),"cache_notice":self.cache.as_ref().and_then(|c|c.preserved_version.as_ref()).map(|path|format!("Previous PDF version recovery data was kept in {}",path.display()))}),
         )
     }
     fn display(&self, v: &Value, document: &LyraReaderDocument) -> Result<Value, String> {
