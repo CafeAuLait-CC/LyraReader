@@ -179,7 +179,10 @@ Pane {
         }
     }
     property bool taskHistoryShown: false
-    function openHistory(){historyFrame.toggle();}
+    function openHistory(){
+        if(workspace==="summary" && !referenceSummary){taskHistoryShown=!taskHistoryShown;if(taskHistoryShown)taskStore.reload("summary");}
+        else historyFrame.toggle();
+    }
     function dismissHistory(){return visible && historyFrame.dismiss();}
     function syncHistoryPresentation() {
         if(!historyFrame || !chatHistory || !taskStore)return;
@@ -190,7 +193,7 @@ Pane {
     AiHistoryWorkspace {
         id:historyFrame;objectName:"aiHistoryWorkspace"
         anchors.fill:parent;app:aiPanel.app
-        active:aiPanel.workspace==="chat" || aiPanel.workspace==="summary"
+        active:aiPanel.workspace==="chat" || aiPanel.referenceSummary
         chat:aiPanel.workspace==="chat";documentTitle:aiPanel.owner.title
         canStartChat:!aiPanel.running && (!!aiPanel.viewState.chatSession || !!aiPanel.input.chatQuestion)
         currentTask:!aiPanel.taskHistoryShown
@@ -245,7 +248,7 @@ Pane {
     AiTaskHistory {
         id:taskHistoryView
         parent:historyFrame.detail
-        listHost:historyFrame.list
+        listHost:historyFrame.active?historyFrame.list:null
         listActive:aiPanel.workspace==="summary" && historyFrame.expanded
         app: aiPanel.app; store: taskStore
         anchors.fill: parent

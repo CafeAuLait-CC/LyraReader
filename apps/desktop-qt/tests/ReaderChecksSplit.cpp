@@ -1,6 +1,7 @@
 #include "ReaderChecks.h"
 #include "ReaderChecksSupport.h"
 #include "SelectionGrabber.h"
+#include <QInputMethodEvent>
 
 namespace {
 QObject *secondarySurface(QQuickWindow *window) {
@@ -458,4 +459,63 @@ void ReaderChecks::assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayou
     QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(scrim->isVisible());QVERIFY(QMetaObject::invokeMethod(panel,"dismissHistory"));QTRY_VERIFY(!scrim->isVisible());
     QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_COMPARE(window->property("splitMode").toString(),QString{});
     QCOMPARE(composer.data(),visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);QCOMPARE(sentinel.requests.size(),0);
+}
+
+void ReaderChecks::readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode_data() {
+    QTest::addColumn<bool>("dark");QTest::newRow("light")<<false;QTest::newRow("dark")<<true;
+}
+void ReaderChecks::readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode() {
+    QFETCH(bool,dark);ReadingPreferenceGuard preferences;NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|is not a function).*"));
+    auto *surface=readerSurfaceForTest(window);surface->setProperty("reduceMotion",true);surface->setProperty("appearance",dark?"dark":"light");window->resize(1500,900);
+    view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());
+    window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QVERIFY(QMetaObject::invokeMethod(surface,"focusReadingView"));
+    QVERIFY(QMetaObject::invokeMethod(surface,"setSecondaryRow",Q_ARG(QVariant,"annotate"),Q_ARG(QVariant,false)));
+    surface->setProperty("annotationTool","ink");QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(surface->property("annotationTool").toString(),QString("select"));QCOMPARE(surface->property("secondaryRow").toString(),QString("annotate"));
+    QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(surface->property("secondaryRow").toString(),QString{});
+    QVERIFY(QMetaObject::invokeMethod(surface,"setSecondaryRow",Q_ARG(QVariant,"lyra"),Q_ARG(QVariant,false)));
+    QVERIFY(QMetaObject::invokeMethod(surface,"showAiPanel",Q_ARG(QVariant,true)));QVERIFY(surface->property("aiPanelVisible").toBool());
+    surface->setProperty("searchQuery","Synthetic query");QTest::keyClick(window,Qt::Key_F,Qt::ControlModifier);QTRY_VERIFY(surface->property("searchVisible").toBool());
+    QTRY_VERIFY((window->activeFocusItem() && QStringList{"searchField","panelSearchField"}.contains(window->activeFocusItem()->objectName())));
+    QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!surface->property("searchVisible").toBool());QCOMPARE(surface->property("searchQuery").toString(),QString{});QVERIFY(surface->property("aiPanelVisible").toBool());QCOMPARE(surface->property("secondaryRow").toString(),QString("lyra"));
+    QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!surface->property("aiPanelVisible").toBool());QCOMPARE(surface->property("secondaryRow").toString(),QString("lyra"));
+    QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(surface->property("secondaryRow").toString(),QString{});
+    // Explicit closes remove their entry instead of reviving an older drawer.
+    QVERIFY(QMetaObject::invokeMethod(surface,"setSecondaryRow",Q_ARG(QVariant,"export"),Q_ARG(QVariant,false)));
+    QVERIFY(QMetaObject::invokeMethod(surface,"showAiPanel",Q_ARG(QVariant,true)));QVERIFY(QMetaObject::invokeMethod(surface,"showAiPanel",Q_ARG(QVariant,false)));
+    QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(surface->property("secondaryRow").toString(),QString{});QVERIFY(!surface->property("aiPanelVisible").toBool());
+    surface->setProperty("overviewVisible",true);QVERIFY(QMetaObject::invokeMethod(surface,"setFocusReadingMode",Q_ARG(QVariant,true)));
+    QTest::keyClick(window,Qt::Key_F,Qt::ControlModifier);QTRY_VERIFY(!surface->property("focusReadingMode").toBool());QVERIFY(!surface->property("overviewVisible").toBool());
+    QTRY_VERIFY((window->activeFocusItem() && QStringList{"searchField","panelSearchField"}.contains(window->activeFocusItem()->objectName())));QTest::keyClick(window,Qt::Key_Escape);
+    QVERIFY(QMetaObject::invokeMethod(surface,"openAiWorkspace",Q_ARG(QVariant,"chat")));auto *question=visualItem(window->contentItem(),"aiQuestion");QVERIFY(question);question->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(question->hasActiveFocus());
+    QInputMethodEvent composition(QString("synthetic composition"),{});QCoreApplication::sendEvent(question,&composition);QTRY_VERIFY(question->property("inputMethodComposing").toBool());
+    QVERIFY(QMetaObject::invokeMethod(surface,"cancelReadingInteraction"));QVERIFY(surface->property("aiPanelVisible").toBool());QVERIFY(question->property("inputMethodComposing").toBool());
+    QInputMethodEvent stop;QCoreApplication::sendEvent(question,&stop);QTRY_VERIFY(!question->property("inputMethodComposing").toBool());
+    QVERIFY(QMetaObject::invokeMethod(surface,"showAiPanel",Q_ARG(QVariant,false)));QTRY_COMPARE(reader->pendingCommands(),0);
+}
+void ReaderChecks::readerCloseKeysUseTheActivePaneAndProtectDirtyTabs() {
+    ReadingPreferenceGuard preferences;QTemporaryDir scratch;QVERIFY(scratch.isValid());
+    const auto left=scratch.filePath("keys-primary.pdf"),right=scratch.filePath("keys-secondary.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",left));QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",right));
+    ReaderWindowFactory windows;QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *primary=readerSurfaceForTest(window);auto *first=paneSession(primary);first->openFile(QUrl::fromLocalFile(left));auto *a=first->activeReader();QTRY_VERIFY(a->pageCount()==1 && !a->pendingCommands());
+    QVERIFY(currentWindowSplit(window));QPointer<QObject> secondary=secondarySurface(window);auto *second=paneSession(secondary);QVERIFY(second);second->openFile(QUrl::fromLocalFile(right));QPointer<ReaderController> b(second->activeReader());QTRY_VERIFY(b->pageCount()==3 && !b->pendingCommands());
+    primary->setProperty("reduceMotion",true);secondary->setProperty("reduceMotion",true);
+    QVERIFY(QMetaObject::invokeMethod(primary,"setSecondaryRow",Q_ARG(QVariant,"export"),Q_ARG(QVariant,false)));QVERIFY(QMetaObject::invokeMethod(secondary,"setSecondaryRow",Q_ARG(QVariant,"annotate"),Q_ARG(QVariant,false)));
+    QVERIFY(QMetaObject::invokeMethod(window,"activatePane",Q_ARG(QVariant,QVariant::fromValue(secondary.data()))));window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QVERIFY(QMetaObject::invokeMethod(secondary,"focusReadingView"));
+    QTest::keyClick(window,Qt::Key_Escape);QCOMPARE(secondary->property("secondaryRow").toString(),QString{});QCOMPARE(primary->property("secondaryRow").toString(),QString("export"));
+    b->submit("bookmark_create",{{"page",1},{"title","Synthetic close protection"},{"yPt",20}});QTRY_VERIFY(!b->pendingCommands() && b->hasUnsavedChanges());
+    QTest::keyClick(window,Qt::Key_W,Qt::ControlModifier);auto *dialog=secondary->findChild<QObject *>("closeChangesConfirmation");QVERIFY(dialog);QTRY_VERIFY(dialog->property("opened").toBool());QVERIFY(clickDialogButton(window,dialog,"Cancel"));QTRY_VERIFY(!dialog->property("visible").toBool());QCOMPARE(second->tabs().size(),1);QCOMPARE(first->activeReader(),a);
+    window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);QVERIFY(QMetaObject::invokeMethod(secondary,"focusReadingView"));QTest::keyClick(window,Qt::Key_W,Qt::ControlModifier);QTRY_VERIFY(dialog->property("opened").toBool());QVERIFY(clickDialogButton(window,dialog,"Discard"));QTRY_VERIFY(b.isNull());QCOMPARE(first->activeReader(),a);QVERIFY(window->isVisible());
+    QVERIFY(secondary);QCOMPARE(second->tabs().size(),1);QCOMPARE(second->activeReader()->pageCount(),0);QVERIFY(QMetaObject::invokeMethod(secondary,"closeCurrentTabOrWindow"));QTRY_VERIFY(!window->property("activeSecondary").toBool());QCOMPARE(first->activeReader(),a);
+    QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_VERIFY(!secondarySurface(window));first->showHome();QCOMPARE(first->activeIndex(),-1);QVERIFY(QMetaObject::invokeMethod(primary,"focusReadingView"));
+    QTest::keyClick(window,Qt::Key_W,Qt::ControlModifier);QTRY_COMPARE(first->activeReader(),a);QVERIFY(window->isVisible());
+    QTest::keyClick(window,Qt::Key_W,Qt::ControlModifier);QTRY_COMPARE(first->tabs().size(),1);QTRY_COMPARE(first->activeReader()->pageCount(),0);QVERIFY(window->isVisible());
+
+    // QtTest can process target destruction between a key release and its
+    // following modifier releases. Guard these events individually.
+    QTest::keyPress(window,Qt::Key_W,Qt::ControlModifier);
+
+    if(window)QTest::keyRelease(window,Qt::Key_W);
+
+    if(window)QTest::keyRelease(window,Qt::Key_Control);
+    QTRY_VERIFY(window.isNull());
 }

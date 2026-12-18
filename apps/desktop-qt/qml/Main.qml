@@ -443,7 +443,7 @@ ApplicationWindow {
                     display:lyraHost.width>=560 ? AbstractButton.TextBesideIcon : AbstractButton.IconOnly
                     Layout.fillWidth:true;Layout.minimumWidth:32
                     selected:modelData.value==="notes" ? primary.aiPanelMode==="notes"
-                        : primary.aiPanelMode==="assistant" && primary.currentReader.aiState.input.view===modelData.value
+                        : primary.aiPanelMode==="assistant" && ((primary.currentReader.aiState.input || {}).view || "summary")===modelData.value
                     onClicked: if(modelData.value==="notes")primary.openReadingNotes();else primary.openAiWorkspace(modelData.value)
                 }
             }

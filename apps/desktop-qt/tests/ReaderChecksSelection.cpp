@@ -86,8 +86,12 @@ void ReaderChecks::documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows
     if(focusCase) {
         QVERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());
         QVERIFY(!reader->documentSelection().isEmpty());
-        // The retained Overview owns its own Escape after focus mode ends.
-        // Use the window's explicit cancel action to clean up this drag case.
+        QVERIFY(!readerSurfaceForTest(window)->property("readingTextInputActive").toBool());
+        // The retained Overview is the next visible layer; closing it keeps
+        // the selection. Only a following canvas cancellation clears the drag.
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"cancelReadingInteraction"));
+        QVERIFY(!readerSurfaceForTest(window)->property("overviewVisible").toBool());
+        QVERIFY(!reader->documentSelection().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"cancelReadingInteraction"));
     }
     QVERIFY(reader->documentSelection().isEmpty());
