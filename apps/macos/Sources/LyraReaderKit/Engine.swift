@@ -389,6 +389,7 @@ public struct TextPage: Sendable {
     public let text: String
     public let hasUnicodeMapError: Bool
     private let selectionLines: [SelectionLine]
+    let textRuns: [TextRun]
     private let selectionExcludedIndices: Set<Int>
     private let rust: TextPageRust?
 
@@ -409,7 +410,38 @@ public struct TextPage: Sendable {
         self.hasUnicodeMapError = hasUnicodeMapError
         self.selectionExcludedIndices = Set(selectionExcludedIndices)
         self.selectionLines = SelectionLine.build(chars, excluding: self.selectionExcludedIndices)
+        self.textRuns = selectionLines.flatMap { $0.textRuns(in: chars) }
         self.rust = rust
+    }
+
+    /// Drag hit testing snaps to the nearest character even out in the margin. A double-click
+    /// needs to land inside actual text, and must never expand across a gutter or a line break.
+    func wordRange(at point: CGPoint) -> ClosedRange<Int>? {
+        guard let hit = characterIndex(at: point),
+              let run = textRuns.first(where: { $0.bounds.contains(point) && $0.indices.contains(hit) }),
+              let scalar = Unicode.Scalar(chars[hit].unicode), !scalar.properties.isWhitespace
+        else { return nil }
+        if scalar.properties.isIdeographic { return hit...hit }
+
+        // Keep exactly one scalar per PDF index, including invalid and excluded characters.
+        // String character counts and UTF-16 offsets both drift on some PDFs.
+        let start = run.indices.lowerBound
+        let line = String(String.UnicodeScalarView(run.indices.map { index in
+            selectionExcludedIndices.contains(index) ? " " : Unicode.Scalar(chars[index].unicode) ?? " "
+        }))
+        let scalars = line.unicodeScalars
+        let target = scalars.index(scalars.startIndex, offsetBy: hit - start)
+        var result = hit...hit
+        line.enumerateSubstrings(in: line.startIndex..<line.endIndex,
+                                 options: [.byWords, .substringNotRequired]) { _, range, _, stop in
+            let range = line.rangeOfComposedCharacterSequences(for: range)
+            guard range.contains(target) else { return }
+            let lower = start + scalars.distance(from: scalars.startIndex, to: range.lowerBound)
+            let length = scalars.distance(from: range.lowerBound, to: range.upperBound)
+            result = lower...(lower + length - 1)
+            stop = true
+        }
+        return result
     }
 
     /// The text line touched by an annotation, excluding a separate line-number gutter.
@@ -496,9 +528,36 @@ public struct TextPage: Sendable {
     }
 }
 
+struct TextRun: Sendable {
+    let indices: ClosedRange<Int>
+    let bounds: CGRect
+}
+
 private struct SelectionLine: Sendable {
     var bounds: CGRect
     var stops: [(index: Int, rect: CGRect)]
+
+    /// Cache one cursor rectangle per continuous piece of the line. Ignore interpolated
+    /// whitespace boxes when measuring gaps, since they can span an entire column gutter.
+    func textRuns(in chars: [TextChar]) -> [TextRun] {
+        var runs: [TextRun] = []
+        var box = CGRect.null
+        var first = 0
+        var last = 0
+        for (index, rect) in stops {
+            guard let scalar = Unicode.Scalar(chars[index].unicode),
+                  !scalar.properties.isWhitespace else { continue }
+            if !box.isNull, max(rect.minX - box.maxX, box.minX - rect.maxX) > bounds.height * 0.75 {
+                runs.append(TextRun(indices: first...last, bounds: box))
+                box = .null
+            }
+            if box.isNull { first = index }
+            box = box.union(rect)
+            last = index
+        }
+        if !box.isNull { runs.append(TextRun(indices: first...last, bounds: box)) }
+        return runs
+    }
 
     static func build(_ chars: [TextChar], excluding excluded: Set<Int> = []) -> [SelectionLine] {
         var lines: [SelectionLine] = []

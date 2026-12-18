@@ -14931,6 +14931,22 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         linkHit(at: point)?.link
     }
 
+    /// Only register visible text segments. A tear can put an unrelated card between them.
+    var pdfTextRects: [CGRect] {
+        guard annotationTool == .select, !regionSelectionArmed, !contentEditEnabled,
+              !hasPendingFillSignPlacement else { return [] }
+        var rects: [CGRect] = []
+        for segment in canvasPageSegments {
+            guard let text = textPages[segment.index] else { continue }
+            for run in text.textRuns {
+                let rect = run.bounds.offsetBy(dx: segment.leftPt, dy: segment.topPt - segment.sourceTopPt)
+                    .intersection(segment.contentRect)
+                if !rect.isEmpty { rects.append(rect) }
+            }
+        }
+        return rects
+    }
+
     /// Cached click targets in display-content points. This is read-only: hovering never
     /// opens a preview, follows a URL or starts another index scan.
     var pdfClickTargetRects: [CGRect] {
@@ -18042,6 +18058,25 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     // MARK: - Selection
+
+    /// Publish a completed single-page selection just as a drag would, so Copy, Look Up
+    /// and markup all use the same PDF character range.
+    func selectWord(at point: CGPoint) -> Bool {
+        guard annotationTool == .select, !contentEditEnabled,
+              let hit = pagePoint(atContentPoint: point),
+              let range = textPages[hit.page]?.wordRange(at: hit.point) else { return false }
+        if editingAnnotationID != nil, !commitTextEditing() { return false }
+        if formFocusedFieldID != nil { blurFormField() }
+        closeDocumentNote()
+        clearAnnotationSelection()
+        stopSelectionAutoScroll()
+        selectionDragPoint = nil
+        selectionCoveragePending = false
+        selectionAnchor = nil
+        selection = Selection(page: hit.page, range: range)
+        refreshSelectionOverlay()
+        return true
+    }
 
     /// Starts a selection at a point in content space.
     ///

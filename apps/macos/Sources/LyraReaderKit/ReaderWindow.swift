@@ -512,6 +512,7 @@ public struct ReaderWindow: View {
                 onAnnotationDoubleClick: { point in
                     state.beginEditingTextBox(atContentPoint: point)
                 },
+                onTextDoubleClick: { state.selectWord(at: $0) },
                 onPlaceTextBox: { point in
                     state.placeOrOpenTextBox(atContentPoint: point)
                 },
