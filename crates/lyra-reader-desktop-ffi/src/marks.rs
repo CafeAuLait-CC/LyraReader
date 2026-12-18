@@ -1476,6 +1476,61 @@ impl Marks {
         self.redo.clear();
         Ok(())
     }
+    /// Use the same conversion as adoption without adding the original to
+    /// the cache. Only placement fields may cross document boundaries.
+    pub(super) fn copy_object(
+        &self,
+        document: &LyraReaderDocument,
+        id: &str,
+        foreign: bool,
+    ) -> Result<Value, String> {
+        let source = if foreign {
+            let file = document.annotations().map_err(|e| e.to_string())?;
+            let mark = file
+                .iter()
+                .find(|m| m.id == id && !m.is_reply)
+                .ok_or("File annotation not found")?;
+            shared_file_adoption(mark, &uuid()?, now())?
+        } else {
+            self.entries
+                .iter()
+                .find_map(|e| match e {
+                    Entry::Known(v) if v["id"] == id && !self.hidden_ink.contains(id) => {
+                        Some(v.clone())
+                    }
+                    _ => None,
+                })
+                .ok_or("Annotation not found")?
+        };
+        if !AnnotationKind::from_record_kind(kind(&source)).is_some_and(|k| k.flags().is_placement)
+        {
+            return Err("Only movable annotations can be copied.".into());
+        }
+        let mut entry = self.display(&source, document)?;
+        entry
+            .as_object_mut()
+            .ok_or("Invalid annotation")?
+            .retain(|key, _| {
+                matches!(
+                    key.as_str(),
+                    "version"
+                        | "kind"
+                        | "color"
+                        | "note"
+                        | "rect"
+                        | "paths"
+                        | "lineStart"
+                        | "lineEnd"
+                        | "strokeWidth"
+                        | "fontSize"
+                        | "textAlignment"
+                        | "stampStyle"
+                        | "image"
+                )
+            });
+        Ok(entry)
+    }
+
     pub(super) fn pdf_dirty(&self) -> bool {
         self.pending.dirty || !self.deletions.is_empty() || !self.hidden_ink.is_empty()
     }
@@ -1677,8 +1732,11 @@ impl Marks {
                         return Err("Unsupported selection annotation schema".into());
                     }
                 }
+                // A backwards gesture starts on the last page in document order.
                 selected_id = entries
-                    .first()
+                    .iter()
+                    .find(|entry| entry["page"] == r["anchor_page"])
+                    .or_else(|| entries.first())
                     .and_then(|entry| entry["id"].as_str())
                     .map(str::to_owned);
                 self.change(|state| {

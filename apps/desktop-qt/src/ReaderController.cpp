@@ -566,7 +566,9 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
             m_documentWidth = layout.value(QStringLiteral("width")).toDouble();
             m_documentHeight = layout.value(QStringLiteral("height")).toDouble();
             emit documentChanged();if(!current())return;
-        } else if (!eraseControl && !operation.startsWith(QStringLiteral("external_document_")) && operation!=QStringLiteral("ai_summary_cached") && !operation.startsWith(QStringLiteral("region_")) && !operation.startsWith(QStringLiteral("knowledge_"))) {
+        } else if (!eraseControl && operation!=QStringLiteral("annotation_copy")
+                   && !operation.startsWith(QStringLiteral("reduction_"))
+                   && !operation.startsWith(QStringLiteral("external_document_")) && operation!=QStringLiteral("ai_summary_cached") && !operation.startsWith(QStringLiteral("region_")) && !operation.startsWith(QStringLiteral("knowledge_"))) {
             const bool marks=operation==QStringLiteral("ink_erase_commit") || operation==QStringLiteral("marks") || operation.startsWith(QStringLiteral("mark_")) || operation.startsWith(QStringLiteral("marks_")) || operation.startsWith(QStringLiteral("bookmark_")) || operation.startsWith(QStringLiteral("file_"));
             m_data.insert(marks ? QStringLiteral("marks") : operation, outcome.result);
             emit dataChanged();if(!current())return;

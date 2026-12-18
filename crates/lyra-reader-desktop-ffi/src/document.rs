@@ -1055,6 +1055,9 @@ impl DesktopDocument {
             return Ok(edits.annotate_state(state, &active, &self.original_path));
         }
         match op {
+            "annotation_copy" => lyra_reader_core::sync::lock(&self.marks)
+                .map_err(|e| e.to_string())?
+                .copy_object(&d, &text(&r, "id")?, arg(&r, "foreign")?),
             "save_current_edited_copy" | "save_document_copy" => {
                 let marks = self
                     .marks
@@ -1190,7 +1193,7 @@ impl DesktopDocument {
                 crate::artwork::annotations(d.annotations().map_err(|e| e.to_string())?)
             }
             "links" => value(d.links(arg(&r, "page")?)),
-            "text" => value(d.text_page(arg(&r, "page")?)),
+            "text" => crate::selection::text_with_runs(&d, arg(&r, "page")?),
             "document_selection" => crate::selection::document_query(&d, &r),
             "selection_hit" => crate::selection::hit_query(&d, &r),
             "selection_margins" => value(d.prepare_selection_margins()),
@@ -5669,6 +5672,37 @@ mod tests {
             assert_eq!(cancelled["annotations"], before);
         }
         assert_eq!(fs::read(&fixture.path).unwrap(), original);
+    }
+
+    #[test]
+    fn copy_file_object_leaves_source_and_review_identity_untouched() {
+        let fixture = Fixture::new("flatten.pdf");
+        let doc = fixture.open();
+        let before = doc.command(json!({"op":"marks"})).unwrap();
+        let file = before["file_annotations"].as_array().unwrap();
+        let source = file.iter().find(|a| a["kind"] == "textBox").unwrap();
+        let mut detached = doc
+            .command(json!({"op":"annotation_copy","id":source["id"],"foreign":true}))
+            .unwrap();
+        for key in [
+            "id",
+            "fileIdentity",
+            "createdAt",
+            "quads",
+            "parent_id",
+            "is_reply",
+        ] {
+            assert!(detached.get(key).is_none(), "{key}");
+        }
+        assert_eq!(before, doc.command(json!({"op":"marks"})).unwrap());
+        detached["page"] = json!(0);
+        let pasted = doc
+            .command(json!({"op":"mark_create","entry":detached}))
+            .unwrap();
+        assert_eq!(pasted["file_annotations"], before["file_annotations"]);
+        assert_eq!(pasted["annotations"].as_array().unwrap().len(), 1);
+        assert_ne!(pasted["selected_id"], source["id"]);
+        assert!(pasted["annotations"][0]["fileIdentity"].is_null());
     }
 
     #[test]

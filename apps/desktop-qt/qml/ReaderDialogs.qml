@@ -43,6 +43,7 @@ Item {
             wrapMode: Text.Wrap
             text: app.closeNeedsReview(dialogs.closeReader) ? qsTr("Review the pending edit before closing. Discard removes the unsaved draft; Cancel keeps the document open.") : ((dialogs.closeReader && (dialogs.closeReader.data.signature_status || {}).signed) ? qsTr("Save an unsigned copy before closing, or discard the draft. The signed original stays unchanged.") : qsTr("Save changes to the PDF before closing, or discard the draft. Cancel keeps the document open."))
         }
+        onRejected: app.siblingClose=null
         onAccepted: app.beginCloseOperation("save",dialogs.closeReader,dialogs.closeIndex<0)
         onDiscarded: app.beginCloseOperation("discard",dialogs.closeReader,dialogs.closeIndex<0)
     }
@@ -414,59 +415,130 @@ Item {
     LyraMenu {
         id: selection
         objectName:"selectionContextMenu"
-        property var translationContext:null
+        property var translationContext: null
+        property var context: null
+        readonly property bool current: !!context && context.reader === app.currentReader
+                                         && context.epoch === app.currentReader.documentGeneration
+        readonly property bool onSelection: !!app.selection && (!context || (current && context.selected))
+        readonly property bool onPage: current && !onSelection
+        readonly property bool placement: onPage && app.canPasteObject
+        readonly property var mark: current ? context.mark : null
         parent: Overlay.overlay
-        onAboutToShow:translationContext=app.translationSelectionContext
+        onAboutToShow: translationContext=app.translationSelectionContext
+        onCurrentChanged: if (visible && context && !current) close()
         onClosed: {
-            const previous=translationContext;
-            Qt.callLater(function(){if(!selection.visible && selection.translationContext===previous)selection.translationContext=null;});
+            const previous=context;
+            Qt.callLater(function(){
+                if (!selection.visible && selection.context===previous) {
+                    selection.context=null;
+                    selection.translationContext=null;
+                }
+            });
         }
-        LyraMenuItem {
+        component Entry: LyraMenuItem {
+            height: visible ? implicitHeight : 0
+            enabled: visible
+        }
+        Entry {
+            objectName: "copyObjectAction"
+            text: qsTr("Copy Object")
+            visible: app.movableObject(selection.mark)
+            onTriggered: app.copyObject(selection.mark)
+        }
+        Entry {
+            objectName: "pasteObjectAction"
+            text: qsTr("Paste Object")
+            visible: selection.current && app.canPasteObject && selection.context.paste
+            onTriggered: app.pasteObject(selection.context,false)
+        }
+        Entry {
             objectName:"editAnnotationTextAction"
             text:qsTr("Edit Annotation Text")
-            enabled:app.canModifyPdf && !!app.selectedAnnotation && app.selectedAnnotation.kind==="textBox" && !Logic.unsupportedReason(app.selectedAnnotation).length
-            onTriggered:app.selectAnnotation(app.selectedAnnotation,true)
+            visible:app.canModifyPdf && !!selection.mark && selection.mark.kind==="textBox" && !Logic.unsupportedReason(selection.mark).length
+            onTriggered:app.selectAnnotation(selection.mark,true)
         }
-        LyraMenuItem {
+        Entry {
             objectName:"annotationPropertiesAction"
             text:qsTr("Annotation Properties…")
-            enabled:!!app.selectedAnnotation
+            visible:!!selection.mark
             onTriggered:app.showAnnotationProperties()
         }
-        LyraMenuSeparator {}
-        LyraMenuItem {
-            text: qsTr("Copy Text")
-            enabled: !!app.selection
+        Entry {
+            objectName:"copySelectionAction"
+            text: qsTr("Copy Selection")
+            visible: selection.onSelection
             onTriggered: app.copySelection()
         }
-        LyraMenuItem {
-            text: qsTr("Highlight")
-            enabled: app.canModifyPdf && !!app.selection
-            onTriggered: app.markSelection("highlight")
+        Entry {
+            text: qsTr("Find Selection in Document")
+            visible: selection.onSelection
+            onTriggered: {
+                const value=app.selectedTextResult();
+                if (value.error) { app.operationStatus=value.error; return; }
+                app.focusSearch();
+                app.searchQuery=value.text;
+                app.runSearch();
+            }
         }
-        LyraMenuItem {
-            text: qsTr("Underline")
-            enabled: app.canModifyPdf && !!app.selection
-            onTriggered: app.markSelection("underline")
-        }
-        LyraMenuItem {
-            text: qsTr("Strikethrough")
-            enabled: app.canModifyPdf && !!app.selection
-            onTriggered: app.markSelection("strikeout")
-        }
-        LyraMenuSeparator {}
-        LyraMenuItem {
+        Entry {
             objectName:"selectionTranslationAction"
             text:app.translationSelectionTitle
             Accessible.description:qsTr("Control+Shift+L. Saved translations switch locally; new requests require preview and Send.")
-            enabled:!!app.translationSelectionContext && app.translationSelectionContext.enabled
+            visible:selection.onSelection
+            enabled:visible && !!app.translationSelectionContext && app.translationSelectionContext.enabled
             onTriggered:if(selection.translationContext)app.performTranslationAction(selection.translationContext)
         }
-        LyraMenuItem {
+        Entry {
             text: qsTr("Ask AI about Selection")
-            enabled: !!app.selection
+            visible: selection.onSelection
             onTriggered: { app.currentReader.setAiInput("action",2); app.showAiPanel(true); }
         }
+        Entry { text:qsTr("Highlight Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("highlight") }
+        Entry { text:qsTr("Underline Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("underline") }
+        Entry { text:qsTr("Strikethrough Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("strikeout") }
+        Entry {
+            objectName:"addSelectionNoteAction"
+            text:qsTr("Add Note to Selection…")
+            visible:selection.onSelection && app.canModifyPdf
+            enabled:visible && !app.selectionPointerPending && !app.pendingTextMarkup
+            onTriggered:app.addSelectionNote()
+        }
+        Entry {
+            text:qsTr("Open Link")
+            visible:selection.current && !!selection.context.link && selection.context.link.uri!==undefined
+            onTriggered:{
+                const c=selection.context;
+                app.previewController.openAt(app.currentReader,c.page,c.x,c.y,c.scene.x,c.scene.y,app.zoom);
+            }
+        }
+        Entry {
+            text:qsTr("Copy Link")
+            visible:selection.current && !!selection.context.link && !!selection.context.link.uri
+            onTriggered:{app.copyingObject=null;app.session.copyText(selection.context.link.uri);}
+        }
+        Entry { text:qsTr("Add Sticky Note"); visible:selection.placement; onTriggered:app.contextPlacement("stickyNote",selection.context) }
+        Entry { text:qsTr("Text Box"); visible:selection.placement; onTriggered:app.contextPlacement("textBox",selection.context) }
+        Entry { text:qsTr("Pen Tool"); visible:selection.placement; onTriggered:app.contextPlacement("ink",selection.context) }
+        Entry { text:qsTr("Back"); visible:selection.onPage && app.canGoBack; onTriggered:app.goBack() }
+        Entry { text:qsTr("Forward"); visible:selection.onPage && app.canGoForward; onTriggered:app.goForward() }
+        Entry { text:qsTr("Find…"); visible:selection.onPage; onTriggered:app.focusSearch() }
+        Entry {
+            objectName:"bookmarkHereAction"
+            text:qsTr("Add Bookmark Here")
+            visible:selection.onPage
+            onTriggered:app.currentReader.submit("bookmark_create",{page:selection.context.page,yPt:selection.context.y})
+        }
+        Entry { text:qsTr("Fit Width"); visible:selection.onPage; onTriggered:app.fitWidth() }
+        Entry { text:qsTr("Fit Page"); visible:selection.onPage; onTriggered:app.fitPage() }
+        Entry { text:app.focusReadingMode ? qsTr("Exit Focus Mode") : qsTr("Focus Mode"); visible:selection.onPage; onTriggered:app.toggleFocusReadingMode() }
+        Entry {
+            objectName:"extractPageHereAction"
+            text:qsTr("Extract Page…")
+            visible:selection.placement
+            onTriggered:app.chooseExportAt("extract",selection.context.page)
+        }
+        Entry { text:qsTr("Rotate Clockwise"); visible:selection.placement; onTriggered:app.pageOperation({Rotate:{pages:[selection.context.page],quarter_turns:1}}) }
+        Entry { text:qsTr("Rotate Counterclockwise"); visible:selection.placement; onTriggered:app.pageOperation({Rotate:{pages:[selection.context.page],quarter_turns:3}}) }
     }
     LyraMenu {
         id: exports

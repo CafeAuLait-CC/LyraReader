@@ -30,6 +30,7 @@ public:
     int targetCount()const{return m_rects.size();}
     QString error()const{return m_error;}
     Q_INVOKABLE bool contains(double x,double y)const;
+    Q_INVOKABLE QVariantMap linkAt(double x, double y) const;
     Q_INVOKABLE QVariantMap statistics()const;
 signals:
     void changed();
@@ -42,6 +43,7 @@ private:
     std::shared_ptr<NativeRasterSource> m_source;
     NativeRasterSource::Cancellation m_cancelled;
     QVector<QRectF> m_rects;
+    QHash<int, QString> m_links;
     QRectF m_bounds;
     QTimer m_retry;
     QString m_error;

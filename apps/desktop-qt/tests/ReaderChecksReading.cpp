@@ -795,6 +795,51 @@ void ReaderChecks::navigationKeysBelongToTheFocusedReaderInsteadOfTransientAnces
         QVERIFY(auxiliary.close());window->requestActivate();QTRY_VERIFY(navigation->keyboardFocus());QTest::keyClick(window,Qt::Key_Right,Qt::AltModifier);QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),2);
     }
 
+void ReaderChecks::tabMenuKeepsItsOwnerAndStopsWhenCloseIsCancelled() {
+    QTemporaryDir scratch;
+    NativeCorpus::Viewer view;
+    auto *window=view.window;
+    QVERIFY(window);
+    window->resize(1200,900);
+    window->requestActivate();
+    QList<ReaderController *> readers;
+    for (int i=0;i<3;++i) {
+        const auto path=scratch.filePath(QString::number(i)+".pdf");
+        QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
+        view.workspace.openFile(QUrl::fromLocalFile(path));
+        auto *reader=view.workspace.activeReader();
+        readers.append(reader);
+        QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());
+    }
+    QVERIFY(settleReaderViewport(window));
+    auto *menu=window->findChild<QObject *>("tabContextMenu");
+    auto *other=window->findChild<QQuickItem *>("closeOtherTabsAction");
+    auto *prompt=window->findChild<QObject *>("closeChangesConfirmation");
+    QVERIFY(menu && other && prompt);
+    readers[2]->submit("bookmark_create",{{"page",0},{"yPt",10}});
+    QTRY_VERIFY(readers[2]->hasUnsavedChanges() && !readers[2]->pendingCommands());
+    for(int attempt=0;attempt<2;++attempt) {
+        auto *tab=visualItem(window->contentItem(),"tabSurface0");
+        QVERIFY(tab);
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,tab->mapToScene({20,15}).toPoint());
+        QTRY_VERIFY(menu->property("visible").toBool());
+        QCOMPARE(view.workspace.activeReader(),readers[2]);
+        QVERIFY(other->isEnabled());
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,other->mapToScene(other->boundingRect().center()).toPoint());
+        if(!attempt) {
+            QTRY_VERIFY(prompt->property("visible").toBool());
+            QVERIFY(QMetaObject::invokeMethod(prompt,"reject"));
+            QTRY_VERIFY(!prompt->property("visible").toBool());
+            QCOMPARE(view.workspace.tabs().size(),3);
+            readers[2]->submit("marks_undo");
+            QTRY_VERIFY(!readers[2]->hasUnsavedChanges() && !readers[2]->pendingCommands());
+            QCOMPARE(view.workspace.tabs().size(),3);
+        }
+    }
+    QTRY_COMPARE(view.workspace.tabs().size(),1);
+    QCOMPARE(view.workspace.activeReader(),readers[0]);
+}
+
 void ReaderChecks::recentHistoryIsSharedByAllReaderWindows() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());
         const auto firstPath=scratch.path()+"/first.pdf",secondPath=scratch.path()+"/second.pdf";
@@ -809,6 +854,13 @@ void ReaderChecks::recentHistoryIsSharedByAllReaderWindows() {
         second.openFile(QUrl::fromLocalFile(secondPath));QTRY_COMPARE_WITH_TIMEOUT(second.activeReader()->pageCount(),3,10000);
         QTRY_COMPARE(first.recentDocuments().size(),2);QCOMPARE(first.recentDocuments(),second.recentDocuments());
         QCOMPARE(first.recentDocuments().first().toMap().value("title").toString(),QString("second.pdf"));
+        const auto url=QUrl::fromLocalFile(secondPath);
+        QVERIFY(!first.removeRecentDocument(url,"obsolete"));
+        QCOMPARE(second.recentDocuments().size(),2);
+        QVERIFY(first.removeRecentDocument(url,second.recentDocuments().first().toMap().value("documentId").toString()));
+        QCOMPARE(second.recentDocuments().size(),1);
+        QCOMPARE(second.recentDocuments(),first.recentDocuments());
+        QVERIFY(QFileInfo::exists(secondPath));
         first.clearRecentDocuments();QVERIFY(second.recentDocuments().isEmpty());
         second.activeReader()->openFile(QUrl::fromLocalFile(secondPath));QTRY_COMPARE_WITH_TIMEOUT(second.activeReader()->pendingCommands(),0,10000);QTRY_COMPARE(first.recentDocuments().size(),1);
         WorkspaceController third;QCOMPARE(third.recentDocuments(),first.recentDocuments());third.clearRecentDocuments();QVERIFY(first.recentDocuments().isEmpty());QVERIFY(second.recentDocuments().isEmpty());
