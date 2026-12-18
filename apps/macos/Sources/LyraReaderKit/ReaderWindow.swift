@@ -174,6 +174,11 @@ public struct ReaderWindow: View {
         }
         .modifier(AIPreReadingWindowBridge(knowledge: documentKnowledge))
         .sheet(isPresented: $state.showDocumentInformation) { DocumentInformationView(state: state) }
+        .sheet(isPresented: $state.showFileReduction) {
+            if let document = state.document, let url = document.url {
+                FileReductionView(state: state, source: url).id(document.id)
+            }
+        }
         .modifier(ReaderConfirmationModifier(state: state))
         .onAppear {
             state.installTerminationHandling()

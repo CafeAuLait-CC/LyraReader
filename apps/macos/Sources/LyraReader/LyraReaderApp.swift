@@ -155,6 +155,16 @@ struct ReaderCommands: Commands {
             .keyboardShortcut("s", modifiers: [.command, .shift])
             .disabled(session?.commandState.canSaveDocument != true)
 
+            Button(aiReadingLabel("Save as Flattened…")) {
+                session?.commandState.presentFlattenCopyPanel()
+            }
+            .disabled(session?.commandState.canFlattenDocument != true)
+
+            Button(aiReadingLabel("Reduce File Size…")) {
+                session?.commandState.showFileReduction = true
+            }
+            .disabled(session?.commandState.canReduceFileSize != true)
+
             Button("Reload from Disk…") {
                 session?.commandState.reloadDocumentFromDisk()
             }

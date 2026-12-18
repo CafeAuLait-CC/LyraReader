@@ -661,6 +661,11 @@ pub(crate) fn validate_signature_tree(document: &Document) -> Result<()> {
     signature_material(document).map(|_| ())
 }
 
+/// A size preview must never include bytes that the copy writer would later strip.
+pub(crate) fn has_signature_material(document: &Document) -> Result<bool> {
+    Ok(!signature_material(document)?.is_empty())
+}
+
 fn signature_material(document: &Document) -> Result<SignatureMaterial> {
     let mut material = SignatureMaterial::default();
     let mut evidence = false;

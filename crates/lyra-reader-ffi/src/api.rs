@@ -15,6 +15,48 @@ use crate::index_cache::{
     disabled_by_environment, write_cache,
 };
 
+/// Platform codec for RGB bitmaps and JPEG streams. The PDF graph stays in Rust.
+#[uniffi::export(callback_interface)]
+pub trait ReductionEncoder: Send + Sync {
+    fn encode(&self, image: ReductionImage) -> Option<Vec<u8>>;
+    fn cancelled(&self) -> bool;
+}
+
+#[derive(uniffi::Record)]
+pub struct ReductionImage {
+    pub data: Vec<u8>,
+    pub jpeg: bool,
+    pub width: u32,
+    pub height: u32,
+    pub target_width: u32,
+    pub target_height: u32,
+}
+
+#[derive(uniffi::Enum)]
+pub enum ReductionQuality {
+    Lossless,
+    High,
+    Medium,
+    Low,
+}
+
+#[derive(uniffi::Object)]
+pub struct ReductionPreview {
+    source: Arc<crate::document_source::DocumentSource>,
+    pdf: lyra_reader_pdfium::reduction::ReducedPdf,
+}
+
+#[uniffi::export]
+impl ReductionPreview {
+    pub fn original_size(&self) -> u64 {
+        self.pdf.original_size
+    }
+
+    pub fn reduced_size(&self) -> u64 {
+        self.pdf.size()
+    }
+}
+
 /// Cache-management location for the native shell; does not open or index the document.
 #[uniffi::export]
 pub fn document_index_cache_path(path: String) -> String {
@@ -4194,6 +4236,64 @@ impl LyraReaderDocument {
         lyra_reader_pdfium::suggested_filled_copy_path(Path::new(&self.path))
             .to_string_lossy()
             .into_owned()
+    }
+
+    pub fn prepare_reduction(
+        &self,
+        quality: ReductionQuality,
+        encoder: Box<dyn ReductionEncoder>,
+    ) -> Result<Arc<ReductionPreview>, LyraReaderFfiError> {
+        self.ensure_not_xfa()?;
+        if self.signature.is_signed() || self.replaced.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(LyraReaderFfiError::Document {
+                severity: ErrorSeverity::Document,
+                message: "Open an unsigned, up-to-date PDF before reducing its size.".into(),
+            });
+        }
+        let ppi = match quality {
+            ReductionQuality::Lossless => None,
+            ReductionQuality::High => Some(300),
+            ReductionQuality::Medium => Some(150),
+            ReductionQuality::Low => Some(72),
+        };
+        let pdf = lyra_reader_pdfium::reduction::prepare(
+            self.source.path(),
+            ppi,
+            |image| {
+                encoder.encode(ReductionImage {
+                    data: image.data,
+                    jpeg: image.jpeg,
+                    width: image.width,
+                    height: image.height,
+                    target_width: image.target_width,
+                    target_height: image.target_height,
+                })
+            },
+            || encoder.cancelled(),
+        )?;
+        Ok(Arc::new(ReductionPreview {
+            source: self.source.clone(),
+            pdf,
+        }))
+    }
+
+    pub fn save_reduced_copy(
+        &self,
+        preview: Arc<ReductionPreview>,
+        destination: String,
+    ) -> Result<(), LyraReaderFfiError> {
+        if !Arc::ptr_eq(&self.source, &preview.source)
+            || self.replaced.load(std::sync::atomic::Ordering::Acquire)
+        {
+            return Err(LyraReaderFfiError::Document {
+                severity: ErrorSeverity::Document,
+                message: "The document changed. Preview the reduced size again.".into(),
+            });
+        }
+        let destination = Path::new(&destination);
+        let source = self.save_source(SaveMode::Copy, destination)?;
+        preview.pdf.save(source, destination)?;
+        Ok(())
     }
 
     /// Writes a flattened copy of the open document to `destination`.
