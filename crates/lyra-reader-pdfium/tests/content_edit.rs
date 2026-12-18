@@ -130,6 +130,65 @@ fn edits_preserve_text_state_across_content_stream_boundaries() {
 }
 
 #[test]
+fn indented_first_lines_belong_to_their_own_paragraph_and_survive_editing() {
+    use lyra_reader_core::DocumentBackend;
+    let source = fixture(
+        "first-line-indent",
+        br"
+        BT /F1 12 Tf 72 720 Td (Previous paragraph ends here.) Tj
+        18 -15 Td (First line has a normal paragraph indent.) Tj
+        -18 -15 Td (Second line continues the same paragraph.) Tj
+        0 -15 Td (Last line.) Tj
+        18 -15 Td (Another paragraph starts on this line.) Tj
+        -18 -15 Td (Another continuation.) Tj ET",
+    );
+    let page = inspect_content(&source, 0).unwrap();
+    let block = page
+        .items
+        .iter()
+        .find(|i| i.text.starts_with("First"))
+        .unwrap();
+    assert_eq!(block.text.lines().count(), 3, "{block:?}");
+    assert!(block.text.ends_with("Last line.") && block.can_edit_text);
+    assert!((block.first_line_indent - 18.0).abs() < 1.0);
+    assert_eq!(page.items.len(), 3);
+    let destination = source.with_file_name("edited.pdf");
+    edit_content(
+        &source,
+        &destination,
+        0,
+        &ContentCommand::ReplaceText {
+            revision: page.revision,
+            target: block.id.clone(),
+            bounds: block.bounds,
+            text: "This replacement paragraph should wrap to a second line and keep its indent."
+                .into(),
+            font: "Original".into(),
+            size: block.size,
+            colour: block.colour,
+            alignment: 0,
+        },
+    )
+    .unwrap();
+    let reopened = inspect_content(&destination, 0).unwrap();
+    let edited = reopened
+        .items
+        .iter()
+        .find(|i| i.text.starts_with("This"))
+        .unwrap();
+    assert!(edited.text.contains('\n'));
+    assert_eq!(edited.first_line_indent, block.first_line_indent);
+    // Verify the actual PDF text placement independently of the saved edit frame.
+    let backend = lyra_reader_pdfium::PdfiumBackend::open(&destination, None).unwrap();
+    let text = backend
+        .raw_text_page(lyra_reader_core::PageIndex(0))
+        .unwrap();
+    let start = text.text.find("This replacement").unwrap();
+    let first = text.text[..start].chars().count();
+    assert!((text.chars[first].origin.x - 90.0).abs() < 2.0);
+}
+
+#[test]
 fn kerning_paragraph_replaces_real_content_and_survives_reopen() {
     let source = fixture("replace", b"BT /F1 12 Tf 72 700 Td [(Hello) -120 ( world)] TJ 0 -15 Td (Second line.) Tj ET BT /F1 12 Tf 72 500 Td (Unaffected neighbour) Tj ET");
     let before = std::fs::read(&source).unwrap();

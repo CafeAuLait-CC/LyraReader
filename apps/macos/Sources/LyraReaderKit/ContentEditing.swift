@@ -19,6 +19,7 @@ public struct PDFContentItem: Codable, Identifiable, Equatable, Sendable {
   public var colour: [UInt8], can_edit_text: Bool, reason: String?
   public var paths: [[Int]]
   public var link_page: Int?, link_uri: String?
+  public var first_line_indent: Double?
 }
 
 public struct PDFContentPage: Codable, Equatable, Sendable {
@@ -622,9 +623,18 @@ final class ContentEditorView: NSView, NSTextViewDelegate {
     textView.drawsBackground = true
     textView.backgroundColor = .textBackgroundColor
     textView.font = contentEditorFont(item.font, size: item.size * state.zoomFactor)
+    if let indent = item.first_line_indent, indent > 0 {
+      let style = NSMutableParagraphStyle()
+      style.firstLineHeadIndent = indent * state.zoomFactor
+      textView.defaultParagraphStyle = style
+    }
     // Inspection's newlines are visual PDF lines, not paragraph breaks. Let the native
     // container rewrap a paragraph naturally when a word is inserted in an existing line.
     textView.string = item.text.replacingOccurrences(of: "\n", with: " ")
+    if let style = textView.defaultParagraphStyle, style.firstLineHeadIndent > 0 {
+      textView.textStorage?.addAttribute(.paragraphStyle, value: style,
+        range: NSRange(location: 0, length: textView.string.utf16.count))
+    }
     originalEditingText = textView.string
     textView.textContainerInset = NSSize(width: 2, height: 2)
     textView.textContainer?.widthTracksTextView = true

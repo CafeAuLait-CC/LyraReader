@@ -98,6 +98,7 @@ pub(super) fn append(bytes: &[u8], snapshot: &mut ContentPage) -> Result<()> {
             can_edit_text: false,
             reason: None,
             paths: members.into_iter().map(|n| vec![n]).collect(),
+            first_line_indent: 0.0,
             baseline: 0.,
             link_page: None,
             link_uri: None,

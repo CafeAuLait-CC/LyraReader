@@ -78,6 +78,7 @@ pub(super) fn append(source: &Path, index: u32, page: &mut ContentPage) -> Resul
             can_edit_text: false,
             reason: None,
             paths: Vec::new(),
+            first_line_indent: 0.0,
             baseline: 0.0,
             link_page,
             link_uri,
