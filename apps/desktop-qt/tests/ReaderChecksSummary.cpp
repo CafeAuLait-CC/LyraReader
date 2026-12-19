@@ -1505,6 +1505,147 @@ void ReaderChecks::readingTaskScrollPositionsFollowTheDocumentWithoutRequests() 
         if(!evidence.isEmpty())QVERIFY(window->grabWindow().save(evidence+"-scroll-second-"+theme+".png"));
     }
 
+void ReaderChecks::readingMathSurvivesSummaryAndNoteHosts() {
+    ReadingPreferenceGuard preferences;
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign).*"));
+    QFile fixtures(root + "/tests/fixtures/native-math-parity.json");
+    QVERIFY(fixtures.open(QIODevice::ReadOnly));
+    QStringList expressions;
+    for (const auto &row : QJsonDocument::fromJson(fixtures.readAll()).array()) {
+        const auto id = row.toObject()["id"].toString();
+        if (id == "roots" || id == "matrix-delimiters" || id == "long-line")
+            expressions.append(row.toObject()["markdown"].toString());
+    }
+    QCOMPARE(expressions.size(), 3);
+    const auto response = "## Overview\n\n" + expressions.join("\n\n");
+    MockChatServer server;
+    QVERIFY(server.listen());
+    server.responses.append({{MockChatServer::delta({{"content", response}}), QByteArray("data: [DONE]\n\n")}, 5, 200});
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath("math.pdf");
+    QVERIFY(QFile::copy(root + "/tests/fixtures/text-page.pdf", path));
+    const auto previous = qgetenv("LYRA_READER_DOCUMENT_CACHE_DIR");
+    const auto restore = qScopeGuard([&] {
+        if (previous.isNull()) qunsetenv("LYRA_READER_DOCUMENT_CACHE_DIR");
+        else qputenv("LYRA_READER_DOCUMENT_CACHE_DIR", previous);
+    });
+    qputenv("LYRA_READER_DOCUMENT_CACHE_DIR", scratch.filePath("cache").toUtf8());
+
+    NativeCorpus::Viewer view;
+    auto *window = view.window;
+    QVERIFY(window);
+    window->resize(1040, 720);
+    window->requestActivate();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), window);
+    auto *pane = readerSurfaceForTest(window);
+    pane->setProperty("reduceMotion", true);
+    view.workspace.openFile(QUrl::fromLocalFile(path));
+    auto *reader = view.workspace.activeReader();
+    QTRY_COMPARE(reader->pageCount(), 1);
+    QTRY_COMPARE(reader->pendingCommands(), 0);
+    pane->setProperty("aiSettings", QVariantMap{{"baseUrl", server.baseUrl()}, {"model", "synthetic"}});
+    QVERIFY(QMetaObject::invokeMethod(pane, "openAiWorkspace", Q_ARG(QVariant, "summary")));
+    auto *panel = window->findChild<QObject *>("aiPanel");
+    QVERIFY(panel && QMetaObject::invokeMethod(panel, "prepare"));
+    QTRY_COMPARE(reader->pendingCommands(), 0);
+    const auto plan = reader->aiState().value("plan").toMap();
+    QCOMPARE(plan.value("parts").toList().size(), 1);
+    QVERIFY(server.requests.isEmpty());
+    QVERIFY(reader->startAi("local", plan));
+    QTRY_VERIFY(!reader->aiState().value("running").toBool());
+    QTRY_COMPARE(reader->pendingCommands(), 0);
+    QCOMPARE(server.requests.size(), 1);
+    const auto expected = plan.value("parts").toList().first().toMap().value("wire_body").toString().toUtf8();
+    const auto request = server.requests.first();
+    QCOMPARE(request.mid(request.indexOf("\r\n\r\n") + 4), expected);
+    const auto checkHost = [&](QObject *host, const QString &prefix, const QString &scrollName) {
+        auto *scroll = host->findChild<QQuickItem *>(scrollName);
+        QVERIFY(scroll && scroll->isVisible());
+        auto *panelView = scroll->property("contentItem").value<QQuickItem *>();
+        QVERIFY(panelView);
+        const auto formulas = [&] {
+            QList<QQuickItem *> controls;
+            const auto visit = [&](auto &&self, QQuickItem *item) -> void {
+                if (!item->isVisible()) return;
+                if (item->property("textName").toString().startsWith(prefix)
+                    && item->property("sourceText").isValid() && item->property("rendered").isValid())
+                    controls.append(item);
+                for (auto *child : item->childItems()) self(self, child);
+            };
+            visit(visit, panelView);
+            return controls;
+        };
+        QTRY_COMPARE(formulas().size(), expressions.size());
+        int index = 0;
+        bool testedEnd = false;
+        for (auto *formula : formulas()) {
+            const auto source = formula->property("sourceText").toString();
+            QVERIFY2(formula->property("rendered").toBool(), qPrintable(source));
+            QCOMPARE("$$\n" + source + "\n$$", expressions.at(index++));
+            const auto name = formula->property("textName").toString();
+            auto *area = visualItem(formula, name);
+            auto *viewport = visualItem(formula, name + "MathHorizontalViewport");
+            QVERIFY(area && viewport && area->property("readOnly").toBool());
+            QTRY_VERIFY(viewport->width() > 0 && viewport->height() > 0);
+            auto *quick = area->property("textDocument").value<QQuickTextDocument *>();
+            QVERIFY(quick && quick->textDocument());
+            auto *document = quick->textDocument();
+            QVERIFY(!document->toPlainText().isEmpty());
+            if (!source.contains("x_{23}")) continue;
+            const auto start = document->find("x0");
+            QVERIFY(!start.isNull());
+            QVERIFY(viewport->property("contentWidth").toDouble() > viewport->width() + 20);
+            area->forceActiveFocus();
+            QTRY_VERIFY(area->hasActiveFocus());
+            area->setProperty("cursorPosition", start.selectionStart());
+            QTest::keyClick(window, Qt::Key_End);
+            QTRY_VERIFY(viewport->property("contentX").toDouble() > 0);
+            const auto cursor = area->property("cursorRectangle").toRectF();
+            const auto end = area->mapToItem(viewport, cursor.center());
+            QVERIFY(end.x() >= 0 && end.x() <= viewport->width() + 1);
+            // The horizontal viewport may scroll correctly while its entire
+            // row is clipped by the outer summary or note scroll view.
+            const auto evidence = qEnvironmentVariable("LYRA_READER_AI_REFERENCE_EVIDENCE");
+            if (!evidence.isEmpty()) {
+                QTest::qWait(80);
+                qInfo() << host->objectName() << panelView->boundingRect() << area->mapToItem(panelView, cursor.center());
+                QVERIFY(window->grabWindow().save(evidence + "-" + host->objectName() + "-math-end.png"));
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(panelView->boundingRect().contains(area->mapToItem(panelView, cursor.center())), 3000);
+            QTest::keyClick(window, Qt::Key_Home);
+            QTRY_COMPARE(viewport->property("contentX").toDouble(), 0.);
+            testedEnd = true;
+        }
+        QVERIFY(testedEnd);
+    };
+    checkHost(panel, "aiAnswerText", "aiSummaryTaskScroll");
+    if (QTest::currentTestFailed()) return;
+    auto *keep = window->findChild<QObject *>("keepAiSummaryNote");
+    QVERIFY(keep);
+    QTRY_VERIFY(keep->property("visible").toBool() && keep->property("enabled").toBool());
+    QVERIFY(QMetaObject::invokeMethod(keep, "clicked"));
+    QTRY_VERIFY(!panel->property("lastKeptNoteId").toString().isEmpty());
+    const auto id = panel->property("lastKeptNoteId");
+    QVERIFY(QMetaObject::invokeMethod(pane, "openSavedReadingNote", Q_ARG(QVariant, id)));
+    auto *notes = window->findChild<QObject *>("aiReadingNotes");
+    QVERIFY(notes);
+    QTRY_COMPARE(notes->property("note").toMap().value("content").toString(), response);
+    checkHost(notes, "aiReadingNoteContent", "aiReadingNoteDetailScroll");
+    if (QTest::currentTestFailed()) return;
+    QVERIFY(QMetaObject::invokeMethod(notes, "close"));
+    QTRY_VERIFY(!notes->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(pane, "openReadingNotes"));
+    auto *sidebar = visualItem(window->contentItem(), "readingNotesSidebar");
+    QVERIFY(sidebar);
+    QQuickItem *row = nullptr;
+    QTRY_VERIFY((row = visualItem(sidebar, "aiReadingNoteRow0")) && row->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(row, "clicked"));
+    QTRY_COMPARE(sidebar->property("note").toMap().value("content").toString(), response);
+    checkHost(sidebar, "aiReadingNoteContent", "aiReadingNoteDetailScroll");
+    QCOMPARE(server.requests.size(), 1);
+}
+
 void ReaderChecks::macInteropMathCapturesAndCopy() {
         const auto input=qEnvironmentVariable("LYRA_READER_MAC_ACCEPTANCE_INPUT");
         QTemporaryDir temporaryOutput;QVERIFY(temporaryOutput.isValid());
