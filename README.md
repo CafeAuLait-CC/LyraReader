@@ -141,6 +141,9 @@ Linux PDFium.
 ./scripts/check-qt.sh --native     # existing Wayland/X11 session, when available
 ```
 
+Opening several local PDFs in one desktop launch opens them as tabs in one window.
+The command line accepts multiple paths too. Use `--` before a path starting with a dash.
+
 CI builds Qt 6.8.3 and 6.10.2 once each, then runs focused checks, six QtTest function
 shards (including every data row), and disposable-install/icon/parser checks in parallel.
 Checksummed runtime artifacts avoid rebuilding in test jobs; compiler and CMake caches

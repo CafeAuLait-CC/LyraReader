@@ -150,6 +150,12 @@ if(BUILD_TESTING)
     qt_add_resources(LyraReaderIconChecks application_icon_check PREFIX "/" FILES ${LYRA_READER_APP_ICON_FILES})
     add_test(NAME LyraReaderIconChecks COMMAND LyraReaderIconChecks)
     set_tests_properties(LyraReaderIconChecks PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME LyraReaderDesktopEntry
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_desktop_entry.py"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/com.alex.lyrareader.desktop")
+        set_tests_properties(LyraReaderDesktopEntry PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
     # One QTest object/registry, with unchanged slot order and separately compiled bodies.
     # Small QObject headers keep moc from parsing the full test implementations.
     add_library(lyrareader_checks_objects OBJECT
