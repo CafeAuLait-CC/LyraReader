@@ -1291,6 +1291,34 @@ void ReaderChecks::pdfPreviewWheelZoomKeepsTheScrolledPoint() {
         QTRY_VERIFY(readerSurfaceForTest(auxiliary)->property("zoom").toDouble()>3.);QTest::qWait(100);
         const auto actual=pdf->mapFromItem(viewport,anchor)/readerSurfaceForTest(auxiliary)->property("zoom").toDouble();
         QVERIFY2(QLineF(original,actual).length()<.5,qPrintable(QString("Preview wheel anchor drift: %1 pt").arg(QLineF(original,actual).length())));
+
+        // Multiple wheel ticks may reach the window before the next event loop turn.
+        for(int i=0;i<3;++i) {
+            const auto previous=auxiliary->property("zoom").toDouble();
+            QWheelEvent tick(point,auxiliary->mapToGlobal(point.toPoint()),{},QPoint(0,120),
+                             Qt::NoButton,Qt::ControlModifier,Qt::NoScrollPhase,false);
+            tick.setTimestamp(event.timestamp()+i+1);
+            QGuiApplication::sendEvent(auxiliary,&tick);
+            QVERIFY(auxiliary->property("zoom").toDouble()>previous);
+        }
+        const auto drift=[&] {
+            const auto after=pdf->mapFromItem(viewport,anchor)/auxiliary->property("zoom").toDouble();
+            return QLineF(original,after).length();
+        };
+        QTRY_VERIFY2_WITH_TIMEOUT(drift()<.5,qPrintable(QString("Preview burst drift: %1 pt").arg(drift())),1500);
+
+        // Navigation, zoom and a precise scroll must compose in input order.
+        constexpr double destination=180.;
+        QVERIFY(QMetaObject::invokeMethod(auxiliary,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,destination)));
+        QVERIFY(QMetaObject::invokeMethod(auxiliary,"changeZoom",Q_ARG(QVariant,4.),Q_ARG(QVariant,16),Q_ARG(QVariant,16)));
+        QWheelEvent scroll(point,auxiliary->mapToGlobal(point.toPoint()),QPoint(0,-23),QPoint(),
+                           Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        scroll.setTimestamp(event.timestamp()+4);
+        QGuiApplication::sendEvent(auxiliary,&scroll);
+        QCoreApplication::processEvents();
+        QCOMPARE(auxiliary->property("page").toInt(),0);
+        const auto destinationY=pdf->mapToItem(viewport,QPointF(0,destination*4.)).y();
+        QVERIFY2(qAbs(destinationY-(16.-23.))<.5,qPrintable(QString("Preview scroll landed at %1").arg(destinationY)));
         QVERIFY(auxiliary->close());QTRY_VERIFY(auxiliary.isNull());
     }
 

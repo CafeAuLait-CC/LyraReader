@@ -18,7 +18,6 @@ ApplicationWindow {
     property bool textMode:false
     property bool initialized:false
     property bool shuttingDown:false
-    property int navigationEpoch:0
     property var pendingPoint:null
     readonly property var pageSize:previewReader && page<previewReader.pages.length ? previewReader.pages[page] : null
     visible:false
@@ -46,21 +45,23 @@ ApplicationWindow {
         const point=pendingPoint;pendingPoint=null;
         page=Math.max(0,Math.min(previewReader.pageCount-1,point.page));initialized=true;
         if(fitting)zoom=Math.max(.05,Math.min(16,(view.width-32)/pageSize.width));
-        const epoch=++navigationEpoch;
-        Qt.callLater(function(){if(shuttingDown || epoch!==navigationEpoch)return;
-            view.contentX=Math.max(0,Math.min(Math.max(0,view.contentWidth-view.width),pdf.x+point.x*zoom-16));
-            view.contentY=Math.max(0,Math.min(Math.max(0,view.contentHeight-view.height),pdf.y+point.y*zoom-16));});
+        positionPage(point.x*zoom-16,point.y*zoom-16);
         if(textMode)previewReader.requestText(page);
+    }
+    // The page and Flickable extents are bound directly to zoom. Apply the
+    // page-relative offset in the same turn so the next wheel tick sees both.
+    function positionPage(x,y) {
+        view.cancelFlick();
+        view.contentX=Math.max(0,Math.min(view.contentWidth-view.width,pdf.x+x));
+        view.contentY=Math.max(0,Math.min(view.contentHeight-view.height,pdf.y+y));
     }
     function changeZoom(value,anchorX,anchorY) {
         if(!pageSize || !previewReader || shuttingDown)return;
         value=Math.max(.05,Math.min(16,value));
         const nextX=previewReader.zoomOffset(view.contentX-pdf.x,anchorX,zoom,value);
         const nextY=previewReader.zoomOffset(view.contentY-pdf.y,anchorY,zoom,value);
-        zoom=value;const epoch=++navigationEpoch;
-        Qt.callLater(function(){if(shuttingDown || epoch!==navigationEpoch)return;
-            view.contentX=Math.max(0,Math.min(Math.max(0,view.contentWidth-view.width),nextX+pdf.x));
-            view.contentY=Math.max(0,Math.min(Math.max(0,view.contentHeight-view.height),nextY+pdf.y));});
+        zoom=value;
+        positionPage(nextX,nextY);
     }
     function zoomBy(factor) {fitting=false;changeZoom(zoom*factor,view.width/2,view.height/2);}
     function fitWidth() {if(!pageSize)return;fitting=true;changeZoom((view.width-32)/pageSize.width,view.width/2,0);}
@@ -69,7 +70,7 @@ ApplicationWindow {
     function readText() {textMode=!textMode;if(textMode && previewReader)previewReader.requestText(page);}
     onClosing: {
         policy.cancelPresentation();
-        shuttingDown=true;++navigationEpoch;
+        shuttingDown=true;
         if(app && app.session)app.session.setPreference("auxiliaryPdfGeometry",policy.geometry());
         if(previewReader)previewReader.closeSnapshot();
         policy.returnFocus();destroy();
