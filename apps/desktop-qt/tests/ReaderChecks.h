@@ -342,6 +342,7 @@ private slots:
     void sidePanelDrawersKeepFixedContentAndPauseRasterDemand_data();
     void sidePanelDrawersKeepFixedContentAndPauseRasterDemand();
     void lyraWorkspaceButtonsToggleTheDockWithoutClosingTheirRow();
+    void firstFitUsesConfiguredWindowWidth();
     void initialFitWaitsForSettledSidePanelGeometry();
     void thumbnailModifiersPreserveTheReadingPageAndUseTheRetainedAnchor_data();
     void thumbnailModifiersPreserveTheReadingPageAndUseTheRetainedAnchor();

@@ -2655,6 +2655,51 @@ void ReaderChecks::lyraWorkspaceButtonsToggleTheDockWithoutClosingTheirRow() {
         QTRY_VERIFY(inReading());
     }
 
+void ReaderChecks::firstFitUsesConfiguredWindowWidth() {
+    for (const bool manualZoom : {false,true}) {
+        QTemporaryDir scratch;
+        QVERIFY(scratch.isValid());
+        const auto path = scratch.filePath(manualZoom ? "manual.pdf" : "first-fit.pdf");
+        QVERIFY(QFile::copy(root + "/tests/fixtures/text-page.pdf",path));
+        NativeCorpus::Viewer view;
+        auto *window = view.window;
+        QVERIFY(window);
+        auto *surface = readerSurfaceForTest(window);
+        QVERIFY(surface);
+        // Drive the pane independently of any host window manager size constraints.
+        QVERIFY(QQmlProperty::write(surface,"width",1200));
+        surface->setProperty("reduceMotion",true);
+        view.workspace.openFile(QUrl::fromLocalFile(path));
+        auto *reader = view.workspace.activeReader();
+        QVERIFY(reader);
+        bool configured = false;
+        QObject receiver;
+        connect(reader,&ReaderController::commandFinished,&receiver,
+                [&](quint64,const QString &operation,const QVariant &,const QString &error) {
+            if (operation != "layout" || !error.isEmpty() || configured) return;
+            // A tiling configure can arrive after the initial fit and before anchor restoration.
+            configured = true;
+            if (manualZoom) QVERIFY(QMetaObject::invokeMethod(surface,"actualSize"));
+            QVERIFY(QQmlProperty::write(surface,"width",1548));
+        });
+        QTRY_VERIFY(configured && !reader->pendingCommands());
+        QVERIFY(settleReaderViewport(window));
+        QCOMPARE(surface->property("width").toInt(),1548);
+        const auto initial = surface->property("zoomPercent").toDouble();
+        if (manualZoom) {
+            QCOMPARE(initial,100.);
+        } else {
+            QVERIFY(QMetaObject::invokeMethod(surface,"fitWidth"));
+            QVERIFY(settleReaderViewport(window));
+            QCOMPARE(initial,surface->property("zoomPercent").toDouble());
+        }
+        // A later width-only change preserves the resolved zoom.
+        QVERIFY(QQmlProperty::write(surface,"width",1296));
+        QVERIFY(settleReaderViewport(window));
+        QCOMPARE(surface->property("zoomPercent").toDouble(),initial);
+    }
+}
+
 void ReaderChecks::initialFitWaitsForSettledSidePanelGeometry() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("drawer-initial-fit.pdf");
         QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
