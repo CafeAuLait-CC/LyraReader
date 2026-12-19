@@ -487,6 +487,7 @@ void ReaderChecks::layoutChangesKeepTheChosenPercentageAndPageAnchor() {
             QTRY_VERIFY(visualItem(window->contentItem(),"pdfPage6"));
             const auto atAnchor=[&]{auto *page=visualItem(window->contentItem(),"pdfPage6");return page && std::abs(page->mapToItem(list,QPointF(0,0)).y()+150*scale)<1;};
             QTRY_VERIFY(atAnchor());QTest::qWait(60);QVERIFY(atAnchor());
+            QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),6);
         }
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setPageLayout",Q_ARG(QVariant,"Invalid synthetic layout")));
         QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(!reader->error().isEmpty());
@@ -952,16 +953,23 @@ void ReaderChecks::latePageZoomPreservesTheVisiblePointAndReadingPosition() {
             readerSurfaceForTest(window)->setProperty("fitting",false);
             // Start at the loop's minimum scale so the chosen anchor remains
             // representable: zoom-out clamping is exercised by separate cases.
-            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,2.7),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+            // A high device scale may put the 400% ceiling below a raw 4.0.
+            // Keep three distinct zooms even there, rather than testing a clamped no-op.
+            auto *surface=readerSurfaceForTest(window);
+            const double unit=qMin(1.0,surface->property("calibrationFactor").toDouble());
+            QVERIFY(unit>0);
+            QVERIFY(QMetaObject::invokeMethod(surface,"changeZoom",Q_ARG(QVariant,2.7*unit),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+            QCOMPARE(surface->property("zoom").toDouble(),2.7*unit);
             QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,6),Q_ARG(QVariant,150.0)));
             const auto page=[&]{return visualItem(window->contentItem(),"pdfPage6");};
             QTRY_VERIFY_WITH_TIMEOUT(page() && page()->property("texturesReady").toBool(),10000);
             const QPointF anchor(view->width()/2,180);
             const auto point=page()->mapFromItem(view,anchor)/readerSurfaceForTest(window)->property("zoom").toDouble();
             for(int step=0;step<12;++step) {
-                const double scale=step%3==0?2.7:step%3==1?4.0:3.6;
+                const double scale=unit*(step%3==0?2.7:step%3==1?4.0:3.6);
                 QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,scale),Q_ARG(QVariant,anchor.x()),Q_ARG(QVariant,anchor.y())));
                 QTest::qWait(16);QVERIFY(page());
+                QCOMPARE(surface->property("zoom").toDouble(),scale);
                 const auto actual=page()->mapFromItem(view,anchor)/scale;
                 QVERIFY2(QLineF(point,actual).length()<0.5,qPrintable(QString("Zoom anchor drift: %1 pt step=%2 initial=(%3,%4) actual=(%5,%6) zoom=%7 width=%8").arg(QLineF(point,actual).length()).arg(step).arg(point.x()).arg(point.y()).arg(actual.x()).arg(actual.y()).arg(readerSurfaceForTest(window)->property("zoom").toDouble()).arg(view->width())));
             }
@@ -1021,6 +1029,20 @@ void ReaderChecks::viewportPolishKeepsAnExplicitFacingPage() {
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,6),Q_ARG(QVariant,150.)));
         QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),6);
         auto *canvas=visualItem(window->contentItem(),"documentCanvas");QVERIFY(canvas);
+        // Reproduce ListView settling a fractional offset to a whole pixel, even
+        // when this screen's calibration happens to give an integral offset.
+        auto *list=visualItem(window->contentItem(),"pageList");QVERIFY(list);
+        const double scale=readerSurfaceForTest(window)->property("zoom").toDouble();
+        QVERIFY(settleReaderViewport(window));
+        auto *page=visualItem(window->contentItem(),"pdfPage6");QVERIFY(page);
+        const double previousY=list->property("contentY").toDouble();
+        const double top=previousY+page->mapToItem(list,QPointF()).y();
+        const QVariantMap anchor{{"page",6},{"y",(std::floor(previousY)+0.25-top)/scale}};
+        QVERIFY(QMetaObject::invokeMethod(canvas,"restoreViewportAnchor",Q_ARG(QVariant,anchor),Q_ARG(QVariant,0)));
+        const double fractionalY=list->property("contentY").toDouble();
+        QVERIFY(std::abs(fractionalY-std::round(fractionalY))>0.1);
+        QVERIFY(list->setProperty("contentY",std::round(fractionalY)));
+        QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),6);
         // Width/panel polish can be queued after explicit navigation or a saved
         // right-page restore, without a new reading gesture.
         QVERIFY(QMetaObject::invokeMethod(canvas,"viewportChanged"));
@@ -1031,6 +1053,8 @@ void ReaderChecks::viewportPolishKeepsAnExplicitFacingPage() {
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"saveReadingPosition"));
         QCOMPARE(view.workspace.viewState(reader).value("page").toInt(),6);
         QCOMPARE(view.workspace.viewState(reader).value("viewportAnchor").toMap().value("page").toInt(),5);
+        QVERIFY(list->setProperty("contentY",list->property("contentY").toDouble()+40));
+        QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),5);
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
         readerSurfaceForTest(window)->setProperty("currentPage",6);
         QVERIFY(QMetaObject::invokeMethod(canvas,"viewportChanged"));
