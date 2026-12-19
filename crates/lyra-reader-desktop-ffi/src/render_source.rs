@@ -218,7 +218,7 @@ impl RenderSource {
             ),
             "layout" => crate::document::layout_value(&self.layout, &request),
             "outline" => value(self.engine.outline()),
-            "text" => value(self.engine.text_page(page()?)),
+            "text" => crate::selection::text_with_runs(&self.engine, page()?),
             "document_selection" => crate::selection::document_query(&self.engine, &request),
             "selection_hit" => crate::selection::hit_query(&self.engine, &request),
             "selection_margins" => value(self.engine.prepare_selection_margins()),

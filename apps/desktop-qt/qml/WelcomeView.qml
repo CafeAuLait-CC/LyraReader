@@ -19,11 +19,11 @@ Item {
             const entry = desired[i];
             let found = i;
             while (found < history.count && history.get(found).fileUrl !== String(entry.url)) ++found;
-            if (found === history.count) history.insert(i, {fileUrl:String(entry.url), title:"", date:"", coverKey:""});
+            if (found === history.count) history.insert(i, {fileUrl:String(entry.url), title:"", date:"", coverKey:"", documentId:""});
             else if (found !== i) history.move(found, i, 1);
             // A cover arriving from another reader must not rebuild focused cards.
             history.set(i, {fileUrl:String(entry.url), title:String(entry.displayTitle || entry.title),
-                date:String(entry.openedDate || ""), coverKey:String(entry.coverKey || "")});
+                documentId:String(entry.documentId || ""), date:String(entry.openedDate || ""), coverKey:String(entry.coverKey || "")});
         }
         if (history.count > desired.length) history.remove(desired.length, history.count - desired.length);
         if (!hadCurrent) cards.currentIndex = -1;
@@ -47,6 +47,25 @@ Item {
     }
     onVisibleChanged: if (visible) { showAll = false; cards.currentIndex = -1; Qt.callLater(showStart); }
     Component.onCompleted: { syncRecents(); cards.currentIndex = -1; Qt.callLater(showStart); }
+    LyraMenu {
+        id: recentMenu
+        objectName: "recentContextMenu"
+        parent: Overlay.overlay
+        property url file
+        property string identity
+        LyraMenuItem {
+            text: qsTr("Open Containing Folder")
+            onTriggered: if (!app.session.showContainingFolder(recentMenu.file))
+                app.operationStatus=qsTr("The folder could not be opened.")
+        }
+        LyraMenuSeparator {}
+        LyraMenuItem {
+            objectName: "removeRecentAction"
+            text: qsTr("Remove from Recents")
+            onTriggered: if (!app.session.removeRecentDocument(recentMenu.file,recentMenu.identity))
+                app.operationStatus=qsTr("The recent document changed or could not be removed.")
+        }
+    }
     ListModel { id: history }
     GridView {
         id: cards
@@ -198,6 +217,15 @@ Item {
             required property string title
             required property string date
             required property string coverKey
+            required property string documentId
+            function openContext(position) {
+                recentMenu.file=fileUrl;
+                recentMenu.identity=documentId;
+                const p=mapToItem(recentMenu.parent,position.x,position.y);
+                recentMenu.popup(p.x,p.y);
+            }
+            TapHandler { acceptedButtons:Qt.RightButton; onTapped:function(point){card.openContext(point.position);} }
+            Keys.onMenuPressed:openContext(Qt.point(width/2,height/2))
             objectName: "recentDocument"+index
             width: cards.cellWidth; height:256
             padding:0

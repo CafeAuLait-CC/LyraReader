@@ -1,6 +1,45 @@
 //! Cache-only native selection adapters. Recognition and copy normalization live in text.
 use crate::{Buffer, bytes, document::DesktopDocument, run, tile_plan::Rect};
 
+pub(super) fn text_with_runs(
+    document: &lyra_reader_ffi::api::LyraReaderDocument,
+    page: u32,
+) -> Result<serde_json::Value, String> {
+    let (record, selection) = document
+        .text_with_selection(page)
+        .map_err(|e| e.to_string())?;
+    let mut value = serde_json::to_value(record).map_err(|e| e.to_string())?;
+    value["cursor_runs"] = serde_json::Value::Array(
+        selection
+            .pointer_runs()
+            .into_iter()
+            .map(|(_, _, r)| serde_json::json!([r.min_x(), r.min_y(), r.max_x(), r.max_y()]))
+            .collect(),
+    );
+    Ok(value)
+}
+
+use lyra_reader_core::PageIndex;
+use lyra_reader_text::{ExcludedRange, SelectionFragment};
+
+fn annotation_fragment(
+    fragment: &lyra_reader_ffi::api::SelectionFragmentRecord,
+) -> SelectionFragment {
+    SelectionFragment {
+        page: PageIndex(fragment.page),
+        start: fragment.start,
+        end: fragment.end,
+        excluded: fragment
+            .excluded
+            .iter()
+            .map(|range| ExcludedRange {
+                start: range.start,
+                end: range.end,
+            })
+            .collect(),
+    }
+}
+
 const MAX_COPY_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(serde::Deserialize)]
@@ -50,7 +89,8 @@ pub(super) fn document_query(
                 "missing_pages":[fragment.page],"margin_evidence":selection.margin_evidence
             },"geometry":[]}));
         };
-        geometry.push(serde_json::json!({"page":fragment.page,"rects":rects}));
+        let runs = annotation_fragment(fragment).text_runs();
+        geometry.push(serde_json::json!({"page":fragment.page,"rects":rects,"runs":runs}));
     }
     Ok(serde_json::json!({"selection":selection,"geometry":geometry}))
 }
@@ -61,8 +101,6 @@ pub(super) fn markup_entries(
     document: &lyra_reader_ffi::api::LyraReaderDocument,
     request: &serde_json::Value,
 ) -> Result<Vec<serde_json::Value>, String> {
-    use lyra_reader_core::PageIndex;
-    use lyra_reader_text::{ExcludedRange, SelectionFragment};
     let range: DocumentRange = serde_json::from_value(request.clone())
         .map_err(|error| format!("Invalid document selection: {error}"))?;
     let selection = document
@@ -101,19 +139,7 @@ pub(super) fn markup_entries(
         .ok_or("Missing selection annotation color")?;
     let mut entries = Vec::new();
     for fragment in selection.fragments {
-        let fragment = SelectionFragment {
-            page: PageIndex(fragment.page),
-            start: fragment.start,
-            end: fragment.end,
-            excluded: fragment
-                .excluded
-                .into_iter()
-                .map(|range| ExcludedRange {
-                    start: range.start,
-                    end: range.end,
-                })
-                .collect(),
-        };
+        let fragment = annotation_fragment(&fragment);
         for (start, end) in fragment.text_runs() {
             let quads = document
                 .text_selection_rects(fragment.page.0, start, end, Vec::new())
@@ -146,11 +172,22 @@ pub(super) fn hit_query(
         x: f64,
         y: f64,
         extending: bool,
+        #[serde(default)]
+        word: bool,
     }
     let hit: Hit = serde_json::from_value(request.clone())
         .map_err(|error| format!("Invalid selection point: {error}"))?;
     if !hit.x.is_finite() || !hit.y.is_finite() {
         return Err("The selection point is not finite".into());
+    }
+    if hit.word {
+        let prepared = document
+            .prepared_selection_text_page(hit.page)
+            .map_err(|e| e.to_string())?;
+        let range = prepared
+            .as_ref()
+            .and_then(|p| p.word_at(lyra_reader_core::Point::new(hit.x, hit.y)));
+        return Ok(serde_json::json!({"ready":prepared.is_some(),"range":range}));
     }
     let ready = document
         .prepared_selection_text_page(hit.page)
@@ -414,6 +451,10 @@ mod tests {
                 )
                 .unwrap()
                 .unwrap();
+            assert_eq!(
+                geometry["runs"],
+                serde_json::json!(annotation_fragment(fragment).text_runs())
+            );
             assert_eq!(geometry["rects"], serde_json::to_value(rects).unwrap());
         }
         assert_eq!(frozen.query(forward.clone()).unwrap(), complete);

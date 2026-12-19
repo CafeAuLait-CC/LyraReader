@@ -2613,11 +2613,7 @@ impl LyraReaderDocument {
     /// The synchronous hit-test/range/string entry points below never call PDFium; on a cache miss
     /// they return `Ok(None)` ("not prepared") and the shell answers from its own page model.
     pub fn text_page(&self, page: u32) -> Result<TextPage, LyraReaderFfiError> {
-        let model = self.extract_text_page(page)?;
-        let selection = Arc::new(lyra_reader_text::SelectionTextPage::new(model.clone()));
-        let record = text_page_record(page, &model, selection.layout().excluded_indices().to_vec());
-        self.retain_selection_text_page(page, selection);
-        Ok(record)
+        self.text_with_selection(page).map(|(record, _)| record)
     }
 
     /// Line-aware hit test (Swift `TextPage.characterIndex`), served from the page cache.
@@ -5647,6 +5643,19 @@ fn split_report(report: lyra_reader_pdfium::SplitReport) -> SplitReportRecord {
 }
 
 impl LyraReaderDocument {
+    /// Native shells can build cursor geometry on the extraction worker
+    /// without racing eviction or repeating page analysis. Not a UniFFI export.
+    pub fn text_with_selection(
+        &self,
+        page: u32,
+    ) -> Result<(TextPage, Arc<lyra_reader_text::SelectionTextPage>), LyraReaderFfiError> {
+        let model = self.extract_text_page(page)?;
+        let selection = Arc::new(lyra_reader_text::SelectionTextPage::new(model.clone()));
+        let record = text_page_record(page, &model, selection.layout().excluded_indices().to_vec());
+        self.retain_selection_text_page(page, selection.clone());
+        Ok((record, selection))
+    }
+
     /// Extracts a page and builds its Swift-parity line decomposition.
     ///
     /// This is the one place that performs the page-space→view-space Y flip for selection; the

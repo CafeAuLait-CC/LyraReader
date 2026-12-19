@@ -246,7 +246,7 @@ public:
     QVariantMap documentSelection() const {return m_selectionState;}
     Q_INVOKABLE quint64 requestDocumentSelection(int anchorPage,int anchorIndex,int endPage,int endIndex);
     Q_INVOKABLE void clearDocumentSelection();
-    Q_INVOKABLE QVariantMap selectionHit(int page,double x,double y,bool extending=false) const;
+    Q_INVOKABLE QVariantMap selectionHit(int page,double x,double y,bool extending=false,bool word=false) const;
     Q_INVOKABLE void requestText(int page);
     Q_INVOKABLE quint64 requestNoteMarkers(int page, const QVariantList &entries);
     Q_INVOKABLE QVariantMap selectionText(int page,int start,int end) const;

@@ -300,11 +300,17 @@ void ReaderChecks::readingTargetsPrepareOnlyOnDemandAndHoverUsesNoEngineQueries(
             const auto r=v.toMap();const QPointF p(r.value("x_pt").toDouble()+r.value("width_pt").toDouble()/2,r.value("y_pt").toDouble()+r.value("height_pt").toDouble()/2);
             if(targets.contains(p.x(),p.y()))found=true;
         }
+        if (fixture=="link-borders.pdf") {
+            QCOMPARE(targets.linkAt(100,182).value("uri").toString(),QString("https://example.org/green"));
+            QVERIFY(targets.linkAt(280,182).contains("uri"));
+            QVERIFY(targets.linkAt(280,182).value("uri").toString().isEmpty());
+            QVERIFY(targets.linkAt(5,182).isEmpty());
+        }
         QVERIFY(found);const auto prepared=source->indexStatistics(),counts=targets.statistics();
         for(int i=0;i<4096;++i)(void)targets.contains(i%600,i%790);
         QVERIFY(!targets.contains(std::numeric_limits<double>::quiet_NaN(),0));QVERIFY(!targets.contains(0,std::numeric_limits<double>::infinity()));QVERIFY(!targets.contains(-10,-10));
         QCOMPARE(source->indexStatistics(),prepared);QCOMPARE(targets.statistics(),counts);QCOMPARE(counts.value("requests").toULongLong(),qulonglong(1));
-        targets.setActive(false);QCOMPARE(targets.targetCount(),0);QVERIFY(!targets.contains(100,100));QCOMPARE(source->indexStatistics(),prepared);
+        targets.setActive(false);QVERIFY(targets.linkAt(100,182).isEmpty());QCOMPARE(targets.targetCount(),0);QVERIFY(!targets.contains(100,100));QCOMPARE(source->indexStatistics(),prepared);
     }
 
 void ReaderChecks::readingTargetWorkersBoundAdmissionCancelAndRetireWithoutTheirReader() {

@@ -468,6 +468,8 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
     QByteArray bytes;
     if(!regionPayload && generationError.isEmpty()) {
         auto request=QJsonObject::fromVariantMap(arguments);request.insert(QStringLiteral("op"),operation);
+        if(operation==QStringLiteral("reduction_preview") || operation==QStringLiteral("reduction_cancel"))
+            request.insert(QStringLiteral("ticket"),qint64(id));
         bytes=QJsonDocument(request).toJson(QJsonDocument::Compact);
     }
     const bool eraseControl=operation.startsWith(QStringLiteral("ink_erase_")) && operation!=QStringLiteral("ink_erase_commit");
@@ -511,7 +513,7 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
         deliveryGeneration=m_generation;
         if((operation==QStringLiteral("marks") || operation==QStringLiteral("content_objects")) && mutationSequence!=m_mutationSequence)return;
         if(latestOnly && m_latestRead.value(operation)!=id)return;
-        if (!outcome.error.isEmpty() && operation!=QStringLiteral("split_plan") && operation!=QStringLiteral("region_thumbnail") && !operation.startsWith(QStringLiteral("ai_")) && !operation.startsWith(QStringLiteral("knowledge_")) && !operation.startsWith(QStringLiteral("translation_"))) {setError(outcome.error);if(!current())return;}
+        if (!outcome.error.isEmpty() && !operation.startsWith(QStringLiteral("reduction_")) && operation!=QStringLiteral("split_plan") && operation!=QStringLiteral("region_thumbnail") && !operation.startsWith(QStringLiteral("ai_")) && !operation.startsWith(QStringLiteral("knowledge_")) && !operation.startsWith(QStringLiteral("translation_"))) {setError(outcome.error);if(!current())return;}
         else if (operation==QStringLiteral("content_stage") || operation==QStringLiteral("page_stage") || operation==QStringLiteral("page_undo") || operation==QStringLiteral("page_redo") || operation==QStringLiteral("page_discard") || operation==QStringLiteral("page_apply") || operation==QStringLiteral("document_save") || operation==QStringLiteral("document_discard")) {
             const auto revision=outcome.result.toMap();
             const auto info=revision.value(QStringLiteral("info")).toMap();
@@ -564,7 +566,9 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
             m_documentWidth = layout.value(QStringLiteral("width")).toDouble();
             m_documentHeight = layout.value(QStringLiteral("height")).toDouble();
             emit documentChanged();if(!current())return;
-        } else if (!eraseControl && !operation.startsWith(QStringLiteral("external_document_")) && operation!=QStringLiteral("ai_summary_cached") && !operation.startsWith(QStringLiteral("region_")) && !operation.startsWith(QStringLiteral("knowledge_"))) {
+        } else if (!eraseControl && operation!=QStringLiteral("annotation_copy")
+                   && !operation.startsWith(QStringLiteral("reduction_"))
+                   && !operation.startsWith(QStringLiteral("external_document_")) && operation!=QStringLiteral("ai_summary_cached") && !operation.startsWith(QStringLiteral("region_")) && !operation.startsWith(QStringLiteral("knowledge_"))) {
             const bool marks=operation==QStringLiteral("ink_erase_commit") || operation==QStringLiteral("marks") || operation.startsWith(QStringLiteral("mark_")) || operation.startsWith(QStringLiteral("marks_")) || operation.startsWith(QStringLiteral("bookmark_")) || operation.startsWith(QStringLiteral("file_"));
             m_data.insert(marks ? QStringLiteral("marks") : operation, outcome.result);
             emit dataChanged();if(!current())return;

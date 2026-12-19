@@ -469,6 +469,75 @@ impl SelectionTextPage {
         &self.layout
     }
 
+    /// Non-whitespace ink runs in page view points. A PDF space can span a
+    /// whole column gutter, so it must never contribute to the cursor bounds.
+    pub fn pointer_runs(&self) -> Vec<(u32, u32, Rect)> {
+        let mut runs = Vec::new();
+        for line in self.layout.lines() {
+            let mut run: Option<(u32, u32, Rect)> = None;
+            for stop in &line.stops {
+                let i = stop.index;
+                if self
+                    .chars
+                    .get(i as usize)
+                    .and_then(|&u| char::from_u32(u))
+                    .is_none_or(char::is_whitespace)
+                {
+                    continue;
+                }
+                if let Some((_, last, bounds)) = &mut run {
+                    let gap = (stop.rect.min_x() - bounds.max_x())
+                        .max(bounds.min_x() - stop.rect.max_x());
+                    if gap <= line.bounds.size.height * 0.75 {
+                        *last = i;
+                        *bounds = bounds.union(stop.rect);
+                        continue;
+                    }
+                }
+                runs.extend(run);
+                run = Some((i, i, stop.rect));
+            }
+            runs.extend(run);
+        }
+        runs
+    }
+
+    /// Inclusive PDF scalar offsets. Unlike drag selection, double-clicks
+    /// cannot snap across a margin. Unicode word offsets are UTF-8 bytes.
+    pub fn word_at(&self, point: Point) -> Option<(u32, u32)> {
+        use unicode_segmentation::UnicodeSegmentation;
+        let i = self.layout.char_index_at(point, false)?;
+        let (first, last, _) = self
+            .pointer_runs()
+            .into_iter()
+            .find(|(start, end, rect)| (*start..=*end).contains(&i) && rect.contains(point))?;
+        let excluded = self.layout.excluded_indices();
+        let scalar = |index: u32| {
+            if excluded.binary_search(&index).is_ok() {
+                return None;
+            }
+            char::from_u32(*self.chars.get(index as usize)?)
+        };
+        if scalar(i)?.is_whitespace() {
+            return None;
+        }
+        // Substitute one separator per invalid or omitted scalar. Dropping it
+        // would shift every subsequent PDF index in this run.
+        let text: String = (first..=last).map(|n| scalar(n).unwrap_or(' ')).collect();
+        let (offset, _) = text.char_indices().nth((i - first) as usize)?;
+        for (start, word) in text.unicode_word_indices() {
+            if (start..start + word.len()).contains(&offset) {
+                let lower =
+                    first.checked_add(u32::try_from(text[..start].chars().count()).ok()?)?;
+                return Some((
+                    lower,
+                    lower.checked_add(u32::try_from(word.chars().count()).ok()?.checked_sub(1)?)?,
+                ));
+            }
+        }
+        Some((i, i))
+    }
+
     /// The line-aware hit test; see [`SelectionLayout::char_index_at`].
     pub fn char_index_at(&self, point: Point, extending_selection: bool) -> Option<CharIndex> {
         self.layout
@@ -791,6 +860,37 @@ mod tests {
             cursor += if scalar == ' ' { size * 0.25 } else { width };
         }
         chars
+    }
+
+    #[test]
+    fn pointer_words_keep_scalar_offsets_and_exclude_gutters_and_margins() {
+        let mut chars: Vec<_> = "📚 cafe\u{301},中文 don't"
+            .chars()
+            .enumerate()
+            .map(|(i, c)| character(c as u32, i as f64 * 10., 0., 10., 12.))
+            .collect();
+        chars.extend(word("right", 220., 0., 12.));
+        let page = SelectionTextPage::new(TextPage {
+            chars,
+            ..Default::default()
+        });
+        // Both 10 pt spaces and the column gap exceed 0.75 * 12 pt.
+        assert_eq!(
+            page.pointer_runs()
+                .iter()
+                .map(|&(a, b, _)| (a, b))
+                .collect::<Vec<_>>(),
+            [(0, 0), (2, 9), (11, 15), (16, 20)]
+        );
+        let at = |i: u32| page.word_at(Point::new(f64::from(i) * 10. + 5., 6.));
+        assert_eq!(at(3), Some((2, 6)));
+        assert_eq!(at(6), Some((2, 6)));
+        assert_eq!(at(8), Some((8, 8)));
+        assert_eq!(at(9), Some((9, 9)));
+        assert_eq!(at(13), Some((11, 15)));
+        assert_eq!(at(1), None);
+        assert_eq!(at(19), None);
+        assert_eq!(at(60), None);
     }
 
     fn manuscript_numbers(size: f64, punctuation: bool) -> Vec<CharBox> {
