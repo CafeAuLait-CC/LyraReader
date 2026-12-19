@@ -67,7 +67,8 @@ void ReaderChecks::wordSelectionAndCursorRespectMargins() {
     // above the first selection action.
     auto *list = menu->property("contentItem").value<QQuickItem *>();
     QVERIFY(list);
-    QTRY_VERIFY_WITH_TIMEOUT(qAbs(copy->mapToItem(list, QPointF()).y()) < 2, 1500);
+    QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool() && list->height() > 0
+                             && qAbs(copy->mapToItem(list, QPointF()).y()) < 2, 1500);
     QVERIFY(QMetaObject::invokeMethod(menu,"close"));
     QTRY_VERIFY(!menu->property("visible").toBool());
     QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,margin);
