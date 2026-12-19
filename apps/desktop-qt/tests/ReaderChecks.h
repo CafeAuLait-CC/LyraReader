@@ -493,6 +493,7 @@ private slots:
     void readingTaskScrollPositionsFollowTheDocumentWithoutRequests_data();
     void readingTaskScrollPositionsFollowTheDocumentWithoutRequests();
 
+    void readingMathSurvivesSummaryAndNoteHosts();
     void macInteropMathCapturesAndCopy();
 
     void readingMarkdownKeepsNativeBlocksAndSafeInlineSemantics();

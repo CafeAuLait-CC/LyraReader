@@ -47,17 +47,23 @@ ColumnLayout {
             }
         }
     }
-    function revealCursor(area, owner, generation, target) {
+    function revealCursor(area, owner, generation, target, retryAt) {
         if (!area || !area.activeFocus || !target || target !== viewport
                 || app.currentReader !== owner || (owner && owner.documentGeneration !== generation)
-                || target.height <= 0) return;
+                || target.height <= 0 || (retryAt !== undefined && target.contentY !== retryAt)) return;
         const cursor = area.cursorRectangle;
         const rect = area.mapToItem(target.contentItem, cursor.x, cursor.y, cursor.width, cursor.height);
         if (!Number.isFinite(rect.y) || !Number.isFinite(rect.height)) return;
         let next = target.contentY;
         if (rect.y < next + 2) next = rect.y - 2;
         else if (rect.y + rect.height > next + target.height - 2) next = rect.y + rect.height - target.height + 2;
-        target.contentY = Math.max(0, Math.min(Math.max(0, target.contentHeight - target.height), next));
+        const limit = Math.max(0, target.contentHeight - target.height);
+        target.contentY = Math.max(0, Math.min(limit, next));
+        // A freshly opened note may lay out its text one turn before the
+        // ScrollView publishes the full extent. Retry only that clipped move,
+        // and never override a later scroll, focus change or document change.
+        if (retryAt === undefined && next > limit && rect.y + rect.height > limit + target.height)
+            Qt.callLater(revealCursor, area, owner, generation, target, target.contentY);
     }
     function cursorKey(area, event) {
         if (readingMenuKey(area,event)) return;

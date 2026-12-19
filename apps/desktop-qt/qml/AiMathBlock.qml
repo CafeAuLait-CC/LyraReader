@@ -21,7 +21,9 @@ ColumnLayout {
         id: view
         app: block.app; renderer: block.renderer; viewName: block.textName + "Math"
         Layout.fillWidth: true
-        measuredWidth: block.rendered ? area.implicitWidth : view.width
+        // A no-wrap line ends at the text width. Keep the caret and the
+        // revealCursor trailing inset inside the clip at the last atom.
+        measuredWidth: block.rendered ? area.implicitWidth + area.cursorRectangle.width + 2 : view.width
         measuredHeight: area.implicitHeight
         surfaceVisible: false
         showIndicator: block.rendered
