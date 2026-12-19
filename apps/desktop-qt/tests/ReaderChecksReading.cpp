@@ -2601,6 +2601,52 @@ void ReaderChecks::initialFitWaitsForSettledSidePanelGeometry() {
         QVERIFY2(page->width()<=area->width()-48+1,qPrintable(QString("Fit before polish: page %1, viewport %2").arg(page->width()).arg(area->width())));
     }
 
+void ReaderChecks::thumbnailViewportSurvivesSpreadChanges() {
+    NativeCorpus::Viewer view;
+    QVERIFY(view.window);
+    auto *pane = readerSurfaceForTest(view.window);
+    pane->setProperty("reduceMotion", true);
+    view.workspace.openFile(QUrl::fromLocalFile(root + "/tests/fixtures/index-past-120.pdf"));
+    auto *reader = view.workspace.activeReader();
+    QTRY_VERIFY(reader->pageCount() == 130 && !reader->loading() && !reader->pendingCommands());
+    QVERIFY(QMetaObject::invokeMethod(pane, "showSidebar", Q_ARG(QVariant, "thumbnails")));
+    QVERIFY(settleReaderViewport(view.window));
+    auto *list = view.window->findChild<QQuickItem *>("pagesSidebar");
+    QVERIFY(list && list->isVisible());
+    const auto changeLayout = [&](const QString &mode) {
+        QVERIFY(QMetaObject::invokeMethod(pane, "setPageLayout", Q_ARG(QVariant, mode)));
+        QTRY_VERIFY(!reader->pendingCommands());
+        QVERIFY(settleReaderViewport(view.window));
+        QCOMPARE(pane->property("layoutMode").toString(), mode);
+    };
+    changeLayout("Facing");
+    constexpr int page = 105;
+    const auto visible = [&](int index) {
+        auto *row = visualItem(list, "thumbnailSelection" + QString::number(index));
+        if (!row) return false;
+        const auto y = row->mapToItem(list, row->boundingRect().center()).y();
+        return y > 0 && y < list->height();
+    };
+    QVERIFY(QMetaObject::invokeMethod(pane, "navigate", Q_ARG(QVariant, page), Q_ARG(QVariant, 0)));
+    QVERIFY(QMetaObject::invokeMethod(pane, "fitWidth"));
+    QVERIFY(settleReaderViewport(view.window));
+    QTRY_COMPARE(pane->property("currentPage").toInt(), page);
+    QTRY_VERIFY(visible(page));
+    QVERIFY(QMetaObject::invokeMethod(pane, "fitPage"));
+    QVERIFY(settleReaderViewport(view.window));
+    QCOMPARE(pane->property("currentPage").toInt(), page);
+    changeLayout("Continuous");
+    QCOMPARE(pane->property("currentPage").toInt(), page);
+    QTRY_VERIFY(visible(page));
+
+    // Browsing the strip independently must not be mistaken for page navigation.
+    QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, 40), Q_ARG(int, 0)));
+    QTRY_VERIFY(visible(40) && !visible(page));
+    changeLayout("Facing");
+    QCOMPARE(pane->property("currentPage").toInt(), page);
+    QTRY_VERIFY(visible(40) && !visible(page));
+}
+
 void ReaderChecks::thumbnailModifiersPreserveTheReadingPageAndUseTheRetainedAnchor_data() {
         QTest::addColumn<QString>("appearance");QTest::newRow("light")<<QString("light");QTest::newRow("dark")<<QString("dark");
     }
@@ -2633,9 +2679,20 @@ void ReaderChecks::pageSelectionTargetsAndAnchorFollowPageRevisionUndo() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("target-revision.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
         NativeCorpus::Viewer view;auto *window=view.window;QVERIFY(window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"selectPage",Q_ARG(QVariant,0),Q_ARG(QVariant,Qt::NoModifier)));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"selectPage",Q_ARG(QVariant,2),Q_ARG(QVariant,Qt::ControlModifier)));QCOMPARE(readerSurfaceForTest(window)->property("selectedPages").toList(),QVariantList({0,2}));QCOMPARE(readerSurfaceForTest(window)->property("pageSelectionAnchor").toInt(),2);
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window), "showSidebar", Q_ARG(QVariant, "thumbnails")));
+        auto *strip = window->findChild<QQuickItem *>("pagesSidebar");
+        QVERIFY(strip);
+        const auto aspect = [&] {
+            auto *paper = visualItem(strip, "thumbnailPaper2");
+            return paper && paper->height() > 0 ? paper->width() / paper->height() : 0.0;
+        };
+        QTRY_VERIFY(aspect() > 0 && aspect() < 1);
+        const auto original = aspect();
         const QVariantMap operation{{"Rotate",QVariantMap{{"pages",QVariantList{2}},{"quarter_turns",1}}}};
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"pageOperation",Q_ARG(QVariant,operation)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));QVERIFY(settleReaderViewport(window));QCOMPARE(readerSurfaceForTest(window)->property("selectedPages").toList(),QVariantList({0,2}));QCOMPARE(readerSurfaceForTest(window)->property("pageSelectionAnchor").toInt(),0);
+        QTRY_VERIFY(qAbs(aspect() * original - 1) < 0.001);
         reader->submit("page_undo",{{"current_page",0},{"selected_pages",QVariantList{0,2}}});QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,15000);QVERIFY2(reader->error().isEmpty(),qPrintable(reader->error()));QVERIFY(settleReaderViewport(window));QCOMPARE(readerSurfaceForTest(window)->property("selectedPages").toList(),QVariantList({0,2}));QCOMPARE(readerSurfaceForTest(window)->property("pageSelectionAnchor").toInt(),0);QVERIFY(!reader->hasUnsavedChanges());
+        QTRY_VERIFY(qAbs(aspect() - original) < 0.001);
     }
 
 void ReaderChecks::pageSelectionControlRejectsMalformedInputsAndTransientAnchorsNeverPersist() {
