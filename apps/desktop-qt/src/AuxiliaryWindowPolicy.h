@@ -34,11 +34,17 @@ public:
     Q_INVOKABLE void cancelPresentation();
     Q_INVOKABLE QVariantMap geometry() const;
     Q_INVOKABLE void returnFocus();
+    void fitVisibleWindow(const QRect &available);
     static QSize boundedSize(const QSizeF &requested,const QRect &available);
 private:
+    void observeScreen(QScreen *screen);
+    void scheduleScreenFit();
+    quint64 m_screenEpoch=0;
     void showPreparedWindow();
+    QSize preferredWindowSize() const;
+    QMetaObject::Connection m_screenChanged,m_availableChanged;
     QPointer<QWindow> m_window,m_owner;
-    QSize m_preferredSize,m_initialSize;
+    QSize m_preferredSize,m_appliedSize;
     QMetaObject::Connection m_ownerVisibility,m_ownerDestroyed,m_ownerFrame;
     quint64 m_presentation=0;
 };
