@@ -546,11 +546,18 @@ void ReaderChecks::deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop() {
         }
     }
 
+void ReaderChecks::exactTilesPreserveLcdInkAtFractionalScenePlacement_data() {
+        QTest::addColumn<double>("density");
+        QTest::newRow("149-percent-at-2x") << 1.49 * 2;
+        QTest::newRow("deep-zoom") << 3.61;
+    }
+
 void ReaderChecks::exactTilesPreserveLcdInkAtFractionalScenePlacement() {
+        QFETCH(double,density);
         ReaderController reader;reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
         QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
         QQuickWindow window;window.resize(1080,720);window.setColor(Qt::white);
-        const auto size=reader.pages().first().toMap();const double density=3.61,zoom=density/window.effectiveDevicePixelRatio();
+        const auto size=reader.pages().first().toMap();const double zoom=density/window.effectiveDevicePixelRatio();
         const QRectF visible(0,0,(window.width()-32)/zoom,(window.height()-32)/zoom);
         PageItem page;page.setParentItem(window.contentItem());page.setPosition(QPointF(13.375,19.625));
         page.setController(&reader);page.setPageIndex(0);page.setSize(QSizeF(size.value("width").toDouble()*zoom,size.value("height").toDouble()*zoom));
