@@ -192,8 +192,17 @@ Page {
     readonly property bool readerKeyboardEnabled: commandActive && !windowInputBlocked && ((!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus && (!dialogs.settingsDialog || !dialogs.settingsDialog.visible || !dialogs.settingsDialog.active))
     // Action equivalents keep their menu hints; direct reader keys yield to popup navigation.
     readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !mainFileMenu.visible && !mainViewMenu.visible && !aiContent.taskMenuOpen
-    readonly property bool readerPageNavigationEnabled: documentKeysEnabled && !textViewVisible
-        && !readingTextInputActive
+    // Only search navigation may run in a text field, and only in the search field itself.
+    readonly property bool readerDialogVisible: fileDialog.visible || passwordDialog.visible || !!aiTaskReview.ticket
+        || dialogs.tabTransferDialogVisible || aiContent.tabTransferDialogVisible || contentController.tabTransferDialogVisible
+        || fillTools.tabTransferDialogVisible || pageExports.visible || pageExports.tabTransferDialogVisible
+        || regionNotes.tabTransferDialogVisible || redactionReview.visible || documentReadingPopup.visible
+    readonly property bool readerAccelerators: readerKeyboardEnabled && !readingTextInputActive
+        && !readerDialogVisible && !dialogs.selectionMenu.visible
+    readonly property bool matchKeysEnabled: documentKeysEnabled && !readerDialogVisible && searchVisible
+        && searchResults.length > 0 && (!readingTextInputActive
+            || (activeFocusItem === findSearchField() && !activeFocusItem.inputMethodComposing))
+    readonly property bool readerPageNavigationEnabled: documentKeysEnabled && readerAccelerators && !textViewVisible
     property bool regionSelecting: false
     property var regionDraft: null
     readonly property string regionSelectionHint: qsTr("Drag an area of the page to ask about it. Escape cancels.")
@@ -904,7 +913,7 @@ Page {
         }
         if (closeApproved || closeOperation || closingTab!==-2 || pendingDocumentSave || printRequested || pendingAiReader || pendingAiPlan)
             return qsTr("Finish or cancel the pending window operation before moving this tab.");
-        if (fileDialog.visible || passwordDialog.visible || aiTaskReview.ticket || dialogs.tabTransferDialogVisible || aiContent.tabTransferDialogVisible || contentController.tabTransferDialogVisible || fillTools.tabTransferDialogVisible || pageExports.visible || pageExports.tabTransferDialogVisible || regionNotes.tabTransferDialogVisible || redactionReview.visible || documentReadingPopup.visible || aiRegionCard.visible || regionNotes.visible)
+        if (readerDialogVisible || aiRegionCard.visible || regionNotes.visible)
             return qsTr("Close the open dialog or panel before moving this tab. Its input stays here.");
         if (placedTextController.active || placedTextController.waitingForCreation || contentController.inlineEditing || contentController.gesture || contentController.pending || contentController.transition || contentController.imageRequest || contentController.imageExportRequest || contentController.rasterRequest || annotationDraft || redactionDraft || eraseDraft.length || eraserToken.length || regionSelecting || readerChrome.tabDragActive || fillTool.length || annotationTool!=="select" || (activeFocusItem && activeFocusItem.inputMethodComposing))
             return qsTr("Finish or cancel the active edit or tool before moving this tab.");
@@ -1743,13 +1752,13 @@ Page {
         controller: root.previewController
     }
     Shortcut {
-        sequence: "Alt+Left"
-        enabled: root.documentKeysEnabled && navigationController.keyboardFocus && root.canGoBack
+        sequences: ["Alt+Left", "Ctrl+["]
+        enabled: root.documentKeysEnabled && root.readerAccelerators && root.canGoBack
         onActivated: root.goBack()
     }
     Shortcut {
-        sequence:"Alt+Right"
-        enabled:root.documentKeysEnabled && navigationController.keyboardFocus && root.canGoForward
+        sequences: ["Alt+Right", "Ctrl+]"]
+        enabled: root.documentKeysEnabled && root.readerAccelerators && root.canGoForward
         onActivated:root.goForward()
     }
     property var copyingObject: null
@@ -2947,9 +2956,16 @@ Page {
     Action {
         id: fitAction
         text: qsTr("Fit Width")
-        shortcut: root.commandActive ? (root.readerKeyboardEnabled ? "Ctrl+1" : "") : ""
+        shortcut: root.readerAccelerators ? "Ctrl+9" : ""
         enabled: currentReader.pageCount > 0 && !root.textViewVisible
         onTriggered: root.fitWidth()
+    }
+    Action {
+        id: fitPageAction
+        text: qsTr("Fit Page")
+        shortcut: root.readerAccelerators ? "Ctrl+Shift+9" : ""
+        enabled: fitAction.enabled
+        onTriggered: root.fitPage()
     }
     Action {
         id: actualAction
@@ -2971,12 +2987,12 @@ Page {
         onTriggered: root.setTextViewEnabled(!root.textViewVisible)
     }
     Shortcut {
-        sequence: "PgDown"
+        sequences: ["PgDown", "Ctrl+Right"]
         enabled: root.readerPageNavigationEnabled
         onActivated: root.navigate(root.currentPage + 1)
     }
     Shortcut {
-        sequence: "PgUp"
+        sequences: ["PgUp", "Ctrl+Left"]
         enabled: root.readerPageNavigationEnabled
         onActivated: root.navigate(root.currentPage - 1)
     }
@@ -2996,9 +3012,19 @@ Page {
         onActivated: root.focusPageNumber()
     }
     Shortcut {
-        enabled: root.documentKeysEnabled
-        sequence: "Ctrl+B"
+        enabled: root.documentKeysEnabled && root.readerAccelerators
+        sequences: ["Ctrl+B", "Ctrl+Alt+S"]
         onActivated: root.toggleSidebar()
+    }
+    Shortcut {
+        enabled: root.matchKeysEnabled
+        sequence: "Ctrl+G"
+        onActivated: root.stepSearch(1)
+    }
+    Shortcut {
+        enabled: root.matchKeysEnabled
+        sequence: "Ctrl+Shift+G"
+        onActivated: root.stepSearch(-1)
     }
     Shortcut {
         enabled: root.documentKeysEnabled
@@ -3147,6 +3173,38 @@ Page {
             MenuItem { action: saveDocumentAction }
             MenuItem { action: saveDocumentAsAction }
             MenuItem {
+                action: Action {
+                    text: qsTr("Export Annotations…")
+                    shortcut: root.readerAccelerators ? "Ctrl+E" : ""
+                    enabled: !root.exportActionReason("annotations").length
+                    onTriggered: root.performExportAction("annotations")
+                }
+            }
+            MenuItem {
+                action: Action {
+                    text: qsTr("Print…")
+                    shortcut: root.readerAccelerators ? "Ctrl+P" : ""
+                    enabled: !root.exportActionReason("print").length
+                    onTriggered: root.performExportAction("print")
+                }
+            }
+            MenuItem {
+                action: Action {
+                    text: qsTr("Document Information…")
+                    shortcut: root.readerAccelerators ? "Ctrl+Alt+I" : ""
+                    enabled: root.currentReader.pageCount > 0
+                    onTriggered: root.showDocumentInformation()
+                }
+            }
+            MenuItem {
+                action: Action {
+                    text: qsTr("Copy BibTeX")
+                    shortcut: root.readerAccelerators ? "Ctrl+Shift+B" : ""
+                    enabled: !!root.session && !!root.bibtex
+                    onTriggered: root.session.copyText(root.bibtex)
+                }
+            }
+            MenuItem {
                 objectName: "reduceFileSizeMenuItem"
                 text: qsTr("Reduce File Size…")
                 enabled: currentReader.pageCount > 0 && !currentReader.loading && !root.originalReadOnly
@@ -3203,19 +3261,44 @@ Page {
             MenuItem { action: focusModeBorderAction }
             MenuItem { action: performanceAction }
             MenuItem {
-                objectName:"splitDocumentMenuItem";text:qsTr("Split with Another Document")
-                enabled:!!root.session && !!root.splitHost && !root.splitHost.splitOpen && root.currentReader.pageCount>0
-                onTriggered:root.splitHost.chooseSplitDocument()
+                objectName: "splitDocumentMenuItem"
+                action: Action {
+                    id: splitDocumentAction
+                    text: qsTr("Split with Another Document")
+                    shortcut: root.readerAccelerators ? "Ctrl+\\" : ""
+                    enabled: !!root.session && !!root.splitHost && !root.splitHost.splitOpen && root.currentReader.pageCount > 0
+                    onTriggered: root.splitHost.chooseSplitDocument()
+                }
             }
             MenuItem {
-                objectName:"splitLyraMenuItem";text:qsTr("Split with Lyra")
-                enabled:!!root.session && !!root.splitHost && !root.splitHost.splitOpen && root.currentReader.pageCount>0
-                onTriggered:root.splitHost.openSplit("lyra")
+                objectName: "splitLyraMenuItem"
+                action: Action {
+                    text: qsTr("Split with Lyra")
+                    shortcut: root.readerAccelerators ? "Ctrl+Alt+\\" : ""
+                    enabled: splitDocumentAction.enabled
+                    onTriggered: root.splitHost.openSplit("lyra")
+                }
             }
             MenuItem {
-                objectName:"closeReaderSplitMenuItem";text:qsTr("Close Split")
-                visible:!!root.splitHost && root.splitHost.splitOpen
-                onTriggered:root.splitHost.closeSplit()
+                visible: swapAction.enabled
+                action: Action {
+                    id: swapAction
+                    text: qsTr("Swap Split Panes")
+                    shortcut: root.readerAccelerators ? "Ctrl+Alt+Shift+\\" : ""
+                    enabled: !!root.splitHost && root.splitHost.splitMode === "document"
+                    onTriggered: root.splitHost.swapSplitPanes()
+                }
+            }
+            MenuItem {
+                objectName: "closeReaderSplitMenuItem"
+                visible: closeSplitAction.enabled
+                action: Action {
+                    id: closeSplitAction
+                    text: qsTr("Close Split")
+                    shortcut: root.readerAccelerators ? "Ctrl+Shift+\\" : ""
+                    enabled: !!root.splitHost && root.splitHost.splitOpen
+                    onTriggered: root.splitHost.closeSplit()
+                }
             }
             MenuSeparator {}
             MenuItem {
@@ -3230,8 +3313,29 @@ Page {
             MenuItem {
                 action: fitAction
             }
+            MenuItem { action: fitPageAction }
             MenuItem {
                 action: actualAction
+            }
+            MenuItem {
+                action: Action {
+                    text: qsTr("Continuous Pages")
+                    shortcut: root.readerAccelerators ? "Ctrl+1" : ""
+                    enabled: fitAction.enabled
+                    checkable: true
+                    checked: root.layoutMode === "Continuous"
+                    onTriggered: root.setPageLayout("Continuous")
+                }
+            }
+            MenuItem {
+                action: Action {
+                    text: qsTr("Facing Pages")
+                    shortcut: root.readerAccelerators ? "Ctrl+3" : ""
+                    enabled: fitAction.enabled
+                    checkable: true
+                    checked: root.layoutMode === "Facing"
+                    onTriggered: root.setPageLayout("Facing")
+                }
             }
             MenuSeparator {}
             MenuItem {

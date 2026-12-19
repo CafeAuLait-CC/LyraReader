@@ -121,6 +121,7 @@ private slots:
     void readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode_data();
     void readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode();
     void readerCloseKeysUseTheActivePaneAndProtectDirtyTabs();
+    void readerAcceleratorsRespectEditorsAndSplitOwnership();
     void assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts_data();
     void assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts();
     void settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls_data();
