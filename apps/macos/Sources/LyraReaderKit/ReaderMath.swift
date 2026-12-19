@@ -749,28 +749,33 @@ private struct MathLayout {
             }
         case .squareRoot(let indexNode, let bodyNode):
             let body = layout(bodyNode, size: size, display: display, baseSize: baseSize)
-            let radicalSize = max(8, body.height * 0.95)
-            let radical = textBox("√", size: radicalSize)
+            let thickness = max(0.6, size * 0.055)
+            let barY = body.ascent + size * 0.10
+            let radical = delimiter("√", ascent: barY + thickness / 2, descent: body.descent, minimumHeight: 0)
             var indexBox = MathBox.empty()
             if let indexNode {
                 indexBox = layout(indexNode, size: size * 0.55, display: false, baseSize: baseSize)
             }
-            let width = max(radical.width, indexBox.width) + body.width + size * 0.06
-            let ascent = body.ascent + size * 0.16
-            let descent = body.descent
-            return MathBox(width: width, ascent: ascent, descent: descent) { context, x, y in
-                let bodyX = x + max(radical.width, indexBox.width) + size * 0.02
+            // Keep the degree over the hook, clear of the rising stroke. A wide degree
+            // extends the box on the left instead of drawing outside its bounds.
+            let inset = radical.width * 0.4
+            let prefixWidth = max(radical.width, indexBox.width + inset) + size * 0.05
+            let width = prefixWidth + body.width + size * 0.06
+            // An enclosing bar must clear the entire degree, including its raised baseline.
+            let indexBaseline = barY - size * 0.14
+            let ascent = max(radical.ascent, indexBaseline + indexBox.ascent)
+            return MathBox(width: width, ascent: ascent, descent: body.descent) { context, x, y in
+                let bodyX = x + prefixWidth
                 body.draw(context, bodyX, y)
                 context.setStrokeColor(ink.cgColor)
-                context.setLineWidth(max(0.6, size * 0.055))
+                context.setLineWidth(thickness)
                 context.beginPath()
-                context.move(to: CGPoint(x: bodyX, y: y + body.ascent + size * 0.10))
-                context.addLine(to: CGPoint(x: x + width, y: y + body.ascent + size * 0.10))
+                context.move(to: CGPoint(x: bodyX - thickness / 2, y: y + barY))
+                context.addLine(to: CGPoint(x: x + width, y: y + barY))
                 context.strokePath()
-                radical.draw(context, x, y - body.descent * 0.35)
+                radical.draw(context, bodyX - radical.width, y)
                 if indexBox.width > 0 {
-                    indexBox.draw(context, x + radical.width - indexBox.width,
-                                  y + body.ascent + size * 0.12)
+                    indexBox.draw(context, bodyX - inset - indexBox.width, y + indexBaseline)
                 }
             }
         case .script(let baseNode, let superscript, let subscriptNode, let limits):
