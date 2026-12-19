@@ -60,7 +60,84 @@ def capture(*records, pair_stages=True):
             *records, {'kind': 'trace-end', 'time': 100, 'dropped_records': 0}]
 
 
+def split_capture():
+    commit = content()
+    peer = content(source='tile')
+    for field in ('instance', 'time', 'surface', 'kind', 'content_seq'):
+        del peer[field]
+    peer.update(epoch=4, pane_rect=[600, 0, 600, 820], zoom=1.75)
+    commit.update(pane_rect=[0, 0, 599, 820], active_pane='secondary', secondary_pane=peer)
+    for pane, x in ((commit, 10), (peer, 610)):
+        detail = pane['page_sources'][0]
+        detail['paper_rect'] = [x, 20, 100, 200]
+        detail['quads'][0]['rect'][0] = x
+    terminal = frame(commit)
+    for name in ('active_pane', 'sharp', 'context_mismatch', 'pane_rect'):
+        terminal[name] = copy.deepcopy(commit[name])
+    terminal['secondary_pane'] = {k: copy.deepcopy(peer[k]) for k in trace.PANE_STAMP if k in peer}
+    return capture(commit, terminal)
+
+
 class QtTraceTests(unittest.TestCase):
+    def test_split_keeps_independent_epochs_on_one_surface(self):
+        result = trace.summarize(split_capture())
+        self.assertTrue(result['complete'])
+        surface = result['instances']['one']
+        self.assertEqual(surface['scene_queued'], 1)
+        self.assertEqual(surface['split_queues'], 1)
+        self.assertEqual(surface['both_panes_sharp_queues'], 1)
+        self.assertEqual(surface['epochs'][0]['anchor_source'], 'page-raster')
+        self.assertEqual(surface['secondary_epochs'][0]['anchor_source'], 'tile')
+        self.assertEqual(surface['secondary_epochs'][0]['epoch'], 4)
+
+    def test_split_pointer_location_does_not_imply_activation(self):
+        records = split_capture()
+        wheel = {'kind': 'input-wheel', 'time': 1.2, 'instance': 'one', 'input_seq': 1,
+                 'position': [110, 120], 'pixel_delta': [0, 0], 'angle_delta': [0, -120],
+                 'modifiers': 0, 'phase': 0, 'device_type': 4, 'source': 0,
+                 'pane_under_pointer': 'primary', 'zoom_before': 1.5}
+        records.insert(-1, wheel)
+        result = trace.summarize(records)
+        self.assertEqual(result['instances']['one']['wheel_arrivals'], [wheel])
+        for pane in ('left', 'unattributed'):
+            wheel['pane_under_pointer'] = pane
+            with self.assertRaises(ValueError):
+                trace.summarize(records)
+        wheel['zoom_before'] = None
+        self.assertTrue(trace.summarize(records)['complete'])
+
+    def test_split_terminal_cannot_drop_or_reassign_a_pane(self):
+        for field in ('secondary_pane', 'active_pane', 'pane_rect'):
+            records = split_capture()
+            del records[2][field]
+            with self.assertRaises(ValueError):
+                trace.summarize(records)
+        for field in ('zoom', 'anchor_page', 'epoch', 'page_quads'):
+            records = split_capture()
+            records[3]['secondary_pane'][field] = 99
+            with self.assertRaises(ValueError):
+                trace.summarize(records)
+
+    def test_split_refuses_wrong_surface_or_geometry(self):
+        for mutation in ({'surface': {}}, {'instance': 'two'}, {'secondary_pane': {}},
+                         {'pane_rect': [10, 0, 1000, 820]}, {'page_count': 0}):
+            records = split_capture()
+            records[1]['secondary_pane'].update(mutation)
+            with self.assertRaises(ValueError):
+                trace.summarize(records)
+        records = split_capture()
+        records[1]['secondary_pane']['page_sources'][0]['quads'][0]['rect'][0] = 10
+        with self.assertRaisesRegex(ValueError, 'escaped'):
+            trace.summarize(records)
+
+    def test_secondary_mismatch_marks_the_whole_trace_incomplete(self):
+        records = split_capture()
+        for record in records[1:4]:
+            record['secondary_pane'].update(sharp=False, context_mismatch=True)
+        result = trace.summarize(records)
+        self.assertFalse(result['complete'])
+        self.assertEqual(result['instances']['one']['both_panes_sharp_queues'], 0)
+
 
     def test_worker_timing_separates_queue_work_and_first_gui_sample(self):
         first=content();first['work']={'sample_time':.9,'raster_running':0,'raster_queued':0,

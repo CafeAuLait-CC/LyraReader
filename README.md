@@ -192,8 +192,10 @@ unit tests alone.
   multi-monitor scaling and distribution packages (Flatpak/AppImage/deb) remain to be completed.
 - Some newer macOS features are still being ported. `session::ink` is still a Qt-side sibling of the
   macOS `InkSplitter`; a single shared ink implementation is deferred (see the development notes).
-- Qt render traces with two document panes are explicitly incomplete; per-pane attribution is
-  pending. Their scene callbacks cannot be used as physical-FPS or complete split-timing evidence.
+- With two documents, Qt render traces track each pane independently on one shared window
+  timeline. The top-level content is the primary pane even after swapping sides. The second
+  pane is in `secondary_pane`. Pointer position indicates arrival, not consumption. Scene
+  callbacks do not measure compositor presentation or physical FPS.
 - Windows shell and packaging are not started.
 
 ## Documentation

@@ -119,6 +119,11 @@ def check_input(record):
     integer(record.get('device_type'), 'device_type', 0, 2**31-1)
     if 'keyboard_active_before' in record and type(record['keyboard_active_before']) is not bool:
         raise ValueError('input keyboard focus must be a boolean when recorded')
+    if 'pane_under_pointer' in record:
+        if record['pane_under_pointer'] not in ('primary', 'secondary', 'unattributed'):
+            raise ValueError('invalid input pane')
+        if record['pane_under_pointer'] == 'unattributed' and record.get('zoom_before') is not None:
+            raise ValueError('input outside both panes cannot claim a pane zoom')
     check_zoom(record.get('zoom_before'), 'zoom_before')
     return instance, sequence
 
@@ -282,6 +287,55 @@ def check_content(record):
     return key
 
 
+PANE_STAMP = ('epoch', 'anchor_page', 'anchor_source', 'page_quads', 'anchor_page_quads',
+              'paper_quads', 'tile_quads', 'content_pages', 'offset_pt', 'zoom', 'mode',
+              'geometry_unsupported', 'truncated', 'work', 'pane_rect', 'context_mismatch', 'sharp')
+
+
+def split_panes(content):
+    if not any(key in content for key in ('active_pane', 'secondary_pane', 'pane_rect')):
+        return [content]
+    peer = content.get('secondary_pane')
+    if not isinstance(peer, dict) or content.get('active_pane') not in ('primary', 'secondary'):
+        raise ValueError('document split requires both pane contexts and the active pane')
+    shared = ('time', 'instance', 'content_seq', 'surface')
+    if any(field in peer for field in (*shared, 'secondary_pane', 'active_pane')):
+        raise ValueError('secondary pane cannot override shared frame metadata')
+    check_content({**peer, **{name: content[name] for name in shared}})
+    bounds = []
+    for pane in (content, peer):
+        if 'pane_rect' not in pane and pane['context_mismatch']:
+            continue  # A missing context is reported as incomplete by the caller.
+        area = rectangle(pane.get('pane_rect'), 'pane_rect')
+        bounds.append(area)
+        for detail in pane['page_sources']:
+            paper = rectangle(detail.get('paper_rect'), 'paper_rect')
+            if not contains(area, paper) or any(not contains(paper, q['rect']) for q in detail['quads']):
+                raise ValueError('clipped scene geometry escaped its pane')
+    if len(bounds) == 2:
+        left, right = sorted(bounds)
+        if left[0] + left[2] > right[0] + 1e-6:
+            raise ValueError('overlapping document panes')
+    return [content, peer]
+
+
+def epoch_summary(queued, contents, instance, secondary=False):
+    epochs = []
+    for epoch in sorted({r['epoch'] for r in queued}):
+        group = [r for r in queued if r['epoch'] == epoch]
+        first = next((r for r in group if r['page_quads'] > 0), None)
+        paper = next((r for r in group if r['paper_quads'] > 0 and r['page_quads'] == 0), None)
+        commit = contents[(instance, first['content_seq'])] if first else None
+        if commit and secondary:
+            commit = commit['secondary_pane']
+        epochs.append({'epoch': epoch, 'first_content_seq': first['content_seq'] if first else None,
+                       'first_scene_queue_time': first['time'] if first else None,
+                       'anchor_source': commit['anchor_source'] if commit else 'unavailable',
+                       'source_labels': [_common.source_label(page, role, commit['anchor_page']) for page, role in zip(commit['pages'], commit['sources'])] if commit else [],
+                       'scene_paper_only_to_content_ms': (first['time']-paper['time'])*1000 if first and paper and paper['time'] <= first['time'] else None})
+    return epochs
+
+
 def summarize(records):
     if not records or any(not isinstance(record, dict) for record in records):
         raise ValueError('a Qt trace must contain object records')
@@ -315,16 +369,19 @@ def summarize(records):
             event = {name: record.get(name) for name in fields}
             if 'keyboard_active_before' in record:
                 event['keyboard_active_before'] = record['keyboard_active_before']
+            if 'pane_under_pointer' in record:
+                event['pane_under_pointer'] = record['pane_under_pointer']
             (wheels if kind == 'input-wheel' else gestures).setdefault(key[0], []).append(event)
         if record.get('kind') == 'content':
             key = check_content(record)
             if key in contents:
                 raise ValueError('duplicate (instance, content_seq)')
             contents[key] = record
-            if any(record[name] for name in ('context_mismatch', 'geometry_unsupported', 'truncated', 'duplicate_page_items')):
-                issues.append('some content commits have unavailable context or geometry')
-            if 'unattributed' in record['sources']:
-                issues.append('some scene assets have no recorded admission provenance')
+            for pane in split_panes(record):
+                if any(pane[name] for name in ('context_mismatch', 'geometry_unsupported', 'truncated', 'duplicate_page_items')):
+                    issues.append('some content commits have unavailable context or geometry')
+                if 'unattributed' in pane['sources']:
+                    issues.append('some scene assets have no recorded admission provenance')
     frames, frame_keys, associations = [], set(), {}
     for record in records:
         if record.get('kind') != 'frame':
@@ -350,7 +407,15 @@ def summarize(records):
         if identity in associations and associations[identity] != key:
             raise ValueError('one scene frame refers to different content commits')
         associations[identity] = key
-        for name in ('epoch', 'anchor_page', 'anchor_source', 'page_quads', 'anchor_page_quads', 'paper_quads', 'tile_quads', 'content_pages', 'surface', 'offset_pt', 'zoom', 'mode', 'geometry_unsupported', 'truncated', 'work'):
+        if 'secondary_pane' in content:
+            peer = content['secondary_pane']
+            if record.get('secondary_pane') != {k: peer[k] for k in PANE_STAMP if k in peer}:
+                raise ValueError('secondary pane differs from its frozen content stamp')
+        elif 'secondary_pane' in record:
+            raise ValueError('unexpected secondary pane')
+        # Older single-pane terminals omitted sharp and context_mismatch.
+        required = PANE_STAMP if 'secondary_pane' in content else PANE_STAMP[:-2]
+        for name in (*required, 'surface', 'active_pane'):
             if record.get(name) != content.get(name):
                 raise ValueError(f'frame {name} differs from its frozen content stamp')
         frames.append(record)
@@ -367,17 +432,7 @@ def summarize(records):
         queued = [r for r in selected if r['stage'] == 'scene-queued']
         submitted = [r for r in selected if r['stage'] == 'scene-submitted']
         intervals = [(right['time']-left['time'])*1000 for left, right in zip(queued, queued[1:])]
-        epochs = []
-        for epoch in sorted({r['epoch'] for r in queued}):
-            group = [r for r in queued if r['epoch'] == epoch]
-            first = next((r for r in group if r['page_quads'] > 0), None)
-            paper = next((r for r in group if r['paper_quads'] > 0 and r['page_quads'] == 0), None)
-            commit = contents[(instance, first['content_seq'])] if first else None
-            epochs.append({'epoch': epoch, 'first_content_seq': first['content_seq'] if first else None,
-                           'first_scene_queue_time': first['time'] if first else None,
-                           'anchor_source': commit['anchor_source'] if commit else 'unavailable',
-                           'source_labels': [_common.source_label(page, role, commit['anchor_page']) for page, role in zip(commit['pages'], commit['sources'])] if commit else [],
-                           'scene_paper_only_to_content_ms': (first['time']-paper['time'])*1000 if first and paper and paper['time'] <= first['time'] else None})
+        epochs = epoch_summary(queued, contents, instance)
         surfaces = {json.dumps(r['surface'], sort_keys=True): r['surface']
                     for key, r in contents.items() if key[0] == instance}
         work = [r['work'] for key, r in contents.items() if key[0] == instance and isinstance(r.get('work'), dict)]
@@ -412,6 +467,14 @@ def summarize(records):
                                'native_gesture_arrivals': sorted(gestures.get(instance, []), key=lambda r: r['time']),
                                'work_observations': work_summary,
                                'queue_interval_ms': _common.stats(intervals), 'epochs': epochs}
+        if any(key[0] == instance and 'secondary_pane' in c for key, c in contents.items()):
+            # Do not duplicate scene timestamps or worker completions as extra frames.
+            peers = [dict(r['secondary_pane'], time=r['time'], content_seq=r['content_seq'])
+                     for r in queued if 'secondary_pane' in r]
+            instances[instance]['secondary_epochs'] = epoch_summary(peers, contents, instance, secondary=True)
+            instances[instance]['split_queues'] = len(peers)
+            instances[instance]['both_panes_sharp_queues'] = sum(
+                r['sharp'] and r['secondary_pane']['sharp'] for r in queued if 'secondary_pane' in r)
     return {'schema_version': 1, 'complete': not issues, 'issues': sorted(set(issues)),
             'capture_boundaries': [{name: r.get(name) for name in ('time', 'instance', 'stage', 'reason')}
                                    for r in records if r.get('kind') == 'trace-boundary'],

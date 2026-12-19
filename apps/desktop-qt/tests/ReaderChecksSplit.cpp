@@ -2,6 +2,7 @@
 #include "ReaderChecksSupport.h"
 #include "SelectionGrabber.h"
 #include <QInputMethodEvent>
+#include <QWheelEvent>
 
 namespace {
 QObject *secondarySurface(QQuickWindow *window) {
@@ -143,17 +144,61 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
         }
     }
     TraceCapture capture;QVERIFY(RenderTrace::Window::attach(window,capture.sink));window->update();
-    QTRY_VERIFY(capture.has(0,[](const QJsonObject &event){return event.value("kind")=="content"
-        && event.value("context_reason")=="split-document-trace-unavailable"
-        && event.value("context_mismatch").toBool() && !event.value("sharp").toBool();}));
+    const auto splitFrame=[](const QJsonObject &event,bool swapped) {
+        if(event.value("stage")!="scene-queued")return false;
+        const auto peer=event.value("secondary_pane").toObject();
+        const auto left=event.value("pane_rect").toArray(),right=peer.value("pane_rect").toArray();
+        return left.size()==4 && right.size()==4 && (left.at(0).toDouble()>right.at(0).toDouble())==swapped
+            && !event.value("context_mismatch").toBool(true) && !peer.value("context_mismatch").toBool(true)
+            && event.value("anchor_page").toInt(-1)==2 && peer.value("anchor_page").toInt(-1)==0
+            && event.value("zoom").toDouble()==1.1 && event.value("anchor_page_quads").toInt()>0
+            && peer.value("anchor_page_quads").toInt()>0;
+    };
+    QTRY_VERIFY(capture.has(0,[&](const auto &event){return splitFrame(event,false);}));
+    const auto beforeSwap=capture.mark();
     const auto bZoom=secondary->property("zoom").toDouble();const auto aHandle=a->documentHandle(),bHandle=b->documentHandle();
     QVERIFY(QMetaObject::invokeMethod(window,"swapSplitPanes"));QVERIFY(window->property("splitSwapped").toBool());
     QCOMPARE(secondarySurface(window),secondary);QCOMPARE(a->documentHandle(),aHandle);QCOMPARE(b->documentHandle(),bHandle);
     QCOMPARE(primary->property("currentPage").toInt(),2);QCOMPARE(secondary->property("zoom").toDouble(),bZoom);
     QVERIFY(qobject_cast<QQuickItem *>(secondary)->x()<qobject_cast<QQuickItem *>(primary)->x());
+    QTRY_VERIFY(capture.has(beforeSwap,[&](const auto &event){return splitFrame(event,true);}));
+    QVERIFY(QMetaObject::invokeMethod(window,"activatePane",Q_ARG(QVariant,QVariant::fromValue(primary))));
+    const auto point=qobject_cast<QQuickItem *>(secondary)->mapToScene(QPointF(180,200));
+    QWheelEvent wheel(point,window->mapToGlobal(point.toPoint()),{},QPoint(0,-120),
+                      Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+    QCoreApplication::sendEvent(window,&wheel);
+    QVERIFY(capture.has(beforeSwap,[&](const auto &event){return event.value("kind")=="input-wheel"
+        && event.value("pane_under_pointer")=="secondary" && event.value("zoom_before").toDouble()==bZoom;}));
+    const auto seam=divider->mapToScene(QPointF(divider->width()/2,200));
+    QWheelEvent seamWheel(seam,window->mapToGlobal(seam.toPoint()),{},QPoint(0,-120),
+                          Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+    QCoreApplication::sendEvent(window,&seamWheel);
+    QVERIFY(capture.has(beforeSwap,[](const auto &event){return event.value("kind")=="input-wheel"
+        && event.value("pane_under_pointer")=="unattributed" && event.value("zoom_before").isNull();}));
+
+    // Even identical PDFs in separate panes have independent reader lifetimes.
+    const auto beforeReplace=capture.mark();
+    second->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));
+    QTRY_VERIFY(second->activeReader()!=b && second->activeReader()->pageCount()==3);
+    QTRY_VERIFY(capture.has(beforeReplace,[](const auto &event){
+        const auto peer=event.value("secondary_pane").toObject();
+        return event.value("kind")=="content" && event.value("epoch").toInteger()==1
+            && event.value("anchor_page").toInt(-1)==2 && peer.value("page_count").toInt()==3
+            && peer.value("epoch").toInteger()>1 && peer.value("page_quads").toInt()>0
+            && !peer.value("context_mismatch").toBool(true);
+    }));
+    QVERIFY(settleReaderViewport(window,secondary));
+    const auto beforeClose=capture.mark();
     QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_VERIFY(!secondarySurface(window));QVERIFY(window->isVisible());
     QCOMPARE(first->activeReader(),a);QCOMPARE(a->documentHandle(),aHandle);QCOMPARE(primary->property("currentPage").toInt(),2);QCOMPARE(primary->property("zoom").toDouble(),1.1);QVERIFY(primary->property("sidebarVisible").toBool());
+    window->update();
+    QTRY_VERIFY(capture.has(beforeClose,[](const auto &event){return event.value("stage")=="scene-queued"
+        && !event.contains("secondary_pane") && event.value("anchor_page").toInt(-1)==2;}));
     QVERIFY(window->close());QTRY_VERIFY(window.isNull());
+    QTemporaryDir evidence;QVERIFY(evidence.isValid());
+    const auto report=capture.analyze(root,evidence.path());
+    QVERIFY2(report.first==0,report.second.constData());
+    QVERIFY(report.second.contains("secondary_epochs"));
 }
 
 void ReaderChecks::documentSplitCloseProtectsDirtyTabsAndSavesOnlyItsOwner_data() {

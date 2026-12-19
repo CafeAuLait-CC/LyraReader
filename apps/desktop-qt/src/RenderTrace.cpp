@@ -27,11 +27,14 @@ namespace {
 constexpr qint64 maximumEventBytes=1024*1024;
 const QByteArray prefix=QByteArrayLiteral("lyra-reader-perf-trace: ");
 QJsonObject gap(quint64 count){return {{"kind","trace-gap"},{"time",now()},{"dropped_records",qint64(count)}};}
-QObject *readerContext(QQuickWindow *window) {
-    if(!window)return nullptr;
-    const auto value=window->property("readerPane");
+QObject *objectProperty(QObject *object,const char *key) {
+    const auto value=object->property(key);
     auto *surface=value.value<QObject *>();
     if(!surface && value.metaType()==QMetaType::fromType<QJSValue>())surface=value.value<QJSValue>().toQObject();
+    return surface;
+}
+QObject *readerContext(QQuickWindow *window) {
+    auto *surface=objectProperty(window,"readerPane");
     // Preview and standalone trace windows retain their own reading properties.
     return surface?surface:window;
 }
@@ -138,18 +141,31 @@ struct Window::State {
         QPointer<ReaderController> reader;
         int anchor=-1;
         double zoom=0,offset=0;
-        bool offsetKnown=false,keyboardActive=false,workKnown=false,multipleDocumentPanes=false;
+        QPointer<QQuickItem> root;
+        bool offsetKnown=false,keyboardActive=false,workKnown=false;
         RasterJobs::LiveCounts work;
         int readerRasters=-1,readerCommands=-1;
         double workTime=0;
         QString mode=QStringLiteral("unavailable"),role=QStringLiteral("standalone");
-    } gui;
+    };
+    struct Snapshot {
+        Gui primary,secondary;
+        bool split=false,secondaryActive=false;
+    } snapshot;
+    // Only the direct synchronization callback updates these two identities.
+    // A released QPointer alone cannot distinguish a destroyed reader from an empty pane.
+    struct Identity {
+        QPointer<ReaderController> reader;
+        quint64 epoch=0,generation=0,revision=0;
+        bool present=false,hadReader=false;
+    } primaryId,secondaryId;
+    QJsonObject paneContent(QQuickWindow *window,const Gui &gui,Identity &identity,
+                            const QList<PageItem *> &items,bool split,bool mismatch,bool truncated);
     mutable std::mutex mutex;
     std::atomic<bool> active{true};
     std::shared_ptr<Sink> sink;
     QString instance=QUuid::createUuid().toString(QUuid::WithoutBraces),parentInstance,diagnostic;
-    quint64 contentSeq=0,frameSeq=0,inputSeq=0,epoch=0,generation=0,revision=0;
-    QPointer<ReaderController> reader;
+    quint64 contentSeq=0,frameSeq=0,inputSeq=0;
     QJsonObject latest,frozen;
     QList<std::weak_ptr<SceneState>> scenes;
 };
@@ -189,11 +205,20 @@ bool increment(quint64 &value) {
     if(value>=quint64(std::numeric_limits<qint64>::max()))return false;
     ++value;return true;
 }
+QJsonObject paneStamp(const QJsonObject &content) {
+    QJsonObject result;
+    for(const auto *key:{"epoch","anchor_page","anchor_source","page_quads","anchor_page_quads","paper_quads","tile_quads","content_pages","offset_pt","zoom","mode","geometry_unsupported","truncated","work","pane_rect","context_mismatch","sharp"})
+        if(content.contains(QLatin1String(key)))result.insert(QLatin1String(key),content.value(QLatin1String(key)));
+    return result;
+}
 QJsonObject frame(const QJsonObject &content,const QString &instance,quint64 frameSeq,const QString &stage) {
     QJsonObject result{{"kind","frame"},{"time",now()},{"instance",instance},{"frame_seq",qint64(frameSeq)},
         {"stage",stage},{"presented",false},{"presented_time","unavailable"},
         {"presented_reason","Qt scene callbacks do not expose compositor presentation timestamps."}};
-    for(const auto *key:{"content_seq","epoch","anchor_page","anchor_source","page_quads","anchor_page_quads","paper_quads","tile_quads","content_pages","surface","offset_pt","zoom","mode","window_role","parent_instance","geometry_unsupported","truncated","work"})
+    const auto stamp=paneStamp(content);
+    for(auto it=stamp.begin();it!=stamp.end();++it)result.insert(it.key(),it.value());
+    if(content.contains("secondary_pane"))result.insert("secondary_pane",paneStamp(content.value("secondary_pane").toObject()));
+    for(const auto *key:{"content_seq","surface","window_role","parent_instance","active_pane"})
         if(content.contains(QLatin1String(key)))result.insert(QLatin1String(key),content.value(QLatin1String(key)));
     if(content.isEmpty())result.insert(QStringLiteral("unattributed"),true);
     return result;
@@ -226,13 +251,29 @@ bool Window::eventFilter(QObject *watched,QEvent *event) {
         if(!increment(m_state->inputSeq)){m_state->diagnostic=QStringLiteral("Render trace input sequence exhausted.");m_state->active=false;return false;}
         sequence=m_state->inputSeq;
     }
-    bool known=false;const auto zoom=readerContext(m_window)->property("zoom").toDouble(&known);
     const auto position=input->position();
+    auto *context=readerContext(m_window);
+    QString pane;
+    if(m_window->property("splitMode").toString()==QStringLiteral("document")) {
+        // This is a geometrical observation before dispatch. A popup or another
+        // pointer grab can still consume the event, even over an inactive pane.
+        auto underPointer=[&](QObject *object) {
+            auto *item=qobject_cast<QQuickItem *>(object);
+            return item && item->isVisible() && item->boundingRect().contains(item->mapFromScene(position));
+        };
+        auto *secondary=objectProperty(m_window,"secondaryPane");
+        const bool first=underPointer(context),second=underPointer(secondary);
+        if(first==second){pane=QStringLiteral("unattributed");context=nullptr;}
+        else if(second){pane=QStringLiteral("secondary");context=secondary;}
+        else pane=QStringLiteral("primary");
+    }
+    bool known=false;const auto zoom=context?context->property("zoom").toDouble(&known):0;
     QJsonObject record{{"kind",isWheel?QStringLiteral("input-wheel"):QStringLiteral("input-native-gesture")},
         {"time",now()},{"instance",m_state->instance},{"input_seq",qint64(sequence)},
         {"position",QJsonArray{position.x(),position.y()}},{"modifiers",qint64(quint32(input->modifiers().toInt()))},
         {"device_type",input->device()?int(input->device()->type()):0},{"keyboard_active_before",m_window->isActive()},
         {"zoom_before",known && std::isfinite(zoom) && zoom>0?QJsonValue(zoom):QJsonValue(QJsonValue::Null)}};
+    if(!pane.isEmpty())record.insert("pane_under_pointer",pane);
     if(isWheel) {
         const auto *wheel=static_cast<QWheelEvent *>(event);const auto pixels=wheel->pixelDelta(),angles=wheel->angleDelta();
         record.insert("pixel_delta",QJsonArray{pixels.x(),pixels.y()});record.insert("angle_delta",QJsonArray{angles.x(),angles.y()});
@@ -247,29 +288,108 @@ bool Window::eventFilter(QObject *watched,QEvent *event) {
 
 void Window::captureGui() {
     if(!m_window)return;
-    State::Gui gui;gui.keyboardActive=m_window->isActive();gui.multipleDocumentPanes=m_window->property("splitMode").toString()==QStringLiteral("document");const bool preview=m_window->objectName()==QStringLiteral("pdfPreviewWindow");
-    gui.role=preview?QStringLiteral("pdf-preview"):m_window->objectName()==QStringLiteral("readerWindow")?QStringLiteral("reader"):QStringLiteral("standalone");
-    // QML properties are evaluated only here on the GUI thread, never in render callbacks.
-    auto *context=readerContext(m_window);
-    const auto value=context->property(preview?"previewReader":"currentReader");
-    gui.reader=value.value<ReaderController *>();
-    if(!gui.reader && value.metaType()==QMetaType::fromType<QJSValue>())gui.reader=qobject_cast<ReaderController *>(value.value<QJSValue>().toQObject());
-    bool anchorKnown=false;gui.anchor=context->property(preview?"page":"currentPage").toInt(&anchorKnown);if(!anchorKnown)gui.anchor=-1;
-    bool zoomKnown=false;gui.zoom=context->property("zoom").toDouble(&zoomKnown);if(!zoomKnown || !std::isfinite(gui.zoom) || gui.zoom<=0)gui.zoom=0;
-    gui.mode=context->property(preview?"textMode":"textViewVisible").toBool()?QStringLiteral("text"):context->property("overviewVisible").toBool()?QStringLiteral("overview"):QStringLiteral("pdf-canvas");
-    if(!preview) {
-        const auto view=context->property("pageList").value<QQuickItem *>();
-        if(view && gui.zoom>0) {
-            bool yKnown=false,originKnown=false;const auto y=view->property("contentY").toDouble(&yKnown),origin=view->property("originY").toDouble(&originKnown);
-            gui.offset=(y-origin)/gui.zoom;gui.offsetKnown=yKnown && originKnown && std::isfinite(gui.offset);
+    State::Snapshot snapshot;
+    snapshot.split=m_window->property("splitMode").toString()==QStringLiteral("document");
+    const bool preview=m_window->objectName()==QStringLiteral("pdfPreviewWindow");
+    const auto work=RasterJobs::liveCounts();
+    const auto capture=[&](State::Gui &gui,QObject *context) {
+        gui.keyboardActive=m_window->isActive();
+        gui.role=preview?QStringLiteral("pdf-preview"):m_window->objectName()==QStringLiteral("readerWindow")?QStringLiteral("reader"):QStringLiteral("standalone");
+        // QML properties are evaluated only here on the GUI thread, never in render callbacks.
+        gui.root=qobject_cast<QQuickItem *>(context);
+        gui.reader=qobject_cast<ReaderController *>(objectProperty(context,preview?"previewReader":"currentReader"));
+        bool anchorKnown=false;gui.anchor=context->property(preview?"page":"currentPage").toInt(&anchorKnown);if(!anchorKnown)gui.anchor=-1;
+        bool zoomKnown=false;gui.zoom=context->property("zoom").toDouble(&zoomKnown);if(!zoomKnown || !std::isfinite(gui.zoom) || gui.zoom<=0)gui.zoom=0;
+        gui.mode=context->property(preview?"textMode":"textViewVisible").toBool()?QStringLiteral("text"):context->property("overviewVisible").toBool()?QStringLiteral("overview"):QStringLiteral("pdf-canvas");
+        if(!preview) {
+            const auto view=context->property("pageList").value<QQuickItem *>();
+            if(view && gui.zoom>0) {
+                bool yKnown=false,originKnown=false;const auto y=view->property("contentY").toDouble(&yKnown),origin=view->property("originY").toDouble(&originKnown);
+                gui.offset=(y-origin)/gui.zoom;gui.offsetKnown=yKnown && originKnown && std::isfinite(gui.offset);
+            }
+        }
+        // GUI-adjacent task counters, not process memory or PDFium CPU timing.
+        // Global workers may change between this lock snapshot and the reader getters.
+        gui.work=work;
+        if(gui.reader){gui.readerRasters=gui.reader->pendingRasters();gui.readerCommands=gui.reader->pendingCommands();}
+        gui.workTime=now();gui.workKnown=true;
+    };
+    capture(snapshot.primary,readerContext(m_window));
+    if(snapshot.split) {
+        if(auto *secondary=objectProperty(m_window,"secondaryPane")) {
+            snapshot.secondaryActive=secondary==objectProperty(m_window,"activePane");
+            capture(snapshot.secondary,secondary);
         }
     }
-    // GUI-adjacent task counters, not process memory or PDFium CPU timing.
-    // Global workers may change between this lock snapshot and the reader getters.
-    gui.work=RasterJobs::liveCounts();
-    if(gui.reader){gui.readerRasters=gui.reader->pendingRasters();gui.readerCommands=gui.reader->pendingCommands();}
-    gui.workTime=now();gui.workKnown=true;
-    std::lock_guard lock(m_state->mutex);m_state->gui=gui;
+    std::lock_guard lock(m_state->mutex);m_state->snapshot=snapshot;
+}
+QJsonObject Window::State::paneContent(QQuickWindow *window,const Gui &gui,Identity &identity,
+                                       const QList<PageItem *> &items,bool split,bool mismatch,bool truncated) {
+    bool contextMismatch=mismatch;
+    QPointer<ReaderController> reader=gui.reader;
+    bool haveVisibleController=false;
+    const auto bounds=split && gui.root?gui.root->mapRectToScene(gui.root->boundingRect()):QRectF{};
+    if(split && (!finite(bounds) || bounds.isEmpty()))contextMismatch=true;
+    QJsonArray details;QMap<int,QString> sources;QSet<int> nonempty;bool unsupported=false,allSharp=true,duplicate=false;
+    int pageQuads=0,paperQuads=0,tileQuads=0,anchorQuads=0;
+    for(auto *item:items) {
+        QRectF itemBounds;const auto paper=visiblePaper(item,window,unsupported,itemBounds);if(paper.isEmpty())continue;
+        if(item->controller() && item->pageIndex()>=item->controller()->pageCount()){unsupported=true;continue;}
+        if(paperQuads>=512 || pageQuads>=SceneState::maximumQuads){truncated=true;break;}
+        if(!haveVisibleController){reader=item->controller();haveVisibleController=true;}
+        if(item->controller()!=reader){contextMismatch=true;continue;}
+        const auto snapshot=item->sceneTraceSnapshot();truncated=truncated || snapshot.truncated;
+        const auto page=item->pageIndex();QJsonArray quads;QSet<QString> roles;int count=0;
+        for(const auto &quad:snapshot.quads) {
+            if(pageQuads>=SceneState::maximumQuads){truncated=true;break;}
+            const auto mapped=item->mapRectToScene(quad.target);if(!finite(mapped)){unsupported=true;continue;}
+            const auto clipped=mapped.intersected(paper);if(clipped.isEmpty())continue;
+            quads.append(QJsonObject{{"rect",rectangle(clipped)},{"source",quad.source},{"retained_after_rejection",quad.retainedAfterRejection}});roles.insert(quad.source);++count;++pageQuads;
+            if(quad.source.contains(QStringLiteral("tile")))++tileQuads;
+            if(page==gui.anchor)++anchorQuads;
+        }
+        const bool sharp=count>0 && snapshot.complete && item->refined() && !snapshot.revision && snapshot.sourceEpoch==item->traceSourceEpoch();
+        const auto source=contentSource(roles,sharp);if(sources.contains(page))duplicate=true;sources.insert(page,source);if(count)nonempty.insert(page);
+        details.append(QJsonObject{{"page",page},{"source",source},{"source_epoch",qint64(snapshot.sourceEpoch)},{"desired_source_epoch",qint64(item->traceSourceEpoch())},
+            {"revision_fallback",snapshot.revision},{"sharp",sharp},{"paper_rect",rectangle(paper)},{"item_rect",rectangle(itemBounds)},{"quads",quads}});
+        allSharp=allSharp && sharp;++paperQuads;
+    }
+    const bool contextMatches=!contextMismatch && reader==gui.reader;
+    const int pageCount=reader?reader->pageCount():0;
+    const int anchor=contextMatches && gui.anchor>=0 && gui.anchor<pageCount?gui.anchor:-1;
+    const auto generation=reader?reader->documentGeneration():0,revision=reader?reader->editRevision():0;
+    QJsonArray pages,labels,contentPages;for(auto it=sources.cbegin();it!=sources.cend();++it){pages.append(it.key());labels.append(it.value());}
+    QList<int> visible=nonempty.values();std::sort(visible.begin(),visible.end());for(auto page:visible)contentPages.append(page);
+    // Only the last completed task is retained, so this stays O(1). Its lifetime
+    // includes PDFium lock waits; GUI sampling lag is not a CPU or GPU timer.
+    QJsonValue lastWorker(QJsonValue::Null);
+    if(gui.work.lastWorker) {
+        const auto &sample=*gui.work.lastWorker;
+        lastWorker=QJsonObject{{"completion_ordinal",gui.work.completed},{"queued_time",sample.queuedAt/1000000.0},
+            {"started_time",sample.startedAt/1000000.0},{"finished_time",sample.finishedAt/1000000.0},
+            {"interactive",sample.interactive},{"cancelled",sample.cancelled}};
+    }
+    const QJsonValue work=gui.workKnown ? QJsonValue(QJsonObject{
+        {"sample_time",gui.workTime},{"raster_running",gui.work.running},{"raster_queued",gui.work.queued},
+        {"interactive_running",gui.work.interactiveRunning},{"interactive_queued",gui.work.interactiveQueued},
+        {"raster_completed",gui.work.completed},{"raster_cancelled",gui.work.cancelled},{"last_worker",lastWorker},
+        {"maximum_running",RasterJobs::maximumRunning},{"maximum_queued",RasterJobs::maximumQueued},
+        {"reader_pending_rasters",gui.readerRasters>=0?QJsonValue(gui.readerRasters):QJsonValue(QJsonValue::Null)},
+        {"reader_pending_commands",gui.readerCommands>=0?QJsonValue(gui.readerCommands):QJsonValue(QJsonValue::Null)}}) : QJsonValue(QJsonValue::Null);
+    if(!identity.present || identity.hadReader!=bool(reader) || identity.reader!=reader ||
+       identity.generation!=generation || identity.revision!=revision) {
+        if(!increment(identity.epoch))return {};
+        identity.reader=reader;identity.generation=generation;identity.revision=revision;
+        identity.present=true;identity.hadReader=bool(reader);
+    }
+    QJsonObject event{{"epoch",qint64(identity.epoch)},
+        {"document_generation",qint64(generation)},{"edit_revision",qint64(revision)},{"page_count",reader?reader->pageCount():0},{"anchor_page",anchor},{"anchor_source",anchor>=0?sources.value(anchor,QStringLiteral("none")):QStringLiteral("unavailable")},
+        {"context_mismatch",!contextMatches},{"context_reason",contextMatches?QString{}:QStringLiteral("unmatched-pane-context")},{"offset_pt",gui.offsetKnown?QJsonValue(gui.offset):QJsonValue(QJsonValue::Null)},{"zoom",gui.zoom>0?QJsonValue(gui.zoom):QJsonValue(QJsonValue::Null)},{"mode",gui.mode},{"work",work},
+        {"pages",pages},{"sources",labels},{"content_pages",contentPages},{"page_sources",details},{"sharp",paperQuads>0 && allSharp && contextMatches && !unsupported && !truncated && !duplicate},
+        {"page_quads",pageQuads},{"paper_quads",paperQuads},{"tile_quads",tileQuads},{"anchor_page_quads",anchor>=0?anchorQuads:0},
+        {"geometry_unsupported",unsupported},{"truncated",truncated},{"duplicate_page_items",duplicate}};
+    if(split && finite(bounds) && !bounds.isEmpty())event.insert("pane_rect",rectangle(bounds));
+    return event;
 }
 Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &parentInstance):QObject(window),m_window(window),m_state(std::make_shared<State>()) {
     setObjectName(QStringLiteral("lyraRenderTraceObserver"));m_state->sink=std::move(sink);m_state->parentInstance=parentInstance;window->setProperty("lyraRenderTraceEnabled",true);
@@ -279,81 +399,46 @@ Window::Window(QQuickWindow *window,std::shared_ptr<Sink> sink,const QString &pa
     m_connections.append(connect(window,&QQuickWindow::afterAnimating,this,&Window::captureGui));
     m_connections.append(connect(window,&QQuickWindow::afterSynchronizing,window,[state=m_state,window] {
         if(!state->active)return;
-        State::Gui gui;{std::lock_guard lock(state->mutex);gui=state->gui;}
-        QPointer<ReaderController> reader=gui.reader;bool haveVisibleController=false,contextMismatch=false;
+        State::Snapshot snapshot;
+        {std::lock_guard lock(state->mutex);snapshot=state->snapshot;}
         QList<std::weak_ptr<SceneState>> scenes;
-        QJsonArray details;QMap<int,QString> sources;QSet<int> nonempty;bool unsupported=false,truncated=false,allSharp=true,duplicate=false;
-        int pageQuads=0,paperQuads=0,tileQuads=0,anchorQuads=0;
-        // This callback is direct, after updatePaintNode, with the GUI thread blocked by Qt.
-        // Only C++ getters and committed scene metadata are read in this section.
+        QList<PageItem *> primary,secondary;
+        bool truncated=false,mismatch=false;
+        // During synchronization Qt blocks the GUI thread. Attribute items by
+        // visual ancestry, never by the active tab, page index or screen side.
         for(auto *item:PageItem::traceItems(window)) {
             if(auto scene=item->sceneTraceState()) {
                 if(scenes.size()>=SceneState::maximumQuads){truncated=true;break;}
                 scenes.append(scene);
             }
             if(item->embeddedAnnotations() || item->pageIndex()<0)continue;
-            QRectF itemBounds;const auto paper=visiblePaper(item,window,unsupported,itemBounds);if(paper.isEmpty())continue;
-            if(item->controller() && item->pageIndex()>=item->controller()->pageCount()){unsupported=true;continue;}
-            if(paperQuads>=512 || pageQuads>=SceneState::maximumQuads){truncated=true;break;}
-            if(!haveVisibleController){reader=item->controller();haveVisibleController=true;}
-            if(item->controller()!=reader){contextMismatch=true;continue;}
-            const auto snapshot=item->sceneTraceSnapshot();truncated=truncated || snapshot.truncated;
-            const auto page=item->pageIndex();QJsonArray quads;QSet<QString> roles;int count=0;
-            for(const auto &quad:snapshot.quads) {
-                if(pageQuads>=SceneState::maximumQuads){truncated=true;break;}
-                const auto mapped=item->mapRectToScene(quad.target);if(!finite(mapped)){unsupported=true;continue;}
-                const auto clipped=mapped.intersected(paper);if(clipped.isEmpty())continue;
-                quads.append(QJsonObject{{"rect",rectangle(clipped)},{"source",quad.source},{"retained_after_rejection",quad.retainedAfterRejection}});roles.insert(quad.source);++count;++pageQuads;
-                if(quad.source.contains(QStringLiteral("tile")))++tileQuads;
-                if(page==gui.anchor)++anchorQuads;
-            }
-            const bool sharp=count>0 && snapshot.complete && item->refined() && !snapshot.revision && snapshot.sourceEpoch==item->traceSourceEpoch();
-            const auto source=contentSource(roles,sharp);if(sources.contains(page))duplicate=true;sources.insert(page,source);if(count)nonempty.insert(page);
-            details.append(QJsonObject{{"page",page},{"source",source},{"source_epoch",qint64(snapshot.sourceEpoch)},{"desired_source_epoch",qint64(item->traceSourceEpoch())},
-                {"revision_fallback",snapshot.revision},{"sharp",sharp},{"paper_rect",rectangle(paper)},{"item_rect",rectangle(itemBounds)},{"quads",quads}});
-            allSharp=allSharp && sharp;++paperQuads;
+            if(!snapshot.split){primary.append(item);continue;}
+            const bool first=snapshot.primary.root && snapshot.primary.root->isAncestorOf(item);
+            const bool second=snapshot.secondary.root && snapshot.secondary.root->isAncestorOf(item);
+            if(first==second){if(item->isVisible())mismatch=true;continue;}
+            (second?secondary:primary).append(item);
         }
-        // One window currently has one trace context. Never label mixed-pane content
-        // as a complete measurement until per-surface attribution is implemented.
-        const bool contextMatches=!gui.multipleDocumentPanes && !contextMismatch && reader==gui.reader;
-        const int pageCount=reader?reader->pageCount():0;
-        const int anchor=contextMatches && gui.anchor>=0 && gui.anchor<pageCount?gui.anchor:-1;
-        const auto generation=reader?reader->documentGeneration():0,revision=reader?reader->editRevision():0;
-        QJsonArray pages,labels,contentPages;for(auto it=sources.cbegin();it!=sources.cend();++it){pages.append(it.key());labels.append(it.value());}
-        QList<int> visible=nonempty.values();std::sort(visible.begin(),visible.end());for(auto page:visible)contentPages.append(page);
-        // Only the last completed task is retained, so this stays O(1). Its lifetime
-        // includes PDFium lock waits; GUI sampling lag is not a CPU or GPU timer.
-        QJsonValue lastWorker(QJsonValue::Null);
-        if(gui.work.lastWorker) {
-            const auto &sample=*gui.work.lastWorker;
-            lastWorker=QJsonObject{{"completion_ordinal",gui.work.completed},{"queued_time",sample.queuedAt/1000000.0},
-                {"started_time",sample.startedAt/1000000.0},{"finished_time",sample.finishedAt/1000000.0},
-                {"interactive",sample.interactive},{"cancelled",sample.cancelled}};
-        }
-        const QJsonValue work=gui.workKnown ? QJsonValue(QJsonObject{
-            {"sample_time",gui.workTime},{"raster_running",gui.work.running},{"raster_queued",gui.work.queued},
-            {"interactive_running",gui.work.interactiveRunning},{"interactive_queued",gui.work.interactiveQueued},
-            {"raster_completed",gui.work.completed},{"raster_cancelled",gui.work.cancelled},{"last_worker",lastWorker},
-            {"maximum_running",RasterJobs::maximumRunning},{"maximum_queued",RasterJobs::maximumQueued},
-            {"reader_pending_rasters",gui.readerRasters>=0?QJsonValue(gui.readerRasters):QJsonValue(QJsonValue::Null)},
-            {"reader_pending_commands",gui.readerCommands>=0?QJsonValue(gui.readerCommands):QJsonValue(QJsonValue::Null)}}) : QJsonValue(QJsonValue::Null);
-        QJsonObject event;
+        // Both panes share one content sequence, terminal pair and surface.
+        // Keep the primary at the original schema-1 path for single-pane readers.
+        auto event=state->paneContent(window,snapshot.primary,state->primaryId,primary,snapshot.split,mismatch,truncated);
+        QJsonObject other;
+        if(snapshot.split)other=state->paneContent(window,snapshot.secondary,state->secondaryId,secondary,true,mismatch,truncated);
+        else state->secondaryId.present=false;
         {
             std::lock_guard lock(state->mutex);
-            if(!increment(state->contentSeq)){state->diagnostic=QStringLiteral("Render trace sequence exhausted.");state->active=false;return;}
-            if(!state->epoch || state->reader!=reader || state->generation!=generation || state->revision!=revision) {
-                if(!increment(state->epoch)){state->diagnostic=QStringLiteral("Render trace document epoch exhausted.");state->active=false;return;}
-                state->reader=reader;state->generation=generation;state->revision=revision;
+            if(event.isEmpty() || (snapshot.split && other.isEmpty()) || !increment(state->contentSeq)) {
+                state->diagnostic=QStringLiteral("Render trace sequence exhausted.");state->active=false;return;
             }
-            event={{"kind","content"},{"time",now()},{"instance",state->instance},{"content_seq",qint64(state->contentSeq)},{"epoch",qint64(state->epoch)},
-                {"document_generation",qint64(generation)},{"edit_revision",qint64(revision)},{"page_count",reader?reader->pageCount():0},{"anchor_page",anchor},{"anchor_source",anchor>=0?sources.value(anchor,QStringLiteral("none")):QStringLiteral("unavailable")},
-                {"context_mismatch",!contextMatches},{"context_reason",gui.multipleDocumentPanes?QStringLiteral("split-document-trace-unavailable"):QString{}},{"offset_pt",gui.offsetKnown?QJsonValue(gui.offset):QJsonValue(QJsonValue::Null)},{"zoom",gui.zoom>0?QJsonValue(gui.zoom):QJsonValue(QJsonValue::Null)},{"mode",gui.mode},{"work",work},{"window_role",gui.role},{"parent_instance",state->parentInstance},
-                {"pages",pages},{"sources",labels},{"content_pages",contentPages},{"page_sources",details},{"sharp",paperQuads>0 && allSharp && contextMatches && !unsupported && !truncated && !duplicate},
-                {"page_quads",pageQuads},{"paper_quads",paperQuads},{"tile_quads",tileQuads},{"anchor_page_quads",anchor>=0?anchorQuads:0},
-                {"geometry_unsupported",unsupported},{"truncated",truncated},{"duplicate_page_items",duplicate},
+            if(snapshot.split) {
+                event.insert("active_pane",snapshot.secondaryActive?QStringLiteral("secondary"):QStringLiteral("primary"));
+                event.insert("secondary_pane",other);
+            }
+            const QJsonObject shared{{"kind","content"},{"time",now()},{"instance",state->instance},{"content_seq",qint64(state->contentSeq)},
+                {"window_role",snapshot.primary.role},{"parent_instance",state->parentInstance},
                 {"quad_basis","clipped_scene_geometry_before_renderer_and_compositor_occlusion"},
                 {"coordinate_space","window_scene_logical_px"},
-                {"surface",QJsonObject{{"width",window->width()},{"height",window->height()},{"dpr",window->effectiveDevicePixelRatio()},{"graphics_api",int(window->rendererInterface()->graphicsApi())},{"scene_sync_on_gui_thread",QThread::currentThread()==window->thread()},{"exposed",window->isExposed()},{"keyboard_active",gui.keyboardActive}}}};
+                {"surface",QJsonObject{{"width",window->width()},{"height",window->height()},{"dpr",window->effectiveDevicePixelRatio()},{"graphics_api",int(window->rendererInterface()->graphicsApi())},{"scene_sync_on_gui_thread",QThread::currentThread()==window->thread()},{"exposed",window->isExposed()},{"keyboard_active",snapshot.primary.keyboardActive}}}};
+            for(auto it=shared.begin();it!=shared.end();++it)event.insert(it.key(),it.value());
             state->latest=event;state->scenes=std::move(scenes);
         }
         // Admission failures remain in the sink and are surfaced by GUI diagnostics;
