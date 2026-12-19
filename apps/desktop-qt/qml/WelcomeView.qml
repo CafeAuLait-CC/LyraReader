@@ -8,6 +8,7 @@ Item {
     objectName: "welcomeView"
     required property var app
     property bool showAll: false
+    property string fileNotice: ""
     readonly property var recents: app.session ? app.session.recentDocuments : []
     readonly property real margin: width < 520 ? 16 : 36
     clip: true
@@ -45,7 +46,10 @@ Item {
         syncRecents(); cards.currentIndex = -1;
         Qt.callLater(function() { welcome.showStart(); if (cards.headerItem) cards.headerItem.focusStart(); });
     }
-    onVisibleChanged: if (visible) { showAll = false; cards.currentIndex = -1; Qt.callLater(showStart); }
+    onVisibleChanged: {
+        fileNotice = "";
+        if (visible) { showAll = false; cards.currentIndex = -1; Qt.callLater(showStart); }
+    }
     Component.onCompleted: { syncRecents(); cards.currentIndex = -1; Qt.callLater(showStart); }
     LyraMenu {
         id: recentMenu
@@ -54,16 +58,31 @@ Item {
         property url file
         property string identity
         LyraMenuItem {
-            text: qsTr("Open Containing Folder")
-            onTriggered: if (!app.session.showContainingFolder(recentMenu.file))
-                app.operationStatus=qsTr("The folder could not be opened.")
+            objectName: "recentFileLocation"
+            text: qsTr("Show in File Manager")
+            onTriggered: {
+                welcome.fileNotice = "";
+                app.session.showInFileManager(recentMenu.file);
+            }
         }
         LyraMenuSeparator {}
         LyraMenuItem {
             objectName: "removeRecentAction"
             text: qsTr("Remove from Recents")
             onTriggered: if (!app.session.removeRecentDocument(recentMenu.file,recentMenu.identity))
-                app.operationStatus=qsTr("The recent document changed or could not be removed.")
+                welcome.fileNotice = qsTr("The recent document changed or could not be removed.")
+        }
+    }
+    Loader {
+        id: notice
+        anchors.bottom: parent.bottom
+        width: parent.width
+        active: !!welcome.fileNotice
+        sourceComponent: ReadingNotice {
+            objectName: "recentFileNotice"
+            app: welcome.app
+            message: welcome.fileNotice
+            onDismissed: welcome.fileNotice = ""
         }
     }
     ListModel { id: history }
@@ -71,7 +90,7 @@ Item {
         id: cards
         objectName: "recentDocuments"
         width: Math.max(0, Math.min(1060, welcome.width - 2 * welcome.margin))
-        height: welcome.height
+        height: Math.max(0, welcome.height - notice.height)
         anchors.horizontalCenter: parent.horizontalCenter
         topMargin: welcome.margin
         bottomMargin: welcome.margin
