@@ -667,6 +667,7 @@ private slots:
     void realLockedPapersUseNativeReferenceCrops();
     void documentCommentsStayLiteralAndDoNotLoadRemoteImages();
     void pageTextViewExposesReadOnlyAccessibleTextAndKeyboardSelection();
+    void performanceFramesRequireSceneSyncAfterReadiness();
     void renderingPerformanceRecordsRealQueueLatencyFramesAndRss();
     void scrollbarDragTracksQtInputTextureReadinessAndResidualWork();
     void revisitBackdropCacheIsBoundedAndKeepsItsResidentLease();
