@@ -179,6 +179,58 @@ extension ReaderChecks {
                 "left_top": groups.first!.top, "left_bottom": groups.first!.bottom,
                 "right_top": groups.last!.top, "right_bottom": groups.last!.bottom])
         }
+
+        // The outer bar is the only stroke spanning half this fixture. In its right
+        // half the next ink must be the cube-root index, separated by clear pixels.
+        let nestedRoot = #"\sqrt{x^2+\sqrt[3]{y}}"#
+        for (mode, size, display) in [("display", 17.0, true), ("inline", 13.0 * 0.96, false)] {
+            guard case .success(let rendered) = ReaderMathRenderer.render(nestedRoot, fontSize: size, display: display, ink: .black),
+                  let cg = rendered.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+                fail("The nested radical fixture must rasterize")
+            }
+            let bitmap = NSBitmapImageRep(cgImage: cg)
+            if let data = bitmap.representation(using: .png, properties: [:]) {
+                try save(data, "raster-nested-root-\(mode).png")
+            }
+            var barBottom: Int?
+            var indexTop: Int?
+            for y in 0..<bitmap.pixelsHigh {
+                var run = 0, longest = 0, rightmost = -1
+                for x in 0..<bitmap.pixelsWide {
+                    if (bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.35 {
+                        run += 1
+                        longest = max(longest, run)
+                        rightmost = x
+                    } else { run = 0 }
+                }
+                if longest > bitmap.pixelsWide / 2 { barBottom = y }
+                else if indexTop == nil, rightmost >= bitmap.pixelsWide / 2 { indexTop = y }
+            }
+            guard let barBottom, let indexTop else {
+                fail("The nested radical needs both a bar and a radicand")
+            }
+            require(indexTop > barBottom + 1,
+                    "\(mode) outer radical bar clears the root index (bar bottom \(barBottom), index top \(indexTop))")
+        }
+
+        // A multi-digit index extends left of the radical. Its first digit needs
+        // visible ink and a clear margin even with a tall fraction under the bar.
+        guard case .success(let wide) = ReaderMathRenderer.render(#"\sqrt[12345]{\frac{a}{b}}"#, fontSize: 17, display: true, ink: .black),
+              let wideImage = wide.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            fail("The wide root index must rasterize")
+        }
+        let wideBitmap = NSBitmapImageRep(cgImage: wideImage)
+        if let data = wideBitmap.representation(using: .png, properties: [:]) {
+            try save(data, "raster-wide-root.png")
+        }
+        let leadingInk = (0..<wideBitmap.pixelsHigh / 2).flatMap { y in
+            (0..<wideBitmap.pixelsWide / 4).compactMap { x -> (Int, Int)? in
+                (wideBitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.35 ? (x, y) : nil
+            }
+        }
+        require(!leadingInk.isEmpty && leadingInk.allSatisfy { $0.0 > 0 && $0.1 > 0 },
+                "the wide root index is visible inside the top and leading edges")
+
         // Both native scrollbar preferences keep the full image above the bar. Non-finite
         // SwiftUI proposals mean "unspecified", while zero remains a valid collapsed width.
         let longSource = (0..<24).map { "x_{\($0)}^2" }.joined(separator: "+")
