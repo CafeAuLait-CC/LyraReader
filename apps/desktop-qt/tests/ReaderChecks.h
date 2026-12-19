@@ -15,6 +15,8 @@ private:
 private slots:
     void init();
     void initTestCase();
+    void wordSelectionAndCursorRespectMargins();
+    void annotationClipboardPastesIndependentObjects();
     void documentSelectionsKeepSharedCopyGeometryAndCancelLatestWork();
     void documentSelectionMarkupAndReadingRequestsKeepEveryPage();
     void documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows();
@@ -232,6 +234,7 @@ private slots:
     void filePickerWaitsForTheFirstRowsAfterAReadyEmptySnapshot();
     void filePickerKeepsKeyboardSelectionValidAfterEnteringASmallerFolder();
     void navigationKeysBelongToTheFocusedReaderInsteadOfTransientAncestors();
+    void tabMenuKeepsItsOwnerAndStopsWhenCloseIsCancelled();
     void recentHistoryIsSharedByAllReaderWindows();
     void accessibleTabsExposeSelectionAndActivationAfterAsyncLoads();
     void requestedWindowRegionOverridesSavedFirstPagePosition();
@@ -734,6 +737,7 @@ private slots:
     void textGeometryKeepsTheInspectorClosedUntilARecoverableFailure();
     void everyLyraRowExitClosesItsDrawerAndRetainsTheWorkspace();
     void fiveSecondaryRowsAndNativeContentEditingUseTheSharedTransaction();
+    void reduceFileSizeSavesOnlyTheMeasuredCopy();
     void exportRowProvidesEightCommandsAndFreezesTheChosenDocument();
     void formValuesActionSavesWithVerifiedBackupAndKeepsTheReaderUsable();
     void formReplacementConfirmationRejectsAReopenedReader();

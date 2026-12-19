@@ -32,6 +32,7 @@ pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
 }
 
 pub struct DesktopDocument {
+    reduction: crate::reduction::Reduction,
     external_monitor: Mutex<crate::external_document::Monitor>,
     pub(super) engine: RwLock<Arc<LyraReaderDocument>>,
     pub(super) layout: RwLock<DocumentLayout>,
@@ -631,6 +632,7 @@ impl DesktopDocument {
             layout: RwLock::new(original_layout.clone()),
             edits: Mutex::new(crate::pages::PageEdits::default()),
             original_path: path.to_path_buf(),
+            reduction: Default::default(),
             recovery_status: Mutex::new(Value::Null),
             password: password.map(str::to_owned),
             ai: Mutex::new(None),
@@ -1053,6 +1055,9 @@ impl DesktopDocument {
             return Ok(edits.annotate_state(state, &active, &self.original_path));
         }
         match op {
+            "annotation_copy" => lyra_reader_core::sync::lock(&self.marks)
+                .map_err(|e| e.to_string())?
+                .copy_object(&d, &text(&r, "id")?, arg(&r, "foreign")?),
             "save_current_edited_copy" | "save_document_copy" => {
                 let marks = self
                     .marks
@@ -1188,7 +1193,7 @@ impl DesktopDocument {
                 crate::artwork::annotations(d.annotations().map_err(|e| e.to_string())?)
             }
             "links" => value(d.links(arg(&r, "page")?)),
-            "text" => value(d.text_page(arg(&r, "page")?)),
+            "text" => crate::selection::text_with_runs(&d, arg(&r, "page")?),
             "document_selection" => crate::selection::document_query(&d, &r),
             "selection_hit" => crate::selection::hit_query(&d, &r),
             "selection_margins" => value(d.prepare_selection_margins()),
@@ -1240,6 +1245,29 @@ impl DesktopDocument {
             )),
             "save_forms" => {
                 value(d.save_filled_form_copy(text(&r, "destination")?, arg(&r, "values")?))
+            }
+            "reduction_cancel" => self.reduction.cancel(&r),
+            "reduction_preview" | "save_reduced_copy" => {
+                let pending = match &_write_guard {
+                    Some(edits) => edits.pending(),
+                    None => lyra_reader_core::sync::lock(&self.edits)
+                        .map_err(|e| e.to_string())?
+                        .pending(),
+                };
+                if self.original_signature.signed
+                    || !same_path(Path::new(&d.path()), &self.original_path)
+                    || pending
+                    || lyra_reader_core::sync::lock(&self.marks)
+                        .map_err(|e| e.to_string())?
+                        .pdf_dirty()
+                {
+                    return Err("Open a saved, unsigned PDF before reducing its size.".into());
+                }
+                if op == "reduction_preview" {
+                    self.reduction.prepare(&d, &r)
+                } else {
+                    self.reduction.save(&d, &r, text(&r, "destination")?)
+                }
             }
             // Like the macOS export, flatten the active PDF's saved bytes, not the
             // annotation/form drafts. The shared writer owns baking and preservation.
@@ -5485,6 +5513,43 @@ mod tests {
     }
 
     #[test]
+    fn reduction_never_saves_superseded_or_dirty_previews() {
+        let fixture = Fixture::new("flatten.pdf");
+        let original = fs::read(&fixture.path).unwrap();
+        let doc = fixture.open();
+        let destination = fixture.directory.join("reduced.pdf");
+        let preview = |ticket| {
+            doc.command(json!({"op":"reduction_preview","quality":"high","ticket":ticket}))
+        };
+        let save = |ticket| {
+            doc.command(json!({"op":"save_reduced_copy","ticket":ticket,"destination":destination}))
+        };
+        assert_eq!(preview(1).unwrap()["original"], original.len());
+        doc.command(json!({"op":"reduction_cancel","ticket":3}))
+            .unwrap();
+        assert!(preview(2).is_err());
+        assert!(save(1).is_err());
+        preview(4).unwrap();
+        assert!(save(1).is_err());
+        assert!(
+            doc.command(json!({"op":"save_reduced_copy","ticket":4,"destination":fixture.path}))
+                .is_err()
+        );
+        doc.command(json!({"op":"mark_create","entry":{"kind":"textBox","page":0,"version":1,"rect":{"x":20,"y":20,"width":100,"height":30},"fontSize":14,"note":"Unsaved draft","color":"#000000ff"}})).unwrap();
+        assert!(save(4).unwrap_err().contains("saved, unsigned"));
+        assert!(preview(5).is_err());
+        assert!(!destination.exists());
+        assert_eq!(fs::read(&fixture.path).unwrap(), original);
+        let signed = Fixture::new("signed-signature.pdf");
+        assert!(
+            signed
+                .open()
+                .command(json!({"op":"reduction_preview","quality":"low","ticket":1}))
+                .is_err()
+        );
+    }
+
+    #[test]
     fn flattened_export_uses_saved_pdf_bytes_and_keeps_the_working_drafts() {
         let fixture = Fixture::new("flatten.pdf");
         let original = fs::read(&fixture.path).unwrap();
@@ -5607,6 +5672,37 @@ mod tests {
             assert_eq!(cancelled["annotations"], before);
         }
         assert_eq!(fs::read(&fixture.path).unwrap(), original);
+    }
+
+    #[test]
+    fn copy_file_object_leaves_source_and_review_identity_untouched() {
+        let fixture = Fixture::new("flatten.pdf");
+        let doc = fixture.open();
+        let before = doc.command(json!({"op":"marks"})).unwrap();
+        let file = before["file_annotations"].as_array().unwrap();
+        let source = file.iter().find(|a| a["kind"] == "textBox").unwrap();
+        let mut detached = doc
+            .command(json!({"op":"annotation_copy","id":source["id"],"foreign":true}))
+            .unwrap();
+        for key in [
+            "id",
+            "fileIdentity",
+            "createdAt",
+            "quads",
+            "parent_id",
+            "is_reply",
+        ] {
+            assert!(detached.get(key).is_none(), "{key}");
+        }
+        assert_eq!(before, doc.command(json!({"op":"marks"})).unwrap());
+        detached["page"] = json!(0);
+        let pasted = doc
+            .command(json!({"op":"mark_create","entry":detached}))
+            .unwrap();
+        assert_eq!(pasted["file_annotations"], before["file_annotations"]);
+        assert_eq!(pasted["annotations"].as_array().unwrap().len(), 1);
+        assert_ne!(pasted["selected_id"], source["id"]);
+        assert!(pasted["annotations"][0]["fileIdentity"].is_null());
     }
 
     #[test]

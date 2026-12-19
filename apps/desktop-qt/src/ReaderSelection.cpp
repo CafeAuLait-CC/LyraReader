@@ -74,12 +74,12 @@ void ReaderController::startDocumentSelection() {
     });
     watcher->setFuture(QtConcurrent::run([source,request,cancelled]{return prepareSelection(source,request,cancelled);}));
 }
-QVariantMap ReaderController::selectionHit(int page,double x,double y,bool extending) const {
+QVariantMap ReaderController::selectionHit(int page,double x,double y,bool extending,bool word) const {
     if(!m_source || page<0 || page>=pageCount() || !std::isfinite(x) || !std::isfinite(y))return {{QStringLiteral("ready"),false}};
     QString error;
     const auto result=m_source->query({{QStringLiteral("op"),QStringLiteral("selection_hit")},
         {QStringLiteral("page"),page},{QStringLiteral("x"),x},{QStringLiteral("y"),y},
-        {QStringLiteral("extending"),extending}},&error).toMap();
+        {QStringLiteral("extending"),extending},{QStringLiteral("word"),word}},&error).toMap();
     return error.isEmpty() ? result : QVariantMap{{QStringLiteral("error"),error}};
 }
 

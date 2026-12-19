@@ -795,6 +795,7 @@ Page {
     onAppearanceChanged: if (session)
         session.setPreference("appearance", appearance)
     onCurrentReaderChanged: {
+        copyingObject=null;
         if(retiring)return;
         if(passwordDialog){passwordDialog.dismiss();Qt.callLater(passwordDialog.showForCurrent);}
         if (currentReader && !currentReader.loading && currentReader.pageCount === 0) setFocusReadingMode(false);
@@ -958,6 +959,7 @@ Page {
         return !!owner && (owner.hasEditDrafts || Object.keys(owner.noteDrafts).length > 0);
     }
     function reviewClose(owner) {
+        siblingClose=null;
         if (!owner) return;
         if (session) session.selectTab(readerIndex(owner));
         if (owner.editDrafts.content && Object.keys(owner.editDrafts.content).length) {
@@ -979,7 +981,35 @@ Page {
             operationStatus=qsTr("Review the pending edit before saving or discarding it.");
         }
     }
+    // Snapshot owners, not indices. Close dirty tabs first through the regular
+    // prompt. A cancelled or failed close must never advance the sequence.
+    property var siblingClose: null
+    function closeOtherTabs(keep) {
+        if (!session || !keep || readerIndex(keep)<0 || closeOperation || dialogs.closePromptVisible || closingTab!==-2) return;
+        const owners=session.tabs.map(t=>t.reader).filter(reader=>reader!==keep);
+        siblingClose={keep:keep,owners:owners,waiting:null};
+        nextSibling(siblingClose);
+    }
+    function nextSibling(batch) {
+        if (!batch || batch!==siblingClose) return;
+        if (!batch.keep || readerIndex(batch.keep)<0 || session.tabTransferInProgress) { siblingClose=null; return; }
+        const others=batch.owners.filter(reader=>reader && readerIndex(reader)>=0);
+        const next=others.find(reader=>reader.hasUnsavedChanges) || others[0];
+        if (!next) { siblingClose=null; return; }
+        batch.waiting=next;
+        requestCloseTab(readerIndex(next));
+    }
+    function finishTabClose(index,discard) {
+        const batch=siblingClose, owner=closeTarget(index);
+        if (!owner || index<0) return;
+        session.closeTab(index,discard);
+        if (batch && batch.waiting===owner && readerIndex(owner)<0) {
+            batch.waiting=null;
+            Qt.callLater(function(){root.nextSibling(batch);});
+        }
+    }
     function requestCloseTab(index) {
+        if (siblingClose && siblingClose.waiting!==closeTarget(index)) siblingClose=null;
         if (session && session.tabs[index] && session.tabs[index].reader===currentReader && secondaryRow==="edit" && contentController.deferAction({kind:"tabClose",reader:currentReader})) return;
         if (!session || closeOperation || dialogs.closePromptVisible) return;
         const owner=closeTarget(index);
@@ -993,12 +1023,13 @@ Page {
         closingTab=-2;
         pendingCloseReader=null;
         const currentIndex=readerIndex(owner);
-        if(readingNotesBlockClose(currentIndex) || chatDraftsBlockClose(currentIndex))return;
+        if(readingNotesBlockClose(currentIndex) || chatDraftsBlockClose(currentIndex)) { siblingClose=null; return; }
         if (owner.hasUnsavedChanges) dialogs.confirmClose(currentIndex);
-        else session.closeTab(currentIndex);
+        else finishTabClose(currentIndex,false);
     }
     property var closeOperation: null
     function cancelCloseOperation(message) {
+        siblingClose=null;
         closeOperation=null;
         if (message) operationStatus=message;
     }
@@ -1008,7 +1039,7 @@ Page {
         ticket.revision=ticket.reader.editRevision;
     }
     function beginCloseOperation(kind,owner,wholeWindow) {
-        if (!owner || closeOperation || owner.pendingCommands>0) return;
+        if (!owner || closeOperation || owner.pendingCommands>0) { siblingClose=null; return; }
         if (kind === "save" && closeNeedsReview(owner)) { reviewClose(owner); return; }
         if (dialogs.noteReader === owner && kind === "discard") dialogs.cancelAnnotationDraft();
         const ticket={reader:owner,window:wholeWindow,phase:"command",id:-1,revision:owner.editRevision,next:"finish"};
@@ -1028,6 +1059,7 @@ Page {
             closeRetry.stop();
             closingTab = -2;
             pendingCloseReader = null;
+            siblingClose=null;
             operationStatus = operation === "ai_chat_draft"
                 ? qsTr("The chat draft could not be saved. The document is still open.")
                 : qsTr("The reading note could not be saved. The document is still open.");
@@ -1056,10 +1088,11 @@ Page {
         if (owner.hasUnsavedChanges) { cancelCloseOperation(qsTr("Changes remain unsaved. The document is still open.")); return; }
         const index=readerIndex(owner),wholeWindow=ticket.window;
         closeOperation=null;
-        if (session) session.closeTab(index,true);
+        if (session) finishTabClose(index,true);
         if (wholeWindow) Qt.callLater(function () { root.close(); });
     }
     function prepareClose(event) {
+        siblingClose=null;
         aiTaskReview.cancel();++aiReviewRevision;
         if (closeApproved) return;
         if (session && (session.tabTransferInProgress || readerChrome.nativeTabToken.length)) {event.accepted=false;return;}
@@ -1088,10 +1121,11 @@ Page {
     function retryPendingClose() {
         if (closingTab === -2) return;
         const owner=pendingCloseReader;
-        if (closingTab >= 0 && (!owner || readerIndex(owner)<0)) {closingTab=-2;pendingCloseReader=null;return;}
+        if (closingTab >= 0 && (!owner || readerIndex(owner)<0)) {siblingClose=null;closingTab=-2;pendingCloseReader=null;return;}
         if (closingTab < 0 ? hasPendingCloseWork(-1) : (owner.pendingCommands>0 || owner.regionPersistencePending || owner.chatDraftSaving)) return;
         if (dialogs.annotationWriteError.length && (closingTab<0 || dialogs.noteReader === owner)) {
             operationStatus = dialogs.annotationWriteError;
+            siblingClose=null;
             closingTab = -2;
             pendingCloseReader=null;
             return;
@@ -1099,7 +1133,7 @@ Page {
         const index = closingTab<0 ? -1 : readerIndex(owner);
         closingTab = -2;
         pendingCloseReader=null;
-        if(chatDraftsBlockClose(index))return;
+        if(chatDraftsBlockClose(index)) { siblingClose=null; return; }
         if (index < 0)
             root.close();
         else
@@ -1412,6 +1446,7 @@ Page {
     }
     function copySelection() {
         if(!session || !selection)return;
+        copyingObject=null;
         const raw=selectedTextResult();
         if(raw.error!==undefined){operationStatus=raw.error;return;}
         if(!raw.text.length){operationStatus=qsTr("The selection contains no selectable text.");return;}
@@ -1670,10 +1705,63 @@ Page {
         enabled:root.documentKeysEnabled && navigationController.keyboardFocus && root.canGoForward
         onActivated:root.goForward()
     }
+    property var copyingObject: null
+    readonly property bool canPasteObject: canModifyPdf && !currentReader.loading && secondaryRow !== "edit"
+                                            && !pageEditBusy && !pendingDocumentSave && pendingArtworkRequest < 0
+    function movableObject(mark) {
+        return !!mark && !mark.is_reply && Logic.editableGeometry(Object.assign({},mark,{foreign:false}));
+    }
+    function copyObject(mark) {
+        if (!movableObject(mark)) return;
+        copyingObject = {owner:currentReader, generation:currentReader.documentGeneration,
+                         id:currentReader.submit("annotation_copy",{id:mark.id, foreign:!!mark.foreign})};
+    }
+    function pasteObject(point, keyboard) {
+        if (!point || !canPasteObject) return;
+        const source = session.annotationObject();
+        if (!source.rect) return;
+        const size = currentReader.pages[point.page], r = source.rect;
+        if (!size || r.width > size.width || r.height > size.height) {
+            operationStatus = qsTr("The copied annotation is larger than this page.");
+            return;
+        }
+        let x = point.x, y = point.y;
+        const occupied = keyboard ? annotations.filter(a=>a.page===point.page && a.kind===source.kind && a.rect) : [];
+        for (let step=0;step<occupied.length;++step) {
+            if (!occupied.some(a=>Math.abs(a.rect.x+a.rect.width/2-x)<1 && Math.abs(a.rect.y+a.rect.height/2-y)<1)) break;
+            x+=12;
+            y+=12;
+        }
+        const target = Logic.translatedRect(r,x-r.x-r.width/2,y-r.y-r.height/2,size);
+        const copy = Object.assign({},source,{page:point.page},Logic.geometryPatch(source,target));
+        if (["ink","line","arrow"].includes(copy.kind)) delete copy.rect;
+        cancelRegionSelection();
+        clearFillTool();
+        selection = null;
+        selectedAnnotation = null;
+        pendingArtworkRequest = currentReader.submit("mark_create",{entry:copy});
+    }
+    function contextPlacement(tool, point) {
+        if (!point || !canPasteObject) return;
+        if (placedTextController.deferAction(function(){root.contextPlacement(tool,point);})) return;
+        if (point.reader !== currentReader || point.epoch !== currentReader.documentGeneration) return;
+        selection = null;
+        selectedAnnotation = null;
+        setSecondaryRow("annotate");
+        annotationTool = tool;
+        if (tool !== "ink") pageClicked(point.page,point.x,point.y);
+    }
     function showSelectionMenu(item, page, x, y, paperPoint) {
         const hit=annotationAt(page,paperPoint ? paperPoint.x : x/zoom,paperPoint ? paperPoint.y : y/zoom,false);
         selectedAnnotation=hit || null;
         const point = item.mapToItem(Overlay.overlay, x, y);
+        const place=paperPoint || {x:x/zoom,y:y/zoom};
+        dialogs.selectionMenu.context={reader:currentReader,epoch:currentReader.documentGeneration,
+            page:page,x:place.x,y:place.y,mark:hit,
+            scene:item.mapToItem(null,x,y),link:item.linkAt(place.x,place.y),
+            selected:!!selection && item.selectedRects.some(r=>place.x>=r.x && place.x<=r.x+r.width
+                                                         && place.y>=r.y && place.y<=r.y+r.height),
+            paste:canPasteObject && !!session.annotationObject().rect};
         dialogs.selectionMenu.x = point.x;
         dialogs.selectionMenu.y = point.y;
         dialogs.selectionMenu.open();
@@ -1916,7 +2004,35 @@ Page {
     function reviewRedactions(replacing) {
         redactionReview.review(replacing);
     }
-    function markSelection(kind) {
+    function editSelectionNote(mark) {
+        annotationTool="select";
+        selectedSidebarAnnotationID=mark.id;
+        dialogs.flushAnnotation();
+        dialogs.annotationDialog.close();
+        annotationNotePaper.openNote(mark,false,false);
+        annotationNotePaper.edit();
+    }
+    function addSelectionNote() {
+        if (!selection || blockXfaWrite() || pendingTextMarkup) return;
+        const key=selectionKey(selection), reader=currentReader, epoch=reader.documentGeneration;
+        if (placedTextController.deferAction(function(){
+            if (reader && reader===root.currentReader && epoch===reader.documentGeneration && key===root.selectionKey(root.selection))
+                root.addSelectionNote();
+        })) return;
+        const state=crossPageSelection(selection) ? resolvedDocumentSelection(selection) : null;
+        if (crossPageSelection(selection) && (!state || state.pending || state.error)) {
+            operationStatus=state && state.error ? state.error : qsTr("Wait for the selected pages to finish loading.");
+            return;
+        }
+        const pages=state ? state.geometry : [{page:selection.page,
+            runs:[[Math.min(selection.start,selection.end),Math.max(selection.start,selection.end)]]}];
+        const existing=annotations.find(mark=>!mark.foreign && isTextMarkup(mark.kind)
+            && pages.some(f=>f.page===mark.page && f.runs.some(run=>run[0]===mark.start && run[1]===mark.end)));
+        if (existing) { editSelectionNote(existing); return; }
+        submitSelectionMarkup("highlight",true);
+    }
+    function markSelection(kind) { submitSelectionMarkup(kind,false); }
+    function submitSelectionMarkup(kind,editNote) {
         if (blockXfaWrite()) return;
         if (!selection)return;
         if(crossPageSelection(selection)) {
@@ -1927,7 +2043,7 @@ Page {
             if(state.error){operationStatus=state.error;return;}
             const e=selectionEndpoints(selection),range=selection;
             const fragments=(state.selection.fragments || []).map(function(f){return selectionFragment(f.page);});
-            pendingTextMarkup={kind:kind,color:markupColor,range:range,fragments:fragments,
+            pendingTextMarkup={kind:kind,color:markupColor,range:range,fragments:fragments,editNote:editNote,
                 generation:currentReader.documentGeneration,
                 request:currentReader.submit("mark_selection",{anchor_page:e.anchorPage,anchor_index:e.anchorIndex,
                     end_page:e.endPage,end_index:e.endIndex,kind:kind,color:markupColor,fragments:state.selection.fragments,
@@ -1937,6 +2053,7 @@ Page {
         const entry={kind:kind,page:selection.page,start:Math.min(selection.start,selection.end),
             end:Math.max(selection.start,selection.end),color:markupColor,note:""};
         pendingTextMarkup = Object.assign({},entry,{
+            editNote:editNote,
             request:currentReader.submit("mark_create",{entry:entry}),
             generation:currentReader.documentGeneration
         });
@@ -2242,8 +2359,13 @@ Page {
         const kind=index===1 ? "csv" : "markdown";
         exportContext=Object.assign({},exportContext,{kind:kind,text:exportContext.textOptions[kind]});
     }
-    function chooseExport(kind) {
-        if(placedTextController.deferAction(function(){root.chooseExport(kind);}))return;
+    function chooseExport(kind) { chooseExportAt(kind,null); }
+    function chooseExportAt(kind, page) {
+        const owner=currentReader, epoch=owner.documentGeneration;
+        if(placedTextController.deferAction(function(){
+            if (root.currentReader===owner && owner && owner.documentGeneration===epoch)
+                root.chooseExportAt(kind,page);
+        }))return;
         if (secondaryRow==="edit" && contentController.deferAction({kind:"export",value:kind})) return;
         if (["bibtex","markdown","csv","annotation-text"].indexOf(kind)<0 && blockXfaWrite()) return;
         if (kind === "properties" && !dialogs.informationDialog.canSaveProperties) {
@@ -2257,7 +2379,7 @@ Page {
             textOptions: kind==="annotation-text" ? {markdown:annotationExport("markdown"),csv:annotationExport("csv")} : null,
             forms: formPayload(),
             redactions: pendingRedactions.slice(),
-            pages: selectedPages.slice(),
+            pages: page===null ? selectedPages.slice() : [page],
             properties: kind === "properties" ? dialogs.informationDialog.draft() : null,
             text: kind === "bibtex" ? bibtex : (kind === "markdown" || kind === "csv" ? annotationExport(kind) : "")
         };
@@ -2827,9 +2949,18 @@ Page {
     Shortcut {
         sequences: [StandardKey.Copy]
         // A pane tab keeps keyboard focus for tab navigation without losing Copy.
-        enabled: root.documentKeysEnabled && (!!root.selection && root.activeFocusItem
+        enabled: root.documentKeysEnabled && ((!!root.selection || root.movableObject(root.selectedAnnotation)) && root.activeFocusItem
             && ["pdfPointer","documentSelectionPointer","tabSurface"+(root.session ? root.session.activeIndex : 0)].indexOf(root.activeFocusItem.objectName)>=0)
-        onActivated: root.copySelection()
+        onActivated: {
+            if (root.selection) root.copySelection();
+            else root.copyObject(root.selectedAnnotation);
+        }
+    }
+    Shortcut {
+        sequences: [StandardKey.Paste]
+        enabled: root.documentKeysEnabled && !root.readingTextInputActive && root.canPasteObject
+                 && !root.effectiveOverviewVisible && !root.textViewVisible && !dialogs.selectionMenu.visible
+        onActivated: root.pasteObject(canvas.objectPastePoint(),true)
     }
     Shortcut {
         enabled: root.documentKeysEnabled
@@ -2956,6 +3087,14 @@ Page {
             }
             MenuItem { action: saveDocumentAction }
             MenuItem { action: saveDocumentAsAction }
+            MenuItem {
+                objectName: "reduceFileSizeMenuItem"
+                text: qsTr("Reduce File Size…")
+                enabled: currentReader.pageCount > 0 && !currentReader.loading && !root.originalReadOnly
+                         && !root.xfaReadOnly && !root.infoData.is_encrypted && !root.pageEditBusy
+                         && !root.pendingDocumentSave && !currentReader.pendingCommands
+                onTriggered: dialogs.reduceFileSize()
+            }
             MenuItem { objectName:"reloadDocumentMenuItem";text:qsTr("Reload from Disk…");enabled:currentReader.pageCount>0 && !currentReader.pendingCommands && !externalReload.ticket;onTriggered:externalReload.check(true) }
             MenuSeparator {}
             MenuItem {
@@ -3551,12 +3690,24 @@ Page {
             }
         }
         function onCommandFinished(id, op, result, error) {
+            if (op==="annotation_copy") {
+                const task=root.copyingObject;
+                if (!task || task.owner!==root.currentReader || task.generation!==root.currentReader.documentGeneration || id!==task.id) return;
+                root.copyingObject=null;
+                if (!error.length) root.operationStatus=root.session.copyAnnotationObject(result)
+                    ? qsTr("Copied annotation") : qsTr("The clipboard is unavailable.");
+                return;
+            }
             if(op==="marks" && !error.length && result.cache_notice)root.operationStatus=result.cache_notice;
             const artworkPlacement=id===root.pendingArtworkRequest;
             const textMarkup=root.pendingTextMarkup && id===root.pendingTextMarkup.request ? root.pendingTextMarkup : null;
             if (textMarkup) {
                 root.pendingTextMarkup=null;
-                if (error.length && !root.selection && root.annotationTool===textMarkup.kind)
+                if (!error.length && textMarkup.editNote && !root.selection && root.currentReader.documentGeneration===textMarkup.generation) {
+                    const mark=root.annotations.find(a=>a.id===result.selected_id);
+                    if (mark) root.editSelectionNote(mark);
+                }
+                if (error.length && !root.selection && (textMarkup.editNote || root.annotationTool===textMarkup.kind))
                     root.selection=textMarkup.range || {page:textMarkup.page,start:textMarkup.start,end:textMarkup.end};
             }
             if (op.indexOf("ink_erase_") === 0) {

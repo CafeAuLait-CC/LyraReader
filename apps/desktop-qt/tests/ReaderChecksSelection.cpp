@@ -1,3 +1,5 @@
+#include <QClipboard>
+#include <QMimeData>
 #include "ReaderChecks.h"
 #include "ReaderChecksSupport.h"
 #include "SelectionGrabber.h"
@@ -6,6 +8,149 @@ namespace {
 QVariantMap selectionObject(const QVariant &value) {
     return value.metaType().id()==qMetaTypeId<QJSValue>() ? value.value<QJSValue>().toVariant().toMap() : value.toMap();
 }
+}
+
+void ReaderChecks::wordSelectionAndCursorRespectMargins() {
+    ReadingPreferenceGuard preferences;
+    QTemporaryDir scratch;
+    const auto path=scratch.filePath("words.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
+    NativeCorpus::Viewer view;
+    auto *window=view.window;
+    QVERIFY(window);
+    window->resize(1080,880);
+    window->requestActivate();
+    view.workspace.openFile(QUrl::fromLocalFile(path));
+    auto *reader=view.workspace.activeReader();
+    QTRY_VERIFY(reader->pageCount() && !reader->loading() && !reader->pendingCommands());
+    QVERIFY(settleReaderViewport(window));
+    auto *pane=readerSurfaceForTest(window);
+    auto *sheet=visualItem(window->contentItem(),"pdfPage0");
+    QVERIFY(sheet);
+    auto *pointer=visualItem(sheet->parentItem(),"pdfPointer");
+    QVERIFY(pointer);
+    QTRY_VERIFY(reader->textPages().contains("0"));
+    const auto page=reader->textPages().value("0").toMap();
+    QVERIFY(!page.value("cursor_runs").toList().isEmpty());
+    const auto chars=page.value("chars").toList();
+    const auto first=std::find_if(chars.cbegin(),chars.cend(),[](const QVariant &v){return v.toMap().value("unicode").toInt()=='q';});
+    QVERIFY(first!=chars.cend());
+    const auto c=first->toMap();
+    const auto z=pane->property("zoom").toDouble();
+    const auto x=c.value("x_pt").toDouble()+c.value("width_pt").toDouble()/2;
+    const auto y=c.value("y_pt").toDouble()+c.value("height_pt").toDouble()/2;
+    const auto word=pointer->mapToScene({x*z,y*z}).toPoint();
+    const auto margin=pointer->mapToScene({5*z,y*z}).toPoint();
+    QTest::mouseMove(window,word);
+    QTRY_COMPARE(pointer->property("cursorShape").toInt(),int(Qt::IBeamCursor));
+    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,word);
+    const auto selection=[&]{return selectionObject(pane->property("selection"));};
+    QTRY_COMPARE(selection().value("start").toInt(),int(first-chars.cbegin()));
+    QCOMPARE(selection().value("end").toInt(),int(first-chars.cbegin())+4);
+    // Exercise the page grab directly, before any popup can own the pointer.
+    const auto expected=selection();
+    QTest::mouseMove(window,margin);
+    QTRY_COMPARE(pointer->property("cursorShape").toInt(),int(Qt::ArrowCursor));
+    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,margin);
+    QTRY_VERIFY(selection().isEmpty());
+    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,word);
+    QTRY_COMPARE(selection(),expected);
+    auto *menu=window->findChild<QObject *>("selectionContextMenu");
+    auto *copy=window->findChild<QQuickItem *>("copySelectionAction");
+    auto *bookmark=window->findChild<QQuickItem *>("bookmarkHereAction");
+    QVERIFY(menu && copy && bookmark);
+    QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,word);
+    QTRY_VERIFY(menu->property("visible").toBool());
+    QTRY_VERIFY(copy->isVisible());
+    QVERIFY(!bookmark->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(menu,"close"));
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,margin);
+    QTRY_VERIFY(menu->property("visible").toBool());
+    QTRY_VERIFY(bookmark->isVisible());
+    QVERIFY(!copy->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(menu,"close"));
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QCOMPARE(selection(),expected);
+    const auto range=selection();
+    QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,word);
+    auto *add=window->findChild<QQuickItem *>("addSelectionNoteAction");
+    QVERIFY(add);
+    QTRY_VERIFY(add->isVisible() && add->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(add,"click"));
+    auto *paper=window->findChild<QObject *>("annotationNotePaperController");
+    QVERIFY(paper);
+    QTRY_VERIFY(paper->property("editing").toBool());
+    const auto id=paper->property("sourceId").toString();
+    QVERIFY(!id.isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(paper,"finishEditing",Q_ARG(QVariant,false)));
+    QTRY_VERIFY(!paper->property("editing").toBool() && !reader->pendingCommands());
+    QVERIFY(pane->setProperty("selection",range));
+    QVERIFY(QMetaObject::invokeMethod(pane,"addSelectionNote"));
+    QTRY_VERIFY(paper->property("editing").toBool());
+    QCOMPARE(paper->property("sourceId").toString(),id);
+    QCOMPARE(reader->data().value("marks").toMap().value("annotations").toList().size(),1);
+}
+
+void ReaderChecks::annotationClipboardPastesIndependentObjects() {
+    ReadingPreferenceGuard preferences;
+    QTemporaryDir scratch;
+    const auto path=scratch.filePath("objects.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+    NativeCorpus::Viewer view;
+    auto *window=view.window;
+    QVERIFY(window);
+    view.workspace.openFile(QUrl::fromLocalFile(path));
+    auto *reader=view.workspace.activeReader();
+    QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());
+    QVERIFY(settleReaderViewport(window));
+    auto *pane=readerSurfaceForTest(window);
+    // The context target wins over an unrelated thumbnail selection.
+    QVERIFY(pane->setProperty("selectedPages",QVariantList{0,2}));
+    auto *pointer=visualItem(window->contentItem(),"pdfPointer");
+    QVERIFY(pointer);
+    QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,pointer->mapToScene({10,60}).toPoint());
+    auto *extract=window->findChild<QQuickItem *>("extractPageHereAction");
+    auto *save=window->findChild<QObject *>("documentSaveDialog");
+    QVERIFY(extract && save);
+    QTRY_VERIFY(extract->isVisible() && extract->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(extract,"click"));
+    QTRY_VERIFY(save->property("visible").toBool());
+    QCOMPARE(pane->property("exportKind").toString(),QString("extract"));
+    const auto output=scratch.filePath("extracted.pdf");
+    QVERIFY(QMetaObject::invokeMethod(pane,"exportTo",Q_ARG(QVariant,QUrl::fromLocalFile(output))));
+    QVERIFY(QMetaObject::invokeMethod(save,"close"));
+    QTRY_VERIFY(!reader->pendingCommands() && QFileInfo::exists(output));
+    ReaderController check;
+    check.openFile(QUrl::fromLocalFile(output));
+    QTRY_COMPARE(check.pageCount(),1);
+    QCOMPARE(pane->property("selectedPages").toList().size(),2);
+    const QVariantMap bounds{{"x",42},{"y",30},{"width",100},{"height",40}};
+    reader->submit("mark_create",{{"entry",QVariantMap{{"kind","square"},{"version",1},{"page",0},{"rect",bounds},{"strokeWidth",2},{"note","Original"},{"color","#000000ff"}}}});
+    auto entries=[&]{return reader->data().value("marks").toMap().value("annotations").toList();};
+    QTRY_COMPARE(entries().size(),1);
+    const auto source=entries().first().toMap();
+    QVERIFY(QMetaObject::invokeMethod(pane,"copyObject",Q_ARG(QVariant,source)));
+    QTRY_VERIFY(!view.workspace.annotationObject().isEmpty());
+    QVERIFY(!view.workspace.annotationObject().contains("id"));
+    QVERIFY(!view.workspace.annotationObject().contains("fileIdentity"));
+    QVERIFY(!QGuiApplication::clipboard()->mimeData()->hasText());
+    const QVariantMap point{{"page",1},{"x",160},{"y",120}};
+    QVERIFY(QMetaObject::invokeMethod(pane,"pasteObject",Q_ARG(QVariant,point),Q_ARG(QVariant,false)));
+    QTRY_COMPARE(entries().size(),2);
+    const auto copy=entries().last().toMap();
+    QCOMPARE(copy.value("page").toInt(),1);
+    QVERIFY(copy.value("id")!=source.value("id"));
+    QCOMPARE(copy.value("rect").toMap().value("x").toInt(),110);
+    QCOMPARE(copy.value("note").toString(),"Original");
+    QVERIFY(QMetaObject::invokeMethod(pane,"pasteObject",Q_ARG(QVariant,point),Q_ARG(QVariant,true)));
+    QTRY_COMPARE(entries().size(),3);
+    QCOMPARE(entries().last().toMap().value("rect").toMap().value("x").toInt(),122);
+    reader->submit("marks_undo");
+    QTRY_COMPARE(entries().size(),2);
+    QCOMPARE(entries().first().toMap(),source);
+    view.workspace.copyText("other clipboard owner");
+    QVERIFY(view.workspace.annotationObject().isEmpty());
 }
 
 void ReaderChecks::documentSelectionsKeepSharedCopyGeometryAndCancelLatestWork() {
@@ -29,6 +174,13 @@ void ReaderChecks::documentSelectionsKeepSharedCopyGeometryAndCancelLatestWork()
     QTRY_VERIFY(!reader->documentSelection().value("pending").toBool());
     QCOMPARE(reader->documentSelection().value("selection").toMap().value("text").toString(),text);
     QCOMPARE(reader->documentSelection().value("geometry"),state.value("geometry"));
+    QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"addSelectionNote"));
+    auto *paper=view.window->findChild<QObject *>("annotationNotePaperController");
+    QVERIFY(paper);
+    QTRY_VERIFY(paper->property("editing").toBool());
+    QCOMPARE(selectionObject(paper->property("entry")).value("page").toInt(),2);
+    QVERIFY(QMetaObject::invokeMethod(paper,"finishEditing",Q_ARG(QVariant,false)));
+    QTRY_VERIFY(!paper->property("editing").toBool() && !reader->pendingCommands());
     reader->requestDocumentSelection(0,0,2,12);reader->requestDocumentSelection(1,0,2,8);reader->clearDocumentSelection();
     QTest::qWait(80);QVERIFY(reader->documentSelection().isEmpty());
     reader->requestDocumentSelection(0,0,2,10);reader->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
