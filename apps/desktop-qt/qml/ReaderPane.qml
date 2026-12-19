@@ -4007,7 +4007,8 @@ Page {
                     const state = root.pendingPosition;
                     const epoch = root.positionRestoreEpoch;
                     root.pendingPosition = null;
-                    if (state.zoom && !state.fitting) {
+                    const restoreZoom = !!state.zoom && !state.fitting;
+                    if (restoreZoom) {
                         root.fitting = false;
                         root.zoom = state.zoomPercent ? state.zoomPercent / 100 * root.calibrationFactor : state.zoom;
                     } else {
@@ -4015,9 +4016,17 @@ Page {
                         root.fitPreset = state.fitPreset === "page" ? "page" : "width";
                         root.refit();
                     }
+                    const fittedWidth = root.width;
+                    const interaction = canvas.interactionEpoch;
                     Qt.callLater(function () {
                         if (epoch !== root.positionRestoreEpoch)
                             return;
+                        // A tiling compositor can configure the actual viewport between
+                        // the layout reply and anchor restoration. Resolve width once
+                        // more here, without following later resizes or replacing a zoom.
+                        if (!restoreZoom && root.fitPreset === "width" && interaction === canvas.interactionEpoch
+                                && fittedWidth !== root.width)
+                            root.fitWidth();
                         root.navigate(state.page || 0, state.y || 0);
                         if (state.viewportAnchor)
                             canvas.restoreViewportAnchor(state.viewportAnchor,0);
