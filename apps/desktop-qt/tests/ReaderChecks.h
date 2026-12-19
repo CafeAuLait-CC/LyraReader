@@ -341,6 +341,7 @@ private slots:
     void pageSelectionTargetsAndAnchorFollowPageRevisionUndo();
     void pageSelectionControlRejectsMalformedInputsAndTransientAnchorsNeverPersist();
     void pageSelectionAdapterMatchesTheSharedTransitionMatrix();
+    void annotationRecoveryBelongsToTheConfirmedReaderAndGeneration();
     void thumbnailActivationMovesThePageSelectionBorder_data();
     void thumbnailActivationMovesThePageSelectionBorder();
     void sidePanelsUseDocumentWheelUnits_data();
