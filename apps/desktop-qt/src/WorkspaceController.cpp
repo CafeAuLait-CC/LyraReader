@@ -1190,13 +1190,41 @@ QString WorkspaceController::applyPageCacheBudget(int value,const QVariant &expe
     for(const auto &workspace:recipients){if(revision!=cacheBudgetRevision())break;if(workspace)emit workspace->pageCacheBudgetChanged();}
     return {};
 }
-bool WorkspaceController::focusModeBorder() const {
-    const auto value=preference(QStringLiteral("showFocusModeBorder"),true);
+static bool togglePreference(const WorkspaceController &owner, const QString &key, bool fallback) {
+    const auto value = owner.preference(key, fallback);
     if(value.metaType()==QMetaType::fromType<bool>())return value.toBool();
     // Native QSettings INI round trips booleans as canonical strings in a fresh process.
     if(value.metaType()==QMetaType::fromType<QString>() && (value.toString()==QStringLiteral("true") || value.toString()==QStringLiteral("false")))
         return value.toString()==QStringLiteral("true");
-    qWarning("lyra-reader-preferences: invalid Focus Mode border value retained; using the visible-frame default");
+    qWarning() << "lyra-reader-preferences: invalid toggle retained, using default for" << key;
+    return fallback;
+}
+bool WorkspaceController::focusModeBorder() const {
+    return togglePreference(*this, QStringLiteral("showFocusModeBorder"), true);
+}
+bool WorkspaceController::reduceMotion() const {
+    return togglePreference(*this, QStringLiteral("reduceMotion"), false);
+}
+bool WorkspaceController::applyReduceMotion(bool enabled) {
+    const auto key = QStringLiteral("reader/preferences/reduceMotion");
+    QSettings settings;
+    settings.sync();
+    const bool existed = settings.contains(key);
+    const auto previous = settings.value(key);
+    if (settings.status() != QSettings::NoError || (existed && !previous.isValid())) return false;
+    settings.setValue(key, enabled);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        // A failed atomic write can still change the shared in-process settings cache.
+        if (existed) settings.setValue(key, previous);
+        else settings.remove(key);
+        return false;
+    }
+    QList<QPointer<WorkspaceController>> recipients;
+    for (auto *workspace : workspaces()) recipients.append(workspace);
+    // A receiver may close a peer. Each binding reads the latest committed value.
+    for (const auto &workspace : recipients)
+        if (workspace) emit workspace->reduceMotionChanged();
     return true;
 }
 bool WorkspaceController::applyFocusModeBorder(bool enabled) {

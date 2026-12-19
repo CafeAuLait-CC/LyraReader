@@ -116,6 +116,7 @@ private slots:
     void nativeTabDropDetachesOnlyOnItsExplicitTargetAndRechecksStaleHits();
     void contentDraftAppliesBeforeAnInactiveTabIsReordered();
     void qmlPreferencesPersistAsValuesAcrossAProcessRestart();
+    void reduceMotionSurvivesRestart();
     void nativePageCacheBudgetValidatesPersistsAndProtectsConcurrentDrafts();
     void performancePanelMeasuresOnlyAttachedWindows();
     void performancePanelUsesTheReaderDrawerAndKeyboard();

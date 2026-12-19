@@ -148,8 +148,7 @@ Page {
     readonly property var annotationNotePaper:canvas.annotationNotePaper
     readonly property var regionPaper:aiRegionCard
     property string appearance: session ? session.preference("appearance", "light") : "light"
-    property bool reduceMotion:session ? !!session.preference("reduceMotion",false) : false
-    onReduceMotionChanged:if(session)session.setPreference("reduceMotion",reduceMotion)
+    property bool reduceMotion: session ? session.reduceMotion : false
     WindowGeometryActivity { id: geometryActivity; window: root.nativeWindow }
     readonly property bool windowGeometryChanging: geometryActivity.active
     property string sidebarTab: "thumbnails"
