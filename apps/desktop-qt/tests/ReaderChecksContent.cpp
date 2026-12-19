@@ -1733,7 +1733,6 @@ void ReaderChecks::rhiPixelSamplingTracksSplitPaperAndLiveTransforms_data() {
 void ReaderChecks::rhiPixelSamplingTracksSplitPaperAndLiveTransforms() {
     QFETCH(bool,split);QFETCH(QString,change);
     QQuickWindow window;window.resize(160,160);window.setColor(Qt::white);
-    if(window.rendererInterface()->graphicsApi()==QSGRendererInterface::Software)QSKIP("This case exercises live RHI uniform matrices; software rendering uses its separate QPainter presentation contract.");
     const double dpr=window.effectiveDevicePixelRatio();
     QQuickItem parent(window.contentItem());parent.setTransformOrigin(QQuickItem::TopLeft);
     ScreenCoverageItem item(&parent);item.setPosition(QPointF(24.5/dpr,24.5/dpr));
@@ -1745,11 +1744,19 @@ void ReaderChecks::rhiPixelSamplingTracksSplitPaperAndLiveTransforms() {
     item.pieceCount=split?2:1;
     item.pieces[0]={QRectF(0,0,edge/dpr,(split?cut:edge)/dpr),QRectF(0,0,double(edge)/imageEdge,(split?cut:edge)/imageEdge)};
     if(split)item.pieces[1]={QRectF(0,(cut+gap)/dpr,edge/dpr,(edge-cut)/dpr),QRectF(0,cut/imageEdge,double(edge)/imageEdge,(edge-cut)/imageEdge)};
-    window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));QTest::qWait(60);QVERIFY(!window.grabWindow().isNull());
+    window.show();QVERIFY(QTest::qWaitForWindowExposed(&window));QTest::qWait(60);
+    const auto original = window.grabWindow();
+    QVERIFY(!original.isNull());
     // Change only the ancestor's scene transform: do not update the image or child geometry.
     if(change=="move")parent.setPosition(QPointF(3.25/dpr,3.25/dpr));
     else if(change=="scale")parent.setScale(1.5);
     QTest::qWait(60);const auto scene=window.grabWindow();QVERIFY(!scene.isNull());
+    if (split) {
+        for (int i : {5, 15, 25}) {
+            const auto gapPoint = item.mapToScene(QPointF(i/dpr,(cut+gap/2)/dpr))*dpr;
+            QCOMPARE(scene.pixelColor(gapPoint.toPoint()), QColor(Qt::white));
+        }
+    }
     struct Sample {int x,y;double sx,sy;};
     for(int piece=0;piece<item.pieceCount;++piece) {
         const auto &q=item.pieces[piece];QList<Sample> samples;
@@ -1772,7 +1779,13 @@ void ReaderChecks::rhiPixelSamplingTracksSplitPaperAndLiveTransforms() {
                 const double fx=sx-ix,fy=sy-iy;
                 const auto value=[&](int dx,int dy){return pixels.pixelColor(ix+dx,iy+dy).red();};
                 const double expected=(1-fy)*((1-fx)*value(0,0)+fx*value(1,0))+fy*((1-fx)*value(0,1)+fx*value(1,1));
-                QVERIFY2(qAbs(scene.pixelColor(sample.x,sample.y).red()-expected)<=2,"A live scale must retire native-pixel addressing");
+                // The raster paint engine interpolates in fixed point. Compare
+                // its 8-bit result to the nearest representable reference byte.
+                const bool software = window.rendererInterface()->graphicsApi()==QSGRendererInterface::Software;
+                const double reference = software ? qRound(expected) : expected;
+                const int actual = scene.pixelColor(sample.x,sample.y).red();
+                QVERIFY2(qAbs(actual-reference)<=2,qPrintable(QString("Scaled piece %1 (%2,%3) expected %4, got %5")
+                         .arg(piece).arg(sample.x).arg(sample.y).arg(expected).arg(actual)));
             }
         }else {
             const bool xTie=qAbs(samples.first().sx-std::round(samples.first().sx))<1e-7;
@@ -1786,6 +1799,19 @@ void ReaderChecks::rhiPixelSamplingTracksSplitPaperAndLiveTransforms() {
                 best=qMin(best,changed);
             }
             QVERIFY2(best==0,qPrintable(QString("Paper piece %1 changed %2 native texels after %3").arg(piece).arg(best).arg(change)));
+        }
+    }
+    if (change == "scale") {
+        parent.setScale(1);
+        QTest::qWait(60);
+        QCOMPARE(window.grabWindow(), original);
+        parent.setOpacity(0.5);
+        QTest::qWait(60);
+        const auto faded = window.grabWindow();
+        QVERIFY(!faded.isNull());
+        for (int y : {30, 50}) {
+            const double half = (255 + original.pixelColor(30, y).red()) / 2.;
+            QVERIFY(qAbs(faded.pixelColor(30, y).red() - half) <= 2);
         }
     }
 }
