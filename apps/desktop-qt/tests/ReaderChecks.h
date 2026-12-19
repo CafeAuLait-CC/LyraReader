@@ -711,6 +711,7 @@ private slots:
     void completedTileGroupsCannotPublishIntoAReplacementDocument();
     void deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop_data();
     void deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop();
+    void exactTilesPreserveLcdInkAtFractionalScenePlacement_data();
     void exactTilesPreserveLcdInkAtFractionalScenePlacement();
     void screenPixelSamplingKeepsEveryTexelAtFractionalOrigins_data();
     void screenPixelSamplingKeepsEveryTexelAtFractionalOrigins();

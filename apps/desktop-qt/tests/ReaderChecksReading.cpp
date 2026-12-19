@@ -1239,15 +1239,23 @@ void ReaderChecks::recentDocumentsAndNarrowWindowRemainKeyboardReachable() {
         if(!snapshots.isEmpty())QVERIFY(window->grabWindow().save(snapshots+"/lyrareader-welcome-narrow.png"));
     }
 
+namespace {
+// This fixture is 595 x 842 pt. At 2.5 pixels/pt an untiled page still fits
+// the reader's full-page tier. A 149% view on a 2x display uses visible
+// tiles instead (see exactTilesPreserveLcdInkAtFractionalScenePlacement).
+double untiledFixtureZoom(const QQuickWindow &window) {
+    return qMin(1.49, 2.5 / window.effectiveDevicePixelRatio());
+}
+}
+
 void ReaderChecks::settledPageRasterCoversItsScreenPixels_data() {
-        QTest::addColumn<double>("scale");
         QTest::addColumn<bool>("embedded");
-        QTest::newRow("main-149-percent")<<1.49<<false;
-        QTest::newRow("thumbnail-132-pixels")<<(132.0/595.0)<<true;
+        QTest::newRow("main-untiled") << false;
+        QTest::newRow("thumbnail-132-pixels") << true;
     }
 
 void ReaderChecks::settledPageRasterCoversItsScreenPixels() {
-        QFETCH(double,scale);QFETCH(bool,embedded);
+        QFETCH(bool,embedded);
         const auto evidencePdf=qEnvironmentVariable("LYRA_READER_RASTER_EVIDENCE_PDF");
         const auto input=evidencePdf.isEmpty()?root+"/tests/fixtures/text-page.pdf":evidencePdf;
         QFile file(input);QVERIFY(file.open(QIODevice::ReadOnly));const auto originalHash=QCryptographicHash::hash(file.readAll(),QCryptographicHash::Sha256);file.close();
@@ -1255,9 +1263,10 @@ void ReaderChecks::settledPageRasterCoversItsScreenPixels() {
         QTRY_VERIFY(reader.pageCount()>0);QTRY_COMPARE(reader.pendingCommands(),0);
         const auto size=reader.pages().first().toMap();
         const double w=size.value("width").toDouble(),h=size.value("height").toDouble();
-        if(embedded)scale=132.0/w;
         QQuickWindow window;window.setColor(Qt::white);window.resize(evidencePdf.isEmpty()?1100:1700,evidencePdf.isEmpty()?900:1350);
-        if(!embedded && !evidencePdf.isEmpty())scale=1372.0/(w*window.effectiveDevicePixelRatio());
+        const double mainZoom = evidencePdf.isEmpty() ? untiledFixtureZoom(window)
+            : 1372.0/(w*window.effectiveDevicePixelRatio());
+        const double scale = embedded ? 132.0/w : mainZoom;
         PageItem page;page.setParentItem(window.contentItem());page.setController(&reader);
         page.setPageIndex(0);page.setRasterScale(scale);page.setEmbeddedAnnotations(embedded);
         page.setSize(QSizeF(w*scale,h*scale));window.show();
@@ -1285,7 +1294,7 @@ void ReaderChecks::screenTextRasterKeepsIndependentOpaqueAndCropContracts() {
         const auto info=reader.pages().first().toMap();const double w=info.value("width").toDouble(),h=info.value("height").toDouble();
         QQuickWindow window;window.resize(1100,900);
         PageItem page;page.setParentItem(window.contentItem());page.setController(&reader);page.setPageIndex(0);
-        const double scale=1.49,density=scale*window.effectiveDevicePixelRatio();
+        const double scale=untiledFixtureZoom(window),density=scale*window.effectiveDevicePixelRatio();
         page.setRasterScale(scale);page.setSize(QSizeF(w*scale,h*scale));window.show();
         QTRY_VERIFY_WITH_TIMEOUT(page.refined() && page.texturesReady(),10000);QVERIFY(page.screenText());
         const auto display=reader.cachedPage(0,density,false,true);QVERIFY(!display.isNull());
@@ -1293,6 +1302,17 @@ void ReaderChecks::screenTextRasterKeepsIndependentOpaqueAndCropContracts() {
         const auto gray=reader.renderSource()->crop(0,region,density,false,false,&error);
         const auto lcd=reader.renderSource()->crop(0,region,density,false,false,&error,nullptr,true);
         QVERIFY2(error.isEmpty(),qPrintable(error));QCOMPARE(display,lcd);QCOMPARE(display.size(),gray.size());
+        QCOMPARE(display.size(), QSize(qCeil(w*density),qCeil(h*density)));
+        // The same physical request as the tiled case must not be mislabeled
+        // as LCD coverage if the single-image Rust crop hits the byte cap.
+        constexpr double dense = 1.49 * 2;
+        double actual = 0;
+        const auto reduced = reader.renderSource()->crop(0,region,dense,false,false,&error,&actual,true);
+        QVERIFY2(!reduced.isNull(),qPrintable(error));
+        QVERIFY(actual>0 && actual<dense);
+        const auto reducedGray = reader.renderSource()->crop(0,region,dense,false,false,&error);
+        QVERIFY2(!reducedGray.isNull(),qPrintable(error));
+        QCOMPARE(reduced,reducedGray);
         int subpixels=0;
         for(int y=0;y<gray.height();++y)for(int x=0;x<gray.width();++x) {
             const auto g=gray.pixelColor(x,y),d=display.pixelColor(x,y);
@@ -1383,7 +1403,7 @@ void ReaderChecks::settledPageKeepsNativeRasterPixels() {
         QTRY_VERIFY(reader.pageCount()==1 && !reader.loading() && !reader.pendingCommands());
         const auto info=reader.pages().first().toMap();const double w=info.value("width").toDouble(),h=info.value("height").toDouble();
         QQuickWindow window;window.setColor(Qt::white);window.resize(1100,900);
-        const double scale=1.49,density=scale*window.effectiveDevicePixelRatio();
+        const double scale=untiledFixtureZoom(window),density=scale*window.effectiveDevicePixelRatio();
         PageItem page;page.setParentItem(window.contentItem());page.setController(&reader);page.setPageIndex(0);
         page.setRasterScale(scale);page.setSize(QSizeF(w*scale,h*scale));window.show();
         QTRY_VERIFY_WITH_TIMEOUT(page.refined() && page.texturesReady(),10000);

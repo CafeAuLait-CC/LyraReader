@@ -1475,7 +1475,15 @@ void ReaderChecks::renderTraceRecordsAdmittedTexturesInsteadOfCpuReadiness() {
         const auto mark=capture.mark();pressure.reset();QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady(),10000);
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[](const QJsonObject &r){return r.value("kind")=="frame" && r.value("stage")=="scene-queued" && r.value("page_quads").toInt()>0 && r.value("anchor_source")!="none";}),10000);
         QVERIFY(settleRasterWork(reader));const auto completed=RasterJobs::statistics().value("completed");window->update();QTest::qWait(150);QCOMPARE(RasterJobs::statistics().value("completed"),completed);
-        const double smaller=std::floor(.5*window->effectiveDevicePixelRatio()*8)/8;reader->requestPage(0,smaller);QTRY_VERIFY_WITH_TIMEOUT(!reader->cachedPage(0,smaller).isNull(),10000);QVERIFY(settleRasterWork(reader));
+        // Preload the same exact-density, screen-text key that the page will
+        // request. Otherwise a delayed replacement can retag the old preview
+        // before texture admission is tested, especially after tiled zoom.
+        const double smaller = .5 * window->effectiveDevicePixelRatio();
+        const auto consumer = quintptr(&capture);
+        reader->requestPageForConsumer(consumer,0,smaller,false,true);
+        QTRY_VERIFY_WITH_TIMEOUT(!reader->cachedPage(0,smaller,false,true).isNull(),10000);
+        reader->clearRasterDemand(consumer);
+        QVERIFY(settleRasterWork(reader));
         const auto used=RenderBudget::statistics().value("textureBytes").toLongLong();pressure=RenderBudget::reserve(RenderBudget::Kind::Texture,RenderBudget::textureLimit-used);QVERIFY(pressure);const auto retainedMark=capture.mark();const auto oldScene=page->sceneTraceSnapshot();QVERIFY(!oldScene.quads.isEmpty());const auto oldRole=oldScene.quads.first().source;const auto expectedRole=oldRole==QStringLiteral("page-raster")?QStringLiteral("previous-raster"):oldRole;QVERIFY(expectedRole==QStringLiteral("previous-raster") || expectedRole==QStringLiteral("preview") || expectedRole==QStringLiteral("history"));readerSurfaceForTest(window)->setProperty("fitting",false);readerSurfaceForTest(window)->setProperty("zoom",.5);QTRY_VERIFY_WITH_TIMEOUT(page->refined() && !page->texturesReady(),10000);
         QTest::qWait(100);capture.drain();for(auto it=capture.records.crbegin();it!=capture.records.crend();++it)if(it->value("kind")=="content"){qInfo()<<"Retained texture source after failed replacement:"<<it->value("anchor_source").toString();break;}
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(retainedMark,[&](const QJsonObject &r){if(r.value("kind")!="content" || r.value("anchor_source").toString()!=expectedRole || r.value("page_quads").toInt()<=0 || r.value("sharp").toBool())return false;for(const auto &p:r.value("page_sources").toArray())for(const auto &q:p.toObject().value("quads").toArray())if(q.toObject().value("source").toString()==expectedRole && q.toObject().value("retained_after_rejection").toBool())return true;return false;}),3000);pressure.reset();QTRY_VERIFY_WITH_TIMEOUT(page->texturesReady(),10000);
