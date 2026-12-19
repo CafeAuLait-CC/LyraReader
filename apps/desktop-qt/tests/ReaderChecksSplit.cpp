@@ -497,6 +497,16 @@ void ReaderChecks::readerCloseKeysUseTheActivePaneAndProtectDirtyTabs() {
     ReadingPreferenceGuard preferences;QTemporaryDir scratch;QVERIFY(scratch.isValid());
     const auto left=scratch.filePath("keys-primary.pdf"),right=scratch.filePath("keys-secondary.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",left));QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",right));
     ReaderWindowFactory windows;QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *primary=readerSurfaceForTest(window);auto *first=paneSession(primary);first->openFile(QUrl::fromLocalFile(left));auto *a=first->activeReader();QTRY_VERIFY(a->pageCount()==1 && !a->pendingCommands());
+    // Opening the file finishes before the restored viewport and paper plan.
+    // Wait for admission, then request the split exactly once.
+    QVERIFY(settleReaderViewport(window,primary));
+    auto splitBlockReason=[&] {
+        QVariant reason;
+        if(!QMetaObject::invokeMethod(primary,"splitUiBlockReason",Q_RETURN_ARG(QVariant,reason)))
+            return QString("Unable to query split readiness");
+        return reason.toString();
+    };
+    QTRY_COMPARE(splitBlockReason(),QString{});
     QVERIFY(currentWindowSplit(window));QPointer<QObject> secondary=secondarySurface(window);auto *second=paneSession(secondary);QVERIFY(second);second->openFile(QUrl::fromLocalFile(right));QPointer<ReaderController> b(second->activeReader());QTRY_VERIFY(b->pageCount()==3 && !b->pendingCommands());
     primary->setProperty("reduceMotion",true);secondary->setProperty("reduceMotion",true);
     QVERIFY(QMetaObject::invokeMethod(primary,"setSecondaryRow",Q_ARG(QVariant,"export"),Q_ARG(QVariant,false)));QVERIFY(QMetaObject::invokeMethod(secondary,"setSecondaryRow",Q_ARG(QVariant,"annotate"),Q_ARG(QVariant,false)));

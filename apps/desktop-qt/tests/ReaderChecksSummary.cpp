@@ -826,8 +826,13 @@ void ReaderChecks::ownedSummaryControllerDestructionCancelsTransportAndReleasesT
             owner->cancelDocumentSummaryReview();QTRY_COMPARE(owner->pendingCommands(),0);
             owner->submit("document_discard");QTRY_COMPARE(owner->pendingCommands(),0);QVERIFY(!owner->hasUnsavedChanges());
         }
+        // Closing the socket precedes archiving the partial reply and releasing
+        // the analysis lock. Observe retirement from a surviving reader.
+        ReaderController reopened;
+        QSignalSpy retired(&reopened,&ReaderController::summaryHistoryChanged);
         owner.reset();QTRY_COMPARE(server.activeConnections(),0);
-        ReaderController reopened;reopened.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reopened.pageCount(),1);QTRY_COMPARE(reopened.pendingCommands(),0);
+        if(!changeRevision)QTRY_VERIFY(!retired.isEmpty());
+        reopened.openFile(QUrl::fromLocalFile(path));QTRY_COMPARE(reopened.pageCount(),1);QTRY_COMPARE(reopened.pendingCommands(),0);
         reopened.prepareDocumentSummary(request,reading);QTRY_COMPARE(reopened.pendingCommands(),0);
         QVERIFY(reopened.ownsDocumentSummary(reopened.aiState().value("plan").toMap()));QCOMPARE(server.requests.size(),1);
         reopened.cancelDocumentSummaryReview();QTRY_COMPARE(reopened.pendingCommands(),0);

@@ -47,6 +47,14 @@ void ReaderChecks::wordSelectionAndCursorRespectMargins() {
     const auto selection=[&]{return selectionObject(pane->property("selection"));};
     QTRY_COMPARE(selection().value("start").toInt(),int(first-chars.cbegin()));
     QCOMPARE(selection().value("end").toInt(),int(first-chars.cbegin())+4);
+    // Exercise the page grab directly, before any popup can own the pointer.
+    const auto expected=selection();
+    QTest::mouseMove(window,margin);
+    QTRY_COMPARE(pointer->property("cursorShape").toInt(),int(Qt::ArrowCursor));
+    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,margin);
+    QTRY_VERIFY(selection().isEmpty());
+    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,word);
+    QTRY_COMPARE(selection(),expected);
     auto *menu=window->findChild<QObject *>("selectionContextMenu");
     auto *copy=window->findChild<QQuickItem *>("copySelectionAction");
     auto *bookmark=window->findChild<QQuickItem *>("bookmarkHereAction");
@@ -56,17 +64,14 @@ void ReaderChecks::wordSelectionAndCursorRespectMargins() {
     QTRY_VERIFY(copy->isVisible());
     QVERIFY(!bookmark->isVisible());
     QVERIFY(QMetaObject::invokeMethod(menu,"close"));
+    QTRY_VERIFY(!menu->property("visible").toBool());
     QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,margin);
     QTRY_VERIFY(menu->property("visible").toBool());
     QTRY_VERIFY(bookmark->isVisible());
     QVERIFY(!copy->isVisible());
     QVERIFY(QMetaObject::invokeMethod(menu,"close"));
-    QTest::mouseMove(window,margin);
-    QTRY_COMPARE(pointer->property("cursorShape").toInt(),int(Qt::ArrowCursor));
-    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,margin);
-    QTRY_VERIFY(selection().isEmpty());
-    QTest::mouseDClick(window,Qt::LeftButton,Qt::NoModifier,word);
-    QTRY_VERIFY(!selection().isEmpty());
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QCOMPARE(selection(),expected);
     const auto range=selection();
     QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,word);
     auto *add=window->findChild<QQuickItem *>("addSelectionNoteAction");
