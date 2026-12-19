@@ -789,6 +789,10 @@ void ReaderChecks::navigationKeysBelongToTheFocusedReaderInsteadOfTransientAnces
         QTest::keyClick(window,Qt::Key_End,Qt::ControlModifier);QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),2);
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"focusReadingView"));
         QTest::keyClick(window,Qt::Key_Left,Qt::AltModifier);QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),6);QVERIFY(readerSurfaceForTest(window)->property("canGoForward").toBool());
+        QTest::keyClick(window, Qt::Key_BracketRight, Qt::ControlModifier);
+        QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(), 2);
+        QTest::keyClick(window, Qt::Key_BracketLeft, Qt::ControlModifier);
+        QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(), 6);
         QQuickWindow auxiliary;auxiliary.setTransientParent(window);auxiliary.setFlag(Qt::Dialog);auxiliary.show();auxiliary.requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),&auxiliary);QVERIFY(!navigation->keyboardFocus());
         QTest::keyClick(&auxiliary,Qt::Key_Right,Qt::AltModifier);QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),6);QVERIFY(readerSurfaceForTest(window)->property("canGoForward").toBool());
         QTest::keyClick(&auxiliary,Qt::Key_PageDown);QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),6);
