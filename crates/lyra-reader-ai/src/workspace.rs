@@ -628,21 +628,44 @@ impl ReadingWorkspace {
 }
 
 fn note_title(content: &str, fallback: &str) -> String {
-    let line = content.lines().map(str::trim).find(|line| {
-        !line.is_empty()
-            && !matches!(
-                line.trim_start_matches('#').trim(),
-                "Overview" | "Key ideas" | "By section"
-            )
-    });
-    match line {
-        Some(line) => line
-            .trim_start_matches(['#', '-', ' '])
-            .chars()
-            .take(80)
-            .collect(),
-        None => fallback.to_string(),
+    let mut closer = None;
+    let mut equation = None;
+    let short = |line: &str| line.chars().take(80).collect::<String>();
+    for line in content
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if let Some(end) = closer {
+            if line.as_bytes() == end {
+                closer = None;
+            } else {
+                equation.get_or_insert(line);
+            }
+            continue;
+        }
+        if let Some(end) = crate::math::inline::display_closer(line) {
+            closer = Some(end);
+            continue;
+        }
+        if matches!(
+            line.trim_start_matches('#').trim(),
+            "Overview" | "Key ideas" | "By section"
+        ) {
+            continue;
+        }
+        let title = line.trim_start_matches(['#', '-', ' ']);
+        if !title.is_empty() {
+            return short(title);
+        }
     }
+    // An equation alone should not turn a meaningful source title into "$$".
+    if let Some(body) = equation
+        && (fallback.trim().is_empty() || closer.is_some())
+    {
+        return short(body);
+    }
+    fallback.to_string()
 }
 
 pub fn document_fingerprint(path: &str) -> Result<String, String> {
@@ -1348,6 +1371,76 @@ mod tests {
         note.source_hash.clear();
         assert!(!workspace.note_source(&note, 1).can_locate_document);
     }
+
+    #[test]
+    fn equation_first_notes_prefer_prose_without_changing_saved_content() {
+        for (content, expected) in [
+            (
+                "## Overview\r\n\r\n$$\r\nx^2\r\n$$\r\n\r\nA useful result",
+                "A useful result",
+            ),
+            (
+                "\\[\n\\frac{a}{b}\n\\]\n## Key ideas\n- 中文标题",
+                "中文标题",
+            ),
+            ("$$\nx_i\n$$\n\\[\ny_i\n\\]", "Source title"),
+            ("$12 spent on paper\n$$\nx^2\n$$", "$12 spent on paper"),
+            ("The value $x$ is known.", "The value $x$ is known."),
+        ] {
+            let mut workspace = ReadingWorkspace::default();
+            let mut record = source();
+            record.content = content.into();
+            record.title = "Source title".into();
+            let mut saved = workspace.keep(record.clone(), "note:1".into()).unwrap();
+            assert_eq!(saved.title, expected);
+            assert_eq!(saved.content, content);
+            saved.title = "My own title".into();
+            let edited = workspace.put(saved).unwrap();
+            assert_eq!(workspace.keep(record, "note:2".into()).unwrap(), edited);
+        }
+    }
+
+    #[test]
+    fn imported_equation_title_survives_reopen_and_does_not_replace_manual_edits() {
+        let mut workspace = ReadingWorkspace::default();
+        workspace.bind_source("current".into());
+        let first = "$$\nx^2\n$$\n\n## First result";
+        workspace
+            .import_interleaf(vec![interleaf(first, 1)])
+            .unwrap();
+        let mut restored = ReadingWorkspace::decode(&workspace.encode().unwrap()).unwrap();
+        let mut note = restored.notes("", true).pop().unwrap();
+        assert_eq!(note.title, "First result");
+        assert_eq!(note.content, first);
+        note.title = "Manual title".into();
+        restored.put(note).unwrap();
+        restored
+            .import_interleaf(vec![interleaf("$$\ny\n$$\nNext result", 2)])
+            .unwrap();
+        let saved = restored.notes("", true).pop().unwrap();
+        assert_eq!(saved.title, "Manual title");
+        assert_eq!(saved.content, first);
+    }
+
+    #[test]
+    fn title_keeps_untitled_or_unfinished_math_useful() {
+        assert_eq!(note_title("$$\nx + y\n$$", ""), "x + y");
+        assert_eq!(
+            note_title("\\[\nAn unfinished line", "Fallback"),
+            "An unfinished line"
+        );
+        assert_eq!(note_title("$$\n$$", "Fallback"), "Fallback");
+        assert_eq!(
+            note_title("$$\na\n$$\n\\[\nb\n\\]\n# Results", ""),
+            "Results"
+        );
+        let text = "例".repeat(100);
+        assert_eq!(
+            note_title(&format!("$$\nx\n$$\n{text}"), ""),
+            "例".repeat(80)
+        );
+    }
+
     #[test]
     fn keeping_twice_preserves_edits_and_thoughts() {
         let mut w = ReadingWorkspace::default();
