@@ -87,6 +87,12 @@ impl Delimiter {
     }
 }
 
+/// Recognize a standalone display opener without parsing the equation body.
+pub(crate) fn display_closer(line: &str) -> Option<&'static [u8]> {
+    let (delimiter, length) = Delimiter::start(line.as_bytes())?;
+    (delimiter.display() && length == line.len()).then(|| delimiter.end())
+}
+
 pub fn formulas(text: &str) -> Vec<Formula> {
     let bytes = text.as_bytes();
     let mut output = Vec::new();
