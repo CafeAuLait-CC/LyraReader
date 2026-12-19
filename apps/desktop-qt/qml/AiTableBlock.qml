@@ -72,7 +72,10 @@ AiHorizontalReadingView {
                     Keys.onShortcutOverride: function(event) {if(table.renderer && typeof table.renderer.readingShortcut === "function")table.renderer.readingShortcut(event);}
                     Keys.onPressed: function(event) {
                         if (table.renderer && typeof table.renderer.readingMenuKey === "function" && table.renderer.readingMenuKey(cell,event)) return;
-                        if (table.renderer) table.renderer.cursorKey(cell, event);
+                        if (table.renderer) {
+                            table.renderer.cursorKey(cell, event, cell.cellData);
+                            if (event.accepted) return;
+                        }
                         if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home,
                              Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown].indexOf(event.key) >= 0) {
                             const owner = app.currentReader;
