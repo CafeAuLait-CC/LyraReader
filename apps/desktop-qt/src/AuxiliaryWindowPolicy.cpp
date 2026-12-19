@@ -69,9 +69,10 @@ bool AuxiliaryWindowPolicy::prepare(QWindow *window,QWindow *owner,const QVarian
     if(size.isEmpty())return false;
     cancelPresentation();
     disconnect(m_ownerVisibility);disconnect(m_ownerDestroyed);
+    disconnect(m_screenChanged);disconnect(m_availableChanged);
     m_window=window;m_owner=owner;
     m_preferredSize=preference;
-    m_initialSize=size;
+    m_appliedSize=size;
     // Set the relationship and type before show/map, including on Wayland. No fixed size,
     // topmost/layer-shell hint or compositor-specific layout command is used.
     window->setFlags(Qt::Dialog|Qt::WindowTitleHint|Qt::WindowSystemMenuHint|Qt::WindowCloseButtonHint);
@@ -103,6 +104,8 @@ bool AuxiliaryWindowPolicy::prepare(QWindow *window,QWindow *owner,const QVarian
         window->setPosition(bounded(x,centered.x(),available.left(),available.right()-size.width()+1,xOk),
                             bounded(y,centered.y(),available.top(),available.bottom()-size.height()+1,yOk));
     }
+    m_screenChanged=connect(window,&QWindow::screenChanged,this,&AuxiliaryWindowPolicy::observeScreen);
+    observeScreen(screen);
     m_ownerVisibility=connect(owner,&QWindow::visibleChanged,this,[this](bool visible) {
         if(visible)return;
         cancelPresentation();
@@ -152,14 +155,51 @@ void AuxiliaryWindowPolicy::showPreparedWindow() {
     if(window && window->isVisible())window->requestActivate();
 }
 
-QVariantMap AuxiliaryWindowPolicy::geometry() const {
-    if(!m_window)return {};
+void AuxiliaryWindowPolicy::observeScreen(QScreen *screen) {
+    disconnect(m_availableChanged);
+    ++m_screenEpoch;
+    if(!screen)return;
+    m_availableChanged=connect(screen,&QScreen::availableGeometryChanged,this,&AuxiliaryWindowPolicy::scheduleScreenFit);
+    scheduleScreenFit();
+}
+
+void AuxiliaryWindowPolicy::scheduleScreenFit() {
+    const auto epoch=++m_screenEpoch;
+    if(!m_window || m_window->visibility()!=QWindow::Windowed)return;
+    // Output entry can precede a Wayland configure carrying the old size.
+    // Let that exchange settle and respect any intervening manual resize.
+    const auto size=m_window->size();
+    QTimer::singleShot(100,this,[this,epoch,size] {
+        if(epoch!=m_screenEpoch || !m_window || m_window->size()!=size)return;
+        if(auto *screen=m_window->screen())fitVisibleWindow(screen->availableGeometry());
+    });
+}
+
+void AuxiliaryWindowPolicy::fitVisibleWindow(const QRect &available) {
+    if(!m_window || m_window->visibility()!=QWindow::Windowed || !available.isValid())return;
+    const auto current=m_window->size();
+    if(current.width()<=available.width() && current.height()<=available.height())return;
+    // Only shrink on an output change. Do not keep enforcing a size as the
+    // user resizes or tiles the dialog, or reposition a Wayland surface.
+    m_preferredSize=preferredWindowSize();
+    m_appliedSize=fitToAvailable(current,available);
+    m_window->setMinimumSize(m_appliedSize.boundedTo({360,280}));
+    m_window->resize(m_appliedSize);
+}
+
+QSize AuxiliaryWindowPolicy::preferredWindowSize() const {
     const auto current=m_window->size();
     // A smaller output can constrain either axis without changing the user's
-    // preferred size. Save each axis only when it moved from its opening size.
-    const int width=current.width()==m_initialSize.width() ? m_preferredSize.width() : current.width();
-    const int height=current.height()==m_initialSize.height() ? m_preferredSize.height() : current.height();
-    QVariantMap value{{QStringLiteral("width"),width},{QStringLiteral("height"),height}};
+    // preferred size. Save each axis only when it moved from the last fitted size.
+    const int width=current.width()==m_appliedSize.width() ? m_preferredSize.width() : current.width();
+    const int height=current.height()==m_appliedSize.height() ? m_preferredSize.height() : current.height();
+    return {width,height};
+}
+
+QVariantMap AuxiliaryWindowPolicy::geometry() const {
+    if(!m_window)return {};
+    const auto preferred=preferredWindowSize();
+    QVariantMap value{{QStringLiteral("width"),preferred.width()},{QStringLiteral("height"),preferred.height()}};
     if(!isWayland()) {
         value.insert(QStringLiteral("x"),m_window->x());value.insert(QStringLiteral("y"),m_window->y());
     }
