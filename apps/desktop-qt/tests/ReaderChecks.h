@@ -116,6 +116,8 @@ private slots:
     void contentDraftAppliesBeforeAnInactiveTabIsReordered();
     void qmlPreferencesPersistAsValuesAcrossAProcessRestart();
     void nativePageCacheBudgetValidatesPersistsAndProtectsConcurrentDrafts();
+    void performancePanelMeasuresOnlyAttachedWindows();
+    void performancePanelUsesTheReaderDrawerAndKeyboard();
     void readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode_data();
     void readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode();
     void readerCloseKeysUseTheActivePaneAndProtectDirtyTabs();

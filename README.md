@@ -151,6 +151,11 @@ The command line accepts multiple paths too. Use `--` before a path starting wit
 over the optional Qt D-Bus FileManager1 interface. When that interface is unavailable,
 or the PDF has moved, the reader opens its containing folder if it still exists.
 
+Open **View → Show Performance Panel** (Ctrl+Alt+P) in a reader to see frame queue
+intervals for its window, raster activity and shared cache budgets. The last 120
+intervals include idle gaps and panel updates. They do not measure display refresh
+or GPU time. The overlapping cache budgets do not represent total memory use.
+
 CI builds Qt 6.8.3 and 6.10.2 once each, then runs focused checks, six QtTest function
 shards (including every data row), and disposable-install/icon/parser checks in parallel.
 Checksummed runtime artifacts avoid rebuilding in test jobs; compiler and CMake caches

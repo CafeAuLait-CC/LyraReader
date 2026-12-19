@@ -55,6 +55,7 @@ endif()
 add_library(lyrareader_shell STATIC src/ReadingScrollMemory.cpp src/ReadingScrollMemory.h src/ReadingMarkdown.cpp src/ReadingMarkdown.h src/ReadingSourceHighlight.cpp src/ReadingSourceHighlight.h src/ReadingTextGeometry.cpp src/ReadingTextGeometry.h src/WheelPolicy.cpp src/WheelPolicy.h src/QuitCoordinator.cpp src/QuitCoordinator.h src/SignatureArtwork.cpp src/SignatureArtwork.h src/DisplayCalibration.cpp src/DisplayCalibration.h src/AuxiliaryWindowPolicy.cpp src/AuxiliaryWindowPolicy.h src/ReaderController.cpp src/ReaderController.h src/ReaderAi.cpp src/ReaderSummary.cpp src/ReaderSummaryBatch.cpp src/ReaderTranslation.cpp src/ReaderPassages.cpp src/ReaderSelection.cpp src/SelectionGrabber.h src/PageItem.cpp src/PageItem.h src/CropItem.cpp src/CropItem.h src/WorkspaceController.cpp src/WorkspaceController.h src/CredentialStore.cpp src/CredentialStore.h src/AnnotationOverlay.cpp src/AnnotationOverlay.h src/PaperAppearance.cpp src/PaperAppearance.h src/PdfPrintJob.cpp src/PdfPrintJob.h src/RasterCache.cpp src/RasterCache.h src/RasterJobs.cpp src/RasterJobs.h src/RenderBudget.cpp src/RenderBudget.h src/BudgetedTexture.cpp src/BudgetedTexture.h src/NativeRaster.cpp src/NativeRaster.h src/PreviewController.cpp src/PreviewController.h)
 target_sources(lyrareader_shell PRIVATE src/AnnotationPassageText.cpp src/AnnotationPassageText.h)
 target_sources(lyrareader_shell PRIVATE src/OutlineSidebarModel.cpp src/OutlineSidebarModel.h)
+target_sources(lyrareader_shell PRIVATE src/ReadingPerformance.cpp src/ReadingPerformance.h)
 target_sources(lyrareader_shell PRIVATE src/ReadingTargets.cpp src/ReadingTargets.h)
 target_sources(lyrareader_shell PRIVATE src/ChatGptAccounts.cpp src/ChatGptAccounts.h)
 target_sources(lyrareader_shell PRIVATE src/ReadingTermController.cpp src/ReadingTermController.h)
@@ -102,7 +103,7 @@ list(APPEND LYRA_READER_QML_FILES qml/ExternalDocumentReload.qml qml/PDFPassword
 list(APPEND LYRA_READER_QML_FILES qml/RealSpinBox.qml)
 list(APPEND LYRA_READER_QML_FILES qml/LyraMenu.qml qml/LyraMenuItem.qml qml/LyraMenuSeparator.qml)
 list(APPEND LYRA_READER_QML_FILES qml/PageBookmarkFlag.qml qml/TranslationChip.qml qml/TranslationTextRegion.qml qml/TranslationPlacement.js)
-list(APPEND LYRA_READER_QML_FILES qml/ReadingPointingHand.qml)
+list(APPEND LYRA_READER_QML_FILES qml/ReadingPointingHand.qml qml/PerformancePanel.qml)
 list(APPEND LYRA_READER_QML_FILES qml/ReadingWheelHandler.qml qml/PanelWheelHandler.qml qml/SlidingPanel.qml qml/HomeDocumentGlyph.qml qml/LyraReadingSegmentedPicker.qml qml/ReadingPrimaryButton.qml qml/ReadingTextField.qml qml/ReadingNotice.qml)
 foreach(ICON_PATH IN LISTS LYRA_READER_ICONS)
     file(RELATIVE_PATH ICON_RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}" "${ICON_PATH}")
@@ -168,6 +169,7 @@ if(BUILD_TESTING)
     add_library(lyrareader_checks_objects OBJECT
         tests/ReaderChecks.cpp tests/ReaderChecks.h
         tests/ReaderChecksFixtures.h tests/ReaderChecksSupport.h tests/ReaderChecksSupport.cpp tests/ReaderChecksFileManager.cpp
+        tests/ReaderChecksPerformance.cpp
         tests/ReaderChecksWindow.cpp tests/ReaderChecksSplit.cpp tests/ReaderChecksReading.cpp tests/ReaderChecksSelection.cpp
         tests/ReaderChecksAnnotations.cpp tests/ReaderChecksAi.cpp
         tests/ReaderChecksSummary.cpp tests/ReaderChecksTranslation.cpp

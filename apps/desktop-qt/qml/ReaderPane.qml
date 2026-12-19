@@ -79,6 +79,7 @@ Page {
         const layer=readerDismissals[readerDismissals.length-1];
         if(layer==="search"){closeSearch();return true;}
         if(layer==="overview"){overviewVisible=false;focusReadingView();return true;}
+        if(layer==="performance"){hidePerformancePanel();return true;}
         if(layer==="assistant"){showAiPanel(false);return true;}
         if(layer.startsWith("row:")) {
             if(secondaryRow==="annotate" || secondaryRow==="fill") {
@@ -154,6 +155,31 @@ Page {
     property string sidebarTab: "thumbnails"
     property string aiPanelMode:"assistant"
     property bool aiPanelVisible: false
+    property bool performancePanelVisible: false
+    readonly property bool rightDrawerVisible: performancePanelVisible || (aiPanelVisible && !assistantDetached)
+    function hidePerformancePanel() {
+        performancePanelVisible = false;
+        focusReadingView();
+    }
+    function showPerformancePanel() {
+        if (!currentReader.pageCount || retiring) return;
+        if (placedTextController.deferAction(function() { root.showPerformancePanel(); })) return;
+        if (secondaryRow === "edit" && contentController.deferAction({kind:"performance"})) return;
+        if (!assistantDetached && aiPanelVisible && assistantNeedsVisibleUi) {
+            operationStatus = qsTr("Finish the current Lyra review before opening Performance.");
+            return;
+        }
+        setFocusReadingMode(false);
+        if (secondaryRow === "edit" || secondaryRow === "fill") setSecondaryRow("", true);
+        if (!assistantDetached && aiPanelVisible) showAiPanel(false);
+        overviewVisible = false;
+        if (width < 1200) searchVisible = false;
+        performancePanelVisible = true;
+    }
+    onPerformancePanelVisibleChanged: {
+        trackReaderLayer("performance", performancePanelVisible);
+        if (performancePanelVisible) aiDrawer.showPerformance = true;
+    }
     property bool assistantDetached: false
     property bool assistantRelocating: false
     readonly property alias assistantSurface: aiPanelContents
@@ -301,9 +327,17 @@ Page {
             item=item.parent;
         }
     }
-    onAssistantDetachedChanged:trackReaderLayer("assistant",aiPanelVisible && !assistantDetached)
+    function syncAssistantDrawer() {
+        const inDrawer = aiPanelVisible && !assistantDetached;
+        if (inDrawer) {
+            performancePanelVisible = false;
+            aiDrawer.showPerformance = false;
+        }
+        trackReaderLayer("assistant", inDrawer);
+    }
+    onAssistantDetachedChanged: syncAssistantDrawer()
     onAiPanelVisibleChanged: {
-        trackReaderLayer("assistant",aiPanelVisible && !assistantDetached);
+        syncAssistantDrawer();
         if (!aiPanelVisible) {
         if(assistantDetached && !assistantRelocating && splitHost) {
             splitHost.closeLyraSplit(false);
@@ -421,8 +455,14 @@ Page {
         aiPanelVisible = show;
         if (show && !assistantDetached && !assistantRelocating && width < 1200) searchVisible = false;
     }
-    onSearchVisibleChanged: {trackReaderLayer("search",searchVisible);if (!assistantDetached && searchVisible && width < 1200) aiPanelVisible = false;}
-    onWidthChanged: if (!assistantDetached && width < 1200 && aiPanelVisible && searchVisible) searchVisible = false
+    onSearchVisibleChanged: {
+        trackReaderLayer("search",searchVisible);
+        if (searchVisible && width < 1200) {
+            performancePanelVisible = false;
+            if (!assistantDetached) aiPanelVisible = false;
+        }
+    }
+    onWidthChanged: if (width < 1200 && rightDrawerVisible && searchVisible) searchVisible = false
     function resizeAiPanel(value, save) {
         aiPanelWidth = Math.max(280, Math.min(520, value));
         if (save && session) session.setPreference("aiPanelWidth", aiPanelWidth);
@@ -462,7 +502,10 @@ Page {
         }
         annotationToolsVisible=secondaryRow==="annotate";
         if (secondaryRow!=="fill") {clearFillTool();formToolActive=false;}
-        if (secondaryRow==="edit" || secondaryRow==="fill") aiPanelVisible=false;
+        if (secondaryRow==="edit" || secondaryRow==="fill") {
+            aiPanelVisible=false;
+            performancePanelVisible=false;
+        }
         if (secondaryRow!=="annotate" && secondaryRow!=="fill") {cancelErase();annotationTool="select";}
         if (secondaryRow==="edit") {overviewVisible=false;textViewVisible=false;contentController.reload();}
         else if (secondaryRow==="fill") currentReader.submit("forms");
@@ -495,7 +538,7 @@ Page {
         session.showHome();
         if(session.activeIndex!==-1)return;
         setSecondaryRow("",true);
-        aiPanelVisible=false;overviewVisible=false;textViewVisible=false;
+        aiPanelVisible=false;performancePanelVisible=false;overviewVisible=false;textViewVisible=false;
         closeSearch();
     }
     signal tabReorderFinished(var owner)
@@ -804,6 +847,7 @@ Page {
     onAppearanceChanged: if (session)
         session.setPreference("appearance", appearance)
     onCurrentReaderChanged: {
+        if (!currentReader || !currentReader.pageCount) performancePanelVisible = false;
         copyingObject=null;
         if(retiring)return;
         if(passwordDialog){passwordDialog.dismiss();Qt.callLater(passwordDialog.showForCurrent);}
@@ -1338,7 +1382,10 @@ Page {
     }
     function showSidebar(tab) {
         if (tab === "ai") { showAiPanel(true); return; }
-        if (!assistantDetached && width < 1100) aiPanelVisible = false;
+        if (width < 1100) {
+            if (!assistantDetached) aiPanelVisible = false;
+            performancePanelVisible = false;
+        }
         sidebarTab = tab;
         sidebarVisible = true;
         overviewVisible = false;
@@ -2858,6 +2905,18 @@ Page {
         onTriggered: root.toggleFocusReadingMode()
     }
     Action {
+        id: performanceAction
+        objectName: "performanceAction"
+        text: root.performancePanelVisible ? qsTr("Hide Performance Panel") : qsTr("Show Performance Panel")
+        shortcut: root.readerKeyboardEnabled ? "Ctrl+Alt+P" : ""
+        enabled: root.currentReader.pageCount > 0
+        onTriggered: {
+            root.setFocusReadingMode(false);
+            if (root.performancePanelVisible) root.hidePerformancePanel();
+            else root.showPerformancePanel();
+        }
+    }
+    Action {
         id: focusModeBorderAction
         objectName: "focusModeBorderAction"
         text: qsTr("Show Focus Mode Border")
@@ -3200,6 +3259,7 @@ Page {
             title: qsTr("&View")
             MenuItem { objectName: "focusModeMenuItem"; action: focusModeAction }
             MenuItem { action: focusModeBorderAction }
+            MenuItem { action: performanceAction }
             MenuItem {
                 objectName: "splitDocumentMenuItem"
                 action: Action {
@@ -3409,7 +3469,7 @@ Page {
                 objectName: "leftSidebarDrawer"
                 leading: true
                 reduceMotion: root.immediatePanelLayout
-                expanded: !root.focusReadingMode && root.sidebarVisible && currentReader.pageCount > 0 && !(root.searchVisible && root.width < 950) && !(((root.aiPanelVisible && !root.assistantDetached) || root.editInspectorVisible || root.fillInspectorVisible) && root.width < 1100)
+                expanded: !root.focusReadingMode && root.sidebarVisible && currentReader.pageCount > 0 && !(root.searchVisible && root.width < 950) && !((root.rightDrawerVisible || root.editInspectorVisible || root.fillInspectorVisible) && root.width < 1100)
                 panelWidth: root.width < 850 ? 211 : 251
                 ReaderSidebar {
                     objectName: "readerSidebar"
@@ -3502,7 +3562,9 @@ Page {
                 id: aiDrawer
                 objectName: "aiSidebarDrawer"
                 reduceMotion: root.immediatePanelLayout || root.assistantRelocating
-                expanded: !root.assistantDetached && !root.focusReadingMode && root.aiPanelVisible && currentReader.pageCount > 0
+                // Retain the outgoing surface while the drawer slides closed.
+                property bool showPerformance: false
+                expanded: !root.focusReadingMode && root.rightDrawerVisible && currentReader.pageCount > 0
                 panelWidth: Math.min(root.aiPanelWidth, Math.min(520, Math.max(280, root.width - 360)))
                 Pane {
                     id: aiDock
@@ -3513,6 +3575,7 @@ Page {
                     background: Rectangle { color: theme.sidebarBg }
                     ColumnLayout {
                         id: aiPanelContents
+                        visible: root.assistantDetached || !aiDrawer.showPerformance
                         objectName: "assistantSurface"
                         anchors.fill: parent
                         spacing: 0
@@ -3574,6 +3637,11 @@ Page {
                             onDismissed: aiContent.dismissNotice()
                         }
                     }
+                    Loader {
+                        anchors.fill: parent
+                        active: aiDrawer.showPerformance && aiDrawer.visible
+                        sourceComponent: PerformancePanel { app: root }
+                    }
                     Rectangle {
                         width: 1; height: parent.height; color: theme.separator
                     }
@@ -3583,7 +3651,9 @@ Page {
                         width: 6; height: parent.height
                         cursorShape: Qt.SizeHorCursor
                         activeFocusOnTab: true
-                        Accessible.name: qsTr("Resize AI panel; Left widens, Right narrows")
+                        Accessible.name: aiDrawer.showPerformance
+                            ? qsTr("Resize performance panel; Left widens, Right narrows")
+                            : qsTr("Resize AI panel; Left widens, Right narrows")
                         property real pressedX: 0
                         property real initialWidth: 0
                         onPressed: function(mouse) {
@@ -3778,6 +3848,7 @@ Page {
     Connections {
         target: root.currentReader
         function onDocumentChanged() {
+            if (!root.currentReader.pageCount) root.performancePanelVisible = false;
             if (!root.currentReader.loading && root.currentReader.pageCount === 0) root.setFocusReadingMode(false);
         }
         function onLoadingChanged() {

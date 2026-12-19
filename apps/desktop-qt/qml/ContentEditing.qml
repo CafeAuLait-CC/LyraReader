@@ -164,6 +164,7 @@ Item {
         else if (next.kind==="tabClose") app.requestCloseTab(app.readerIndex(next.reader));
         else if (next.kind==="windowClose") app.close();
         else if (next.kind==="overview") app.showOverview(true);
+        else if (next.kind==="performance") app.showPerformancePanel();
         else if (next.kind==="assistant") app.showAiPanelMode(next.value,next.mode);
         else if (next.kind==="region") app.armRegion(true);
         else if (next.kind==="search") app.focusSearch();
