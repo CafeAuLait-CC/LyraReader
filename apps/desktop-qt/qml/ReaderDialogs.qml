@@ -20,7 +20,7 @@ Item {
     property int closeIndex: -1
     property var closeReader: null
     readonly property bool closePromptVisible: closeConfirmation.visible
-    readonly property bool tabTransferDialogVisible: closeConfirmation.visible || reduction.visible || flattenNotice.visible || replaceConfirmation.visible || sidecarRecovery.visible || bookmarkEditor.visible || deletePages.visible || discardPages.visible || save.visible || settings.visible || information.visible || forms.visible || annotation.visible || annotationColor.visible || credential.visible
+    readonly property bool tabTransferDialogVisible: closeConfirmation.visible || reduction.visible || flattenNotice.visible || replaceConfirmation.visible || draftRecovery.visible || bookmarkEditor.visible || deletePages.visible || discardPages.visible || save.visible || settings.visible || information.visible || forms.visible || annotation.visible || annotationColor.visible || credential.visible
     function confirmClose(index) {
         closeIndex = index;
         closeReader=app.closeTarget(index);
@@ -202,7 +202,7 @@ Item {
     }
     Connections {
         target:app
-        function onCurrentReaderChanged(){bookmarkEditor.close();selection.close();}
+        function onCurrentReaderChanged(){bookmarkEditor.close();selection.close();draftRecovery.close();}
         function onTranslationSelectionContextChanged(){
             if(selection.visible && (!app.translationSelectionContext || !selection.translationContext
                     || app.translationSelectionContext.signature!==selection.translationContext.signature))selection.close();
@@ -218,23 +218,43 @@ Item {
             else bookmarkEditor.close();
         }
     }
-    function recoverSidecar() {
-        sidecarRecovery.open();
+    function recoverDrafts() {
+        const reader = app.currentReader;
+        if (!reader || reader.pendingCommands || !app.markState.can_recover) return;
+        draftRecovery.owner = reader;
+        draftRecovery.generation = reader.documentGeneration;
+        draftRecovery.open();
     }
     Dialog {
-        id: sidecarRecovery
-        title: qsTr("Recover Annotation Sidecar")
+        id: draftRecovery
+        objectName: "annotationDraftRecovery"
+        property var owner: null
+        property var generation: null
+        readonly property bool current: !!owner && owner === app.currentReader
+            && generation === owner.documentGeneration && !owner.loading && !owner.documentRevisionPending
+            && !!app.markState.can_recover
+        onCurrentChanged: if (visible && !current) close()
+        // Closing can run synchronously from the current binding, before accepted.
+        onClosed: Qt.callLater(function() { if (!draftRecovery.visible) draftRecovery.owner = null; })
+        title: qsTr("Start Fresh With Annotation Drafts?")
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
         standardButtons: Dialog.Ok | Dialog.Cancel
         Label {
-            textFormat: Text.PlainText
             width: Math.min(400, app.width - 80)
-            text: qsTr("The unreadable sidecar will be copied and verified as a backup before a fresh annotation file is created. The PDF is unchanged.")
+            textFormat: Text.PlainText
+            text: qsTr("LyraReader will back up and verify the damaged cache before clearing all local annotations, bookmarks and pending changes for this PDF, including readable drafts. The PDF will not change.")
             wrapMode: Text.Wrap
         }
-        onAccepted: app.currentReader.submit("marks_recover")
+        onAccepted: {
+            if (!current) return;
+            if (owner.pendingCommands) {
+                app.operationStatus = qsTr("The document is busy. Review the drafts again before starting fresh.");
+                return;
+            }
+            owner.submit("marks_recover");
+        }
     }
     Dialog {
         id: bookmarkEditor
