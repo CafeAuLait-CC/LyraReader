@@ -6521,6 +6521,81 @@ mod tests {
     }
 
     #[test]
+    fn annotation_recovery_rejects_a_healthy_cache_even_with_unsaved_marks() {
+        let fixture = Fixture::new("text-page.pdf");
+        let doc = fixture.open();
+        doc.command(json!({"op":"bookmark_create","page":0,"title":"Keep","yPt":40}))
+            .unwrap();
+        let path = cache_path(&fixture.path);
+        let before = crate::draft_store::read(&path).unwrap();
+        assert!(doc.command(json!({"op":"marks_recover"})).is_err());
+        assert_eq!(crate::draft_store::read(&path).unwrap(), before);
+        let state = doc.command(json!({"op":"marks"})).unwrap();
+        assert_eq!(state["bookmarks"][0]["title"], "Keep");
+        assert_eq!(state["pdf_dirty"], true);
+    }
+
+    #[test]
+    fn annotation_recovery_rechecks_the_source_and_page_session() {
+        for file in ["source.json", "session.json"] {
+            let fixture = Fixture::new("text-page.pdf");
+            let path = cache_path(&fixture.path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, b"broken records").unwrap();
+            let doc = fixture.open();
+            assert_eq!(
+                doc.command(json!({"op":"marks"})).unwrap()["can_recover"],
+                true
+            );
+            let external = path.with_file_name(file);
+            fs::write(&external, b"external").unwrap();
+            assert!(
+                doc.command(json!({"op":"marks_recover"})).is_err(),
+                "{file}"
+            );
+            assert_eq!(fs::read(&path).unwrap(), b"broken records");
+            assert_eq!(fs::read(&external).unwrap(), b"external");
+        }
+    }
+
+    #[test]
+    fn annotation_recovery_refuses_a_changed_pair_before_backup_or_publication() {
+        for file in ["annotations.json", "changes.json"] {
+            let fixture = Fixture::new("text-page.pdf");
+            let doc = fixture.open();
+            doc.command(json!({"op":"bookmark_create","page":0,"title":"Readable","yPt":40}))
+                .unwrap();
+            drop(doc);
+            let path = cache_path(&fixture.path);
+            let directory = path.parent().unwrap();
+            let pending = directory.join("changes.json");
+            let valid_pending = fs::read(&pending).unwrap();
+            fs::write(&pending, b"invalid pending").unwrap();
+            let reopened = fixture.open();
+            let before = reopened.command(json!({"op":"marks"})).unwrap();
+            assert!(before["error"].is_string());
+            if file == "changes.json" {
+                fs::write(pending, valid_pending).unwrap();
+            } else {
+                fs::write(&path, b"[]").unwrap();
+            }
+            let external = crate::draft_store::read(&path).unwrap();
+            assert!(
+                reopened.command(json!({"op":"marks_recover"})).is_err(),
+                "{file}"
+            );
+            assert_eq!(crate::draft_store::read(&path).unwrap(), external);
+            assert_eq!(reopened.command(json!({"op":"marks"})).unwrap(), before);
+            assert!(!fs::read_dir(directory).unwrap().any(|e| {
+                e.unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("discard-recovery-")
+            }));
+        }
+    }
+
+    #[test]
     fn damaged_pending_state_keeps_readable_records_and_explicit_recovery_backs_up_both_files() {
         let fixture = Fixture::new("text-page.pdf");
         let doc = fixture.open();
@@ -6534,6 +6609,7 @@ mod tests {
         let reopened = fixture.open();
         let marks = reopened.command(json!({"op":"marks"})).unwrap();
         assert!(marks["error"].is_string());
+        assert_eq!(marks["can_recover"], true);
         assert_eq!(marks["bookmarks"][0]["title"], "Readable draft");
         assert!(reopened.command(json!({"op":"document_save"})).is_err());
         let recovered = reopened.command(json!({"op":"marks_recover"})).unwrap();
@@ -6549,6 +6625,9 @@ mod tests {
             })
             .unwrap()
             .path();
+        assert_eq!(recovered["can_recover"], false);
+        assert_eq!(recovered["recovery_backup"], json!(backup));
+        assert!(reopened.command(json!({"op":"marks_recover"})).is_err());
         assert_eq!(fs::read(backup.join("annotations.json")).unwrap(), records);
         assert_eq!(
             fs::read(backup.join("changes.json")).unwrap(),

@@ -31,6 +31,12 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QDesktopServices>
+#ifdef LYRA_READER_FILE_MANAGER_DBUS
+#include <QDBusConnection>
+#include <QDBusError>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#endif
 #include <QCryptographicHash>
 #include <QSaveFile>
 #include <QTimer>
@@ -853,10 +859,45 @@ void WorkspaceController::rememberCover(ReaderController *reader,double scale,bo
         const auto key=RecentCoverCache::write(id,retained.pixels,&error);return qMakePair(key,error);
     }));
 }
-bool WorkspaceController::showContainingFolder(const QUrl &url) const {
-    if (!url.isLocalFile() || url.toLocalFile().isEmpty()) return false;
-    const auto folder=QFileInfo(url.toLocalFile()).absolutePath();
-    return QFileInfo(folder).isDir() && QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+void WorkspaceController::showInFileManager(const QUrl &url) {
+    if (!url.isValid() || !url.isLocalFile() || !url.authority().isEmpty() ||
+        url.hasQuery() || url.hasFragment() || !QDir::isAbsolutePath(url.toLocalFile())) {
+        emit fileManagerFailed(tr("Only local files can be shown in the file manager."));
+        return;
+    }
+    const QFileInfo file(url.toLocalFile());
+    const auto openParent = [this, folder = file.absolutePath()] {
+        if (!QFileInfo(folder).isDir() || !QDesktopServices::openUrl(QUrl::fromLocalFile(folder)))
+            emit fileManagerFailed(tr("The folder could not be opened."));
+    };
+#ifdef LYRA_READER_FILE_MANAGER_DBUS
+    const auto bus = QDBusConnection::sessionBus();
+    if (file.isFile() && bus.isConnected()) {
+        const auto service = QStringLiteral("org.freedesktop.FileManager1");
+        auto request = QDBusMessage::createMethodCall(service, QStringLiteral("/org/freedesktop/FileManager1"),
+                                                       service, QStringLiteral("ShowItems"));
+        request << QStringList{url.toString(QUrl::FullyEncoded)} << QString{};
+        auto *reply = new QDBusPendingCallWatcher(bus.asyncCall(request, 5000), this);
+        connect(reply, &QDBusPendingCallWatcher::finished, this, [this, openParent](QDBusPendingCallWatcher *result) {
+            result->deleteLater();
+            if (!result->isError()) return;
+            // A timeout may still open a window. Only fall back for a missing
+            // file manager interface, never for a denial or a late reply.
+            switch (result->error().type()) {
+            case QDBusError::ServiceUnknown:
+            case QDBusError::UnknownInterface:
+            case QDBusError::UnknownMethod:
+            case QDBusError::UnknownObject:
+                openParent();
+                break;
+            default:
+                emit fileManagerFailed(tr("The file manager could not confirm the selection."));
+            }
+        });
+        return;
+    }
+#endif
+    openParent();
 }
 bool WorkspaceController::removeRecentDocument(const QUrl &url, const QString &documentId) {
     if (!url.isLocalFile()) return false;

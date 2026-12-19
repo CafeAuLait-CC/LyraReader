@@ -1945,6 +1945,35 @@ void ReaderChecks::pageTextViewExposesReadOnlyAccessibleTextAndKeyboardSelection
         QTRY_VERIFY_WITH_TIMEOUT(visualItem(window->contentItem(),"pdfPage0") && visualItem(window->contentItem(),"pdfPage0")->property("texturesReady").toBool(),10000);
     }
 
+void ReaderChecks::performanceFramesRequireSceneSyncAfterReadiness() {
+    // Drive the window signals without rendering or relying on wall-clock sleeps.
+    QQuickWindow window;
+    Performance::Frames frames(&window);
+    window.beforeSynchronizing();
+    frames.arm();
+    window.frameSwapped();
+    QCOMPARE(frames.queued(),0);
+    window.beforeSynchronizing();
+    window.frameSwapped();
+    const auto first=frames.queued();
+    QVERIFY(first>0);
+    window.beforeSynchronizing();
+    window.frameSwapped();
+    QCOMPARE(frames.queued(),first);
+
+    frames.clear();
+    frames.arm();
+    window.beforeSynchronizing();
+    frames.clear();
+    frames.arm();
+    window.frameSwapped();
+    QCOMPARE(frames.queued(),0);
+    window.beforeSynchronizing();
+    window.frameSwapped();
+    QVERIFY(frames.queued()>0);
+    QCOMPARE(frames.intervals(0,Performance::now()).size(),1);
+}
+
 void ReaderChecks::renderingPerformanceRecordsRealQueueLatencyFramesAndRss() {
         if(!qEnvironmentVariableIsSet("LYRA_READER_CHECK_PERFORMANCE"))QSKIP("Opt-in native performance run; use LYRA_READER_CHECK_PERFORMANCE=1");
         const auto publish=[](const QVariantMap &report) {
@@ -1995,6 +2024,7 @@ void ReaderChecks::renderingPerformanceRecordsRealQueueLatencyFramesAndRss() {
         QTRY_VERIFY_WITH_TIMEOUT(textured(),30000);frames.arm();window->update();QTRY_VERIFY_WITH_TIMEOUT(frames.queued()>0,10000);
         const auto openMs=(frames.queued()-openStart)/1000.0;
         auto *view=window->findChild<QQuickItem *>("pageList");QVERIFY(view);readerSurfaceForTest(window)->setProperty("fitting",false);
+        QList<double> untilVisibleReady,visibleReadyToQueue,untilDrainedReady,drainedReadyToQueue;
         bool validTrialCount=true;
         const auto trialSetting=qEnvironmentVariable("LYRA_READER_PERF_TRIALS");
         const int trials=trialSetting.isEmpty()?30:trialSetting.toInt(&validTrialCount);
@@ -2045,20 +2075,36 @@ void ReaderChecks::renderingPerformanceRecordsRealQueueLatencyFramesAndRss() {
                     }
                 }
             }
-            const auto endInput=Performance::now();burstDurations.append((endInput-begin)/1000.0);bool armed=false,visibleArmed=false;QTimer ready;ready.setInterval(5);
-            connect(&ready,&QTimer::timeout,window,[&]{
+            const auto endInput=Performance::now();
+            burstDurations.append((endInput-begin)/1000.0);
+            qint64 visibleReady=0,drainedReady=0;
+            // Dispatch raster completions as the application does. QtTest's
+            // polling sleeps can serialize a chain of queued tile deliveries.
+            QEventLoop settlement;
+            QTimer ready;
+            ready.setTimerType(Qt::PreciseTimer);
+            ready.setInterval(5);
+            connect(&ready,&QTimer::timeout,&settlement,[&]{
+                if(frames.queued() && visibleFrames.queued()){settlement.quit();return;}
                 if(!textured())return;
-                if(!visibleArmed){visibleArmed=true;visibleFrames.arm();window->update();}
-                if(!armed && reader.pendingRasters()==0){armed=true;frames.arm();window->update();}
-            });ready.start();
+                if(!visibleReady){visibleReady=Performance::now();visibleFrames.arm();window->update();}
+                if(!drainedReady && reader.pendingRasters()==0){drainedReady=Performance::now();frames.arm();window->update();}
+            });
+            ready.start();
             QTimer::singleShot(2000,&ready,[&,trial] {
                 auto *page=visualItem(window->contentItem(),QString("pdfPage%1").arg(pageIndex));
                 QVariantMap state{{"trial",trial},{"currentPage",readerSurfaceForTest(window)->property("currentPage")},{"zoom",readerSurfaceForTest(window)->property("zoom")},{"contentY",view->property("contentY")},{"originY",view->property("originY")},{"pendingRasters",reader.pendingRasters()},{"error",reader.error()},{"jobs",RasterJobs::statistics()},{"budget",RenderBudget::statistics()}};
                 if(page){state.insert("visibleRegion",page->property("visibleRegion"));state.insert("refined",page->property("refined"));state.insert("texturesReady",page->property("texturesReady"));state.insert("sceneY",page->mapToScene(QPointF(0,0)).y());}else state.insert("pageMissing",true);
                 qInfo().noquote()<<"lyra-reader-performance-pending:"<<QJsonDocument::fromVariant(state).toJson(QJsonDocument::Compact);
             });
-            QTRY_VERIFY_WITH_TIMEOUT(frames.queued()>0,30000);ready.stop();
-            QTRY_VERIFY_WITH_TIMEOUT(visibleFrames.queued()>0,10000);
+            QTimer::singleShot(30000,&settlement,&QEventLoop::quit);
+            settlement.exec();
+            ready.stop();
+            QVERIFY2(frames.queued() && visibleFrames.queued(),"Timed out waiting for synchronized visible and drained scene queues.");
+            untilVisibleReady.append((visibleReady-lastInput)/1000.0);
+            visibleReadyToQueue.append((visibleFrames.queued()-visibleReady)/1000.0);
+            untilDrainedReady.append((drainedReady-lastInput)/1000.0);
+            drainedReadyToQueue.append((frames.queued()-drainedReady)/1000.0);
             refinement.append((frames.queued()-lastInput)/1000.0);visibleRefinement.append((visibleFrames.queued()-lastInput)/1000.0);inputIntervals.append(frames.intervals(begin,endInput));
             if(qEnvironmentVariableIsSet("LYRA_READER_PERF_TRACE"))qInfo()<<"lyra-reader-performance-trial:"<<trial+1<<"visible-ms"<<visibleRefinement.last()<<"drained-ms"<<refinement.last()<<"burst-ms"<<burstDurations.last()<<"active"<<window->isActive();
             if(!focusMaintained || (native && trial>=2 && inputIntervals.isEmpty()))break;
@@ -2066,12 +2112,18 @@ void ReaderChecks::renderingPerformanceRecordsRealQueueLatencyFramesAndRss() {
         sampler.stop();
         QVariantMap report{{"schema",2},{"phase","bursts"},{"qt",qVersion()},{"platform",QGuiApplication::platformName()},{"graphicsApi",int(window->rendererInterface()->graphicsApi())},{"requestedBackend",graphicsBackend.isEmpty()?qEnvironmentVariable("QSG_RHI_BACKEND"):graphicsBackend},
             {"architecture",QSysInfo::currentCpuArchitecture()},{"fixture",QFileInfo(input).fileName()},{"pages",reader.pageCount()},{"pageIndex",pageIndex},{"windowWidth",window->width()},{"windowHeight",window->height()},{"devicePixelRatio",window->effectiveDevicePixelRatio()},
+            {"settlementDispatch","qt-event-loop"},{"readyPollIntervalMs",5},
+            {"lastInputToVisibleReadyMs",Performance::distribution(untilVisibleReady)},
+            {"visibleReadyToQueueMs",Performance::distribution(visibleReadyToQueue)},
+            {"lastInputToDrainedReadyMs",Performance::distribution(untilDrainedReady)},
+            {"drainedReadyToQueueMs",Performance::distribution(drainedReadyToQueue)},
             {"pdfOpenToTexturedFrameQueueMs",openMs},{"lastInputToTexturedFrameQueueMs",Performance::distribution(refinement)},{"lastInputToVisibleTextureFrameQueueMs",Performance::distribution(visibleRefinement)},{"synchronousZoomApplyMs",Performance::distribution(zoomApply)},{"synchronousPanNavigateApplyMs",Performance::distribution(navigationApply)},{"requestedSixteenMsEventPumpMs",Performance::distribution(eventPump)},{"duringInputFrameQueueIntervalsMs",Performance::distribution(inputIntervals)},
             {"trialsRequested",trials},{"trialsCompleted",refinement.size()},{"inputsPerBurst",inputsPerBurst},{"targetInputIntervalMs",inputIntervalMs},{"inputMode",inputMode},{"inputTimerSlipMs",Performance::distribution(timerSlip)},{"actualInputIntervalsMs",Performance::distribution(inputPacing)},{"inputBurstDurationMs",Performance::distribution(burstDurations)},{"percentileMethod","lower order statistic"},
             {"guiTenMsTimerIntervalsMs",Performance::distribution(guiIntervals)},{"rssPeakSampledBytes",peakRss},{"rssFinalBytes",Performance::memory("VmRSS")},{"processLifetimeRssHighWaterBytes",Performance::memory("VmHWM")},
             {"renderResources",RenderBudget::statistics()},{"rasterJobs",RasterJobs::statistics()},{"cpuLruKiB",ReaderController::cpuCacheKiB()},
-            {"interactivePresentationMeasured",inputIntervals.size()>=6 && focusMaintained},{"inputBurstsAttempted",true},{"nativeFocusRequired",native},{"focusMaintained",focusMaintained},{"windowExposed",window->isExposed()},{"windowActive",window->isActive()},
-            {"measurementNotes","Up to thirty 12-input zoom/pan bursts targeting 16 ms; actual intervals are recorded. The qwait mode waits after each completed input; precise-timer mode delivers one input per event turn at absolute deadlines and records callback lateness separately. Last input starts before applying its zoom/pan change and includes GUI handling and 5 ms readiness polling. The drained-texture latency waits for all reader raster requests; visible-texture latency waits for just the current page textures and its next queued frame. Synchronous zoom/navigation and qWait event-pump time are separate. The latter also includes GUI/render synchronization. Optional trace is emitted outside the input burst. frameSwapped is a queued frame signal, not physical display FPS. Insufficient frame callbacks during input or lost native focus stops the trial set. RSS includes Qt, PDFium, fonts and index memory; unavailable values are -1. Source accounting includes pre-raster reservations; driver allocations and chrome are outside the pixel payload ledger."}};
+            {"interactivePresentationMeasured",false},{"inputFrameQueuesObserved",inputIntervals.size()>=6 && focusMaintained},
+            {"sceneSyncAfterReadinessRequired",true},{"processCountersEnabled",Performance::sampleProcessCounters()},{"inputBurstsAttempted",true},{"nativeFocusRequired",native},{"focusMaintained",focusMaintained},{"windowExposed",window->isExposed()},{"windowActive",window->isActive()},
+            {"measurementNotes","Up to thirty 12-input zoom/pan bursts targeting 16 ms; actual intervals are recorded. The qwait mode waits after each completed input; precise-timer mode delivers one input per event turn at absolute deadlines and records callback lateness separately. Last input starts before applying its zoom/pan change and includes GUI handling and 5 ms readiness polling. The drained-texture latency waits for all reader raster requests; visible-texture latency waits for just the current page textures and its next queued frame. Synchronous zoom/navigation and qWait event-pump time are separate. The latter also includes GUI/render synchronization. Optional trace is emitted outside the input burst. frameSwapped is a queued frame signal, not physical display FPS. Insufficient frame callbacks during input or lost native focus stops the trial set. Only a scene synchronized after readiness can qualify. Process counters require LYRA_READER_PERF_SAMPLE_RSS=1 and are -1 when unavailable. Source accounting includes pre-raster reservations; driver allocations and chrome are outside the pixel payload ledger."}};
         QVERIFY(publish(report));
         QVERIFY(RenderBudget::statistics().value("residentPeakBytes").toLongLong()<=RenderBudget::residentLimit);
         QVERIFY(RenderBudget::statistics().value("texturePeakBytes").toLongLong()<=RenderBudget::textureLimit);
@@ -2146,7 +2198,11 @@ void ReaderChecks::scrollbarDragTracksQtInputTextureReadinessAndResidualWork() {
             ++rasterMilestones[page].pressureCount;
         });
         QVariantList samples;
-        QList<double> settleTimes, drainTimes, actualMoveIntervals;
+        QList<double> settleTimes, drainTimes, actualMoveIntervals, inputIntervals, releaseDispatch,
+            readyDelays, queueDelays, initialVisits, repeatVisits;
+        bool qtActiveThroughout=window->isActive(),exposedThroughout=window->isExposed();
+        QObject activity;
+        connect(window,&QWindow::activeChanged,&activity,[&]{if(!window->isActive())qtActiveThroughout=false;});
         QSet<int> visited{focusedPage()};
         int maximumPending=0;
         qint64 sampledRss=Performance::memory("VmRSS");
@@ -2178,6 +2234,7 @@ void ReaderChecks::scrollbarDragTracksQtInputTextureReadinessAndResidualWork() {
                 QTest::mouseMove(window,start+(end-start)*(step/12.0));
                 QTest::qWait(16);
                 maximumPending=qMax(maximumPending,reader->pendingRasters());
+                if(!window->isExposed())exposedThroughout=false;
                 sampledRss=qMax(sampledRss,Performance::memory("VmRSS"));
             }
             const int pageBeforeRelease=focusedPage();
@@ -2220,6 +2277,11 @@ void ReaderChecks::scrollbarDragTracksQtInputTextureReadinessAndResidualWork() {
             settleTimes.append((frames.queued()-released)/1000.0);
             drainTimes.append((drained-released)/1000.0);
             const auto intervals=frames.intervals(firstMove,released);
+            inputIntervals.append(intervals);
+            releaseDispatch.append((releaseReturned-released)/1000.0);
+            readyDelays.append((readyObserved-released)/1000.0);
+            queueDelays.append((frames.queued()-readyObserved)/1000.0);
+            (visited.contains(selected)?repeatVisits:initialVisits).append(settleTimes.last());
             const auto raster=rasterMilestones.value(selected);
             const auto relativeToRelease=[&](qint64 timestamp) -> QVariant {
                 if(!timestamp)return QVariant::fromValue(nullptr);
@@ -2254,13 +2316,21 @@ void ReaderChecks::scrollbarDragTracksQtInputTextureReadinessAndResidualWork() {
             {"viewportWidth",viewport->width()},{"viewportHeight",viewport->height()},{"devicePixelRatio",window->effectiveDevicePixelRatio()},
             {"qt",qVersion()},{"architecture",QSysInfo::currentCpuArchitecture()},{"percentileMethod","lower order statistic"},
             {"pageIndicesStartAt",0},{"trialsRequested",trialCount},{"movesPerDrag",12},{"requestedMoveIntervalMs",16},{"actualMoveIntervalsMs",Performance::distribution(actualMoveIntervals)},
+            {"sceneSyncAfterReadinessRequired",true},{"processCountersEnabled",Performance::sampleProcessCounters()},
+            {"qtActiveThroughout",qtActiveThroughout},{"exposedAtAllMoveSamples",exposedThroughout},
+            {"inputFrameQueueIntervalsMs",Performance::distribution(inputIntervals)},
+            {"releaseDispatchMs",Performance::distribution(releaseDispatch)},
+            {"releaseToReadyObservedMs",Performance::distribution(readyDelays)},
+            {"readyObservedToQueueMs",Performance::distribution(queueDelays)},
+            {"firstVisitReleaseToQueueMs",Performance::distribution(initialVisits)},
+            {"revisitReleaseToQueueMs",Performance::distribution(repeatVisits)},
             {"settlementDispatch","qt-event-loop"},{"readyPollIntervalMs",readyPollIntervalMs},
             {"trials",samples},{"pendingRasterPeakSampled",maximumPending},
             {"releaseToRefinedFrameQueueMs",Performance::distribution(settleTimes)},
             {"releaseToDrainObservedMs",Performance::distribution(drainTimes)},{"elapsedMs",(Performance::now()-begin)/1000.0},
             {"rssPeakSampledDuringInputBytes",sampledRss},{"rssAtEndBytes",Performance::memory("VmRSS")},
             {"rasterJobs",RasterJobs::statistics()},{"renderResourcePayloads",RenderBudget::statistics()},
-            {"measurementNotes","Time starts before dispatching the injected release. A Qt event loop dispatches completions while a 5 ms timer observes texture readiness and the next queued frame. The first and last target raster results are GUI signal times during this trial, may precede release, and are null when no result arrived. Drain is the first observed empty Reader queue with the target textures ready. Frame callbacks are not physical presentation timestamps. A backdrop reported here is an observation at release, not a cache miss/hit count."}};
+            {"measurementNotes","Time starts before dispatching the injected release. A Qt event loop dispatches completions while a 5 ms timer observes texture readiness and the next frame synchronized and queued after it. First visit means a new landing page in this run. Process counters require LYRA_READER_PERF_SAMPLE_RSS=1 and are -1 when unavailable. The first and last target raster results are GUI signal times during this trial, may precede release, and are null when no result arrived. Drain is the first observed empty Reader queue with the target textures ready. Frame callbacks are not physical presentation timestamps. A backdrop reported here is an observation at release, not a cache miss/hit count."}};
         const auto output=qEnvironmentVariable("LYRA_READER_SCROLL_DRAG_OUTPUT");
         const auto body=QJsonDocument::fromVariant(result).toJson(QJsonDocument::Indented);
         if(!output.isEmpty()){

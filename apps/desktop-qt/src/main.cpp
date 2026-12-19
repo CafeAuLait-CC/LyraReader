@@ -67,7 +67,8 @@ int main(int argc, char **argv) {
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("LyraReader native Qt PDF reader"));
     parser.addHelpOption();
-    parser.addPositionalArgument(QStringLiteral("file"), QStringLiteral("Local PDF to open"));
+    parser.addPositionalArgument(QStringLiteral("file"), QStringLiteral("Local PDFs to open in tabs"),
+                                 QStringLiteral("[file ...]"));
     parser.addOption({QStringLiteral("quit-after"), QStringLiteral("Exit after N milliseconds (development check)"), QStringLiteral("ms")});
     parser.addOption({QStringLiteral("snapshot"), QStringLiteral("Save a window snapshot before quitting (development check)"), QStringLiteral("path")});
     parser.addOption({QStringLiteral("render-trace"),QStringLiteral("Record bounded Qt scene diagnostics to a new JSONL file; no presentation timestamps"),QStringLiteral("new-path")});

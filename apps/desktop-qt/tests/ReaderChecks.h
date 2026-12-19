@@ -237,6 +237,7 @@ private slots:
     void filePickerKeepsKeyboardSelectionValidAfterEnteringASmallerFolder();
     void navigationKeysBelongToTheFocusedReaderInsteadOfTransientAncestors();
     void tabMenuKeepsItsOwnerAndStopsWhenCloseIsCancelled();
+    void fileManagerSelectsTheClickedDocumentAndHandlesMissingSupport();
     void recentHistoryIsSharedByAllReaderWindows();
     void accessibleTabsExposeSelectionAndActivationAfterAsyncLoads();
     void requestedWindowRegionOverridesSavedFirstPagePosition();
@@ -342,6 +343,7 @@ private slots:
     void pageSelectionTargetsAndAnchorFollowPageRevisionUndo();
     void pageSelectionControlRejectsMalformedInputsAndTransientAnchorsNeverPersist();
     void pageSelectionAdapterMatchesTheSharedTransitionMatrix();
+    void annotationRecoveryBelongsToTheConfirmedReaderAndGeneration();
     void thumbnailActivationMovesThePageSelectionBorder_data();
     void thumbnailActivationMovesThePageSelectionBorder();
     void sidePanelsUseDocumentWheelUnits_data();
@@ -669,6 +671,7 @@ private slots:
     void realLockedPapersUseNativeReferenceCrops();
     void documentCommentsStayLiteralAndDoNotLoadRemoteImages();
     void pageTextViewExposesReadOnlyAccessibleTextAndKeyboardSelection();
+    void performanceFramesRequireSceneSyncAfterReadiness();
     void renderingPerformanceRecordsRealQueueLatencyFramesAndRss();
     void scrollbarDragTracksQtInputTextureReadinessAndResidualWork();
     void revisitBackdropCacheIsBoundedAndKeepsItsResidentLease();

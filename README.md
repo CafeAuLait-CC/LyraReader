@@ -141,6 +141,12 @@ Linux PDFium.
 ./scripts/check-qt.sh --native     # existing Wayland/X11 session, when available
 ```
 
+Opening several local PDFs in one desktop launch opens them as tabs in one window.
+The command line accepts multiple paths too. Use `--` before a path starting with a dash.
+**Show in File Manager** on tabs and recent documents requests selection of the PDF
+over the optional Qt D-Bus FileManager1 interface. When that interface is unavailable,
+or the PDF has moved, the reader opens its containing folder if it still exists.
+
 Open **View → Show Performance Panel** (Ctrl+Alt+P) in a reader to see frame queue
 intervals for its window, raster activity and shared cache budgets. The last 120
 intervals include idle gaps and panel updates. They do not measure display refresh
@@ -197,8 +203,10 @@ unit tests alone.
   multi-monitor scaling and distribution packages (Flatpak/AppImage/deb) remain to be completed.
 - Some newer macOS features are still being ported. `session::ink` is still a Qt-side sibling of the
   macOS `InkSplitter`; a single shared ink implementation is deferred (see the development notes).
-- Qt render traces with two document panes are explicitly incomplete; per-pane attribution is
-  pending. Their scene callbacks cannot be used as physical-FPS or complete split-timing evidence.
+- With two documents, Qt render traces track each pane independently on one shared window
+  timeline. The top-level content is the primary pane even after swapping sides. The second
+  pane is in `secondary_pane`. Pointer position indicates arrival, not consumption. Scene
+  callbacks do not measure compositor presentation or physical FPS.
 - Windows shell and packaging are not started.
 
 ## Documentation

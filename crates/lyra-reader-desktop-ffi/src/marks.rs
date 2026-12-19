@@ -46,6 +46,8 @@ pub struct Marks {
     path: PathBuf,
     cache: Option<crate::document_cache::DocumentCache>,
     source_error: Option<String>,
+    // Only a failed decode of a captured root pair can offer Start Fresh.
+    damaged_pair: bool,
     session: Option<crate::session::SessionContext>,
     owns_recovery: bool,
     baseline: Option<Vec<u8>>,
@@ -1250,6 +1252,7 @@ impl Marks {
             text_edit: None,
             embedded_bookmarks: HashSet::new(),
             path,
+            damaged_pair: false,
             source_error: cache.as_ref().and_then(|c| c.opened_source_status().err()),
             cache,
             session: None,
@@ -1307,6 +1310,7 @@ impl Marks {
                 .entries
                 .iter()
                 .any(|entry| matches!(entry, Entry::Known(_)));
+            result.damaged_pair = result.baseline.is_some() || result.pending_baseline.is_some();
             result.error = Some(error)
         }
         result
@@ -1596,7 +1600,7 @@ impl Marks {
             .collect();
         let file = crate::artwork::file_annotations(file)?;
         Ok(
-            json!({"annotations":own,"file_annotations":file,"bookmarks":bookmarks,"bookmark_presentation":bookmark_presentations,"can_undo":!self.undo.is_empty(),"can_redo":!self.redo.is_empty(),"preserved":self.entries.iter().filter(|e|matches!(e,Entry::Opaque(_))).count(),"error":self.error.as_ref().or(self.source_error.as_ref()),"path":self.path,"pdf_dirty":self.pdf_dirty(),"pending_deletions":self.deletions.len(),"cache_notice":self.cache.as_ref().and_then(|c|c.preserved_version.as_ref()).map(|path|format!("Previous PDF version recovery data was kept in {}",path.display()))}),
+            json!({"annotations":own,"file_annotations":file,"bookmarks":bookmarks,"bookmark_presentation":bookmark_presentations,"can_undo":!self.undo.is_empty(),"can_redo":!self.redo.is_empty(),"can_recover":self.can_recover(),"preserved":self.entries.iter().filter(|e|matches!(e,Entry::Opaque(_))).count(),"error":self.error.as_ref().or(self.source_error.as_ref()),"path":self.path,"pdf_dirty":self.pdf_dirty(),"pending_deletions":self.deletions.len(),"cache_notice":self.cache.as_ref().and_then(|c|c.preserved_version.as_ref()).map(|path|format!("Previous PDF version recovery data was kept in {}",path.display()))}),
         )
     }
     fn display(&self, v: &Value, document: &LyraReaderDocument) -> Result<Value, String> {
@@ -1691,12 +1695,78 @@ impl Marks {
             })
             .collect())
     }
+    fn can_recover(&self) -> bool {
+        self.damaged_pair
+            && self.error.is_some()
+            && self.source_error.is_none()
+            && self.session.is_none()
+            && !self.owns_recovery
+            && crate::draft_store::is_root(&self.path)
+    }
+
+    fn recover_drafts(&mut self, document: &LyraReaderDocument) -> Result<Value, String> {
+        if !self.can_recover() {
+            return Err("Only damaged annotation drafts for the open PDF can be reset.".into());
+        }
+        let cache = self.cache_location()?;
+        cache.opened_source_status()?;
+
+        // Prepare the entire replacement, including the result shown by the UI,
+        // before publishing anything. Keep embedded bookmarks in the PDF.
+        let mut fresh = self.clone();
+        fresh.error = None;
+        fresh.damaged_pair = false;
+        fresh.entries.clear();
+        fresh.deletions.clear();
+        fresh.transient_ink.clear();
+        fresh.hidden_ink.clear();
+        fresh.erase = None;
+        fresh.embedded_bookmarks.clear();
+        fresh.text_edit = None;
+        fresh.undo.clear();
+        fresh.redo.clear();
+        fresh.pending = PendingState::new(false, Some(fresh.clean_snapshot()));
+        let records = encode_entries(&fresh.entries, fresh.page_count, &HashSet::new())?;
+        fresh.seed_bookmarks(document)?;
+        let mut state = fresh.state(document)?;
+
+        let _guard = WRITES
+            .lock()
+            .map_err(|_| "Annotation cache writer is unavailable")?;
+        cache.opened_source_status()?;
+        let pair = crate::draft_store::read(&self.path)?;
+        if pair.records != self.baseline || pair.pending != self.pending_baseline {
+            return Err("Annotation drafts changed outside this window. Reopen the PDF before starting fresh.".into());
+        }
+        let backup = crate::draft_store::backup(&self.path, &pair)?;
+        // The writer rechecks both before-images after copying the backup.
+        let (next, mut pending) = cache
+            .opened_source_status()
+            .and_then(|()| crate::draft_store::write(&self.path, &pair, records, &fresh.pending))
+            .map_err(|error| {
+                format!(
+                    "{error}. Recovery data is backed up at {}",
+                    backup.display()
+                )
+            })?;
+        fresh.baseline = next.records;
+        fresh.pending_baseline = next.pending;
+        pending.commit = None;
+        fresh.pending = pending;
+        *self = fresh;
+        state["recovery_backup"] = json!(backup);
+        Ok(state)
+    }
+
     pub fn command(
         &mut self,
         op: &str,
         r: &Value,
         document: &LyraReaderDocument,
     ) -> Result<Value, String> {
+        if op == "marks_recover" {
+            return self.recover_drafts(document);
+        }
         let move_slots = if op == "bookmark_move" {
             match bookmark_move_slots(&self.entries, r)? {
                 Some(slots) => Some(slots),
@@ -1997,41 +2067,6 @@ impl Marks {
                 let mut state = self.state(document)?;
                 state["selected_id"] = json!(selected);
                 return Ok(state);
-            }
-            "marks_recover" => {
-                if let Some(cache) = &self.cache {
-                    cache.validate_recovery()?;
-                }
-                let previous = self.clone();
-                let (pair, backup) = {
-                    let _guard = WRITES
-                        .lock()
-                        .map_err(|_| "Annotation cache writer is unavailable")?;
-                    let pair = crate::draft_store::read(&self.path)?;
-                    let backup = crate::draft_store::backup(&self.path, &pair)?;
-                    (pair, backup)
-                };
-                self.error = None;
-                self.baseline = pair.records;
-                self.pending_baseline = pair.pending;
-                self.entries.clear();
-                self.deletions.clear();
-                self.transient_ink.clear();
-                self.hidden_ink.clear();
-                self.erase = None;
-                self.embedded_bookmarks.clear();
-                self.text_edit = None;
-                self.undo.clear();
-                self.redo.clear();
-                self.pending = PendingState::new(false, Some(self.clean_snapshot()));
-                if let Err(error) = self.persist() {
-                    *self = previous;
-                    return Err(format!(
-                        "{error}. Recovery data is backed up at {}",
-                        backup.display()
-                    ));
-                }
-                self.seed_bookmarks(document)?;
             }
             _ => return Err("Unknown mark operation".into()),
         }

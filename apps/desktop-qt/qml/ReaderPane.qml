@@ -3318,21 +3318,37 @@ Page {
                 anchors.fill: parent
                 Label {
                     textFormat: Text.PlainText
-                    text: qsTr("Error: %1").arg(root.markState.error || currentReader.error)
+                    text: qsTr("Error: %1").arg(currentReader.error || root.markState.error)
                     color: theme.errorFg
                     wrapMode: Text.Wrap
                     Layout.fillWidth: true
                     Accessible.role: Accessible.AlertMessage
                 }
                 ToolButton {
-                    text: qsTr("Back Up & Start Fresh…")
-                    visible: !!root.markState.error
-                    onClicked: dialogs.recoverSidecar()
+                    objectName: "recoverAnnotationDrafts"
+                    text: qsTr("Back Up && Start Fresh…")
+                    visible: !!root.markState.can_recover
+                    enabled: !currentReader.pendingCommands && !currentReader.loading && !currentReader.documentRevisionPending
+                    onClicked: dialogs.recoverDrafts()
                 }
                 ToolButton {
                     text: qsTr("Dismiss")
                     onClicked: currentReader.dismissError()
                 }
+            }
+        }
+        Loader {
+            id: backupNotice
+            Layout.fillWidth: true
+            property string dismissedPath: ""
+            readonly property string backup: root.markState.recovery_backup || ""
+            active: !!backup && dismissedPath !== backup
+            visible: active
+            sourceComponent: ReadingNotice {
+                objectName: "annotationBackupNotice"
+                app: root
+                message: qsTr("Annotation drafts backed up to %1").arg(backupNotice.backup)
+                onDismissed: backupNotice.dismissedPath = backupNotice.backup
             }
         }
         DocumentDraftBar {
@@ -3388,6 +3404,7 @@ Page {
                     visible: root.effectiveOverviewVisible && currentReader.pageCount > 0
                 }
                 WelcomeView {
+                    id: welcomePage
                     anchors.fill: parent
                     visible: currentReader.pageCount === 0
                     app: root
@@ -3707,6 +3724,10 @@ Page {
         }
         function onCloseTabRequested(index) {
             root.requestCloseTab(index);
+        }
+        function onFileManagerFailed(reason) {
+            if (welcomePage.visible) welcomePage.fileNotice = reason;
+            else root.operationStatus = reason;
         }
         function onTabTransferFailed(reason) {root.operationStatus=reason;}
         function onActiveReaderAboutToChange() {

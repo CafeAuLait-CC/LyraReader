@@ -18,10 +18,10 @@ ColumnLayout {
         readonly property int index: owner ? app.readerIndex(owner) : -1
         onIndexChanged: if (visible && index < 0) close()
         LyraMenuItem {
-            text: qsTr("Open Containing Folder")
+            objectName: "tabFileLocation"
+            text: qsTr("Show in File Manager")
             enabled: tabMenu.index>=0 && !!tabMenu.owner && String(tabMenu.owner.fileUrl).length>0
-            onTriggered: if (!app.session.showContainingFolder(tabMenu.owner.fileUrl))
-                app.operationStatus=qsTr("The folder could not be opened.")
+            onTriggered: app.session.showInFileManager(tabMenu.owner.fileUrl)
         }
         LyraMenuSeparator {}
         LyraMenuItem {

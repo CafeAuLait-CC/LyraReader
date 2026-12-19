@@ -84,7 +84,7 @@ public:
     Q_INVOKABLE void saveViewState(ReaderController *reader, const QVariantMap &state);
     Q_INVOKABLE void clearRecentDocuments();
     Q_INVOKABLE bool removeRecentDocument(const QUrl &url, const QString &documentId);
-    Q_INVOKABLE bool showContainingFolder(const QUrl &url) const;
+    Q_INVOKABLE void showInFileManager(const QUrl &url);
     Q_INVOKABLE bool copyAnnotationObject(const QVariantMap &entry);
     Q_INVOKABLE QVariantMap annotationObject() const;
     Q_INVOKABLE virtual void copyText(const QString &text);
@@ -136,6 +136,7 @@ signals:
     void newWindowRequested(const QUrl &url, int page, double y);
     void detachTabRequested(ReaderController *reader, qulonglong generation);
     void moveTabToWindowRequested(WorkspaceController *target, ReaderController *reader, qulonglong generation, ReaderController *before);
+    void fileManagerFailed(const QString &reason);
     void tabTransferFailed(const QString &reason);
     void tabTransferStateChanged();
 private:
