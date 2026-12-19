@@ -16,6 +16,7 @@ private slots:
     void init();
     void initTestCase();
     void wordSelectionAndCursorRespectMargins();
+    void pageContextActionsUseCommandIcons();
     void annotationClipboardPastesIndependentObjects();
     void documentSelectionsKeepSharedCopyGeometryAndCancelLatestWork();
     void documentSelectionMarkupAndReadingRequestsKeepEveryPage();

@@ -2392,7 +2392,11 @@ LyraMenu {
             const auto image=window->grabWindow();if(image.isNull())return false;
             const double scale=double(image.width())/window->width();
             const QRect band(qRound(143*scale),0,qRound(17*scale),qRound(4*scale));
-            return image.copy(band)==unobscured.copy(band);
+            // The first Vulkan grab and the swapchain can use different
+            // channel orders. Compare every pixel in the same storage format.
+            if (!image.rect().contains(band) || !unobscured.rect().contains(band)) return false;
+            constexpr auto format = QImage::Format_RGBA8888_Premultiplied;
+            return image.copy(band).convertToFormat(format) == unobscured.copy(band).convertToFormat(format);
         };
         QTRY_VERIFY2(noPaintAbovePopup(),"An offscreen checked row must not paint above the popup's clipped viewport");
         const auto capture=qEnvironmentVariable("LYRA_READER_MENU_EVIDENCE");if(!capture.isEmpty())QVERIFY(window->grabWindow().save(capture+"-long-menu.png"));

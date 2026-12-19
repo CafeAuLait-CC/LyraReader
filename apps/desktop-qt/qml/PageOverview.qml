@@ -33,7 +33,7 @@ Item {
                     })
                 }
                 LyraToolButton {
-                    symbol: "rotate"
+                    symbol: "rotate-right"
                     text: qsTr("Rotate Selected Pages")
                     enabled: app.canModifyPdf && app.selectedPages.length > 0
                     onClicked: app.pageOperation({
