@@ -188,8 +188,11 @@ Page {
     // the UI whose visibility is part of its existing approval contract.
     readonly property bool assistantNeedsVisibleUi: !!summaryWorkflow.pending || !!aiContent.reviewTicket
         || !!aiTaskReview.ticket || (!!aiContent.summaryIntentOwner && !!aiContent.summaryIntentOwner.documentReading.summary_owner)
-    // Transient ancestors can stay active; only the focused reader owns its shortcuts.
-    readonly property bool readerKeyboardEnabled: commandActive && !windowInputBlocked && ((!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus && (!dialogs.settingsDialog || !dialogs.settingsDialog.visible || !dialogs.settingsDialog.active))
+    // Qt can report both the reader and its non-modal Settings dialog active.
+    // Only the actual keyboard owner should get shortcuts, including F11 when a
+    // compositor keeps focus on the fullscreen reader after opening Settings.
+    readonly property bool readerKeyboardEnabled: commandActive && !windowInputBlocked
+        && (!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus
     // Action equivalents keep their menu hints; direct reader keys yield to popup navigation.
     readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !mainFileMenu.visible && !mainViewMenu.visible && !aiContent.taskMenuOpen
     // Only search navigation may run in a text field, and only in the search field itself.

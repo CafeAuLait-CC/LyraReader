@@ -3511,6 +3511,33 @@ void ReaderChecks::preferencesKeysOpenSettingsWithoutADocumentAndYieldToItsWindo
         QTRY_VERIFY(window->isActive());QTRY_VERIFY(readerSurfaceForTest(window)->property("readerKeyboardEnabled").toBool());QVERIFY(QMetaObject::invokeMethod(action,"trigger"));QTRY_VERIFY(settings->isVisible());
         QCOMPARE(triggered.size(),2);QVERIFY(settings->close());
         QCOMPARE(view.workspace.activeReader()->pageCount(),0);QVERIFY(!view.workspace.activeReader()->hasUnsavedChanges());
+
+        // The offscreen plugin lets us deterministically return keyboard focus to
+        // the fullscreen owner without closing its non-modal transient. A real
+        // compositor decides whether to honor an activation request.
+        if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
+            auto *pane = readerSurfaceForTest(window);
+            window->showFullScreen();
+            window->requestActivate();
+            QTRY_COMPARE(QGuiApplication::focusWindow(), window);
+            QVERIFY(QMetaObject::invokeMethod(pane, "showSettings"));
+            QTRY_VERIFY(settings->isVisible());
+            settings->requestActivate();
+            QTRY_COMPARE(QGuiApplication::focusWindow(), settings);
+            QTRY_VERIFY(!pane->property("readerKeyboardEnabled").toBool());
+            window->requestActivate();
+            QTRY_COMPARE(QGuiApplication::focusWindow(), window);
+            QVERIFY(settings->isVisible());
+            QVERIFY(pane->property("readerKeyboardEnabled").toBool());
+            QTest::keyClick(window, Qt::Key_F11);
+            QTRY_COMPARE(window->visibility(), QWindow::Windowed);
+            QVERIFY(settings->isVisible());
+            settings->requestActivate();
+            QTRY_COMPARE(QGuiApplication::focusWindow(), settings);
+            QTRY_VERIFY(!pane->property("readerKeyboardEnabled").toBool());
+            QTest::keyClick(settings, Qt::Key_Escape);
+            QTRY_VERIFY(!settings->isVisible());
+        }
     }
 
 void ReaderChecks::settingsAreIndependentTransientWindowsWithSafeReopenAndOwnerLifetime() {
