@@ -7,6 +7,8 @@ Item {
     property bool expanded: false
     property bool leading: false
     property bool reduceMotion: false
+    property int slideDuration: 220
+    property bool symmetricEasing: false
     property real panelWidth: 250
     property real progress: 0
     // Deterministic geometry seam, matching the Mac transition checks. The app
@@ -54,9 +56,9 @@ Item {
         id: slide
         target: drawer
         property: "progress"
-        duration: 220
-        // Match the macOS ReaderMotion easeOut curve in time space.
+        duration: drawer.slideDuration
+        // Match the macOS easeOut and easeInOut curves in time space.
         easing.type: Easing.BezierSpline
-        easing.bezierCurve: [0, 0, .58, 1, 1, 1]
+        easing.bezierCurve: [drawer.symmetricEasing ? .42 : 0, 0, .58, 1, 1, 1]
     }
 }
