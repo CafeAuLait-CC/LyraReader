@@ -238,7 +238,13 @@ ApplicationWindow {
         const selectedRegionStyle=app.regionConversationStyles[regionStyle.currentIndex];
         if(selectedRegionStyle && (regionStyleEdited || selectedRegionStyle.id!==initialRegionStyle)
                 && !app.applyRegionConversationStyle(selectedRegionStyle.id))return;
-        if(reduceMotion.checked!==initialReduceMotion)app.reduceMotion=reduceMotion.checked;
+        if (reduceMotion.checked !== initialReduceMotion) {
+            if (!app.session || !app.session.applyReduceMotion(reduceMotion.checked)) {
+                connectionError = qsTr("The Reduce motion setting could not be saved.");
+                return;
+            }
+            initialReduceMotion = reduceMotion.checked;
+        }
         if(focusBorder.checked!==initialFocusBorder && !app.setFocusModeBorder(focusBorder.checked)) {
             connectionError=qsTr("The Focus Mode border setting could not be saved.");return;
         }

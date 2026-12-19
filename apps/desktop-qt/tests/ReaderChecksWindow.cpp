@@ -1978,6 +1978,44 @@ void ReaderChecks::qmlPreferencesPersistAsValuesAcrossAProcessRestart() {
         auto directory=QFileInfo(settings.fileName()).absoluteDir();QVERIFY(directory.cdUp());auto env=QProcessEnvironment::systemEnvironment();env.insert("LYRA_READER_CHECK_PREF_CHILD","1");env.insert("LYRA_READER_CHECK_SETTINGS_ROOT",directory.absolutePath());QProcess child;child.setProcessEnvironment(env);child.start(QCoreApplication::applicationFilePath(),{root,"qmlPreferencesPersistAsValuesAcrossAProcessRestart"});QVERIFY(child.waitForFinished(10000));QCOMPARE(child.exitStatus(),QProcess::NormalExit);QVERIFY2(child.exitCode()==0,child.readAllStandardOutput().constData());
     }
 
+void ReaderChecks::reduceMotionSurvivesRestart() {
+    const QString key = "reader/preferences/reduceMotion";
+    const auto role = qEnvironmentVariable("LYRA_READER_CHECK_MOTION_VALUE");
+    if (!role.isEmpty()) {
+        QSettings settings;
+        QCOMPARE(settings.value(key).toString(), role);
+        NativeCorpus::Viewer view;
+        QVERIFY(view.window);
+        auto *pane = readerSurfaceForTest(view.window);
+        QVERIFY(pane);
+        QCOMPARE(pane->property("reduceMotion").toBool(), role == "true");
+        settings.sync();
+        QCOMPARE(settings.value(key).toString(), role);
+        return;
+    }
+
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const QFileInfo original(QSettings().fileName());
+    const auto path = scratch.filePath(original.dir().dirName() + "/" + original.fileName());
+    for (const QString &value : {QString("false"), QString("true"), QString("future")}) {
+        QSettings seed(path, QSettings::IniFormat);
+        seed.setValue(key, value == "future" ? QVariant(value) : QVariant(value == "true"));
+        seed.sync();
+        QCOMPARE(seed.status(), QSettings::NoError);
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("LYRA_READER_CHECK_SETTINGS_ROOT", scratch.path());
+        env.insert("LYRA_READER_CHECK_MOTION_VALUE", value);
+        QProcess child;
+        child.setProcessEnvironment(env);
+        child.setProcessChannelMode(QProcess::MergedChannels);
+        child.start(QCoreApplication::applicationFilePath(), {root, "reduceMotionSurvivesRestart"});
+        QVERIFY(child.waitForFinished(20000));
+        QCOMPARE(child.exitStatus(), QProcess::NormalExit);
+        QVERIFY2(child.exitCode() == 0, child.readAll().constData());
+    }
+}
+
 void ReaderChecks::readingPresetActionsUpdateDocumentsAndEmptyWindows_data() {
         QTest::addColumn<QString>("preset");QTest::addColumn<QString>("appearance");QTest::addColumn<int>("mode");
         QTest::newRow("original")<<QString("original")<<QString("light")<<0;
@@ -2201,6 +2239,8 @@ void ReaderChecks::globalOutputLanguageCanRetryAfterASettingsWriteFailure() {
         const auto restorePath=qScopeGuard([&]{QSettings::setPath(format,QSettings::UserScope,previousRoot.absolutePath());});
         WorkspaceController workspace;
         QVERIFY(workspace.setAiOutputLanguage("French"));
+        QVERIFY(workspace.applyReduceMotion(true));
+        QSignalSpy motionUpdates(&workspace, &WorkspaceController::reduceMotionChanged);
         QSettings fixture;
         const auto file=fixture.fileName(),directory=QFileInfo(file).absolutePath();
         QVERIFY(file.startsWith(scratch.path()+"/"));
@@ -2212,6 +2252,10 @@ void ReaderChecks::globalOutputLanguageCanRetryAfterASettingsWriteFailure() {
         QFile probe(directory+"/write-probe");
         if(probe.open(QIODevice::WriteOnly)){probe.close();QVERIFY(probe.remove());QSKIP("This runtime bypasses read-only fixture permissions");}
         QVERIFY(!workspace.setAiOutputLanguage("German"));
+        // A failed Save must leave both the backing file and live readers untouched.
+        QVERIFY(!workspace.applyReduceMotion(false));
+        QVERIFY(workspace.reduceMotion());
+        QCOMPARE(motionUpdates.count(), 0);
         QVERIFY(original.open(QIODevice::ReadOnly));QCOMPARE(original.readAll(),before);original.close();
         QCOMPARE(workspace.aiOutputLanguage(),QVariant("French"));
         QCOMPARE(workspace.activeReader()->aiState().value("input").toMap().value("summaryLanguage").toString(),QString("French"));
@@ -2220,6 +2264,9 @@ void ReaderChecks::globalOutputLanguageCanRetryAfterASettingsWriteFailure() {
         QVERIFY(workspace.setAiOutputLanguage("German"));
         QCOMPARE(workspace.aiOutputLanguage(),QVariant("German"));
         QCOMPARE(workspace.activeReader()->aiState().value("input").toMap().value("summaryLanguage").toString(),QString("German"));
+        QVERIFY(workspace.applyReduceMotion(false));
+        QVERIFY(!workspace.reduceMotion());
+        QCOMPARE(motionUpdates.count(), 1);
 #endif
     }
 
@@ -3515,7 +3562,16 @@ void ReaderChecks::preferencesKeysOpenSettingsWithoutADocumentAndYieldToItsWindo
 
 void ReaderChecks::settingsAreIndependentTransientWindowsWithSafeReopenAndOwnerLifetime() {
         WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);engine.rootContext()->setContextProperty("workspace",&workspace);engine.rootContext()->setContextProperty("reader",workspace.activeReader());engine.load(QUrl("qrc:/qml/Main.qml"));QVERIFY(!engine.rootObjects().isEmpty());auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);
-        const auto oldMotion=readerSurfaceForTest(window)->property("reduceMotion");auto restoreMotion=qScopeGuard([&]{readerSurfaceForTest(window)->setProperty("reduceMotion",oldMotion);});
+        const auto oldMotion = readerSurfaceForTest(window)->property("reduceMotion");
+        QSettings preferences;
+        const QString motionKey = "reader/preferences/reduceMotion";
+        const auto prior = preferences.value(motionKey);
+        const auto restoreMotion = qScopeGuard([&] {
+            if (prior.isValid()) preferences.setValue(motionKey, prior);
+            else preferences.remove(motionKey);
+        });
+        WorkspaceController peer;
+        QSignalSpy motionUpdates(&peer, &WorkspaceController::reduceMotionChanged);
         auto *settings=window->findChild<QQuickWindow *>("settingsWindow");
         QVERIFY(settings);
         QVERIFY(!settings->isVisible());
@@ -3552,6 +3608,9 @@ void ReaderChecks::settingsAreIndependentTransientWindowsWithSafeReopenAndOwnerL
         QVERIFY(url->property("text").toString()!="http://127.0.0.1:1/cancelled");
         const auto newSize=QSize(qMax(settings->minimumWidth(),settings->width()-40),qMax(settings->minimumHeight(),settings->height()-30));settings->resize(newSize);QTRY_COMPARE(settings->size(),newSize);QVERIFY(settings->close());
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());QCOMPARE(settings->size(),newSize);QCOMPARE(motion->property("checked").toBool(),oldMotion.toBool());motion->setProperty("checked",!oldMotion.toBool());url->setProperty("text","http://127.0.0.1:1/saved");QVERIFY(QMetaObject::invokeMethod(settings,"save"));QTRY_VERIFY(!settings->isVisible());QCOMPARE(workspace.preference("ai").toMap().value("baseUrl").toString(),QString("http://127.0.0.1:1/saved"));QCOMPARE(workspace.preference("reduceMotion").toBool(),!oldMotion.toBool());
+        QCOMPARE(motionUpdates.count(), 1);
+        QCOMPARE(peer.reduceMotion(), !oldMotion.toBool());
+        QCOMPARE(readerSurfaceForTest(window)->property("reduceMotion").toBool(), peer.reduceMotion());
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());window->hide();QTRY_VERIFY(!settings->isVisible());
     }
 

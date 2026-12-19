@@ -16,6 +16,7 @@ class WorkspaceController : public QObject {
     Q_PROPERTY(QVariantList regionConversationStyles READ regionConversationStyles CONSTANT)
     Q_PROPERTY(QString regionConversationStyle READ regionConversationStyle NOTIFY regionConversationStyleChanged)
     Q_PROPERTY(bool focusModeBorder READ focusModeBorder NOTIFY focusModeBorderChanged)
+    Q_PROPERTY(bool reduceMotion READ reduceMotion NOTIFY reduceMotionChanged)
     Q_PROPERTY(QVariantMap pageCacheBudgetRules READ pageCacheBudgetRules CONSTANT)
     Q_PROPERTY(QVariant pageCacheBudgetMiB READ pageCacheBudgetMiB NOTIFY pageCacheBudgetChanged)
     Q_PROPERTY(bool pageCacheBudgetSupported READ pageCacheBudgetSupported NOTIFY pageCacheBudgetChanged)
@@ -107,6 +108,8 @@ public:
     Q_INVOKABLE bool setAiReadingWorkflow(const QVariantMap &changes);
     Q_INVOKABLE bool setAiOutputLanguage(const QString &language);
     bool focusModeBorder() const;
+    bool reduceMotion() const;
+    Q_INVOKABLE bool applyReduceMotion(bool enabled);
     QVariantMap pageCacheBudgetRules() const;
     QVariant pageCacheBudgetMiB() const;
     bool pageCacheBudgetSupported() const;
@@ -125,6 +128,7 @@ signals:
     void readingPresetChanged();
     void regionConversationStyleChanged();
     void focusModeBorderChanged();
+    void reduceMotionChanged();
     void pageCacheBudgetChanged();
     void tabsChanged();
     void printFinished(const QString &error);

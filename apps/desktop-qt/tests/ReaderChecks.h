@@ -115,6 +115,7 @@ private slots:
     void nativeTabDropDetachesOnlyOnItsExplicitTargetAndRechecksStaleHits();
     void contentDraftAppliesBeforeAnInactiveTabIsReordered();
     void qmlPreferencesPersistAsValuesAcrossAProcessRestart();
+    void reduceMotionSurvivesRestart();
     void nativePageCacheBudgetValidatesPersistsAndProtectsConcurrentDrafts();
     void readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode_data();
     void readerEscapeDismissesTheLatestVisibleLayerAndFindLeavesFocusMode();
