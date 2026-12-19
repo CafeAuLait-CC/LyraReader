@@ -304,7 +304,14 @@ void ReaderChecks::lyraSplitKeepsTheOriginalAssistantAndNeverSendsDuringRelocati
     QVERIFY(!secondarySurface(window));QCOMPARE(WorkspaceController::allWorkspaces().size(),count);QCOMPARE(primary->findChild<QObject *>("aiPanel"),panel);QCOMPARE(primary->findChild<QObject *>("readingNotesSidebar"),notes);
     auto *body=window->findChild<QQuickItem *>("lyraSplitBody");QVERIFY(body);QCOMPARE(qobject_cast<QQuickItem *>(surface)->parentItem(),body);QVERIFY(panel->property("visible").toBool());
     QCOMPARE(reader->aiState().value("plan").toMap(),plan);QCOMPARE(reader->aiState().value("input").toMap().value("question").toString(),QString("Unsent split draft"));QCOMPARE(reader->documentGeneration(),handle);QCOMPARE(server.requests.size(),sent);
+    if (drawerOpen) {
+        QVERIFY(QMetaObject::invokeMethod(primary, "showPerformancePanel"));
+        QVERIFY(primary->property("performancePanelVisible").toBool());
+        QVERIFY(panel->property("visible").toBool());
+    }
     QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_COMPARE(window->property("splitMode").toString(),QString{});QCOMPARE(primary->property("aiPanelVisible").toBool(),drawerOpen);
+    QVERIFY(!primary->property("performancePanelVisible").toBool());
+    if (drawerOpen) QTRY_VERIFY(panel->property("visible").toBool());
     QCOMPARE(qobject_cast<QQuickItem *>(surface)->parentItem(),primary->property("assistantHome").value<QQuickItem *>());QCOMPARE(reader->aiState().value("plan").toMap(),plan);QCOMPARE(server.requests.size(),sent);
     QVERIFY(currentWindowSplit(window,"lyra"));QVERIFY(QMetaObject::invokeMethod(primary,"showAiPanel",Q_ARG(QVariant,false)));QTRY_COMPARE(window->property("splitMode").toString(),QString{});QVERIFY(!primary->property("aiPanelVisible").toBool());QCOMPARE(server.requests.size(),sent);
     if(running) {

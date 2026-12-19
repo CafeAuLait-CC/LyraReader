@@ -1,3 +1,4 @@
+#include "ReadingPerformance.h"
 #include "SelectionGrabber.h"
 #include "ReaderChecksSupport.h"
 
@@ -21,6 +22,7 @@ void registerReaderTypes() {
     qmlRegisterType<ReadingScrollMemory>("LyraReader",1,0,"ReadingScrollMemory");
     qmlRegisterType<ReadingMarkdown>("LyraReader",1,0,"ReadingMarkdown");
     qmlRegisterType<ReadingTextGeometry>("LyraReader",1,0,"ReadingTextGeometry");
+    qmlRegisterType<ReadingPerformance>("LyraReader",1,0,"ReadingPerformance");
     qmlRegisterType<ReadingTargets>("LyraReader",1,0,"ReadingTargets");
     qmlRegisterType<AnnotationPassageText>("LyraReader",1,0,"AnnotationPassageText");
     qmlRegisterType<ReadingSourceHighlight>("LyraReader",1,0,"ReadingSourceHighlight");
