@@ -55,6 +55,10 @@ development notes. In-place body-text editing and full content editing have sepa
   the window controls, or choose View > Exit Focus Mode.
 - **Navigate** — original-title outline with live highlighting, annotated thumbnails, document search,
   per-window Back/Forward across preview jumps.
+  On Qt, Ctrl+1 now selects Continuous Pages and Ctrl+3 selects Facing Pages. Fit Width
+  moves from Ctrl+1 to Ctrl+9. Ctrl+Shift+9 fits the page. Ctrl+G and Ctrl+Shift+G
+  cycle through search results. The View menu lists shortcuts for opening, swapping
+  and closing split panes.
 - **Annotate** — four sliding tool rows (Annotate, Edit, Fill & Sign, Export) with a contextual
   inspector; markup, ink, shapes, sticky notes, text boxes, stamps and image signatures, undo,
   crash recovery and verified writes into the original PDF.
