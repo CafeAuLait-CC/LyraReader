@@ -275,6 +275,13 @@ fn mac_summary_production_host_roundtrip() {
         let warning = store.warning();
         let result = store.save(&f.cache, changed.clone());
         let kept = fs::read(&file).unwrap() == raw;
+        assert!(
+            !file
+                .with_file_name("summaries.previous.json")
+                .try_exists()
+                .unwrap(),
+            "{name}"
+        );
         protection.push(json!({"id":name,"load_error":load.err(),"warning":warning,"edit_error":result.as_ref().err(),"writes_blocked":result.is_err(),"original_bytes_equal":kept}));
         assert!(
             result.is_err() && kept,
@@ -285,6 +292,74 @@ fn mac_summary_production_host_roundtrip() {
         "MAC-02/linux-host-results.json",
         json!({"status":"PASS","scope":"Production summary Store load/save, command adapter lookup/reopen, lock/backup/atomic publication","noop_bytes_equal":true,"only_summary_changed":true,"other_entries_raw_equal":true,"pdf_unchanged":true,"protection":protection}),
     );
+}
+
+#[test]
+fn mixed_region_history_edits_only_the_known_slot_and_leaves_damage_read_only() {
+    let pdf = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/text-page.pdf");
+    let f = Fixture::new(&pdf);
+    let file = f.cache.directory.join("region-conversations-v1.json");
+    let previous = file.with_file_name("region-conversations-v1.previous.json");
+    let mut legacy = read(&pdf.with_file_name("region-history/legacy-synthetic.json"))[0].clone();
+    legacy.as_object_mut().unwrap().remove("turns");
+    legacy.as_object_mut().unwrap().remove("knowledgeNote");
+    let mut foreign = legacy.clone();
+    foreign["id"] = json!("00000002-1111-4222-8333-000000000002");
+    foreign["futureEntry"] = json!({"version": 2});
+    let mut nested = legacy.clone();
+    nested["id"] = json!("00000003-1111-4222-8333-000000000003");
+    nested["turns"] = json!([{
+        "id":"00000004-1111-4222-8333-000000000004",
+        "question":"question", "answer":"answer", "state":"finished",
+        "createdAt":804000000.5, "futureTurn":[1, 2, 3]
+    }]);
+    // Indentation and key order must survive an edit of the neighboring legacy record.
+    let raw = serde_json::to_vec_pretty(&[&foreign, &legacy, &nested]).unwrap();
+    fs::write(&file, &raw).unwrap();
+    let list = f.document.command(json!({"op":"region_list"})).unwrap();
+    assert_eq!(list["writes_blocked"], false);
+    assert_eq!(list["foreign_count"], 2);
+    assert_eq!(list["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(list["entries"][0]["turns"], 1);
+    let edit = |id: &Value| {
+        f.document
+            .command(json!({"op":"region_note","id":id,"text":"Updated"}))
+    };
+    for entry in [&foreign, &nested] {
+        assert!(edit(&entry["id"]).is_err());
+        assert_eq!(fs::read(&file).unwrap(), raw);
+        assert!(!previous.try_exists().unwrap());
+    }
+    edit(&legacy["id"]).unwrap();
+    assert_eq!(fs::read(&previous).unwrap(), raw);
+    let slots = lyra_reader_edit::records::parse_array_elements;
+    let before = slots(&raw).unwrap();
+    let after = slots(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(after.len(), 3);
+    for i in [0, 2] {
+        assert_eq!(before[i], after[i]);
+    }
+    let reopened =
+        DesktopDocument::open_with_cache_root(&f.cache.document, None, Some(&f.cache.root))
+            .unwrap();
+    let saved = reopened
+        .command(json!({"op":"region_get","id":legacy["id"]}))
+        .unwrap();
+    assert_eq!(saved["knowledgeNote"], "Updated");
+    assert_eq!(saved["answer"], legacy["answer"]);
+
+    // A malformed known image blocks the entire file, unlike a newer schema.
+    let mut damaged = legacy.clone();
+    damaged["id"] = foreign["id"].clone();
+    damaged["attachment"]["pixelWidth"] = json!(9);
+    let broken = serde_json::to_vec(&[&damaged, &legacy, &nested]).unwrap();
+    fs::write(&file, &broken).unwrap();
+    let list = f.document.command(json!({"op":"region_list"})).unwrap();
+    assert_eq!(list["writes_blocked"], true);
+    assert_eq!(list["entries"][0]["id"], legacy["id"]);
+    assert!(edit(&legacy["id"]).is_err());
+    assert_eq!(fs::read(&file).unwrap(), broken);
+    assert_eq!(fs::read(&previous).unwrap(), raw);
 }
 
 #[test]
@@ -405,6 +480,41 @@ fn mac_region_production_host_roundtrip() {
             assert_eq!(after_known, raw);
         }
 
+        // Recording probe outcomes alone would also pass if all edits started failing.
+        let state = list
+            .as_ref()
+            .expect("The host must expose the readable entries");
+        let rows = state["entries"].as_array().unwrap();
+        let previous = file.with_file_name("region-conversations-v1.previous.json");
+        match name {
+            "unknown-fields" => {
+                assert_eq!(rows.len(), 2);
+                assert_eq!(state["foreign_count"], 2);
+                assert_eq!(state["writes_blocked"], false);
+                assert!(edit.is_err() && unchanged);
+                assert!(known_edit.as_ref().is_some_and(Result::is_ok));
+                assert_ne!(after_known, raw);
+                assert_eq!(fs::read(previous).unwrap(), raw);
+            }
+            "legacy-missing-fields" => {
+                assert_eq!(rows.len(), 4);
+                assert_eq!(state["writes_blocked"], false);
+                assert!(
+                    rows.iter()
+                        .any(|e| e["id"] == original[0]["id"] && e["turns"] == 1)
+                );
+                assert!(edit.is_ok() && !unchanged);
+                assert_eq!(fs::read(previous).unwrap(), raw);
+            }
+            _ => {
+                assert_eq!(rows.len(), 3, "{name}");
+                assert_eq!(state["writes_blocked"], true, "{name}");
+                assert!(!state["warnings"].as_array().unwrap().is_empty(), "{name}");
+                assert!(edit.is_err() && unchanged, "{name}");
+                assert!(known_edit.as_ref().is_some_and(Result::is_err), "{name}");
+                assert!(!previous.try_exists().unwrap(), "{name}");
+            }
+        }
         outcomes.push(json!({"id":name,"list":list.as_ref().ok(),"list_error":list.as_ref().err(),"edit_error":edit.as_ref().err(),"file_unchanged":unchanged,"known_target_edit_error":known_edit.as_ref().and_then(|r|r.as_ref().err()),"known_target_edit_attempted":known_edit.is_some(),"known_target_file_unchanged":after_known==raw}));
         if edit.is_err() {
             assert!(unchanged);
