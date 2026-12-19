@@ -143,6 +143,9 @@ Linux PDFium.
 
 Opening several local PDFs in one desktop launch opens them as tabs in one window.
 The command line accepts multiple paths too. Use `--` before a path starting with a dash.
+**Show in File Manager** on tabs and recent documents requests selection of the PDF
+over the optional Qt D-Bus FileManager1 interface. When that interface is unavailable,
+or the PDF has moved, the reader opens its containing folder if it still exists.
 
 CI builds Qt 6.8.3 and 6.10.2 once each, then runs focused checks, six QtTest function
 shards (including every data row), and disposable-install/icon/parser checks in parallel.

@@ -235,6 +235,7 @@ private slots:
     void filePickerKeepsKeyboardSelectionValidAfterEnteringASmallerFolder();
     void navigationKeysBelongToTheFocusedReaderInsteadOfTransientAncestors();
     void tabMenuKeepsItsOwnerAndStopsWhenCloseIsCancelled();
+    void fileManagerSelectsTheClickedDocumentAndHandlesMissingSupport();
     void recentHistoryIsSharedByAllReaderWindows();
     void accessibleTabsExposeSelectionAndActivationAfterAsyncLoads();
     void requestedWindowRegionOverridesSavedFirstPagePosition();

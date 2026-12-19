@@ -4,6 +4,9 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 find_package(Qt6 6.7 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Concurrent ShaderTools Widgets PrintSupport)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Qt6DBus 6.7 QUIET)
+endif()
 find_package(Threads REQUIRED)
 find_package(Qt6Keychain 0.14 REQUIRED)
 find_package(ICU REQUIRED COMPONENTS i18n uc)
@@ -39,6 +42,10 @@ target_include_directories(lyrareader_platform INTERFACE src)
 target_link_libraries(lyrareader_platform INTERFACE ICU::i18n ICU::uc
     Qt6::Quick Qt6::QuickControls2 Qt6::Concurrent Qt6::Widgets Qt6::PrintSupport
     Qt6Keychain::Qt6Keychain Threads::Threads)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET Qt6::DBus)
+    target_link_libraries(lyrareader_platform INTERFACE Qt6::DBus)
+    target_compile_definitions(lyrareader_platform INTERFACE LYRA_READER_FILE_MANAGER_DBUS)
+endif()
 target_link_libraries(lyra_reader_rust INTERFACE Threads::Threads ${CMAKE_DL_LIBS})
 if(WIN32)
     target_link_libraries(lyra_reader_rust INTERFACE userenv ws2_32 bcrypt ntdll)
@@ -160,7 +167,7 @@ if(BUILD_TESTING)
     # Small QObject headers keep moc from parsing the full test implementations.
     add_library(lyrareader_checks_objects OBJECT
         tests/ReaderChecks.cpp tests/ReaderChecks.h
-        tests/ReaderChecksFixtures.h tests/ReaderChecksSupport.h tests/ReaderChecksSupport.cpp
+        tests/ReaderChecksFixtures.h tests/ReaderChecksSupport.h tests/ReaderChecksSupport.cpp tests/ReaderChecksFileManager.cpp
         tests/ReaderChecksWindow.cpp tests/ReaderChecksSplit.cpp tests/ReaderChecksReading.cpp tests/ReaderChecksSelection.cpp
         tests/ReaderChecksAnnotations.cpp tests/ReaderChecksAi.cpp
         tests/ReaderChecksSummary.cpp tests/ReaderChecksTranslation.cpp

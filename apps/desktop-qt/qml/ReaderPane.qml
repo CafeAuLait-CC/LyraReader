@@ -3328,6 +3328,7 @@ Page {
                     visible: root.effectiveOverviewVisible && currentReader.pageCount > 0
                 }
                 WelcomeView {
+                    id: welcomePage
                     anchors.fill: parent
                     visible: currentReader.pageCount === 0
                     app: root
@@ -3637,6 +3638,10 @@ Page {
         }
         function onCloseTabRequested(index) {
             root.requestCloseTab(index);
+        }
+        function onFileManagerFailed(reason) {
+            if (welcomePage.visible) welcomePage.fileNotice = reason;
+            else root.operationStatus = reason;
         }
         function onTabTransferFailed(reason) {root.operationStatus=reason;}
         function onActiveReaderAboutToChange() {
