@@ -3535,6 +3535,28 @@ void ReaderChecks::auxiliaryGeometryPreservesPreferredSizeWhenAnOutputClampsIt()
         const auto afterResize=policy.geometry();
         QCOMPARE(afterResize.value("width").toInt(),resizedWidth);
         QCOMPARE(afterResize.value("height").toInt(),preferred.height());
+
+        // A dialog already on screen must shrink once, keeping the user's
+        // width edit and the still-constrained preferred height independent.
+        const QRect smaller{1200,0,resizedWidth-8,initial.height()-12};
+        policy.fitVisibleWindow(smaller);
+        QCOMPARE(dialog.size(),QSize(resizedWidth,initial.height()));
+        owner.show();
+        dialog.show();
+        QTRY_COMPARE(dialog.visibility(),QWindow::Windowed);
+        const auto beforeMove=dialog.size();
+        const auto preference=policy.geometry();
+        const QRect destination{1200,0,beforeMove.width()-8,beforeMove.height()-12};
+        policy.fitVisibleWindow(destination);
+        const auto fitted=destination.size()-QSize(32,32);
+        QTRY_COMPARE(dialog.size(),fitted);
+        QCOMPARE(policy.geometry().value("width"),preference.value("width"));
+        QCOMPARE(policy.geometry().value("height"),preference.value("height"));
+        policy.fitVisibleWindow(QRect(0,0,4000,3000));
+        QCOMPARE(dialog.size(),fitted);
+        dialog.resize(fitted.width()+8,fitted.height());
+        QCOMPARE(policy.geometry().value("width").toInt(),fitted.width()+8);
+        QCOMPARE(policy.geometry().value("height"),preference.value("height"));
     }
 
 void ReaderChecks::preferencesKeysOpenSettingsWithoutADocumentAndYieldToItsWindow() {
