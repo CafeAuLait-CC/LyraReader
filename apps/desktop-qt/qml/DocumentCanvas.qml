@@ -56,6 +56,8 @@ Item {
     // interpolation, not another row grouping or paper-placement implementation.
     function paperMetric(source,target){return source+(target-source)*paperProgress;}
     property int interactionEpoch:0
+    property real pendingAlignedY: NaN
+    onInteractionEpochChanged: pendingAlignedY = NaN
     // Conversation text stays in view pixels. This pointer anchor exists only until
     // the asynchronous gap replan settles; persisted reading anchors stay in PDF space.
     property var pendingPaperZoom:null
@@ -339,8 +341,12 @@ Item {
             pageList.forceLayout();
         }
         const item = pageList.itemAtIndex(row);
-        if (item)
+        if (item) {
             pageList.contentY = clampY(item.y + rowLeading(row) + anchor.y * app.zoom - (viewY || 0));
+            // ListView can round the offset after positioning ends. That correction
+            // must not replace an explicit right-page target with the spread's left page.
+            pendingAlignedY = Math.round(pageList.contentY);
+        }
     }
     function restoreViewportAnchor(anchor,viewY) {
         if(!anchor)return;
@@ -495,7 +501,10 @@ Item {
         ScrollBar.horizontal: ScrollBar { policy: app.focusReadingMode ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded }
         onMovementStarted:++canvas.interactionEpoch
         onContentYChanged: {
-            app.updateCurrentPage();
+            const aligned = !moving && contentY === canvas.pendingAlignedY;
+            canvas.pendingAlignedY = NaN;
+            if (!aligned)
+                app.updateCurrentPage();
             app.schedulePositionSave();
         }
         onWidthChanged: canvas.viewportChanged()
