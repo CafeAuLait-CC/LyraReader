@@ -63,6 +63,12 @@ void ReaderChecks::wordSelectionAndCursorRespectMargins() {
     QTRY_VERIFY(menu->property("visible").toBool());
     QTRY_VERIFY(copy->isVisible());
     QVERIFY(!bookmark->isVisible());
+    // Filtering out page commands must not leave their ListView spacing
+    // above the first selection action.
+    auto *list = menu->property("contentItem").value<QQuickItem *>();
+    QVERIFY(list);
+    QTRY_VERIFY_WITH_TIMEOUT(menu->property("opened").toBool() && list->height() > 0
+                             && qAbs(copy->mapToItem(list, QPointF()).y()) < 2, 1500);
     QVERIFY(QMetaObject::invokeMethod(menu,"close"));
     QTRY_VERIFY(!menu->property("visible").toBool());
     QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,margin);
@@ -90,6 +96,28 @@ void ReaderChecks::wordSelectionAndCursorRespectMargins() {
     QTRY_VERIFY(paper->property("editing").toBool());
     QCOMPARE(paper->property("sourceId").toString(),id);
     QCOMPARE(reader->data().value("marks").toMap().value("annotations").toList().size(),1);
+}
+
+void ReaderChecks::pageContextActionsUseCommandIcons() {
+    NativeCorpus::Viewer view;
+    QVERIFY(view.window);
+    auto *menu = view.window->findChild<QObject *>("selectionContextMenu");
+    QVERIFY(menu);
+    QSet<QString> symbols;
+    for (int i = 0; i < menu->property("count").toInt(); ++i) {
+        QQmlExpression row(QQmlEngine::contextForObject(menu), menu, QString("itemAt(%1)").arg(i));
+        auto *action = row.evaluate().value<QObject *>();
+        QVERIFY(action);
+        if (!action->property("text").isValid()) continue;
+        const auto icon = QQmlProperty(action, "icon.source").read().toUrl();
+        QVERIFY2(icon.scheme() == "qrc" && icon.fileName() != "document.svg",
+                 qPrintable(action->property("text").toString()));
+        QVERIFY2(QFile::exists(":" + icon.path()), qPrintable(icon.path()));
+        QCOMPARE(QQmlProperty(action, "icon.width").read().toInt(), 14);
+        symbols.insert(icon.fileName());
+    }
+    for (const auto *name : {"copy", "paste", "search", "underline", "link", "rotate", "rotate-right"})
+        QVERIFY2(symbols.contains(QString(name) + ".svg"), name);
 }
 
 void ReaderChecks::annotationClipboardPastesIndependentObjects() {

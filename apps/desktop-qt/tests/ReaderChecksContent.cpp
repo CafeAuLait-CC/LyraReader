@@ -1647,7 +1647,26 @@ void ReaderChecks::ordinaryTextBoxesEditInlineAndCancelWithoutDeletingTheExistin
         auto *page=visualItem(view.window->contentItem(),"pdfPage0");QVERIFY(page);const double zoom=readerSurfaceForTest(view.window)->property("zoom").toDouble();
         QTest::mouseClick(view.window,Qt::RightButton,Qt::NoModifier,page->mapToScene(QPointF(100*zoom,270*zoom)).toPoint());
         QQuickItem *properties=nullptr;QTRY_VERIFY((properties=visualItem(view.window->contentItem(),"annotationPropertiesAction")) && properties->isVisible() && properties->isEnabled());
-        QTest::mouseClick(view.window,Qt::LeftButton,Qt::NoModifier,properties->mapToScene(properties->boundingRect().center()).toPoint());
+        // A visible MenuItem may still be moving as the popup's ListView
+        // collapses hidden rows. Wait until the hit test reaches the intended action.
+        auto *menu = view.window->findChild<QObject *>("selectionContextMenu");
+        QVERIFY(menu);
+        auto *list = menu->property("contentItem").value<QQuickItem *>();
+        QVERIFY(list);
+        const auto rowCenter = [&] { return properties->mapToScene(properties->boundingRect().center()).toPoint(); };
+        const auto rowReady = [&] {
+            auto *rows = properties->parentItem();
+            const QPoint center = rowCenter();
+            if (!menu->property("opened").toBool() || !rows || !list->contains(list->mapFromScene(center))) return false;
+            const QPointF hit = rows->mapFromScene(center);
+            return rows->childAt(hit.x(), hit.y()) == properties && view.window->contentItem()->contains(center);
+        };
+        QTRY_VERIFY(rowReady());
+        const QPoint target = rowCenter();
+        QSignalSpy triggered(properties, SIGNAL(triggered()));
+        QVERIFY(triggered.isValid());
+        QTest::mouseClick(view.window, Qt::LeftButton, Qt::NoModifier, target);
+        QTRY_COMPARE(triggered.count(), 1);
         auto *dialog=view.window->findChild<QObject *>("annotationEditor");QVERIFY(dialog);QTRY_VERIFY(dialog->property("visible").toBool());
         auto *font=view.window->findChild<QQuickItem *>("annotationFontSize");QVERIFY(font);font->forceActiveFocus();QTest::keyClick(view.window,Qt::Key_Up);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
         QCOMPARE(reader->data().value("marks").toMap().value("annotations").toList().last().toMap().value("fontSize").toInt(),15);

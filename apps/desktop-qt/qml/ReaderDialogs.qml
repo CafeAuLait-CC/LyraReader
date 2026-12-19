@@ -435,6 +435,9 @@ Item {
     LyraMenu {
         id: selection
         objectName:"selectionContextMenu"
+        // ListView inserts spacing even for hidden zero-height rows. Keep
+        // the usual two pixels on visible commands only.
+        rowSpacing: 0
         property var translationContext: null
         property var context: null
         readonly property bool current: !!context && context.reader === app.currentReader
@@ -456,40 +459,48 @@ Item {
             });
         }
         component Entry: LyraMenuItem {
-            height: visible ? implicitHeight : 0
+            required property string symbol
+            icon.source: "qrc:/icons/" + symbol + ".svg"
+            height: visible ? implicitHeight + 2 : 0
             enabled: visible
         }
         Entry {
+            symbol: "copy"
             objectName: "copyObjectAction"
             text: qsTr("Copy Object")
             visible: app.movableObject(selection.mark)
             onTriggered: app.copyObject(selection.mark)
         }
         Entry {
+            symbol: "paste"
             objectName: "pasteObjectAction"
             text: qsTr("Paste Object")
             visible: selection.current && app.canPasteObject && selection.context.paste
             onTriggered: app.pasteObject(selection.context,false)
         }
         Entry {
+            symbol: "free-text"
             objectName:"editAnnotationTextAction"
             text:qsTr("Edit Annotation Text")
             visible:app.canModifyPdf && !!selection.mark && selection.mark.kind==="textBox" && !Logic.unsupportedReason(selection.mark).length
             onTriggered:app.selectAnnotation(selection.mark,true)
         }
         Entry {
+            symbol: "info"
             objectName:"annotationPropertiesAction"
             text:qsTr("Annotation Properties…")
             visible:!!selection.mark
             onTriggered:app.showAnnotationProperties()
         }
         Entry {
+            symbol: "copy"
             objectName:"copySelectionAction"
             text: qsTr("Copy Selection")
             visible: selection.onSelection
             onTriggered: app.copySelection()
         }
         Entry {
+            symbol: "search"
             text: qsTr("Find Selection in Document")
             visible: selection.onSelection
             onTriggered: {
@@ -501,6 +512,7 @@ Item {
             }
         }
         Entry {
+            symbol: "translation-panel"
             objectName:"selectionTranslationAction"
             text:app.translationSelectionTitle
             Accessible.description:qsTr("Control+Shift+L. Saved translations switch locally; new requests require preview and Send.")
@@ -509,14 +521,16 @@ Item {
             onTriggered:if(selection.translationContext)app.performTranslationAction(selection.translationContext)
         }
         Entry {
+            symbol: "chat"
             text: qsTr("Ask AI about Selection")
             visible: selection.onSelection
             onTriggered: { app.currentReader.setAiInput("action",2); app.showAiPanel(true); }
         }
-        Entry { text:qsTr("Highlight Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("highlight") }
-        Entry { text:qsTr("Underline Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("underline") }
-        Entry { text:qsTr("Strikethrough Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("strikeout") }
+        Entry { symbol: "annotations"; text:qsTr("Highlight Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("highlight") }
+        Entry { symbol: "underline"; text:qsTr("Underline Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("underline") }
+        Entry { symbol: "strikeout"; text:qsTr("Strikethrough Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("strikeout") }
         Entry {
+            symbol: "note-add"
             objectName:"addSelectionNoteAction"
             text:qsTr("Add Note to Selection…")
             visible:selection.onSelection && app.canModifyPdf
@@ -524,6 +538,7 @@ Item {
             onTriggered:app.addSelectionNote()
         }
         Entry {
+            symbol: "link"
             text:qsTr("Open Link")
             visible:selection.current && !!selection.context.link && selection.context.link.uri!==undefined
             onTriggered:{
@@ -532,33 +547,36 @@ Item {
             }
         }
         Entry {
+            symbol: "copy"
             text:qsTr("Copy Link")
             visible:selection.current && !!selection.context.link && !!selection.context.link.uri
             onTriggered:{app.copyingObject=null;app.session.copyText(selection.context.link.uri);}
         }
-        Entry { text:qsTr("Add Sticky Note"); visible:selection.placement; onTriggered:app.contextPlacement("stickyNote",selection.context) }
-        Entry { text:qsTr("Text Box"); visible:selection.placement; onTriggered:app.contextPlacement("textBox",selection.context) }
-        Entry { text:qsTr("Pen Tool"); visible:selection.placement; onTriggered:app.contextPlacement("ink",selection.context) }
-        Entry { text:qsTr("Back"); visible:selection.onPage && app.canGoBack; onTriggered:app.goBack() }
-        Entry { text:qsTr("Forward"); visible:selection.onPage && app.canGoForward; onTriggered:app.goForward() }
-        Entry { text:qsTr("Find…"); visible:selection.onPage; onTriggered:app.focusSearch() }
+        Entry { symbol: "note"; text:qsTr("Add Sticky Note"); visible:selection.placement; onTriggered:app.contextPlacement("stickyNote",selection.context) }
+        Entry { symbol: "free-text"; text:qsTr("Text Box"); visible:selection.placement; onTriggered:app.contextPlacement("textBox",selection.context) }
+        Entry { symbol: "pen"; text:qsTr("Pen Tool"); visible:selection.placement; onTriggered:app.contextPlacement("ink",selection.context) }
+        Entry { symbol: "back"; text:qsTr("Back"); visible:selection.onPage && app.canGoBack; onTriggered:app.goBack() }
+        Entry { symbol: "forward"; text:qsTr("Forward"); visible:selection.onPage && app.canGoForward; onTriggered:app.goForward() }
+        Entry { symbol: "search"; text:qsTr("Find…"); visible:selection.onPage; onTriggered:app.focusSearch() }
         Entry {
+            symbol: "bookmark"
             objectName:"bookmarkHereAction"
             text:qsTr("Add Bookmark Here")
             visible:selection.onPage
             onTriggered:app.currentReader.submit("bookmark_create",{page:selection.context.page,yPt:selection.context.y})
         }
-        Entry { text:qsTr("Fit Width"); visible:selection.onPage; onTriggered:app.fitWidth() }
-        Entry { text:qsTr("Fit Page"); visible:selection.onPage; onTriggered:app.fitPage() }
-        Entry { text:app.focusReadingMode ? qsTr("Exit Focus Mode") : qsTr("Focus Mode"); visible:selection.onPage; onTriggered:app.toggleFocusReadingMode() }
+        Entry { symbol: "fit-width"; text:qsTr("Fit Width"); visible:selection.onPage; onTriggered:app.fitWidth() }
+        Entry { symbol: "fit-page"; text:qsTr("Fit Page"); visible:selection.onPage; onTriggered:app.fitPage() }
+        Entry { symbol: app.focusReadingMode ? "focus-exit" : "focus-enter"; text:app.focusReadingMode ? qsTr("Exit Focus Mode") : qsTr("Focus Mode"); visible:selection.onPage; onTriggered:app.toggleFocusReadingMode() }
         Entry {
+            symbol: "export"
             objectName:"extractPageHereAction"
             text:qsTr("Extract Page…")
             visible:selection.placement
             onTriggered:app.chooseExportAt("extract",selection.context.page)
         }
-        Entry { text:qsTr("Rotate Clockwise"); visible:selection.placement; onTriggered:app.pageOperation({Rotate:{pages:[selection.context.page],quarter_turns:1}}) }
-        Entry { text:qsTr("Rotate Counterclockwise"); visible:selection.placement; onTriggered:app.pageOperation({Rotate:{pages:[selection.context.page],quarter_turns:3}}) }
+        Entry { symbol: "rotate-right"; text:qsTr("Rotate Clockwise"); visible:selection.placement; onTriggered:app.pageOperation({Rotate:{pages:[selection.context.page],quarter_turns:1}}) }
+        Entry { symbol: "rotate"; text:qsTr("Rotate Counterclockwise"); visible:selection.placement; onTriggered:app.pageOperation({Rotate:{pages:[selection.context.page],quarter_turns:3}}) }
     }
     LyraMenu {
         id: exports

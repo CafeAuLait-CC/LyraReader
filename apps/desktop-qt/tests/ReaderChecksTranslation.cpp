@@ -498,8 +498,27 @@ void ReaderChecks::aiComposerExternalTextStaysUnchangedUntilARealEdit() {
         NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());
         QSignalSpy warnings(&view.engine,&QQmlEngine::warnings);
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"openAiWorkspace",Q_ARG(QVariant,"chat")));auto *composer=visualItem(view.window->contentItem(),"aiQuestion");QVERIFY(composer);composer->forceActiveFocus();QTRY_VERIFY(composer->hasActiveFocus());
-        QSignalSpy changed(reader,&ReaderController::aiStateChanged);reader->setAiInput("question",value);QTest::qWait(30);
-        QCOMPARE(reader->aiState().value("input").toMap().value("question").toString(),value);QCOMPARE(reader->aiState().value("input").toMap().value("chatQuestion").toString(),value);QCOMPARE(changed.size(),1);
+        {
+            // Draft saves also notify aiStateChanged. Only count the synchronous edit,
+            // then verify the input at every notification through the asynchronous save.
+            QSignalSpy changed(reader, &ReaderController::aiStateChanged);
+            bool rewritten = false;
+            QObject watch;
+            connect(reader, &ReaderController::aiStateChanged, &watch, [&] {
+                const auto input = reader->aiState().value("input").toMap();
+                if (input.value("question").toString() != value || input.value("chatQuestion").toString() != value)
+                    rewritten = true;
+            });
+            reader->setAiInput("question", value);
+            QCOMPARE(changed.size(), 1);
+            QVERIFY(reader->chatDraftPending());
+            reader->flushAiChatDraft();
+            QTRY_VERIFY_WITH_TIMEOUT(!reader->pendingCommands() && !reader->chatDraftPending(), 10000);
+            QVERIFY(!rewritten);
+            const auto input = reader->aiState().value("input").toMap();
+            QCOMPARE(input.value("question").toString(), value);
+            QCOMPARE(input.value("chatQuestion").toString(), value);
+        }
         const auto beforeTyping=composer->property("text").toString();composer->setProperty("cursorPosition",composer->property("length"));QTest::keyClick(view.window,Qt::Key_X);QTest::qWait(10);
         const auto edited=composer->property("text").toString();QVERIFY(edited.endsWith('x'));QCOMPARE(reader->aiState().value("input").toMap().value("question").toString(),edited);
         QTest::keyClick(view.window,Qt::Key_Z,Qt::ControlModifier);QCOMPARE(composer->property("text").toString(),beforeTyping);QCOMPARE(reader->aiState().value("input").toMap().value("question").toString(),beforeTyping);

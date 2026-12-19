@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic as Basic
 
 Basic.Menu {
     id: commands
+    property int rowSpacing: 2
     property var theme: parent && parent.Window.window ? parent.Window.window.colors : null
     readonly property var ownerWindow: parent ? parent.Window.window : null
     readonly property bool hasCheckmarks: {
@@ -70,7 +71,7 @@ Basic.Menu {
         implicitHeight: contentHeight
         model: commands.contentModel
         currentIndex: commands.currentIndex
-        spacing: 2
+        spacing: commands.rowSpacing
         clip: true
         keyNavigationWraps: true
         interactive: contentHeight > height
