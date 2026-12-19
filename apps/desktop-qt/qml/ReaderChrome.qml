@@ -204,8 +204,11 @@ ColumnLayout {
                     width: tabStrip.tabWidth
                     height: 40
                     y: 4
-                    topLeftRadius: 7
-                    topRightRadius: 7
+                    // A nonzero base radius keeps the transparent upper corners out of
+                    // the Qt 6.8 software renderer's opaque rectangle fast path.
+                    radius: 7
+                    bottomLeftRadius: 0
+                    bottomRightRadius: 0
                     color: selected ? Qt.rgba(app.colors.raisedBg.r,app.colors.raisedBg.g,app.colors.raisedBg.b,emphasized ? 1 : .55) : tabMouse.containsMouse ? app.colors.hoverBg : "transparent"
                     RowLayout {
                         anchors.fill: parent

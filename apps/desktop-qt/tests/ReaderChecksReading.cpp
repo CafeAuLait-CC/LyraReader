@@ -2190,6 +2190,42 @@ void ReaderChecks::homeTransitionAllowsSynchronousWindowOwnerRetirement() {
         owner->showHome();disconnect(connection);QVERIFY(owner.isNull());
     }
 
+void ReaderChecks::activeTabCornersRevealTheStripBackground() {
+    NativeCorpus::Viewer view;
+    QVERIFY(view.window);
+    view.workspace.openFile(QUrl::fromLocalFile(root + "/tests/fixtures/text-page.pdf"));
+    auto *reader = view.workspace.activeReader();
+    QTRY_VERIFY(reader->pageCount() == 1 && !reader->pendingCommands());
+    auto *tab = visualItem(view.window->contentItem(), "readerTab0");
+    QVERIFY(tab && tab->property("emphasized").toBool());
+    auto *pane = readerSurfaceForTest(view.window);
+    QImage frame;
+    const auto at = [&](qreal x, qreal y) {
+        if (frame.isNull()) return QColor();
+        const auto point = tab->mapToScene(QPointF(x, y));
+        const QPoint px(qFloor(point.x() * frame.width() / view.window->width()),
+                        qFloor(point.y() * frame.height() / view.window->height()));
+        return frame.rect().contains(px) ? frame.pixelColor(px) : QColor();
+    };
+    for (const auto &theme : {"light", "dark"}) {
+        QVERIFY(pane->setProperty("appearance", QString::fromLatin1(theme)));
+        auto *colors = pane->property("colors").value<QObject *>();
+        QVERIFY(colors);
+        const auto strip = colors->property("tabbarBg").value<QColor>();
+        const auto fill = colors->property("raisedBg").value<QColor>();
+        QVERIFY(strip.isValid() && fill.isValid() && fill != strip);
+        const auto painted = [&] {
+            frame = view.window->grabWindow();
+            return at(12, 3).rgba() == fill.rgba() && at(-3, 1).rgba() == strip.rgba();
+        };
+        QTRY_VERIFY(painted());
+        QCOMPARE(at(.5, .5).name(), strip.name());
+        QCOMPARE(at(tab->width() - .5, .5).name(), strip.name());
+        QCOMPARE(at(1, tab->height() - 4).name(), fill.name());
+        QCOMPARE(at(tab->width() - 1, tab->height() - 4).name(), fill.name());
+    }
+}
+
 void ReaderChecks::tabAddButtonFollowsTheLastTabInScrollableContent() {
         NativeCorpus::Viewer view;QVERIFY(view.window);
         view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));

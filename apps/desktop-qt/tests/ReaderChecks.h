@@ -322,6 +322,7 @@ private slots:
     void homeRejectsReentrantReaderChanges();
     void homeTransitionAllowsSynchronousWindowOwnerRetirement_data();
     void homeTransitionAllowsSynchronousWindowOwnerRetirement();
+    void activeTabCornersRevealTheStripBackground();
     void tabAddButtonFollowsTheLastTabInScrollableContent();
     void nativeRevealCurvesFollowMacTimingInsteadOfPolynomialApproximation();
 
