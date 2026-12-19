@@ -7,6 +7,7 @@ Item {
     required property var choices
     property int currentIndex: 0
     property real indicatorIndex: currentIndex
+    readonly property alias indicatorAnimation: indicatorMotion
     property bool activateSelected: false
     signal activated(int index)
     implicitHeight: 36
@@ -21,7 +22,12 @@ Item {
     }
     Behavior on indicatorIndex {
         enabled: !picker.app.reduceMotion && picker.currentIndex >= 0 && picker.indicatorIndex >= 0
-        NumberAnimation { duration: 180; easing.type: Easing.InOutQuad }
+        NumberAnimation {
+            id: indicatorMotion
+            duration: 180
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: [.42, 0, .58, 1, 1, 1]
+        }
     }
     Rectangle {
         anchors.fill: parent

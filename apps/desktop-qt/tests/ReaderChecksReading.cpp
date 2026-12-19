@@ -2255,6 +2255,20 @@ void ReaderChecks::nativeRevealCurvesFollowMacTimingInsteadOfPolynomialApproxima
         if(QTest::currentTestFailed())return;
         auto *paper=readerSurfaceForTest(view.window)->property("regionPaper").value<QObject *>();QVERIFY(paper);
         check(paper->property("revealAnimation").value<QObject *>(),220,true);
+        if (QTest::currentTestFailed()) return;
+
+        view.workspace.openFile(QUrl::fromLocalFile(root + "/tests/fixtures/text-page.pdf"));
+        auto *reader = view.workspace.activeReader();
+        QTRY_VERIFY(reader->pageCount() == 1 && !reader->loading() && !reader->pendingCommands());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window), "showAiPanel", Q_ARG(QVariant, true)));
+        auto *picker = visualItem(view.window->contentItem(), "aiSummaryScope");
+        auto *history = visualItem(view.window->contentItem(), "aiHistoryDrawer");
+        QVERIFY(picker && history);
+        check(picker->property("indicatorAnimation").value<QObject *>(), 180, true);
+        check(history->property("animation").value<QObject *>(), 160, true);
+        auto *focus = visualItem(view.window->contentItem(), "focusModeOverlay");
+        QVERIFY(focus);
+        check(focus->property("hintAnimation").value<QObject *>(), 200, false);
     }
 
 void ReaderChecks::commandMenusSelectTheFirstEnabledRowAndWrapWithoutOpeningDisabledCommands_data() {

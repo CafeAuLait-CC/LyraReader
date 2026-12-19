@@ -501,14 +501,35 @@ void ReaderChecks::assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayou
     QVERIFY(currentWindowSplit(window,"lyra"));window->resize(1900,950);QVERIFY(QMetaObject::invokeMethod(window,"resizeSplitPrimary",Q_ARG(QVariant,1000)));
     QTRY_VERIFY(frame->property("canPin").toBool());QTRY_VERIFY(frame->property("expanded").toBool());QVERIFY(!scrim->isVisible());
     QTRY_COMPARE(reader->pendingCommands(),0);QCOMPARE(composer.data(),visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);
-    const auto expandedWidth=visualItem(window->contentItem(),"aiHistoryWorkspaceDetail")->width();
+    auto *drawer = visualItem(frame, "aiHistoryDrawer");
+    auto *detail = visualItem(frame, "aiHistoryWorkspaceDetail");
+    QVERIFY(drawer && detail);
+    const auto expandedWidth = detail->width();
+    QCOMPARE(drawer->width(), 190.);
+    QCOMPARE(detail->x(), drawer->width());
+    QVERIFY(!drawer->property("moving").toBool());
+    // The pinned detail must follow the visible edge throughout the slide.
+    for (const double progress : {.25, .5, .75}) {
+        QVERIFY(drawer->setProperty("progressOverride", progress));
+        QCOMPARE(drawer->width(), 190. * progress);
+        QCOMPARE(detail->x(), drawer->width());
+        QCOMPARE(detail->width() + detail->x(), frame->width());
+    }
+    QVERIFY(drawer->setProperty("progressOverride", -1.));
+    QCOMPARE(detail->width(), expandedWidth);
     QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(!frame->property("expanded").toBool());QVERIFY(visualItem(window->contentItem(),"aiHistoryWorkspaceDetail")->width()>expandedWidth+180);
     QVERIFY(QMetaObject::invokeMethod(surface,"openAiWorkspace",Q_ARG(QVariant,"summary")));QTRY_VERIFY(!frame->property("expanded").toBool());
     QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(frame->property("expanded").toBool());QTRY_COMPARE(reader->pendingCommands(),0);
     QVERIFY(QMetaObject::invokeMethod(surface,"openAiWorkspace",Q_ARG(QVariant,"chat")));QTRY_VERIFY(!frame->property("expanded").toBool());
     QCOMPARE(composer.data(),visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);
     window->resize(1100,850);QVERIFY(QMetaObject::invokeMethod(window,"resizeSplitPrimary",Q_ARG(QVariant,720)));QTRY_VERIFY(!frame->property("canPin").toBool());QVERIFY(!frame->property("expanded").toBool());
-    QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(scrim->isVisible());QVERIFY(QMetaObject::invokeMethod(panel,"dismissHistory"));QTRY_VERIFY(!scrim->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(panel,"openHistory"));QTRY_VERIFY(scrim->isVisible());
+    QVERIFY(drawer->setProperty("progressOverride", .5));
+    QCOMPARE(drawer->width(), frame->property("columnWidth").toReal() / 2);
+    QCOMPARE(detail->x(), 0.);
+    QCOMPARE(detail->width(), frame->width());
+    QVERIFY(drawer->setProperty("progressOverride", -1.));
+    QVERIFY(QMetaObject::invokeMethod(panel,"dismissHistory"));QTRY_VERIFY(!scrim->isVisible());
     QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_COMPARE(window->property("splitMode").toString(),QString{});
     QCOMPARE(composer.data(),visualItem(window->contentItem(),"aiQuestion"));QCOMPARE(composer->property("text").toString(),draft);QCOMPARE(sentinel.requests.size(),0);
 }

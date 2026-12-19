@@ -9,6 +9,7 @@ Item {
     z: 200
     function focusExit() {exitButton.forceActiveFocus(Qt.TabFocusReason);}
     property bool hintShown: true
+    readonly property alias hintAnimation: hintFade
     onVisibleChanged: hintShown=true
     Rectangle {
         anchors.fill: parent
@@ -69,7 +70,15 @@ Item {
             color: overlay.app.colors.textPrimary
             font.pixelSize: 12; font.weight: Font.Medium
         }
-        Behavior on opacity {enabled: !overlay.hintShown; NumberAnimation {duration: overlay.app.reduceMotion ? 0 : 200}}
+        Behavior on opacity {
+            enabled: !overlay.hintShown && !overlay.app.reduceMotion
+            NumberAnimation {
+                id: hintFade
+                duration: 200
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: [0, 0, .58, 1, 1, 1]
+            }
+        }
     }
     Timer {interval: 3000; running: overlay.visible; onTriggered: overlay.hintShown=false}
 }

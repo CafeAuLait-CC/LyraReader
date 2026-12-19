@@ -49,7 +49,7 @@ Item {
     Item {
         id:detailHost;objectName:"aiHistoryWorkspaceDetail"
         anchors.top:bar.bottom;anchors.bottom:parent.bottom;anchors.left:parent.left;anchors.right:parent.right
-        anchors.leftMargin:workspace.canPin && workspace.expanded?workspace.columnWidth:0
+        anchors.leftMargin: workspace.canPin ? drawer.width : 0
         enabled:!(workspace.expanded && !workspace.canPin)
     }
     Rectangle {
@@ -59,13 +59,17 @@ Item {
         Accessible.ignored:true
         MouseArea {anchors.fill:parent;onClicked:workspace.picked()}
     }
-    FocusScope {
-        id:drawer;objectName:"aiHistoryDrawer"
-        anchors.top:bar.bottom;anchors.bottom:parent.bottom
-        x:workspace.expanded?0:-width;width:workspace.columnWidth
-        visible:workspace.expanded || movement.running
-        enabled:workspace.expanded
-        Behavior on x {enabled:!workspace.app.reduceMotion;NumberAnimation{id:movement;duration:160;easing.type:Easing.InOutQuad}}
+    SlidingPanel {
+        id: drawer
+        objectName: "aiHistoryDrawer"
+        anchors.top: bar.bottom
+        anchors.bottom: parent.bottom
+        leading: true
+        panelWidth: workspace.columnWidth
+        expanded: workspace.expanded
+        reduceMotion: workspace.app.reduceMotion || !workspace.active
+        slideDuration: 160
+        symmetricEasing: true
         Rectangle {anchors.fill:parent;color:workspace.app.colors.sidebarBg}
         ColumnLayout {
             anchors.fill:parent;anchors.margins:8;spacing:4
