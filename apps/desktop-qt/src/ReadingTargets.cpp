@@ -16,7 +16,7 @@ QThreadPool *targetPool() {
     Q_UNUSED(configured);
     return &pool;
 }
-struct Targets {QVector<QRectF> rects;QString error;};
+struct Targets {QVector<QRectF> rects;QHash<int, QString> links;QString error;};
 bool finiteRect(const QRectF &r) {
     return std::isfinite(r.x()) && std::isfinite(r.y()) && std::isfinite(r.width()) && std::isfinite(r.height())
         && std::isfinite(r.right()) && std::isfinite(r.bottom()) && r.width()>0 && r.height()>0;
@@ -39,10 +39,16 @@ Targets readTargets(const std::shared_ptr<NativeRasterSource> &source,int page,i
     for(const auto &value:links) {
         const auto link=value.toMap();const QUrl uri(link.value("uri").toString());const auto scheme=uri.scheme().toLower();
         bool validPage=false;const double destination=link.value("page").toDouble(&validPage);
-        const bool supported=(uri.isValid() && (scheme=="https" || scheme=="http" || scheme=="mailto"))
+        const bool external=uri.isValid() && (scheme=="https" || scheme=="http" || scheme=="mailto");
+        const bool supported=external
             || (!link.value("page").isNull() && validPage && std::isfinite(destination)
                 && destination==std::floor(destination) && destination>=0 && destination<pages);
-        if(supported)append(link);
+        if (supported) {
+            const int index=out.rects.size();
+            append(link);
+            if (index<out.rects.size())
+                out.links.insert(index,external ? link.value("uri").toString() : QString{});
+        }
     }
     for(const auto &value:citations)append(value.toMap());
     if(!mentions.isEmpty()) {
@@ -80,7 +86,7 @@ void ReadingTargets::setPage(int page){if(m_page!=page){m_page=page;sync();}}
 void ReadingTargets::setActive(bool active){if(m_active!=active){m_active=active;sync();}}
 void ReadingTargets::invalidate() {
     m_retry.stop();if(m_cancelled)m_cancelled->store(true);
-    m_cancelled.reset();m_source.reset();m_rects.clear();m_error.clear();m_busy=false;++m_revision;
+    m_cancelled.reset();m_source.reset();m_rects.clear();m_links.clear();m_error.clear();m_busy=false;++m_revision;
 }
 void ReadingTargets::sync() {
     const bool valid=m_active && m_reader && !m_reader->loading() && m_page>=0 && m_page<m_reader->pageCount();
@@ -109,7 +115,7 @@ void ReadingTargets::launch() {
     connect(watcher,&QFutureWatcher<Targets>::finished,this,[this,watcher,source,cancelled,generation,page] {
         const auto result=watcher->result();watcher->deleteLater();
         if(cancelled->load() || source!=m_source || generation!=m_generation || page!=m_page)return;
-        m_busy=false;++m_completed;m_rects=result.rects;m_error=result.error;++m_revision;
+        m_busy=false;++m_completed;m_rects=result.rects;m_links=result.links;m_error=result.error;++m_revision;
         if(!m_error.isEmpty())qWarning()<<"lyra-reader-cursor: optional page hints unavailable:"<<m_error;
         emit changed();
     });
@@ -122,6 +128,14 @@ void ReadingTargets::launch() {
 bool ReadingTargets::contains(double x,double y)const {
     if(!m_active || !std::isfinite(x) || !std::isfinite(y))return false;
     return std::any_of(m_rects.cbegin(),m_rects.cend(),[&](const QRectF &r){return r.contains(QPointF(x,y));});
+}
+QVariantMap ReadingTargets::linkAt(double x, double y) const {
+    if (!m_active || !m_error.isEmpty() || !std::isfinite(x) || !std::isfinite(y)) return {};
+    for (int i=0; i<m_rects.size(); ++i) {
+        if (m_rects.at(i).contains(QPointF(x,y)) && m_links.contains(i))
+            return {{"uri",m_links.value(i)}};
+    }
+    return {};
 }
 QVariantMap ReadingTargets::statistics()const {
     return {{"requests",m_requests},{"completed",m_completed},{"targets",m_rects.size()},

@@ -31,6 +31,7 @@ mod reading_adapter_goldens;
 mod reading_history;
 mod reading_notes;
 mod reading_position;
+mod reduction;
 mod region;
 mod region_export;
 mod region_store;

@@ -22,6 +22,7 @@
 #include <QScopeGuard>
 #include <QByteArray>
 #include <QClipboard>
+#include <QMimeData>
 #include <QGuiApplication>
 #include <QWindow>
 #include <QHash>
@@ -852,11 +853,62 @@ void WorkspaceController::rememberCover(ReaderController *reader,double scale,bo
         const auto key=RecentCoverCache::write(id,retained.pixels,&error);return qMakePair(key,error);
     }));
 }
+bool WorkspaceController::showContainingFolder(const QUrl &url) const {
+    if (!url.isLocalFile() || url.toLocalFile().isEmpty()) return false;
+    const auto folder=QFileInfo(url.toLocalFile()).absolutePath();
+    return QFileInfo(folder).isDir() && QDesktopServices::openUrl(QUrl::fromLocalFile(folder));
+}
+bool WorkspaceController::removeRecentDocument(const QUrl &url, const QString &documentId) {
+    if (!url.isLocalFile()) return false;
+    QSettings settings;
+    const auto key=QStringLiteral("reader/recentDocuments");
+    settings.sync();
+    if (settings.status()!=QSettings::NoError) return false;
+    auto entries=normalizedRecents(settings.value(key).toList());
+    const auto removed=entries.removeIf([&](const QVariant &item) {
+        const auto entry=item.toMap();
+        return QUrl(entry.value("url").toString())==url && entry.value("documentId").toString()==documentId;
+    });
+    if (removed) {
+        settings.setValue(key,entries);
+        settings.sync();
+        if (settings.status()!=QSettings::NoError) return false;
+    }
+    publishRecents(entries);
+    return removed!=0;
+}
 void WorkspaceController::clearRecentDocuments() {
     QSettings settings;
     settings.remove(QStringLiteral("reader/recentDocuments"));
     publishRecents({});
 }
+namespace {
+constexpr auto annotationMime = "application/x-lyra-reader-annotation-token";
+// Keep the snapshot on the local clipboard owner. Losing ownership releases
+// its image bytes, and another process cannot supply objects to the reader.
+QPointer<QMimeData> annotationOwner;
+}
+
+bool WorkspaceController::copyAnnotationObject(const QVariantMap &entry) {
+    if (entry.isEmpty()) return false;
+    auto *data = new QMimeData;
+    data->setData(annotationMime, QUuid::createUuid().toRfc4122());
+    data->setProperty("placement", entry);
+    const auto kind = entry.value("kind").toString();
+    const auto note = entry.value("note").toString();
+    if ((kind == "textBox" || kind == "stickyNote") && !note.isEmpty()) data->setText(note);
+    annotationOwner = data;
+    QGuiApplication::clipboard()->setMimeData(data);
+    return annotationOwner && !annotationObject().isEmpty();
+}
+
+QVariantMap WorkspaceController::annotationObject() const {
+    if (!annotationOwner) return {};
+    const auto *data = QGuiApplication::clipboard()->mimeData();
+    if (!data || !annotationOwner || data != annotationOwner.data()) return {};
+    return data->property("placement").toMap();
+}
+
 void WorkspaceController::copyText(const QString &text) { QGuiApplication::clipboard()->setText(text); }
 void WorkspaceController::openExternal(const QUrl &url) {
     if (url.scheme()==QStringLiteral("https") || url.scheme()==QStringLiteral("http") || url.scheme()==QStringLiteral("mailto"))

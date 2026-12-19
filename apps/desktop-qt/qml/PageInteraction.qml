@@ -11,6 +11,7 @@ Item {
     property rect visibleRegion: paperMap ? paperMap.visibleRegion : Qt.rect(0,0,width/app.zoom,height/app.zoom)
     readonly property bool readingPointerEnabled: app.annotationTool === "select" && !app.regionSelecting
         && app.secondaryRow !== "edit" && !(app.secondaryRow === "fill" && app.fillTool.length)
+    function linkAt(x,y) { return readingTargets.linkAt(x,y); }
     ReadingTargets {
         id: readingTargets
         objectName: "readingTargets" + annotationLayer.page
@@ -44,6 +45,11 @@ Item {
     readonly property var textPage: app.currentReader.textPages[page.toString()] || {
         chars: [],
         text: ""
+    }
+    readonly property bool overText: {
+        const p=noteHoverPosition;
+        if(!p || !textPage.cursor_runs)return false;
+        return textPage.cursor_runs.some(r=>p.x>=r[0] && p.y>=r[1] && p.x<=r[2] && p.y<=r[3]);
     }
     readonly property var activeRange: app.selectionFragment(page)
     readonly property var pendingRange: {
@@ -117,7 +123,7 @@ Item {
         objectName: "pdfPointer"
         anchors.fill: parent
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        cursorShape: annotationLayer.overReadingTarget ? Qt.PointingHandCursor : app.regionSelecting || (app.secondaryRow==="fill" && app.fillTool.length) ? Qt.CrossCursor : app.annotationTool === "select" || ["highlight", "underline", "strikeout"].indexOf(app.annotationTool) >= 0 ? Qt.IBeamCursor : Qt.CrossCursor
+        cursorShape: annotationLayer.overReadingTarget ? Qt.PointingHandCursor : app.regionSelecting || (app.secondaryRow==="fill" && app.fillTool.length) ? Qt.CrossCursor : app.annotationTool === "select" || app.isTextMarkup(app.annotationTool) ? (annotationLayer.overText || pressed ? Qt.IBeamCursor : Qt.ArrowCursor) : Qt.CrossCursor
         hoverEnabled: true
         property int start: -1
         property real pressX: 0
@@ -438,6 +444,7 @@ Item {
             app.cancelErase();
         }
         onDoubleClicked: function (mouse) {
+            if (mouse.button !== Qt.LeftButton) return;
             const p=paperPosition(mouse);
             if(!p)return;
             const hit = app.annotationAt(page, p.x, p.y, false);
@@ -445,25 +452,17 @@ Item {
                 app.selectAnnotation(hit);
                 return;
             }
-            const chars = annotationLayer.textPage.chars;
-            const at = Logic.nearestCharacter(chars, p.x, p.y,annotationLayer.textPage.selection_excluded_indices);
-            if (at < 0)
+            if (!annotationLayer.readingPointerEnabled) return;
+            gestureTool = "canceled";
+            const hitWord = app.currentReader.selectionHit(page, p.x, p.y, false, true);
+            if (hitWord.error) { app.operationStatus = hitWord.error; return; }
+            if (!hitWord.ready) {
+                app.currentReader.submit("text",{page:page});
+                app.operationStatus=qsTr("Loading page text. Double-click again to select a word.");
                 return;
-            let first = at, last = at;
-            const word = function (i) {
-                if(i<0 || i>=chars.length || (annotationLayer.textPage.selection_excluded_indices || []).indexOf(i)>=0)return false;
-                const u=chars[i].unicode;
-                return Number.isInteger(u) && u>0 && u<=0x10ffff && !(u>=0xd800 && u<=0xdfff) && !/\s/.test(String.fromCodePoint(u));
-            };
-            while (word(first - 1))
-                --first;
-            while (word(last + 1))
-                ++last;
-            app.selection = {
-                page: page,
-                start: first,
-                end: last
-            };
+            }
+            if (!hitWord.range) { app.selection = null; return; }
+            app.selection = {page:page, start:hitWord.range[0], end:hitWord.range[1]};
             app.selectionFinished();
         }
     Rectangle {

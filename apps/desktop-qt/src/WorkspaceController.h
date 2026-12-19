@@ -83,6 +83,10 @@ public:
     Q_INVOKABLE QVariantMap viewState(ReaderController *reader) const;
     Q_INVOKABLE void saveViewState(ReaderController *reader, const QVariantMap &state);
     Q_INVOKABLE void clearRecentDocuments();
+    Q_INVOKABLE bool removeRecentDocument(const QUrl &url, const QString &documentId);
+    Q_INVOKABLE bool showContainingFolder(const QUrl &url) const;
+    Q_INVOKABLE bool copyAnnotationObject(const QVariantMap &entry);
+    Q_INVOKABLE QVariantMap annotationObject() const;
     Q_INVOKABLE virtual void copyText(const QString &text);
     Q_INVOKABLE void openExternal(const QUrl &url);
     QVariantList readingPresets() const;

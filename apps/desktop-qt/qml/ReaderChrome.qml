@@ -6,10 +6,36 @@ ColumnLayout {
     id: chrome
     objectName: "readerChrome"
     required property var app
-    readonly property bool menuOpen: viewMenu.visible || zoomMenu.visible || moreMenu.visible
+    readonly property bool menuOpen: tabMenu.visible || viewMenu.visible || zoomMenu.visible || moreMenu.visible
     readonly property bool tabDragActive: !!tabStrip.tabDrag
     readonly property string nativeTabMime: "application/x-lyrareader-tab"
     property string nativeTabToken: ""
+    LyraMenu {
+        id: tabMenu
+        objectName: "tabContextMenu"
+        parent: Overlay.overlay
+        property var owner: null
+        readonly property int index: owner ? app.readerIndex(owner) : -1
+        onIndexChanged: if (visible && index < 0) close()
+        LyraMenuItem {
+            text: qsTr("Open Containing Folder")
+            enabled: tabMenu.index>=0 && !!tabMenu.owner && String(tabMenu.owner.fileUrl).length>0
+            onTriggered: if (!app.session.showContainingFolder(tabMenu.owner.fileUrl))
+                app.operationStatus=qsTr("The folder could not be opened.")
+        }
+        LyraMenuSeparator {}
+        LyraMenuItem {
+            text: qsTr("Close Tab")
+            enabled: tabMenu.index>=0
+            onTriggered: if (tabMenu.index>=0) app.requestCloseTab(tabMenu.index)
+        }
+        LyraMenuItem {
+            objectName: "closeOtherTabsAction"
+            text: qsTr("Close Other Tabs")
+            enabled: tabMenu.index>=0 && app.session.tabs.length>1
+            onTriggered: app.closeOtherTabs(tabMenu.owner)
+        }
+    }
     spacing: 0
     property int tabDragCancelEpoch:0
     readonly property bool sharedDocument: !!app.splitHost && app.splitHost.sharedDocumentChrome
@@ -161,6 +187,12 @@ ColumnLayout {
                     id: tab
                     objectName:"readerTab"+index
                     function focusTab(){tabMouse.forceActiveFocus();}
+                    function openContext(position) {
+                        const p=mapToItem(tabMenu.parent,position.x,position.y);
+                        tabMenu.owner=modelData.reader;
+                        tabMenu.popup(p.x,p.y);
+                    }
+                    TapHandler { acceptedButtons: Qt.RightButton; onTapped:function(point){tab.openContext(point.position);} }
                     opacity:tabStrip.tabDrag && tabStrip.tabDrag.reader===modelData.reader ? .35 : 1
                     required property var modelData
                     required property int index
@@ -207,6 +239,7 @@ ColumnLayout {
                     MouseArea {
                         id: tabMouse
                         objectName:"tabSurface"+tab.index
+                        Keys.onMenuPressed:tab.openContext(Qt.point(width/2,height/2))
                         enabled:!!app.session
                         preventStealing:true
                         property point pressPoint

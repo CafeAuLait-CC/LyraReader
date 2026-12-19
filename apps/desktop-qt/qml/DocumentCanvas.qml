@@ -171,6 +171,30 @@ Item {
         }
         return null;
     }
+    // Prefer the pointer, otherwise the largest visible paper segment.
+    function objectPastePoint() {
+        let best = null, area = 0;
+        for (const row of pageList.contentItem.children) {
+            if (row.objectName !== "pdfCanvasRow") continue;
+            for (let i = 0; i < row.pageSheets.count; ++i) {
+                const sheet = row.pageSheets.itemAt(i);
+                if (!sheet || !sheet.focusTarget) continue;
+                const page = sheet.modelData.index, pointer = sheet.focusTarget;
+                if (pointer.containsMouse) {
+                    const p = pointer.paperPosition(Qt.point(pointer.mouseX,pointer.mouseY),false);
+                    if (p) return {page:page,x:p.x,y:p.y};
+                }
+                const frame = pageFrame(page,placementEpoch);
+                if (!frame) continue;
+                const x = Math.max(0,frame.x), y = Math.max(0,frame.y);
+                const w = Math.min(width,frame.x+frame.width)-x, h = Math.min(height,frame.y+frame.height)-y;
+                if (w<=0 || h<=0 || w*h<=area) continue;
+                const p = pointer.paperPosition(Qt.point(x+w/2-frame.x,y+h/2-frame.y),false);
+                if (p) { best={page:page,x:p.x,y:p.y}; area=w*h; }
+            }
+        }
+        return best;
+    }
     // Use actual instantiated sheets, including virtualized row origins and facing-page
     // offsets. One captured pointer can sweep across a gap into another visible page.
     function eraserSegments(sourcePage, from, to) {
