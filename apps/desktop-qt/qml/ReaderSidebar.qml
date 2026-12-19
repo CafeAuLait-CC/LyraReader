@@ -194,14 +194,21 @@ Pane {
                 PanelWheelHandler { viewport: thumbnails }
                 objectName: "pagesSidebar"
                 clip: true
-                model: app.currentReader.pages
+                // Layout changes replace placements, but do not change the page identities.
+                // Resetting the list would lose both a distant current page and manual scrolling.
+                readonly property var reader: app.currentReader
+                model: reader ? reader.pageCount : 0
                 currentIndex: app.currentPage
                 topMargin: 10
                 bottomMargin: 10
                 spacing: 10
                 boundsBehavior: Flickable.StopAtBounds
-                onCurrentIndexChanged: if (currentIndex >= 0)
-                    positionViewAtIndex(currentIndex, ListView.Contain)
+                function revealCurrent() {
+                    if (currentIndex >= 0 && currentIndex < count)
+                        positionViewAtIndex(currentIndex, ListView.Contain)
+                }
+                onCurrentIndexChanged: revealCurrent()
+                onReaderChanged: Qt.callLater(revealCurrent)
                 ScrollBar.vertical: AiReadingScrollBar {id: thumbnailBar}
                 delegate: ItemDelegate {
                     ReadingPointingHand {}
@@ -209,7 +216,10 @@ Pane {
                     activeFocusOnTab: true
                     Accessible.onPressAction: if (enabled && visible)
                         clicked()
-                    required property var modelData
+                    readonly property var placement: thumbnails.reader ? thumbnails.reader.pages[index] : null
+                    readonly property real pageWidth: placement ? placement.width : 0
+                    readonly property real pageHeight: placement ? placement.height : 0
+                    readonly property bool hasSize: pageWidth > 0 && pageHeight > 0
                     required property int index
                     width: thumbnails.width
                     height: cell.height + 8
@@ -237,22 +247,24 @@ Pane {
                         Rectangle {
                             id: miniature
                             objectName: "thumbnailPaper" + thumbnail.index
-                            readonly property real thumbnailScale: Math.min(132 / thumbnail.modelData.width, 300 / thumbnail.modelData.height)
-                            width: thumbnail.modelData.width * thumbnailScale
-                            height: thumbnail.modelData.height * thumbnailScale
+                            readonly property real thumbnailScale: thumbnail.hasSize
+                                ? Math.min(132 / thumbnail.pageWidth, 300 / thumbnail.pageHeight) : 0
+                            width: thumbnail.pageWidth * thumbnailScale
+                            height: thumbnail.pageHeight * thumbnailScale
                             color: app.currentReader.paperBackground(app.paperAppearance)
                             border.width: 1
                             border.color: app.colors.pageEdge
                             Item {
                                 id: thumbnailPage
                                 anchors.centerIn: parent
-                                readonly property real pageScale: Math.min((miniature.width - 2 * miniature.border.width) / thumbnail.modelData.width,
-                                    (miniature.height - 2 * miniature.border.width) / thumbnail.modelData.height)
-                                width: thumbnail.modelData.width * pageScale
-                                height: thumbnail.modelData.height * pageScale
+                                readonly property real pageScale: thumbnail.hasSize
+                                    ? Math.max(0, Math.min((miniature.width - 2 * miniature.border.width) / thumbnail.pageWidth,
+                                        (miniature.height - 2 * miniature.border.width) / thumbnail.pageHeight)) : 0
+                                width: thumbnail.pageWidth * pageScale
+                                height: thumbnail.pageHeight * pageScale
                                 PdfPage {
                                     objectName: "thumbnailRaster" + thumbnail.index
-                                    resourceActive: thumbnail.y + thumbnail.height > thumbnails.contentY && thumbnail.y < thumbnails.contentY + thumbnails.height
+                                    resourceActive: thumbnail.hasSize && thumbnail.y + thumbnail.height > thumbnails.contentY && thumbnail.y < thumbnails.contentY + thumbnails.height
                                     anchors.fill: parent
                                     embeddedAnnotations: true
                                     paperAppearance: app.paperAppearance

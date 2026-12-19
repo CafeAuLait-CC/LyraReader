@@ -306,6 +306,7 @@ private slots:
     void primaryCategoryBoundsFollowZoomDividerAndSearch();
 
     void toolbarHierarchyAndLyraToolsMatchMac();
+    void thumbnailViewportSurvivesSpreadChanges();
     void thumbnailInsetsPreservePageEdgesAspectAndScreenDensity();
     void tabAddReturnsHomeWithoutOpeningAFilePickerOrLosingTheReader();
     void homeAndTabsKeepPageOperationTargetsWithTheirReader_data();
