@@ -1,5 +1,11 @@
 #include "ReadingMarkdown.h"
+#include <QClipboard>
 #include <QColor>
+#include <QGuiApplication>
+#include <QMimeData>
+#include <QQuickTextDocument>
+#include <QTextCursor>
+#include <QTextDocumentFragment>
 #include <QSet>
 #include <QScopeGuard>
 #include <QUrl>
@@ -16,7 +22,7 @@ constexpr qsizetype maximumCells = 4096;
 constexpr int maximumDepth = 16;
 struct MathRun { QString marker, source, wrapped, rendered; bool typeset = false; };
 struct InlineRun { QString text, rendered; };
-struct InlineMath { qsizetype end; QString markup; };
+struct InlineMath { qsizetype end; QString markup, source; };
 struct ListItem { int indent; QString number, text; };
 struct NativeTable { QVector<QStringList> rows; QStringList alignments; };
 struct NativeBlock {
@@ -43,27 +49,35 @@ public:
         if (source.contains(m_prefix)) m_limited = true;
     }
     bool limited() const { return m_limited; }
-    QString document(const QString &source) {
+    QVariantMap document(const QString &source, int bodySize) {
         QString display = source; display.replace(QStringLiteral("\r\n"), QStringLiteral("\n")); display.replace(QLatin1Char('\r'), QLatin1Char('\n'));
         if (display.count(QLatin1Char('\n')) >= maximumLines) { m_limited = true; return {}; }
         const auto html = blocks(display.split(QLatin1Char('\n')), 0, m_blocks);
         if (m_limited) return {};
         formatInlines();
         formatMath();
-        return expand(html);
+        QVariantMap result{{"plain", false}};
+        setProse(result, html, bodySize);
+        return result;
     }
     QVariantList nativeBlocks(int bodySize) {
         if (m_limited || !m_hasNativeBlocks) return {};
         return expandBlocks(m_blocks, bodySize);
     }
 private:
+    void setProse(QVariantMap &target, const QString &content, int size) {
+        QVariantList runs;
+        const auto html = QStringLiteral("<div style=\"font-size:") + QString::number(size)
+            + QStringLiteral("px\">") + content + QStringLiteral("</div>");
+        target["text"] = expand(html, &runs);
+        if (!runs.isEmpty()) target["inlineMath"] = runs;
+    }
     QVariantList expandBlocks(const QVector<NativeBlock> &input, int bodySize) {
         QVariantList result;
         for (const auto &value : input) {
             QVariantMap block{{"kind", value.kind}};
             if (value.kind == "prose")
-                block["text"] = QStringLiteral("<div style=\"font-size:") + QString::number(bodySize)
-                    + QStringLiteral("px\">") + expand(value.text) + QStringLiteral("</div>");
+                setProse(block, value.text, bodySize);
             else if (value.kind == "math") {
                 block["text"] = expand(value.text);
                 block["source"] = value.mathSource;
@@ -75,9 +89,11 @@ private:
                 QVariantList rows;
                 for (const auto &row : value.table->rows) {
                     QVariantList cells;
-                    for (qsizetype column = 0; column < row.size(); ++column)
-                        cells.append(QVariantMap{{"text", QStringLiteral("<div style=\"font-size:12px\">") + expand(row[column]) + QStringLiteral("</div>")},
-                            {"alignment", value.table->alignments[column]}});
+                    for (qsizetype column = 0; column < row.size(); ++column) {
+                        QVariantMap cell{{"alignment", value.table->alignments[column]}};
+                        setProse(cell, row[column], 12);
+                        cells.append(cell);
+                    }
                     rows.append(QVariant::fromValue(cells));
                 }
                 block["rows"] = rows;
@@ -88,7 +104,7 @@ private:
         }
         return result;
     }
-    QString expand(const QString &html) {
+    QString expand(const QString &html, QVariantList *runs = nullptr) {
         const auto expanded = expandInlines(html);
         QString result; qsizetype position = 0;
         while (position < expanded.size()) {
@@ -99,7 +115,13 @@ private:
             bool ok = false;
             const auto index = end < 0 ? -1 : QStringView(expanded).mid(start + m_prefix.size(), end - start - m_prefix.size()).toInt(&ok);
             if (!ok || index < 0 || index >= m_math.size()) { m_limited = true; return {}; }
-            append(result, m_math[index].rendered); position = end + 1;
+            const auto &formula = m_math[index];
+            // Keep source and UTF-16 markup boundaries out of the rendered document.
+            if (runs && formula.wrapped.isEmpty() && !formula.source.isEmpty()) {
+                runs->append(QVariantMap{{"start", result.size()}, {"length", formula.rendered.size()},
+                                         {"source", formula.source}});
+            }
+            append(result, formula.rendered); position = end + 1;
         }
         return result;
     }
@@ -225,7 +247,8 @@ private:
                     if (span.value("source").metaType().id()!=QMetaType::QString) {m_limited=true;return;}
                     markup=inlineMathFallback(span.value("source").toString());
                 }
-                m_inlineMath.insert(start, {end, markup}); previous = end;
+                const QString source = span.value("rendered").toBool() ? run.text.mid(start, end - start) : QString{};
+                m_inlineMath.insert(start, {end, markup, source}); previous = end;
             }
             run.rendered = inlineText(run.text, 0);
             if (m_limited) return;
@@ -244,7 +267,7 @@ private:
             if (foundMath != m_inlineMath.cend() && foundMath->end <= offset + text.size()) {
                 if (m_math.size() >= 256) { m_limited = true; return {}; }
                 const auto marker = m_prefix + QString::number(m_math.size()) + QLatin1Char(';');
-                m_math.append({marker, {}, {}, foundMath->markup});
+                m_math.append({marker, foundMath->source, {}, foundMath->markup});
                 append(result, marker); i = foundMath->end - offset; continue;
             }
             const auto character = text[i];
@@ -442,8 +465,83 @@ QVariantMap ReadingMarkdown::render(const QString &source, ReaderController *rea
     const auto fallback = [&] { return QVariantMap{{"plain", true}, {"text", source}, {"warning", tr("This result is shown as plain text. Copy keeps the complete original text.")}}; };
     if (source.size() > maximumInput || source.toUtf8().size() > 128 * 1024 || bodySize < 8 || bodySize > 32 || pageCount < 0) return fallback();
     Formatter formatter(reader, source, pages, pageCount, colours);
-    const auto html = formatter.document(source);
-    const auto blocks = formatter.nativeBlocks(bodySize);
+    auto result = formatter.document(source, bodySize);
+    result["blocks"] = formatter.nativeBlocks(bodySize);
     if (formatter.limited()) return fallback();
-    return {{"plain", false}, {"text", QStringLiteral("<div style=\"font-size:") + QString::number(bodySize) + QStringLiteral("px\">") + html + QStringLiteral("</div>")}, {"blocks", blocks}};
+    return result;
+}
+
+// Rich text positions are not Markdown offsets. Project the formatter's
+// boundaries through Qt on copy only. Never insert markers into the live
+// document (which would change selection, wrapping and accessibility).
+static QString inlineCopy(const QString &plain, int start, int end, const QVariantMap &block) {
+    const auto runs = block.value("inlineMath").toList();
+    if (runs.isEmpty() || runs.size() > 256) return {};
+    const auto html = block.value("text").toString();
+    constexpr QChar marker(0xe000);
+    if (html.size() > maximumOutput || html.contains(marker) || plain.contains(marker)) return {};
+    QString tagged;
+    qsizetype at = 0;
+    for (const auto &item : runs) {
+        const auto run = item.toMap();
+        const auto first = run.value("start").toLongLong();
+        const auto length = run.value("length").toLongLong();
+        if (first < at || first > html.size() || length <= 0 || length > html.size() - first) return {};
+        tagged += QStringView(html).mid(at, first - at);
+        tagged += marker;
+        tagged += QStringView(html).mid(first, length);
+        tagged += marker;
+        at = first + length;
+    }
+    tagged += QStringView(html).mid(at);
+    const auto projected = QTextDocumentFragment::fromHtml(tagged).toPlainText();
+    if (QString(projected).remove(marker) != plain) return {};
+
+    QString result;
+    qsizetype next = 0, copied = start, skip = 0;
+    for (const auto &item : runs) {
+        const auto left = projected.indexOf(marker, next);
+        if (left < 0) return {};
+        const auto right = projected.indexOf(marker, left + 1);
+        if (right < 0) return {};
+        const auto first = left - skip, last = right - skip - 1;
+        if (first >= start && last <= end && last > first) {
+            result += QStringView(plain).mid(copied, first - copied);
+            result += item.toMap().value("source").toString();
+            copied = last;
+        }
+        next = right + 1;
+        skip += 2;
+    }
+    if (copied == start || projected.indexOf(marker, next) >= 0) return {};
+    result += QStringView(plain).mid(copied, end - copied);
+    return result;
+}
+
+bool ReadingMarkdown::copyMathSelection(QObject *quick, int start, int end, const QVariantMap &block) const {
+    const auto *area = qobject_cast<QQuickTextDocument *>(quick);
+    auto *document = area ? area->textDocument() : nullptr;
+    if (!document || start < 0 || start >= end || end >= document->characterCount()) return false;
+    const auto plain = document->toPlainText();
+    if (end > plain.size()) return false;
+    QString source;
+    if (block.value("kind") == "math") {
+        // Ignore the display wrapper's soft breaks, not a partial selection.
+        if (!block.value("rendered").toBool() || QStringView(plain).trimmed().isEmpty()
+            || !QStringView(plain).left(start).trimmed().isEmpty()
+            || !QStringView(plain).mid(end).trimmed().isEmpty()) return false;
+        source = block.value("source").toString();
+    } else {
+        source = inlineCopy(plain, start, end, block);
+    }
+    auto *clipboard = QGuiApplication::clipboard();
+    if (!clipboard || source.isEmpty()) return false;
+    QTextCursor selection(document);
+    selection.setPosition(start);
+    selection.setPosition(end, QTextCursor::KeepAnchor);
+    auto *data = new QMimeData;
+    data->setHtml(selection.selection().toHtml());
+    data->setText(source);
+    clipboard->setMimeData(data);
+    return true;
 }

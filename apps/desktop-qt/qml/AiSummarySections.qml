@@ -115,7 +115,7 @@ ColumnLayout {
                                             readOnly: true; Accessible.editable: false; selectByMouse: true; selectByKeyboard: true
                                             padding: 0; background: null; font.pixelSize: 14; color: app.colors.textPrimary
                                             Accessible.name: qsTr("AI response section")
-                                            Keys.onPressed: function(event) { summary.renderer.cursorKey(proseArea, event); }
+                                            Keys.onPressed: function(event) { summary.renderer.cursorKey(proseArea, event, formatted.rendered); }
                                             onLinkActivated: function(link) { summary.renderer.activateLink(link); }
                                         }
                                     }

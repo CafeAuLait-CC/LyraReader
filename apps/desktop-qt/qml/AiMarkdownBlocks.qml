@@ -59,7 +59,7 @@ ColumnLayout {
                     padding: 0; background: null; color: app.colors.textPrimary
                     Accessible.name: qsTr("AI response section")
                     Keys.onShortcutOverride: function(event) {if(typeof document.renderer.readingShortcut === "function")document.renderer.readingShortcut(event);}
-                    Keys.onPressed: function(event) { document.renderer.cursorKey(area, event); }
+                    Keys.onPressed: function(event) { document.renderer.cursorKey(area, event, row.block); }
                     onLinkActivated: function(link) { document.renderer.activateLink(link); }
                     ReadingTextToolTip {app: document.app; area: parent}
                 }

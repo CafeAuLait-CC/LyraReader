@@ -65,7 +65,12 @@ ColumnLayout {
         if (retryAt === undefined && next > limit && rect.y + rect.height > limit + target.height)
             Qt.callLater(revealCursor, area, owner, generation, target, target.contentY);
     }
-    function cursorKey(area, event) {
+    function cursorKey(area, event, block) {
+        if (block && (block.inlineMath || block.kind === "math") && event.matches(StandardKey.Copy)
+                && markdown.copyMathSelection(area.textDocument, area.selectionStart, area.selectionEnd, block)) {
+            event.accepted = true;
+            return;
+        }
         if (readingMenuKey(area,event)) return;
         if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home,
              Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown].indexOf(event.key) >= 0) {
@@ -165,7 +170,7 @@ ColumnLayout {
         Binding { target: answerArea; property: "font.pixelSize"; value: result.bodySize; when: result.inlineConversation }
         Accessible.name: result.answerAccessibleName
         Keys.onShortcutOverride: function(event) {result.readingShortcut(event);}
-        Keys.onPressed: function(event) { result.cursorKey(answerArea, event); }
+        Keys.onPressed: function(event) { result.cursorKey(answerArea, event, answerArea.rendered); }
         onLinkActivated: function(link) { result.activateLink(link); }
         ReadingTextToolTip {app: result.app; area: parent}
     }

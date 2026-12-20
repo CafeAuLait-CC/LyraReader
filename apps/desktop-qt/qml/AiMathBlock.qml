@@ -45,7 +45,9 @@ ColumnLayout {
                     sourceMenu.popup(0,Math.max(0,Math.min(area.height,area.cursorRectangle.y+area.cursorRectangle.height)));
                     event.accepted=true;
                 } else {
-                    if(block.renderer)block.renderer.cursorKey(area,event);
+                    if (block.renderer) block.renderer.cursorKey(area, event, {
+                        kind: "math", source: block.sourceText, rendered: block.rendered
+                    });
                     if ([Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down, Qt.Key_Home,
                          Qt.Key_End, Qt.Key_PageUp, Qt.Key_PageDown].indexOf(event.key) >= 0) {
                         const owner = app.currentReader;

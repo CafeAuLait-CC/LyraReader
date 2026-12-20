@@ -1,5 +1,6 @@
 #include "ReaderChecks.h"
 #include "ReaderChecksSupport.h"
+#include <QMimeData>
 
 void ReaderChecks::documentChatReferenceControlsReviewBeforeSending_data() {
         QTest::addColumn<QString>("theme");
@@ -1725,6 +1726,31 @@ Rectangle {
                     }
                     const auto before=text;root->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(root->hasActiveFocus());QTest::keyClick(window,Qt::Key_A,Qt::ControlModifier);QTest::keyClick(window,Qt::Key_C,Qt::ControlModifier);QTest::qWait(1);
                     const auto copied=QGuiApplication::clipboard()->text();QTest::keyClick(window,Qt::Key_Z);const bool readonly=document->toPlainText()==before;
+                    if (!text.isEmpty() && id == "roots") {
+                        QCOMPARE(copied, QStringLiteral("\\sqrt{x^2+\\sqrt[3]{y}}"));
+                        const auto *mime = QGuiApplication::clipboard()->mimeData();
+                        QVERIFY(mime && mime->hasHtml());
+                        QTextDocument pasted;
+                        pasted.setHtml(mime->html());
+                        QCOMPARE(pasted.find("3").charFormat().verticalAlignment(), QTextCharFormat::AlignSuperScript);
+                        const auto x = document->find("x");
+                        QVERIFY(!x.isNull());
+                        QVERIFY(QMetaObject::invokeMethod(root, "select", Q_ARG(int, x.selectionStart()), Q_ARG(int, x.selectionEnd())));
+                        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+                        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("x"));
+                    }
+                    if (id == "greek-unicode-cjk" && text.startsWith(QStringLiteral("中文前文")))
+                        QCOMPARE(copied, markdown.section("\n\n", 0, 0));
+                    if (!text.isEmpty() && id == "inline-scripts") {
+                        QCOMPARE(copied, markdown);
+                        const auto atom = document->find("xi2");
+                        QVERIFY(!atom.isNull());
+                        const auto end = document->find("mc2").selectionEnd();
+                        QVERIFY(end > atom.selectionStart());
+                        QVERIFY(QMetaObject::invokeMethod(root, "select", Q_ARG(int, atom.selectionStart()), Q_ARG(int, end)));
+                        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+                        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("$x_i^2 + E=mc^2$"));
+                    }
                     controls.append(QJsonObject{{"name",root->objectName()},{"text",text},{"clipboard",copied},{"copy_matches_plain",copied==text},{"readonly",readonly},{"width",root->width()},{"height",root->height()},{"document_width",document->size().width()},{"document_height",document->size().height()}});
                     QVERIFY(readonly);
                 }
@@ -1903,7 +1929,21 @@ Rectangle {
         QCOMPARE(tip->property("text").toString(),geometry.toolTip(quick,cursor.selectionStart()));
         const auto evidence=qEnvironmentVariable("LYRA_READER_AI_REFERENCE_EVIDENCE");
         if(!evidence.isEmpty())QVERIFY(window->grabWindow().save(evidence+(dark?"-math-hint-dark.png":"-math-hint-light.png")));
-        source.replace("\\(\\unsupported{a<é 中文>}\\)","Resolved inline expression");card->setProperty("resultValue",QVariantMap{{"output",source}});
+        source.replace("\\(\\unsupported{a<é 中文>}\\)", "🙂 $x_i$ and \\(x^i\\) plus **bold**");
+        card->setProperty("resultValue",QVariantMap{{"output",source}});
+        QTRY_COMPARE(quick->textDocument()->toPlainText(), QStringLiteral("Before 🙂 xi and xi plus bold after."));
+        inlineArea->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("Before 🙂 $x_i$ and \\(x^i\\) plus bold after."));
+        const auto first = quick->textDocument()->find("xi");
+        QVERIFY(!first.isNull());
+        const auto second = quick->textDocument()->find("xi", first.selectionEnd());
+        QVERIFY(!second.isNull());
+        QVERIFY(QMetaObject::invokeMethod(inlineArea, "select", Q_ARG(int, first.selectionStart() + 1),
+                                          Q_ARG(int, second.selectionEnd())));
+        QTest::keyClick(window, Qt::Key_C, Qt::ControlModifier);
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("i and \\(x^i\\)"));
         QTRY_VERIFY(!tip->property("visible").toBool());
         formula=visualItem(card,"nativeMathFixtureBlock1");QVERIFY(formula);formula->forceActiveFocus();QTRY_VERIFY(formula->hasActiveFocus());QTest::keyClick(window,Qt::Key_Menu);
         const auto owned=[](QQuickItem *area,const QString &name)->QObject * {
