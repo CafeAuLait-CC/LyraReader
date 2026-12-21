@@ -399,6 +399,13 @@ public struct ReaderWindow: View {
         }
     }
 
+    // The outgoing sidebar can keep animating after its replacement
+    // viewport has mounted. Only accept geometry for the current layout.
+    private var ownsViewport: Bool {
+        guard let session = state.readerSession else { return true }
+        return showsMainToolbar ? !session.isSplit : session.isSplit
+    }
+
     /// The horizontal split: sidebar, canvas, search results, drawers, inspectors.
     private var readerColumns: some View {
         HStack(spacing: 0) {
@@ -420,9 +427,13 @@ public struct ReaderWindow: View {
                 preservesHorizontalAnchor: state.effectiveContentEditInspectorVisible
                     || state.effectiveFillSignInspectorVisible,
                 onViewport: { size, canvasWidth in
+                    guard ownsViewport else { return }
                     state.setViewportSize(size, canvasWidth: canvasWidth, focusBorder: showsFocusBorder)
                 },
-                onHorizontalScroll: { state.setHorizontalViewportOrigin($0) }
+                onHorizontalScroll: { origin in
+                    guard ownsViewport else { return }
+                    state.setHorizontalViewportOrigin(origin)
+                }
             ) { canvas }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             // Pin to the viewport so horizontal panning and opening a drawer

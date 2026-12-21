@@ -755,7 +755,15 @@ extension ReaderChecks {
         state.enterFocusReadingMode()
         try await eventually("focus mode is active before the tab switch", {
             harness.hoverArea != nil && harness.chromeView(.tabStrip) == nil
+                && windowFitsPaper(bordered: true)
+                && abs(state.viewportSizePt.height - harness.canvasRect.height) < 1
         })
+        // Earlier edge drags and automatic fits can clamp a one-page
+        // document. Measure this switch from a known, nonzero position
+        // in the settled focus viewport on the current display.
+        state.scroll(toFraction: 0.5)
+        let switchOffset = state.scrollYPt
+        require(switchOffset > 0, "the first tab has a reading position to restore")
         state.selectTab(1)
         try await eventually("switching tabs keeps Focus Mode and hides its chrome", {
             harness.host.layoutSubtreeIfNeeded()
@@ -772,9 +780,9 @@ extension ReaderChecks {
             state.focusReadingMode && state.document?.pageCount == 1
                 && harness.hoverArea != nil
         })
-        require(abs(state.scrollYPt - beforeScroll) < 1,
+        require(abs(state.scrollYPt - switchOffset) < 1,
                 "the first tab's reading offset survives the focus-mode tab switch "
-                    + "(\(state.scrollYPt) vs \(beforeScroll))")
+                    + "(\(state.scrollYPt) vs \(switchOffset))")
         require(state.newTab(url: second), "a document switch can open while focused")
         try await eventually("opening a document while focused keeps the mode", {
             state.focusReadingMode && state.document?.pageCount == 3
