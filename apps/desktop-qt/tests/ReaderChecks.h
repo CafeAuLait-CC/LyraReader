@@ -129,6 +129,7 @@ private slots:
     void assistantHistoryKeepsMountedDraftsAcrossPinnedAndOverlayLayouts();
     void settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls_data();
     void settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls();
+    void focusZoomIsTemporaryAndSeparateFromDocumentPositions();
     void focusModePreservesChromeEditorsAndFittedReading_data();
     void focusModePreservesChromeEditorsAndFittedReading();
     void readingPresetActionsUpdateDocumentsAndEmptyWindows_data();
@@ -260,6 +261,7 @@ private slots:
     void readerScenePreservesScreenTextAtFractionalPlacement_data();
     void readerScenePreservesScreenTextAtFractionalPlacement();
     void settledPageKeepsNativeRasterPixels();
+    void pagedReadingTurnsByScreenAndKeepsSpreadsTogether();
     void readerWheelUsesScreenLinesAndAppliesPreciseMotionOnce_data();
     void readerWheelUsesScreenLinesAndAppliesPreciseMotionOnce();
     void pointerZoomPreservesThePointOnLateVirtualRows_data();
@@ -755,6 +757,7 @@ private slots:
     void exportRowProvidesEightCommandsAndFreezesTheChosenDocument();
     void formValuesActionSavesWithVerifiedBackupAndKeepsTheReaderUsable();
     void formReplacementConfirmationRejectsAReopenedReader();
+    void contentEditorReflowsIndentedParagraphs();
     void longContentDraftsStayScrollableAndGeometryFieldsKeepTheirIdentity();
     void percentageImageCropUsesTheSharedRevisionUndoAndSave();
     void largeBitmapPreviewHonorsSizeAndBudgetAndRetiresWithTheReader();

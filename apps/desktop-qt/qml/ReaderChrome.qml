@@ -500,54 +500,11 @@ ColumnLayout {
                     Accessible.description: viewMenu.visible ? qsTr("Expanded") : qsTr("Collapsed")
                     onClicked: viewMenu.openBelow(viewMenuButton)
                 }
-                LyraMenu {
+                ReaderViewOptions {
                     id: viewMenu
                     objectName: "viewSettingsMenu"
+                    app: chrome.app
                     parent: viewMenuButton
-                    focus: true
-                    LyraMenuItem {
-                        text: qsTr("Read Page Text (Ctrl+Shift+R)")
-                        icon.source: "qrc:/icons/outline.svg"
-                        checkable: true
-                        checked: app.textViewVisible
-                        enabled: app.currentReader.pageCount > 0
-                        onTriggered: app.setTextViewEnabled(!app.textViewVisible)
-                    }
-                    LyraMenuSeparator {}
-                    LyraMenuItem {
-                        text: qsTr("Continuous Pages")
-                        icon.source: "qrc:/icons/pages.svg"
-                        checkable: true
-                        checked: app.layoutMode === "Continuous"
-                        onTriggered: app.setPageLayout("Continuous")
-                    }
-                    LyraMenuItem {
-                        text: qsTr("Facing Pages")
-                        icon.source: "qrc:/icons/view.svg"
-                        checkable: true
-                        checked: app.layoutMode === "Facing"
-                        onTriggered: app.setPageLayout("Facing")
-                    }
-                    LyraMenuSeparator {}
-                    LyraMenuItem {
-                        text: qsTr("Fit Width")
-                        icon.source: "qrc:/icons/fit-width.svg"
-                        enabled: !app.textViewVisible
-                        onTriggered: app.fitWidth()
-                    }
-                    LyraMenuItem {
-                        text: qsTr("Actual Size")
-                        icon.source: "qrc:/icons/actual-size.svg"
-                        enabled: !app.textViewVisible
-                        onTriggered: {
-                            app.actualSize();
-                        }
-                    }
-                    LyraMenuItem {
-                        text: qsTr("Reading Appearance…")
-                        icon.source: "qrc:/icons/settings.svg"
-                        onTriggered: app.showSettings()
-                    }
                 }
                 ToolSeparator {}
                 LyraToolButton {

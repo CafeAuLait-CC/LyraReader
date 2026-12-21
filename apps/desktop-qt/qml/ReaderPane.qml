@@ -104,11 +104,75 @@ Page {
         && typeof activeFocusItem.selectedText !== "undefined"
         && (!focusReadingMode || (activeFocusItem.visible && activeFocusItem.enabled))
     readonly property bool effectiveOverviewVisible: overviewVisible && !focusReadingMode
+    // The ordinary zoom belongs to the document. A temporary focus presentation
+    // belongs to this pane and must not enter the document's saved view state.
+    property var normalView: null
+    property real chosenFocusPercent: 0
+    readonly property string focusZoomKey: splitHost && splitHost.splitOpen
+        ? "splitFocusZoomPercent" : "focusZoomPercent"
+    function focusRecommendation() {
+        const row = canvas.rows[canvas.pageRows[currentPage]];
+        if (!row || !row.pages.length) return 0;
+        const paperWidth = layoutMode === "Facing" ? currentReader.documentWidth : row.pages[0].width;
+        return displayCalibration.focusPercent(paperWidth, row.bottom - row.top, width - 2 * padding);
+    }
+    function enterFocusZoom() {
+        if (normalView || textViewVisible || !currentReader.pageCount || positionRestoring) return;
+        const key = focusZoomKey;
+        const saved = Number(session.preference(key, 0));
+        const manual = Number.isFinite(saved) && saved >= 25 && saved <= 400;
+        const percent = manual ? saved : focusRecommendation();
+        if (!percent) return;
+        normalView = { reader:currentReader, percent:zoomPercent, preset:fitPreset, fitting:fitting,
+                       x:canvas.documentX(), key:key };
+        fitting = false;
+        canvas.changeZoom(percent / 100 * calibrationFactor, pageList.width / 2, 0);
+    }
+    function storeFocusZoom() {
+        if (normalView && chosenFocusPercent && session)
+            session.setPreference(normalView.key, chosenFocusPercent);
+        chosenFocusPercent = 0;
+    }
+    function exitFocusZoom() {
+        const original = normalView;
+        storeFocusZoom();
+        normalView = null;
+        if (!original || original.reader !== currentReader || !currentReader.pageCount || positionRestoring) return;
+        fitPreset = original.preset;
+        fitting = original.fitting;
+        canvas.changeZoom(original.percent / 100 * calibrationFactor, pageList.width / 2, 0, true);
+    }
     function setFocusReadingMode(enabled) {
         if ((enabled && currentReader.pageCount === 0) || focusReadingMode === enabled) return;
         if (splitHost) splitHost.prepareChromeLayout(true);
         else if (canvas) canvas.prepareFocusLayout();
+        const anchor = canvas.focusLayout;
+        const original = normalView;
+        const initialX = enabled ? canvas.documentX() : undefined;
+        if (!enabled && original && anchor && anchor.anchor && original.anchor
+                && original.reader === currentReader && original.revision === currentReader.data.document_revision
+                && original.anchor.page === anchor.anchor.page && original.interaction === canvas.interactionEpoch
+                && Math.abs(anchor.anchor.y - original.anchor.y) * zoom <= 0.51)
+            anchor.anchor = original.anchor;
         focusReadingMode = enabled;
+        readerBody.ensurePolished();
+        readerColumns.ensurePolished();
+        if (enabled) {
+            enterFocusZoom();
+            if (normalView && anchor) {
+                normalView.x = initialX;
+                normalView.anchor = anchor.anchor;
+                normalView.interaction = canvas.interactionEpoch;
+                normalView.revision = anchor.revision;
+            }
+        }
+        else exitFocusZoom();
+        if (anchor && anchor.reader === currentReader && !positionRestoring && !textViewVisible) {
+            // Keep the pre-transition paper point until drawers finish sliding.
+            anchor.interaction = canvas.interactionEpoch;
+            anchor.x = enabled ? undefined : original ? original.x : undefined;
+            canvas.restoreViewportAnchor(anchor.anchor, 0);
+        }
         // Retained hidden focus scopes can consume Escape before window shortcuts.
         // Visible editors keep ownership; only hidden/disabled chrome yields focus.
         Qt.callLater(function() {
@@ -630,6 +694,20 @@ Page {
         }
     }
     property string layoutMode: "Continuous"
+    // Independent of the single/facing layout and of the neighbouring pane.
+    property bool continuousScrolling: true
+    function setContinuousScrolling(enabled) {
+        if (continuousScrolling === enabled || !currentReader.pageCount) return;
+        canvas.setContinuousScrolling(enabled);
+    }
+    function turnPage(forward) {
+        if (continuousScrolling || effectiveOverviewVisible) navigate(currentPage + (forward ? 1 : -1));
+        else canvas.turnScreen(forward, true);
+    }
+    function choosePageLayout(mode) {
+        overviewVisible = false;
+        if (layoutMode !== mode) setPageLayout(mode);
+    }
     property real pageGap: 12
     property var selection: null
     property var deferredSelectionMarkup: null
@@ -849,6 +927,8 @@ Page {
     onAppearanceChanged: if (session)
         session.setPreference("appearance", appearance)
     onCurrentReaderChanged: {
+        normalView = null;
+        chosenFocusPercent = 0;
         operationStatus = "";
         previewStatus = "";
         if (!currentReader || !currentReader.pageCount) performancePanelVisible = false;
@@ -964,10 +1044,10 @@ Page {
         {
             const state = {
                 page: currentPage,
-                zoom: zoom,
-                zoomPercent: zoomPercent,
-                fitPreset: fitPreset,
-                fitting: fitting,
+                zoom: normalView ? normalView.percent / 100 * calibrationFactor : zoom,
+                zoomPercent: normalView ? normalView.percent : zoomPercent,
+                fitPreset: normalView ? normalView.preset : fitPreset,
+                fitting: normalView ? normalView.fitting : fitting,
                 pageSelection: targets.pageSelection,
                 pageSelectionAnchor: targets.pageSelectionAnchor,
                 pageSelectionDocument: targets.pageSelectionDocument,
@@ -977,7 +1057,7 @@ Page {
             if (!textViewVisible) {
                 state.viewportAnchor = canvas.viewportAnchor(0);
                 state.offset = canvas.documentOffset(state.viewportAnchor);
-                state.documentX = canvas.documentX();
+                state.documentX = normalView ? normalView.x : canvas.documentX();
             }
             session.saveViewState(currentReader, state);
         }
@@ -1154,6 +1234,7 @@ Page {
         if (wholeWindow) Qt.callLater(function () { root.close(); });
     }
     function prepareClose(event) {
+        storeFocusZoom();
         siblingClose=null;
         aiTaskReview.cancel();++aiReviewRevision;
         if (closeApproved) return;
@@ -1289,7 +1370,7 @@ Page {
         onCalibrationChanged: {
             if (root.calibrationReady && root.currentReader.pageCount > 0) {
                 if (root.fitting) root.refit();
-                else root.changeZoom(root.zoom / root.previousCalibrationFactor * factor,
+                else canvas.changeZoom(root.zoom / root.previousCalibrationFactor * factor,
                                      pageList.width / 2, pageList.height / 2);
             }
             root.previousCalibrationFactor = factor;
@@ -1317,6 +1398,7 @@ Page {
     }
     function changeZoom(value, anchorX, anchorY) {
         canvas.changeZoom(value, anchorX, anchorY);
+        if (normalView && !positionRestoring) chosenFocusPercent = zoomPercent;
     }
 
     function zoomBy(factor) {
@@ -1348,14 +1430,14 @@ Page {
         // Shared presets provide the 8pt inset per side. Reserve another 24pt on
         // each horizontal edge for the native canvas' existing 32pt side margins.
         const percent = currentReader.fitPercent(preset === "page",right-left,row.bottom-row.top,
-            pageList.width-48,pageList.height,calibrationFactor);
+            pageList.width - (focusReadingMode ? 0 : 48),pageList.height,calibrationFactor);
         if (!percent) return false;
         fitPreset = preset;
         changeZoom(percent / 100 * calibrationFactor, pageList.width / 2, 0);
         const rowCenter = (pageList.contentWidth - currentReader.documentWidth * zoom) / 2 + (left + right) / 2 * zoom;
         pageList.contentX = Math.max(0, Math.min(pageList.contentWidth - pageList.width, rowCenter - pageList.width / 2));
         if (preset === "page") {
-            if(!canvas.configureFit(page))return false;
+            if(!focusReadingMode && !canvas.configureFit(page))return false;
             pageList.forceLayout();
             navigate(page, 0);
         }
@@ -3028,14 +3110,24 @@ Page {
         onActivated: facingAction.trigger()
     }
     Shortcut {
-        sequences: ["PgDown", "Ctrl+Right"]
+        sequences: root.continuousScrolling ? ["PgDown", "Ctrl+Right"] : ["Ctrl+Right"]
         enabled: root.readerPageNavigationEnabled
-        onActivated: root.navigate(root.currentPage + 1)
+        onActivated: root.turnPage(true)
     }
     Shortcut {
-        sequences: ["PgUp", "Ctrl+Left"]
+        sequences: root.continuousScrolling ? ["PgUp", "Ctrl+Left"] : ["Ctrl+Left"]
         enabled: root.readerPageNavigationEnabled
-        onActivated: root.navigate(root.currentPage - 1)
+        onActivated: root.turnPage(false)
+    }
+    Shortcut {
+        sequence: "PgDown"
+        enabled: root.readerPageNavigationEnabled && !root.continuousScrolling && !root.effectiveOverviewVisible
+        onActivated: canvas.turnScreen(true)
+    }
+    Shortcut {
+        sequence: "PgUp"
+        enabled: root.readerPageNavigationEnabled && !root.continuousScrolling && !root.effectiveOverviewVisible
+        onActivated: canvas.turnScreen(false)
     }
     Shortcut {
         sequence: "Ctrl+Home"
@@ -3422,14 +3514,15 @@ Page {
             LyraMenuItem {
                 text: qsTr("Previous Page")
                 icon.source: "qrc:/icons/back.svg"
-                enabled: root.currentPage > 0
-                onTriggered: root.navigate(root.currentPage - 1)
+                enabled: root.continuousScrolling ? root.currentPage > 0 : canvas.pageRows[root.currentPage] > 0
+                onTriggered: root.turnPage(false)
             }
             LyraMenuItem {
                 text: qsTr("Next Page")
                 icon.source: "qrc:/icons/next.svg"
-                enabled: root.currentPage + 1 < root.currentReader.pageCount
-                onTriggered: root.navigate(root.currentPage + 1)
+                enabled: root.continuousScrolling ? root.currentPage + 1 < root.currentReader.pageCount
+                        : canvas.pageRows[root.currentPage] + 1 < canvas.rows.length
+                onTriggered: root.turnPage(true)
             }
             LyraMenuItem {
                 text: root.nativeWindow.visibility === Window.FullScreen ? qsTr("Exit Full Screen (F11)") : qsTr("Full Screen (F11)")
@@ -3526,7 +3619,7 @@ Page {
                     icon.source: "qrc:/icons/pages.svg"
                     action: Action {
                         id: continuousAction
-                        text: qsTr("Continuous Pages")
+                        text: qsTr("Single Page")
                         enabled: fitAction.enabled
                         checkable: true
                         checked: root.layoutMode === "Continuous"
@@ -3543,6 +3636,14 @@ Page {
                         checked: root.layoutMode === "Facing"
                         onTriggered: root.setPageLayout("Facing")
                     }
+                }
+                LyraMenuItem {
+                    text: qsTr("Continuous Scrolling")
+                    icon.source: "qrc:/icons/pages.svg"
+                    enabled: fitAction.enabled
+                    checkable: true
+                    checked: root.continuousScrolling
+                    onTriggered: root.setContinuousScrolling(!root.continuousScrolling)
                 }
                 LyraMenuSeparator {}
                 LyraMenuItem {
@@ -3997,6 +4098,7 @@ Page {
         }
         function onTabTransferFailed(reason) {root.operationStatus=reason;}
         function onActiveReaderAboutToChange() {
+            root.storeFocusZoom();
             root.finishReadingNoteInput();root.currentReader.flushReadingNoteThoughts();
             root.currentReader.cancelIndexQueries();root.currentReader.flushAiRegionNote();
             if(!root.session.tabTransferInProgress)root.currentReader.flushAiChatDraft();
@@ -4200,6 +4302,7 @@ Page {
                             canvas.revealPage(state.page || 0);
                         root.currentPage = state.page || 0;
                         root.positionRestoring = false;
+                        if (root.focusReadingMode) root.enterFocusZoom();
                         root.schedulePositionSave();
                     });
                 } else if (root.pendingLayoutPosition) {

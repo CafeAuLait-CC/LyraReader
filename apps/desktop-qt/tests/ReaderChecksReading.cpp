@@ -1451,6 +1451,104 @@ void ReaderChecks::settledPageKeepsNativeRasterPixels() {
         QVERIFY2(mean<.35,qPrintable(QString("The displayed page resampled its native text pixels: %1").arg(mean)));
     }
 
+void ReaderChecks::pagedReadingTurnsByScreenAndKeepsSpreadsTogether() {
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property).*"));
+    QTemporaryDir scratch;
+    const auto path=scratch.filePath("paged.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+    NativeCorpus::Viewer view;
+    auto *window=view.window;
+    QVERIFY(window);
+    window->resize(1100,800);
+    view.workspace.openFile(QUrl::fromLocalFile(path));
+    auto *reader=view.workspace.activeReader();
+    QTRY_COMPARE(reader->pageCount(),3);
+    QTRY_COMPARE(reader->pendingCommands(),0);
+    QVERIFY(settleReaderViewport(window));
+    auto *pane=readerSurfaceForTest(window);
+    auto *list=visualItem(window->contentItem(),"pageList");
+    QVERIFY(list);
+    auto page=[&]{return pane->property("currentPage").toInt();};
+    auto top=[&]{return list->property("contentY").toDouble()-list->property("originY").toDouble();};
+    auto wheel=[&](int delta,Qt::ScrollPhase phase=Qt::NoScrollPhase) {
+        const auto at=list->mapToScene(QPointF(list->width()/2,list->height()/2));
+        const bool precise=phase!=Qt::NoScrollPhase;
+        QWheelEvent event(at,window->mapToGlobal(at.toPoint()),precise ? QPoint(0,delta) : QPoint(),
+                          precise ? QPoint() : QPoint(0,delta),Qt::NoButton,Qt::NoModifier,phase,false);
+        QGuiApplication::sendEvent(window,&event);
+    };
+    pane->setProperty("fitting",false);
+    QVERIFY(QMetaObject::invokeMethod(pane,"changeZoom",Q_ARG(QVariant,.50),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+    QVERIFY(QMetaObject::invokeMethod(pane,"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+    QVERIFY(settleReaderViewport(window));
+    QVERIFY(pane->property("continuousScrolling").toBool());
+    wheel(-120);
+    QTRY_VERIFY(top()>1);
+    auto *button=visualItem(window->contentItem(),"viewMenuButton");
+    QVERIFY(button);
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,button->mapToScene(button->boundingRect().center()).toPoint());
+    auto *menu=window->findChild<QObject *>("viewSettingsMenu");
+    QVERIFY(menu);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    auto *toggle=visualItem(window->contentItem(),"viewContinuousScrolling");
+    QVERIFY(toggle && toggle->isVisible());
+    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,toggle->mapToScene(toggle->boundingRect().center()).toPoint());
+    QTRY_VERIFY(!pane->property("continuousScrolling").toBool());
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QVERIFY(settleReaderViewport(window));
+    QTRY_VERIFY(qAbs(top())<1);
+    wheel(-120);
+    QTRY_COMPARE(page(),1);
+    QTest::keyClick(window,Qt::Key_PageDown);
+    QTRY_COMPARE(page(),2);
+    wheel(-120);
+    QCOMPARE(page(),2);
+    wheel(3,Qt::ScrollBegin);
+    QCOMPARE(page(),2);
+    wheel(14,Qt::ScrollUpdate);
+    QTRY_COMPARE(page(),1);
+    wheel(45,Qt::ScrollUpdate);
+    wheel(35,Qt::ScrollMomentum);
+    QCOMPARE(page(),1);
+    wheel(19,Qt::ScrollBegin);
+    QTRY_COMPARE(page(),0);
+    QVERIFY(QMetaObject::invokeMethod(pane,"setPageLayout",Q_ARG(QVariant,"Facing")));
+    QTRY_COMPARE(reader->pendingCommands(),0);
+    QVERIFY(settleReaderViewport(window));
+    wheel(-120);
+    QTRY_COMPARE(page(),1);
+    wheel(-120);
+    QCOMPARE(page(),1);
+    list->forceActiveFocus();
+    QTest::keyClick(window,Qt::Key_Up);
+    QTRY_COMPARE(page(),0);
+    QTest::keyClick(window,Qt::Key_Down);
+    QTRY_COMPARE(page(),1);
+    QTest::keyClick(window,Qt::Key_Right,Qt::ControlModifier);
+    QCOMPARE(page(),1);
+    wheel(120);
+    QTRY_COMPARE(page(),0);
+    QVERIFY(QMetaObject::invokeMethod(pane,"changeZoom",Q_ARG(QVariant,2.0),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+    QVERIFY(settleReaderViewport(window));
+    wheel(-120);
+    QCOMPARE(page(),0);
+    QTRY_VERIFY(qAbs(top()-.9*list->height())<1.5);
+    QTest::keyClick(window,Qt::Key_Right,Qt::ControlModifier);
+    QTRY_COMPARE(page(),1);
+    wheel(120);
+    QTRY_COMPARE(page(),0);
+    QTRY_VERIFY(top()>.9*list->height());
+    QVERIFY(QMetaObject::invokeMethod(pane,"changeZoom",Q_ARG(QVariant,.50),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
+    QVERIFY(settleReaderViewport(window));
+    QCOMPARE(page(),0);
+    QTRY_VERIFY(qAbs(top())<1);
+    QVERIFY(QMetaObject::invokeMethod(pane,"setContinuousScrolling",Q_ARG(QVariant,true)));
+    QVERIFY(settleReaderViewport(window));
+    const auto prior=top();
+    wheel(-120);
+    QTRY_VERIFY(qAbs(top()-prior-QGuiApplication::styleHints()->wheelScrollLines()*25)<1.5);
+}
+
 void ReaderChecks::readerWheelUsesScreenLinesAndAppliesPreciseMotionOnce_data() {
         QTest::addColumn<double>("zoom");
         QTest::newRow("normal")<<1.;
@@ -2360,7 +2458,7 @@ void ReaderChecks::commandMenusSelectTheFirstEnabledRowAndWrapWithoutOpeningDisa
         QTest::addColumn<QString>("menuName");QTest::addColumn<QString>("buttonName");
         QTest::addColumn<int>("first");QTest::addColumn<bool>("dark");
         for(bool dark:{false,true}) {
-            QTest::newRow(dark?"view-dark":"view-light")<<QString("viewSettingsMenu")<<QString("viewMenuButton")<<2<<dark;
+            QTest::newRow(dark?"view-dark":"view-light")<<QString("viewSettingsMenu")<<QString("viewMenuButton")<<4<<dark;
             QTest::newRow(dark?"more-dark":"more-light")<<QString("moreCommandsMenu")<<QString("moreCommands")<<4<<dark;
         }
     }

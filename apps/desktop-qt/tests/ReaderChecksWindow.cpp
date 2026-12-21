@@ -3901,6 +3901,10 @@ void ReaderChecks::toolbarMenusAnchorAndOwnTheirKeyboard() {
         qInfo()<<"Toolbar popup anchor"<<buttonName<<actual<<expected<<"window"<<window->size();
         QVERIFY2(QLineF(actual,expected).length()<2,"The menu must open below its own toolbar button");
         QTRY_VERIFY(menu->property("activeFocus").toBool());
+        if (buttonName == "viewMenuButton" && qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
+            const auto path = qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE") + "/view-" + theme + ".png";
+            QVERIFY(window->grabWindow().save(path));
+        }
         const auto page=readerSurfaceForTest(window)->property("currentPage");QTest::keyClick(window,Qt::Key_End,Qt::ControlModifier);QTest::qWait(40);QCOMPARE(readerSurfaceForTest(window)->property("currentPage"),page);
         QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!menu->property("visible").toBool());QTRY_VERIFY(button->hasActiveFocus());
         QVERIFY(!button->property("selected").toBool());
@@ -4037,6 +4041,56 @@ void ReaderChecks::ordinaryDocumentEdgesUseSharedSpacingAndCanonicalAnchors() {
         if(!directory.isEmpty() && layout=="Continuous" && percent==100)QVERIFY(window->grabWindow().save(directory+"/ordinary-edge-spacing.png"));
     }
 
+void ReaderChecks::focusZoomIsTemporaryAndSeparateFromDocumentPositions() {
+    ReadingPreferenceGuard preferences;
+    QTemporaryDir scratch;
+    const auto path=scratch.filePath("focus-zoom.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+    NativeCorpus::Viewer view;
+    auto *window=view.window;
+    QVERIFY(window);
+    view.workspace.setPreference("focusZoomPercent",127.5);
+    view.workspace.setPreference("splitFocusZoomPercent",83);
+    view.workspace.openFile(QUrl::fromLocalFile(path));
+    auto *reader=view.workspace.activeReader();
+    QTRY_COMPARE(reader->pageCount(),3);
+    QTRY_COMPARE(reader->pendingCommands(),0);
+    QVERIFY(settleReaderViewport(window));
+    auto *pane=readerSurfaceForTest(window);
+    QVERIFY(QMetaObject::invokeMethod(pane,"fitPage"));
+    QVERIFY(settleReaderViewport(window));
+    const auto normal=pane->property("zoomPercent").toDouble();
+    const auto spacing=reader->fitPresentation();
+    QVERIFY(!spacing.isEmpty());
+    auto focus=[&](bool enabled) {
+        return QMetaObject::invokeMethod(pane,"setFocusReadingMode",Q_ARG(QVariant,enabled)) && settleReaderViewport(window);
+    };
+    QVERIFY(focus(true));
+    QCOMPARE(pane->property("zoomPercent").toDouble(),127.5);
+    QVERIFY(QMetaObject::invokeMethod(pane,"changeZoom",Q_ARG(QVariant,pane->property("calibrationFactor").toDouble()*1.4375),
+                                     Q_ARG(QVariant,100),Q_ARG(QVariant,100)));
+    QVERIFY(QMetaObject::invokeMethod(pane,"navigate",Q_ARG(QVariant,1),Q_ARG(QVariant,0)));
+    QVERIFY(settleReaderViewport(window));
+    QVERIFY(QMetaObject::invokeMethod(pane,"saveReadingPosition"));
+    QCOMPARE(view.workspace.viewState(reader).value("zoomPercent").toDouble(),normal);
+    QCOMPARE(view.workspace.viewState(reader).value("page").toInt(),1);
+    QVERIFY(focus(false));
+    QCOMPARE(pane->property("zoomPercent").toDouble(),normal);
+    QCOMPARE(pane->property("currentPage").toInt(),1);
+    QCOMPARE(reader->fitPresentation(),spacing);
+    QCOMPARE(view.workspace.preference("focusZoomPercent").toDouble(),143.75);
+    QCOMPARE(view.workspace.preference("splitFocusZoomPercent").toDouble(),83.0);
+    QVERIFY(focus(true));
+    QCOMPARE(pane->property("zoomPercent").toDouble(),143.75);
+    QVERIFY(focus(false));
+    view.workspace.setPreference("focusZoomPercent",9999);
+    QVERIFY(focus(true));
+    const auto percent=pane->property("zoomPercent").toDouble();
+    QVERIFY(percent>=25 && percent<=200);
+    QVERIFY(focus(false));
+    QCOMPARE(view.workspace.preference("focusZoomPercent").toInt(),9999);
+}
+
 void ReaderChecks::focusModePreservesChromeEditorsAndFittedReading_data() {
     QTest::addColumn<bool>("fitted");QTest::addColumn<QString>("appearance");QTest::addColumn<int>("width");QTest::addColumn<bool>("reducedMotion");
     QTest::newRow("percentage-light")<<false<<QString("light")<<1300<<true;
@@ -4083,6 +4137,7 @@ void ReaderChecks::focusModePreservesChromeEditorsAndFittedReading() {
     QVERIFY(enter());QTRY_VERIFY(title->isVisible() && !tab->isVisible() && !tools->isVisible() && !secondary->isVisible());
     // Only the top 24-pixel edge delegates native window dragging through the pane.
     QVERIFY(settleReaderViewport(window));QTest::qWait(30);
+    const auto focusedZoom=readerSurfaceForTest(window)->property("zoom");
     const auto focusedFrame=canvas->mapRectToItem(qobject_cast<QQuickItem *>(readerSurfaceForTest(window)),canvas->boundingRect());
     QCOMPARE(focusedFrame.left(),6.0);QCOMPARE(focusedFrame.top(),6.0);
     QCOMPARE(focusedFrame.width(),qobject_cast<QQuickItem *>(readerSurfaceForTest(window))->width()-12);
@@ -4094,14 +4149,14 @@ void ReaderChecks::focusModePreservesChromeEditorsAndFittedReading() {
     const auto borderless=canvas->mapRectToItem(qobject_cast<QQuickItem *>(readerSurfaceForTest(window)),canvas->boundingRect());
     QCOMPARE(borderless.topLeft(),QPointF());
     QCOMPARE(borderless.size(),qobject_cast<QQuickItem *>(readerSurfaceForTest(window))->size());
-    QCOMPARE(readerSurfaceForTest(window)->property("zoom"),zoom);QCOMPARE(reader->fitPresentation(),fit);
+    QCOMPARE(readerSurfaceForTest(window)->property("zoom"),focusedZoom);QCOMPARE(reader->fitPresentation(),fit);
     QCOMPARE(anchor().value("page"),before.value("page"));QVERIFY(std::abs(anchor().value("y").toDouble()-before.value("y").toDouble())<.5);
     QVERIFY(view.workspace.applyFocusModeBorder(true));QVERIFY(settleReaderViewport(window));
     auto *moveArea=visualItem(window->contentItem(),"focusWindowMoveArea");QVERIFY(moveArea && moveArea->isVisible());
     const auto dragPoint=moveArea->mapToScene(moveArea->boundingRect().center()).toPoint();
     QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,dragPoint);
     QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,dragPoint);
-    QVERIFY(settleReaderViewport(window));QCOMPARE(window->geometry(),frame);QCOMPARE(readerSurfaceForTest(window)->property("zoom"),zoom);QCOMPARE(reader->fitPresentation(),fit);
+    QVERIFY(settleReaderViewport(window));QCOMPARE(window->geometry(),frame);QCOMPARE(readerSurfaceForTest(window)->property("zoom"),focusedZoom);QCOMPARE(reader->fitPresentation(),fit);
     QCOMPARE(anchor().value("page"),before.value("page"));QVERIFY(std::abs(anchor().value("y").toDouble()-before.value("y").toDouble())<.5);
     QVERIFY(readerSurfaceForTest(window)->property("sidebarVisible").toBool());QVERIFY(readerSurfaceForTest(window)->property("aiPanelVisible").toBool());
     QCOMPARE(readerSurfaceForTest(window)->property("sidebarTab").toString(),QString("outline"));QCOMPARE(readerSurfaceForTest(window)->property("secondaryRow").toString(),QString("lyra"));
@@ -4143,7 +4198,10 @@ void ReaderChecks::focusModePreservesChromeEditorsAndFittedReading() {
     QVERIFY(settleReaderViewport(window));QVERIFY(tab->isVisible() && tools->isVisible() && secondary->isVisible());
     QCOMPARE(visualItem(window->contentItem(),"readerSidebar"),sidebar);QCOMPARE(visualItem(window->contentItem(),"aiDock"),dock);
     QCOMPARE(readerSurfaceForTest(window)->property("zoom"),zoom);QCOMPARE(reader->fitPresentation(),fit);QCOMPARE(editor->property("text").toString(),QString("Local draft"));
-    QCOMPARE(anchor().value("page"),before.value("page"));QVERIFY(std::abs(anchor().value("y").toDouble()-before.value("y").toDouble())<.5);
+    const auto restoredAnchor=anchor();
+    QCOMPARE(restoredAnchor.value("page"),before.value("page"));
+    QVERIFY2(std::abs(restoredAnchor.value("y").toDouble()-before.value("y").toDouble())<.5,
+             qPrintable(QString("restored %1 from %2").arg(restoredAnchor.value("y").toDouble()).arg(before.value("y").toDouble())));
     editing.reset();QVERIFY(enter());QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"focusReadingView"));
     QTest::keyClick(window,Qt::Key_Escape);QTRY_VERIFY(!readerSurfaceForTest(window)->property("focusReadingMode").toBool());
     // Qt can retain a header field as activeFocusItem after its chrome is hidden.
