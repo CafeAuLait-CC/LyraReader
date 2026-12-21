@@ -183,7 +183,26 @@ extension ReaderChecks {
             zoomEngine.finish { $0.page == 0 && $0.x <= 3 && $0.y <= 1 }
             return zoomRow(0).count == 4 && zoomRow(1).count == 4
         })
+        // Zoom out while only the old left columns are ready. The next
+        // visible row must not cross from old tiles into a low-res preview.
+        zoomed.zoomByPinch(-2, anchorViewY: 0)
+        try await eventually("the exposed area gets a single page preview", {
+            zoomEngine.finish { $0.lod == 3 }
+            return zoomed.canvasPages.contains { $0.image.generation == 500 }
+                && zoomEngine.pendingKeys.contains { $0.lod == 2 }
+        })
+        require(zoomRow(0).isEmpty && zoomRow(1).isEmpty,
+                "the preview does not share a page with partial old-density tiles")
+        try await eventually("the first new row is cached", {
+            zoomEngine.finish { $0.page == 0 && $0.lod == 2 && $0.y == 0 }
+            return (0...3).allSatisfy { zoomed.isTileCached(TileKey(page: 0, lod: 2, x: $0, y: 0)) }
+        })
+        require(zoomRow(0).isEmpty, "a partial zoom replacement cannot split text across two resolutions")
         zoomEngine.finishAll()
+        try await eventually("all visible zoom rows replace the preview together", {
+            zoomRow(0).count == 4 && zoomRow(1).count == 4
+                && !zoomed.canvasPages.contains { $0.image.generation == 500 }
+        })
 
         // A jump is different from slow scrolling: the destination may have no cached
         // rasters at all, whereas returning to the source should need no preview.

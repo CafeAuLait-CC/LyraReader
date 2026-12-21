@@ -426,6 +426,7 @@ public final class MetalCanvasView: NSView {
     /// view-space Y. Pinch is the one zoom gesture the Accessibility zoom setting cannot take
     /// away from us, because it is not a scroll gesture.
     public var onMagnify: ((CGFloat, CGFloat) -> Void)?
+    var onMotionEnded: (() -> Void)?
     /// Pointer events, reported in **content points** (the shell's layout space).
     ///
     /// `onPointerDown` is not delivered the moment the button goes down: a press that is released
@@ -1083,6 +1084,13 @@ public final class MetalCanvasView: NSView {
     /// gesture with modifier keys to zoom" makes the system swallow the configured modifier
     /// before AppKit sees the event at all — see `AppState.zoomByScroll` for what still works.
     public override func scrollWheel(with event: NSEvent) {
+        defer {
+            // A finger lift can start momentum. Wait for the end of the
+            // inertial phase or the idle timeout before sharpening.
+            if event.phase == .cancelled || event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+                onMotionEnded?()
+            }
+        }
         noteIconState?.updateNoteHover(atContentPoint: nil)
         // NSEvent already applies the user's natural-scrolling preference. Convert
         // content motion to a top-origin offset exactly once; never invert by device.
@@ -1126,6 +1134,9 @@ public final class MetalCanvasView: NSView {
     /// A canvas without a handler (the preview panel's) forwards the gesture instead of
     /// swallowing it.
     public override func magnify(with event: NSEvent) {
+        defer {
+            if event.phase == .ended || event.phase == .cancelled { onMotionEnded?() }
+        }
         guard event.magnification != 0, let onMagnify else {
             super.magnify(with: event)
             return
@@ -2583,6 +2594,7 @@ public struct PDFCanvasView: NSViewRepresentable {
         // Register before assigning the model values: a commit that lands while this update runs
         // would otherwise draw through the old model snapshot.
         view.modelCommitSnapshot = modelCommitSnapshot
+        view.onMotionEnded = { [weak modelCommitSource] in modelCommitSource?.finishRapidMotion() }
         if let modelCommitSource { modelCommitSource.attachedCanvas = view }
         view.configurePageBookmarks(state: regionState)
         view.configureRegionCards(state: regionState, onOpenInPanel: onOpenRegionInPanel,

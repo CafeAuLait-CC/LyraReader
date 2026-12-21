@@ -88,6 +88,10 @@ extension ReaderChecks {
         state.zoomIn() // 2x -> 4x raster LOD
         require(state.canvasPages.map(\.image.generation) == initial,
                 "zoom immediately retains the old page raster")
+        let origin = state.canvasPageFrames.first
+        require(origin != nil && state.canvasPages.map(\.placement.topPt).min() == origin?.topPt
+                && state.canvasPages.map(\.placement.leftPt).min() == origin?.leftPt,
+                "retained tiles follow the zoomed page origin")
         func tileKey(_ page: CanvasPage) -> TileKey {
             let id = page.placement.index
             return TileKey(page: id >> 24, lod: UInt8((id >> 20) & 15),
