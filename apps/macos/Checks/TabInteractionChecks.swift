@@ -292,15 +292,21 @@ extension ReaderChecks {
         // registers plain views at the same kind of frame, so `target(atScreenPoint:)` exercises
         // the same screen/window/scrolled-content mapping it uses in the app. Two real windows
         // give the coordinator a screen rectangle to hit-test against.
+        // Keep both strips on screen and disjoint even on a 1024-point CI display.
+        // The reverse move brings the source to the front before the last drop.
+        let screen = NSScreen.main!.visibleFrame
+        let width = min(700, floor(screen.width / 2) - 16)
+        let size = CGSize(width: width, height: 500)
+        let strip = NSRect(x: 20, y: 380, width: width - 40, height: TabRowLayout.height)
         let sourceWindow = NSWindow(
-            contentRect: NSRect(x: 80, y: 80, width: 700, height: 500),
+            contentRect: NSRect(origin: CGPoint(x: screen.midX - width - 8, y: screen.minY + 16), size: size),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         // This check closes a window through `performClose`, so AppKit must not release it a
         // second time when it closes: the Swift reference owns it, and an autorelease-pool drain
         // after an over-release would crash the rest of the suite.
         sourceWindow.isReleasedWhenClosed = false
-        sourceWindow.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 500))
-        let sourceZone = NSView(frame: NSRect(x: 20, y: 380, width: 500, height: TabRowLayout.height))
+        sourceWindow.contentView = NSView(frame: NSRect(origin: .zero, size: size))
+        let sourceZone = NSView(frame: strip)
         sourceWindow.contentView?.addSubview(sourceZone)
         // The app's real wiring: the session owns the window, installs the close delegate and
         // registers itself. Without this a close would be a no-op in a headless check.
@@ -308,11 +314,11 @@ extension ReaderChecks {
         registry.noteFocused(sourceSession)
 
         let targetWindow = NSWindow(
-            contentRect: NSRect(x: 820, y: 80, width: 700, height: 500),
+            contentRect: NSRect(origin: CGPoint(x: screen.midX + 8, y: screen.minY + 16), size: size),
             styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         targetWindow.isReleasedWhenClosed = false
-        targetWindow.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 700, height: 500))
-        let targetZone = NSView(frame: NSRect(x: 20, y: 380, width: 500, height: TabRowLayout.height))
+        targetWindow.contentView = NSView(frame: NSRect(origin: .zero, size: size))
+        let targetZone = NSView(frame: strip)
         targetWindow.contentView?.addSubview(targetZone)
         sourceWindow.orderFront(nil)
         targetWindow.orderFront(nil)
