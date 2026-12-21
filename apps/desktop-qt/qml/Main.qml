@@ -121,9 +121,9 @@ ApplicationWindow {
         Accessible.description: selected ? qsTr("Expanded") : qsTr("Collapsed")
         onClicked: host.activePane.toggleApplicationMenu()
     }
-    function prepareChromeLayout() {
-        primary.documentCanvas.prepareFocusLayout(true);
-        if(secondaryPane)secondaryPane.documentCanvas.prepareFocusLayout(true);
+    function prepareChromeLayout(trackWindowSize) {
+        primary.documentCanvas.prepareFocusLayout(!trackWindowSize);
+        if(secondaryPane)secondaryPane.documentCanvas.prepareFocusLayout(!trackWindowSize);
     }
 
     function activatePane(pane) {

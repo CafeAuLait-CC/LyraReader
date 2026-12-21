@@ -106,7 +106,7 @@ Page {
     readonly property bool effectiveOverviewVisible: overviewVisible && !focusReadingMode
     function setFocusReadingMode(enabled) {
         if ((enabled && currentReader.pageCount === 0) || focusReadingMode === enabled) return;
-        if (splitHost) splitHost.prepareChromeLayout();
+        if (splitHost) splitHost.prepareChromeLayout(true);
         else if (canvas) canvas.prepareFocusLayout();
         focusReadingMode = enabled;
         // Retained hidden focus scopes can consume Escape before window shortcuts.
@@ -2951,35 +2951,30 @@ Page {
     Action {
         id: zoomIn
         text: qsTr("Zoom In")
-        shortcut: root.commandActive ? (root.readerKeyboardEnabled ? StandardKey.ZoomIn : "") : ""
         enabled: currentReader.pageCount > 0
         onTriggered: root.zoomBy(1.2)
     }
     Action {
         id: zoomOut
         text: qsTr("Zoom Out")
-        shortcut: root.commandActive ? (root.readerKeyboardEnabled ? StandardKey.ZoomOut : "") : ""
         enabled: currentReader.pageCount > 0
         onTriggered: root.zoomBy(1 / 1.2)
     }
     Action {
         id: fitAction
         text: qsTr("Fit Width")
-        shortcut: root.readerAccelerators ? "Ctrl+9" : ""
         enabled: currentReader.pageCount > 0 && !root.textViewVisible
         onTriggered: root.fitWidth()
     }
     Action {
         id: fitPageAction
         text: qsTr("Fit Page")
-        shortcut: root.readerAccelerators ? "Ctrl+Shift+9" : ""
         enabled: fitAction.enabled
         onTriggered: root.fitPage()
     }
     Action {
         id: actualAction
         text: qsTr("Actual Size")
-        shortcut: root.commandActive ? (root.readerKeyboardEnabled ? "Ctrl+0" : "") : ""
         enabled: currentReader.pageCount > 0 && !root.textViewVisible
         onTriggered: {
             root.actualSize();
@@ -2994,6 +2989,43 @@ Page {
         checkable: true
         checked: root.textViewVisible
         onTriggered: root.setTextViewEnabled(!root.textViewVisible)
+    }
+    // Qt 6.8 can hang resolving Action shortcuts inside a third-level submenu.
+    // Keep these shortcuts on the pane and dispatch the same menu actions.
+    Shortcut {
+        sequences: [StandardKey.ZoomIn]
+        enabled: root.commandActive && root.readerKeyboardEnabled && zoomIn.enabled
+        onActivated: zoomIn.trigger()
+    }
+    Shortcut {
+        sequences: [StandardKey.ZoomOut]
+        enabled: root.commandActive && root.readerKeyboardEnabled && zoomOut.enabled
+        onActivated: zoomOut.trigger()
+    }
+    Shortcut {
+        sequence: "Ctrl+9"
+        enabled: root.readerAccelerators && fitAction.enabled
+        onActivated: fitAction.trigger()
+    }
+    Shortcut {
+        sequence: "Ctrl+Shift+9"
+        enabled: root.readerAccelerators && fitPageAction.enabled
+        onActivated: fitPageAction.trigger()
+    }
+    Shortcut {
+        sequence: "Ctrl+0"
+        enabled: root.commandActive && root.readerKeyboardEnabled && actualAction.enabled
+        onActivated: actualAction.trigger()
+    }
+    Shortcut {
+        sequence: "Ctrl+1"
+        enabled: root.readerAccelerators && continuousAction.enabled
+        onActivated: continuousAction.trigger()
+    }
+    Shortcut {
+        sequence: "Ctrl+3"
+        enabled: root.readerAccelerators && facingAction.enabled
+        onActivated: facingAction.trigger()
     }
     Shortcut {
         sequences: ["PgDown", "Ctrl+Right"]
@@ -3178,7 +3210,7 @@ Page {
         if (lyraMenu.visible) lyraMenu.dismiss();
         else showApplicationMenu(null);
     }
-    onCommandActiveChanged: if (!commandActive && lyraMenu) lyraMenu.dismiss()
+    onCommandActiveChanged: if (!commandActive && lyraMenu && lyraMenu.visible) lyraMenu.dismiss()
     readonly property bool appMenuOpen: lyraMenu.visible || mainFileMenu.visible || mainViewMenu.visible
     function showApplicationMenu(section) {
         if (!commandActive || windowInputBlocked || readerDialogVisible) return;
@@ -3493,8 +3525,8 @@ Page {
                 LyraMenuItem {
                     icon.source: "qrc:/icons/pages.svg"
                     action: Action {
+                        id: continuousAction
                         text: qsTr("Continuous Pages")
-                        shortcut: root.readerAccelerators ? "Ctrl+1" : ""
                         enabled: fitAction.enabled
                         checkable: true
                         checked: root.layoutMode === "Continuous"
@@ -3504,8 +3536,8 @@ Page {
                 LyraMenuItem {
                     icon.source: "qrc:/icons/view.svg"
                     action: Action {
+                        id: facingAction
                         text: qsTr("Facing Pages")
-                        shortcut: root.readerAccelerators ? "Ctrl+3" : ""
                         enabled: fitAction.enabled
                         checkable: true
                         checked: root.layoutMode === "Facing"

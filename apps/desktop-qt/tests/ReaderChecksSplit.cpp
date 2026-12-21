@@ -417,7 +417,7 @@ void ReaderChecks::splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheir
         QCOMPARE(window->property("activeSession").value<WorkspaceController *>(),paneSession(pane));
         QTest::mouseMove(window,point(pane,1),20);
         QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,point(pane,1));
-        QTRY_VERIFY(!grab->pressed() && !reader->documentSelection().value("pending").toBool());
+        QTRY_VERIFY(!grab->pressed() && !pane->property("selectionPointerPending").toBool() && !reader->documentSelection().value("pending").toBool());
         // Optional shared margin evidence may refresh the first multi-page result.
         // Let that publication settle; do not repeat Copy or another user action.
         QTest::qWait(80);QTRY_VERIFY(!reader->documentSelection().value("pending").toBool());
