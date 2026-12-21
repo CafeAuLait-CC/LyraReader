@@ -10,22 +10,91 @@ ColumnLayout {
     readonly property bool tabDragActive: !!tabStrip.tabDrag
     readonly property string nativeTabMime: "application/x-lyrareader-tab"
     property string nativeTabToken: ""
+    // Right-click never changes the active tab. Resolve the target again
+    // after the popup closes and respect any edit that defers tab selection.
+    component TabCommand: LyraMenuItem {
+        property var command: null
+        property string exportKind: ""
+        text: command ? command.text : ""
+        enabled: tabMenu.current && (tabMenu.owner !== chrome.app.currentReader ||
+            (command ? command.enabled : !chrome.app.exportActionReason(exportKind).length))
+        onTriggered: {
+            const owner = tabMenu.owner;
+            const generation = tabMenu.generation;
+            Qt.callLater(function() {
+                const app = chrome.app;
+                const index = owner ? app.readerIndex(owner) : -1;
+                if (!app.commandActive || index < 0 || owner.documentGeneration !== generation) return;
+                if (owner !== app.currentReader) app.selectReaderTab(index);
+                if (owner !== app.currentReader || owner.documentGeneration !== generation) return;
+                if (command) {
+                    if (command.enabled) command.trigger();
+                } else {
+                    app.performExportAction(exportKind);
+                }
+            });
+        }
+    }
     LyraMenu {
         id: tabMenu
         objectName: "tabContextMenu"
         parent: Overlay.overlay
         property var owner: null
+        property var generation: null
+        readonly property bool current: index >= 0 && owner && owner.documentGeneration === generation && owner.pageCount > 0
         readonly property int index: owner ? app.readerIndex(owner) : -1
         onIndexChanged: if (visible && index < 0) close()
+        TabCommand {
+            objectName: "tabDocumentInformation"
+            command: chrome.app.tabInfoAction
+            icon.source: "qrc:/icons/info.svg"
+        }
         LyraMenuItem {
             objectName: "tabFileLocation"
+            icon.source: "qrc:/icons/folder.svg"
             text: qsTr("Show in File Manager")
             enabled: tabMenu.index>=0 && !!tabMenu.owner && String(tabMenu.owner.fileUrl).length>0
             onTriggered: app.session.showInFileManager(tabMenu.owner.fileUrl)
         }
         LyraMenuSeparator {}
+        TabCommand {
+            command: chrome.app.tabSplitAction
+            visible: !chrome.app.splitHost || !chrome.app.splitHost.splitOpen
+            height: !chrome.app.splitHost || !chrome.app.splitHost.splitOpen ? implicitHeight : 0
+            icon.source: "qrc:/icons/pages.svg"
+        }
+        LyraMenu {
+            title: qsTr("More")
+            icon.source: "qrc:/icons/more.svg"
+            icon.width: 14; icon.height: 14
+            enabled: tabMenu.current
+            id: tabMore
+            readonly property bool showForms: visible && (tabMenu.owner !== chrome.app.currentReader || chrome.app.formPayload().length > 0)
+            TabCommand { command: chrome.app.tabSaveAction; icon.source: "qrc:/icons/arrow-down.svg" }
+            TabCommand { command: chrome.app.tabCopyAction; icon.source: "qrc:/icons/copy.svg" }
+            TabCommand { text: qsTr("Save as Flattened…"); exportKind: "flattened"; icon.source: "qrc:/icons/pages.svg" }
+            TabCommand { command: chrome.app.tabReduceAction; icon.source: "qrc:/icons/actual-size.svg" }
+            LyraMenuSeparator {}
+            TabCommand { text: qsTr("Export Annotations…"); exportKind: "annotations"; icon.source: "qrc:/icons/export.svg" }
+            TabCommand {
+                text: qsTr("Save Filled Form Copy…")
+                exportKind: "filledForm"
+                icon.source: "qrc:/icons/form.svg"
+                visible: tabMore.showForms
+                height: visible ? implicitHeight : 0
+            }
+            TabCommand {
+                text: qsTr("Write Form Values to Original…")
+                exportKind: "formValues"
+                icon.source: "qrc:/icons/pen.svg"
+                visible: tabMore.showForms
+                height: visible ? implicitHeight : 0
+            }
+        }
+        LyraMenuSeparator {}
         LyraMenuItem {
             text: qsTr("Close Tab")
+            icon.source: "qrc:/icons/close.svg"
             enabled: tabMenu.index>=0
             onTriggered: if (tabMenu.index>=0) app.requestCloseTab(tabMenu.index)
         }
@@ -114,7 +183,7 @@ ColumnLayout {
         color: app.colors.tabbarBg
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 8
+            anchors.leftMargin: !chrome.sharedDocument || tabRow.parent.x === 0 ? 46 : 8
             anchors.rightMargin: 8
             spacing: 4
             ListView {
@@ -190,6 +259,7 @@ ColumnLayout {
                     function openContext(position) {
                         const p=mapToItem(tabMenu.parent,position.x,position.y);
                         tabMenu.owner=modelData.reader;
+                        tabMenu.generation=tabMenu.owner.documentGeneration;
                         tabMenu.popup(p.x,p.y);
                     }
                     TapHandler { acceptedButtons: Qt.RightButton; onTapped:function(point){tab.openContext(point.position);} }

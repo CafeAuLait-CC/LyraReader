@@ -19,12 +19,13 @@ SelectionGrabber {
     property point pressPoint
     property bool moved: false
     property bool awaitingEndpoint: false
+    property var warming: null
     property bool finishing: false
     property string tool: ""
     property int focusedPage: 0
     function current() {return owner && owner===app.currentReader && generation===owner.documentGeneration;}
     function retire(clear) {
-        releasePointer();edgeScroll.stop();awaitingEndpoint=false;finishing=false;anchor=null;owner=null;
+        releasePointer();edgeScroll.stop();awaitingEndpoint=false;finishing=false;anchor=null;owner=null;warming=null;
         app.selectionPointerPending=false;
         if(clear)app.selection=null;
     }
@@ -52,14 +53,33 @@ SelectionGrabber {
             if(!paper.hit)return null;
             p={x:paper.x,y:paper.y};
         }
-        const hit=app.currentReader.selectionHit(nearest.page,p.x,p.y,extending);
+        return resolveHit(nearest.page,p,extending);
+    }
+    function resolveHit(page,p,extending) {
+        const hit=app.currentReader.selectionHit(page,p.x,p.y,extending);
         if(hit.error){app.operationStatus=hit.error;return null;}
-        if(!hit.ready){app.currentReader.requestText(nearest.page);return {pending:true,page:nearest.page};}
+        if(!hit.ready) {
+            // Qt may retain the text after the bounded Rust hit-test cache evicts it.
+            // Keep the press in PDF coordinates until the engine can resolve it.
+            if(warming===null)warming=app.currentReader.submit("text",{page:page});
+            return {pending:true,page:page,x:p.x,y:p.y};
+        }
         if(hit.index===null || hit.index===undefined)return null;
-        return {page:nearest.page,index:hit.index,x:p.x,y:p.y};
+        return {page:page,index:hit.index,x:p.x,y:p.y};
     }
     function extend() {
         if(!current() || !anchor){retire(false);return false;}
+        if(anchor.empty)return false;
+        if(anchor.pending) {
+            const start=resolveHit(anchor.page,anchor,false);
+            if(!start) {
+                awaitingEndpoint=false;app.selectionPointerPending=false;
+                anchor={empty:true,page:anchor.page,x:anchor.x,y:anchor.y};
+                return false;
+            }
+            if(start.pending)return false;
+            anchor=start;
+        }
         const end=target(lastPoint,true);
         awaitingEndpoint=!!end && !!end.pending;
         app.selectionPointerPending=awaitingEndpoint;
@@ -71,12 +91,15 @@ SelectionGrabber {
     }
     function begin(source, localPoint) {
         if(!enabled)return false;
+        if(finishing)retire(true);
         const point=source.mapToItem(pointer,localPoint),hit=target(point,false);
-        if(!hit || hit.pending)return false;
+        if(!hit)return false;
         owner=app.currentReader;generation=owner.documentGeneration;anchor=hit;tool=app.annotationTool;focusedPage=hit.page;
         lastPoint=point;pressPoint=point;moved=false;finishing=false;
         if(!capture(source,localPoint)){retire(false);return false;}
-        app.selectedAnnotation=null;app.selection={page:hit.page,start:hit.index,end:hit.index};
+        app.selectedAnnotation=null;
+        awaitingEndpoint=!!hit.pending;app.selectionPointerPending=awaitingEndpoint;
+        app.selection=hit.pending ? null : {page:hit.page,start:hit.index,end:hit.index};
         edgeScroll.start();return true;
     }
     onPointerMoved: function(position) {
@@ -123,7 +146,12 @@ SelectionGrabber {
     Connections {
         target: pointer.owner
         function onDocumentReset(){pointer.retire(false);}
-        function onTextPagesChanged(){if(pointer.finishing)pointer.finish();}
+        function onCommandFinished(id,operation,result,error) {
+            if(pointer.warming!==id)return;
+            pointer.warming=null;
+            if(error){pointer.retire(true);return;}
+            if(pointer.finishing)pointer.finish();
+        }
     }
     Timer {
         id: edgeScroll

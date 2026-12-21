@@ -1386,6 +1386,11 @@ void ReaderChecks::readerScenePreservesScreenTextAtFractionalPlacement() {
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));
         auto *page=qobject_cast<PageItem *>(visualItem(window->contentItem(),"pdfPage0"));QVERIFY(page);
         QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady(),10000);QVERIFY(page->screenText());
+        // Isolate the PDF from the page counter when the counter overlaps
+        // the bottom of the sample. Keep the entire raster and threshold.
+        auto *pill = window->findChild<QQuickItem *>("pagePill");
+        QVERIFY(pill && pill->isVisible());
+        pill->setOpacity(0);
         // Exercise fractional centering and a fractional scroll phase in the real reader tree.
         auto *list=visualItem(window->contentItem(),"pageList");QVERIFY(list);
         list->setProperty("contentY",list->property("contentY").toDouble()+.375);

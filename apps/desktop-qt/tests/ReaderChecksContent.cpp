@@ -1248,7 +1248,7 @@ void ReaderChecks::reduceFileSizeSavesOnlyTheMeasuredCopy() {
     QVERIFY(action && dialog && action->property("enabled").toBool());
     auto preview=[&]{return dialog->property("preview").toMap();};
     for(int choice:{1,2,3,0}) {
-        QVERIFY(QMetaObject::invokeMethod(action,"triggered"));
+        QVERIFY(QMetaObject::invokeMethod(action,"click"));
         QTRY_VERIFY(dialog->property("visible").toBool());
         QCOMPARE(dialog->property("choice").toInt(),1);
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("smaller").toBool(),15000);
@@ -1275,7 +1275,7 @@ void ReaderChecks::reduceFileSizeSavesOnlyTheMeasuredCopy() {
             QVERIFY(bytes.contains("/Width "+QByteArray::number(widths.at(choice))));
         }
     }
-    QVERIFY(QMetaObject::invokeMethod(action,"triggered"));
+    QVERIFY(QMetaObject::invokeMethod(action,"click"));
     QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));
     QTest::qWait(150);
     QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
