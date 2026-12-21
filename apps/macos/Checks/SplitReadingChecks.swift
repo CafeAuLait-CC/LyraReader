@@ -74,9 +74,16 @@ extension ReaderChecks {
         let paper = harness.state.document!.firstPageSize.width * harness.state.zoomFactor
         let paperColumn = ceil(paper + 2 * AppState.zoomPresetInsetPt)
         let original = max(900, paperColumn + ReaderChrome.sidebarTotalWidthPt)
-        harness.setWindowContent(width: original, height: 700)
+        // Keep the single-page fixture scrollable after fitting the narrower column.
+        harness.setWindowContent(width: original, height: 650)
         let canvasWidthBefore = try await harness.stablePrimaryCanvasWidth()
         let primaryWidthBefore = harness.windowContentWidth
+        // At 38 logical dpi a 100% A4 page is only 314 pt wide. Exercise
+        // shrinking on that display too, without changing the screen calibration.
+        let oversizedZoom = Int(ceil(100 * primaryWidthBefore * 0.65 / paper))
+        harness.state.zoomToPreset(max(100, oversizedZoom))
+        require(harness.state.document!.firstPageSize.width * harness.state.zoomFactor > primaryWidthBefore / 2,
+                "the fixture starts wider than one split column")
         let initialZoom = harness.state.zoomPercent
         let originalFrame = harness.window.frame
         require(primaryWidthBefore >= 900,

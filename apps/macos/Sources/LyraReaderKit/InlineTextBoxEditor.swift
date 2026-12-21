@@ -77,16 +77,21 @@ struct InlineTextBoxEditor: NSViewRepresentable {
         context.coordinator.parent = self
         let view = container.editor
         view.font = useAppearanceFont ? AnnotationTextFont.font(size: max(1, fontSize)) : .systemFont(ofSize: max(1, fontSize))
-        if useAppearanceFont {
-            view.typingAttributes[.kern] = 0
-            view.textStorage?.addAttribute(.kern, value: 0, range: NSRange(location: 0, length: (view.string as NSString).length))
-        }
         view.textColor = color
         view.insertionPointColor = color
         view.onCommit = onCommit
         view.onCancel = onCancel
         view.onTab = onTab
         if view.string != text { view.string = text }
+        if useAppearanceFont {
+            // TextKit rounds each fractional line up independently at some
+            // zooms. Bound it by the same metrics that size the PDF text box.
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.maximumLineHeight = TextBoxLayout.lineHeight(fontSize: fontSize)
+            let attributes: [NSAttributedString.Key: Any] = [.kern: 0, .paragraphStyle: paragraph]
+            view.textStorage?.addAttributes(attributes, range: NSRange(location: 0, length: (view.string as NSString).length))
+            view.typingAttributes.merge(attributes) { _, updated in updated }
+        }
         // The Date box's text arrives after the view is made. Once it is here, select it once so
         // typing replaces it; later keystrokes must not re-select what the reader is writing.
         if context.coordinator.pendingSelectAll, !text.isEmpty {
