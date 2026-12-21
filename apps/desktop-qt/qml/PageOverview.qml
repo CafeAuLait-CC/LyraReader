@@ -9,97 +9,23 @@ Item {
     property int draggingPage: -1
     property int dropIndex: -1
     property alias focusTarget: grid
+    Rectangle { anchors.fill: parent; color: app.colors.canvasBg }
+    MouseArea {
+        anchors.fill: parent
+        onClicked: { app.selectedPages = []; app.pageSelectionAnchor = null; }
+    }
     ColumnLayout {
         anchors.fill: parent
+        anchors.topMargin: 46
         spacing: 0
-        ToolBar {
-            Layout.fillWidth: true
-            background: Rectangle {
-                color: app.colors.panelBg
-            }
-            RowLayout {
-                anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
-                spacing: 5
-                LyraToolButton {
-                    symbol: "plus"
-                    text: qsTr("Insert Blank Page")
-                    enabled: app.canModifyPdf
-                    onClicked: app.pageOperation({
-                        InsertBlank: {
-                            index: Math.min(app.currentReader.pageCount, app.currentPage + 1)
-                        }
-                    })
-                }
-                LyraToolButton {
-                    symbol: "rotate-right"
-                    text: qsTr("Rotate Selected Pages")
-                    enabled: app.canModifyPdf && app.selectedPages.length > 0
-                    onClicked: app.pageOperation({
-                        Rotate: {
-                            pages: app.selectedPages,
-                            quarter_turns: 1
-                        }
-                    })
-                }
-                LyraToolButton {
-                    symbol: "export"
-                    text: qsTr("Extract Selected Pages…")
-                    enabled: app.canModifyPdf && app.selectedPages.length > 0
-                    onClicked: app.chooseExport("extract")
-                }
-                LyraToolButton {
-                    symbol: "delete"
-                    text: qsTr("Delete Selected Pages")
-                    enabled: app.canModifyPdf && app.selectedPages.length > 0 && app.selectedPages.length < app.currentReader.pageCount
-                    onClicked: app.confirmPageDeletion()
-                }
-                LyraToolButton {
-                    symbol: "back"
-                    text: qsTr("Move Pages Earlier")
-                    enabled: app.canModifyPdf && app.selectedPages.length > 0 && Math.min.apply(null, app.selectedPages) > 0
-                    onClicked: app.movePages(Math.min.apply(null, app.selectedPages) - 1)
-                }
-                LyraToolButton {
-                    symbol: "next"
-                    text: qsTr("Move Pages Later")
-                    enabled: app.canModifyPdf && app.selectedPages.length > 0
-                    onClicked: app.movePages(Math.min(app.currentReader.pageCount, Math.max.apply(null, app.selectedPages) + 2))
-                }
-                Label {
-                    textFormat: Text.PlainText
-                    text: qsTr("%1 selected").arg(app.selectedPages.length)
-                    color: app.colors.textSecondary
-                    font.pixelSize: 11
-                }
-                Item {
-                    Layout.fillWidth: true
-                }
-                Button {
-                    text: qsTr("Apply to Original…")
-                    enabled: app.canModifyPdf && !app.originalReadOnly
-                    visible: app.pageEditsPending
-                    onClicked: app.confirmReplace("pages")
-                }
-                Button {
-                    text: qsTr("Discard…")
-                    visible: app.pageEditsPending
-                    onClicked: app.confirmDiscardPages()
-                }
-                LyraToolButton {
-                    symbol: "close"
-                    text: qsTr("Close Page Overview")
-                    onClicked: app.overviewVisible = false
-                }
-            }
-        }
         Label {
-            textFormat: Text.PlainText
+            visible: text.length > 0
             Layout.fillWidth: true
-            Layout.margins: 10
+            Layout.margins: 8
             wrapMode: Text.Wrap
-            text: app.xfaReadOnly ? app.readOnlyReason : app.originalReadOnly ? qsTr("Signed PDF: export changes to a new copy. The signed original cannot be replaced.") : app.pageEditsPending ? qsTr("Page changes are staged. The original PDF stays unchanged until Apply. Undo restores pages and their marks.") : qsTr("Space selects; Ctrl+Space toggles; Shift+Space selects a range. Enter opens a page. Drag to reorder.")
+            text: app.xfaReadOnly ? app.readOnlyReason
+                : app.originalReadOnly ? qsTr("Signed PDF: export changes to a new copy. The signed original cannot be replaced.")
+                : app.pageEditsPending ? qsTr("Page changes are staged. The original PDF stays unchanged until Apply.") : ""
             color: app.colors.textSecondary
             font.pixelSize: 11
         }
@@ -109,15 +35,19 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            cellWidth: 190
-            cellHeight: 245
-            leftMargin: Math.max(8, (width - Math.floor(width / cellWidth) * cellWidth) / 2)
+            // Match the overview grid, independent of the compact sidebar.
+            readonly property int columns: Math.max(1, Math.floor((width - 28) / 224))
+            cellWidth: Math.floor((width - 28) / columns)
+            cellHeight: 300
+            topMargin: 16
+            bottomMargin: 16
+            leftMargin: 14
             model: app.currentReader.pages
             keyNavigationEnabled: true
             function syncPage() {
                 if (visible && count > 0) {
                     currentIndex = Math.max(0, Math.min(app.currentPage, count - 1));
-                    positionViewAtIndex(currentIndex, GridView.Contain);
+                    positionViewAtIndex(currentIndex, GridView.Center);
                 }
             }
             onVisibleChanged: syncPage()
@@ -156,17 +86,22 @@ Item {
                     app.overviewVisible = false;
                 }
                 Rectangle {
-                    anchors.fill: parent
-                    anchors.margins: 8
-                    radius: 5
-                    color: app.selectedPages.indexOf(cell.index) >= 0 ? app.colors.selectedBg : hover.hovered ? app.colors.hoverBg : "transparent"
-                    border.width: overview.dropIndex === cell.index || cell.activeFocus ? 2 : 0
-                    border.color: cell.activeFocus ? app.colors.focusRing : app.colors.accentBorder
+                    objectName: "overviewHighlight" + cell.index
+                    anchors.centerIn: parent
+                    width: paper.width + 8
+                    height: stack.implicitHeight + 8
+                    radius: 6
+                    readonly property bool chosen: app.selectedPages.indexOf(cell.index) >= 0
+                    color: chosen ? app.colors.selectedBg : hover.hovered ? app.colors.hoverBg : "transparent"
+                    border.width: chosen || overview.dropIndex === cell.index || cell.activeFocus ? 2 : 0
+                    border.color: cell.activeFocus && !chosen ? app.colors.focusRing : app.colors.accentBorder
                     Column {
+                        id: stack
                         anchors.centerIn: parent
-                        spacing: 8
+                        spacing: 4
                         Rectangle {
-                            readonly property real thumbnailScale: Math.min(145 / cell.modelData.width, 190 / cell.modelData.height)
+                            id: paper
+                            readonly property real thumbnailScale: Math.min(180 / cell.modelData.width, 250 / cell.modelData.height)
                             width: cell.modelData.width * thumbnailScale
                             height: cell.modelData.height * thumbnailScale
                             color: app.currentReader.paperBackground(app.paperAppearance)
@@ -178,7 +113,7 @@ Item {
                                 paperAppearance: app.paperAppearance
                                 controller: app.currentReader
                                 pageIndex: cell.index
-                                rasterScale: Math.min(143 / cell.modelData.width, 188 / cell.modelData.height)
+                                rasterScale: Math.min(width / cell.modelData.width, height / cell.modelData.height)
                                 embeddedAnnotations: true
                             }
                             AnnotationsLayer {
@@ -191,11 +126,11 @@ Item {
                         }
                         Label {
                             textFormat: Text.PlainText
-                            width: 145
+                            width: paper.width
                             horizontalAlignment: Text.AlignHCenter
-                            text: qsTr("Page %1").arg(cell.index + 1)
-                            color: app.colors.textPrimary
-                            font.pixelSize: 12
+                            text: String(cell.index + 1)
+                            color: app.currentPage === cell.index ? app.colors.textPrimary : app.colors.textSecondary
+                            font.pixelSize: 11
                         }
                     }
                     HoverHandler {

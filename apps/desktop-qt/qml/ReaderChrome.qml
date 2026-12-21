@@ -10,6 +10,22 @@ ColumnLayout {
     readonly property bool tabDragActive: !!tabStrip.tabDrag
     readonly property string nativeTabMime: "application/x-lyrareader-tab"
     property string nativeTabToken: ""
+    component ZoomCommand: LyraMenuItem {
+        id: command
+        required property string shortcutHint
+        rightPadding: hint.implicitWidth + 30
+        Accessible.description: shortcutHint
+        Label {
+            id: hint
+            anchors.right: parent.right
+            anchors.rightMargin: 9
+            anchors.verticalCenter: parent.verticalCenter
+            text: command.shortcutHint
+            font.pixelSize: 12
+            color: !command.theme || command.highlighted ? command.foreground : command.theme.textSecondary
+            Accessible.ignored: true
+        }
+    }
     // Right-click never changes the active tab. Resolve the target again
     // after the popup closes and respect any edit that defers tab selection.
     component TabCommand: LyraMenuItem {
@@ -454,21 +470,19 @@ ColumnLayout {
         }
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 10
-            anchors.rightMargin: 10
+            anchors.leftMargin: 12
+            anchors.rightMargin: 12
             spacing: chrome.presentationWidth < 1000 ? 3 : 7
             RowLayout {
                 id: navigationTools
                 objectName: "primaryNavigationTools"
                 spacing: chrome.presentationWidth < 1000 ? 3 : 7
                 LyraToolButton {
+                    objectName: "sidebarToggle"
                     symbol: "sidebar"
                     text: qsTr("Toggle sidebar (Ctrl+B)")
-                    selected: app.sidebarVisible
-                    onClicked: {
-                        app.overviewVisible = false;
-                        app.sidebarVisible = !app.sidebarVisible;
-                    }
+                    selected: app.sidebarVisible && !app.overviewVisible
+                    onClicked: app.toggleSidebar()
                 }
                 LyraToolButton {
                     objectName:"navigationBack"
@@ -496,6 +510,24 @@ ColumnLayout {
                     objectName: "viewMenuButton"
                     symbol: "view"
                     text: qsTr("View settings")
+                    Layout.preferredWidth: 46
+                    rightPadding: 20
+                    Canvas {
+                        width: 9; height: 6
+                        anchors.right: parent.right
+                        anchors.rightMargin: 7
+                        anchors.verticalCenter: parent.verticalCenter
+                        property color ink: viewMenuButton.icon.color
+                        onInkChanged: requestPaint()
+                        onPaint: {
+                            const ctx = getContext("2d");
+                            ctx.reset();
+                            ctx.strokeStyle = ink;
+                            ctx.lineWidth = 1.4;
+                            ctx.lineJoin = "round";
+                            ctx.beginPath(); ctx.moveTo(1, 1); ctx.lineTo(4.5, 4.5); ctx.lineTo(8, 1); ctx.stroke();
+                        }
+                    }
                     selected: viewMenu.visible
                     Accessible.description: viewMenu.visible ? qsTr("Expanded") : qsTr("Collapsed")
                     onClicked: viewMenu.openBelow(viewMenuButton)
@@ -506,11 +538,16 @@ ColumnLayout {
                     app: chrome.app
                     parent: viewMenuButton
                 }
-                ToolSeparator {}
+                Rectangle {
+                    Layout.leftMargin: 4
+                    Layout.rightMargin: 4
+                    implicitWidth: 1; implicitHeight: 22
+                    color: app.colors.separator
+                }
                 LyraToolButton {
                     symbol: "minus"
                     text: qsTr("Zoom Out (Ctrl+−)")
-                    enabled: app.currentReader.pageCount > 0
+                    enabled: app.currentReader.pageCount > 0 && !app.overviewVisible
                     onClicked: app.zoomBy(1 / 1.2)
                 }
                 LyraToolButton {
@@ -523,35 +560,50 @@ ColumnLayout {
                     Layout.preferredWidth: 72
                     Layout.minimumWidth: 72
                     onClicked: zoomMenu.openBelow(zoomMenuButton)
-                    enabled: app.currentReader.pageCount > 0 && !app.textViewVisible
+                    enabled: app.currentReader.pageCount > 0 && !app.textViewVisible && !app.overviewVisible
                 }
                 LyraMenu {
                     id: zoomMenu
                     objectName: "zoomPresetMenu"
                     parent: zoomMenuButton
                     focus: true
-                    LyraMenuItem {
-                        text: qsTr("Actual Size (100%)")
-                        icon.source: "qrc:/icons/actual-size.svg"
-                        onTriggered: {
-                            app.actualSize();
-                        }
-                    }
-                    LyraMenuItem {
+                    ZoomCommand {
+                        shortcutHint: "Ctrl+9"
                         text: qsTr("Fit Width")
                         icon.source: "qrc:/icons/fit-width.svg"
                         onTriggered: app.fitWidth()
                     }
-                    LyraMenuItem {
+                    ZoomCommand {
+                        shortcutHint: "Ctrl+Shift+9"
                         text: qsTr("Fit Page")
                         icon.source: "qrc:/icons/fit-page.svg"
                         onTriggered: app.fitPage()
+                    }
+                    ZoomCommand {
+                        shortcutHint: "Ctrl+0"
+                        text: qsTr("Actual Size")
+                        icon.source: "qrc:/icons/actual-size.svg"
+                        onTriggered: app.actualSize()
+                    }
+                    LyraMenuSeparator {}
+                    Instantiator {
+                        model: [50, 75, 100, 125, 150, 200]
+                        delegate: LyraMenuItem {
+                            required property int modelData
+                            objectName: "zoomTo" + modelData
+                            text: modelData + "%"
+                            icon.source: "qrc:/icons/search.svg"
+                            checked: Math.round(chrome.app.zoomPercent) === modelData
+                            onTriggered: chrome.app.zoomToPercent(modelData)
+                        }
+                        onObjectAdded: function(index, item) { zoomMenu.insertItem(4 + index, item); }
+                        onObjectRemoved: function(index, item) { zoomMenu.removeItem(item); }
                     }
                 }
                 LyraToolButton {
                     symbol: "plus"
                     text: qsTr("Zoom In (Ctrl++)")
-                    enabled: app.currentReader.pageCount > 0
+                    enabled: app.currentReader.pageCount > 0 && !app.overviewVisible
                     onClicked: app.zoomBy(1.2)
                 }
             }
@@ -572,14 +624,14 @@ ColumnLayout {
                 objectName: "primaryCategorySpace"
                 visible: !app.compactPane || chrome.sharedDocument
                 Layout.fillWidth: true
-                Layout.minimumWidth: 5 * 34 + 4 * categoryTools.spacing
+                Layout.minimumWidth: 5 * 34 + 5 * categoryTools.spacing + 9
                 implicitHeight: 32
                 Row {
                     id: categoryTools
                     objectName: "primaryCategoryTools"
                     spacing: chrome.presentationWidth < 1000 ? 3 : 7
                     readonly property bool compact: labelledWidth > categorySpace.width
-                    readonly property real labelledWidth: annotateButton.labelledWidth + editButton.labelledWidth + fillButton.labelledWidth + exportButton.labelledWidth + lyraButton.labelledWidth + 4 * spacing
+                    readonly property real labelledWidth: annotateButton.labelledWidth + editButton.labelledWidth + fillButton.labelledWidth + exportButton.labelledWidth + lyraButton.labelledWidth + 5 * spacing + 9
                     // Equal outer-row spacing cancels at the two boundaries. The
                     // search control's local x includes the native command menu.
                     // Read it directly so menu/notice changes update the binding.
@@ -593,7 +645,7 @@ ColumnLayout {
                         fitLabel: true
                         symbol: "annotations"
                         text: qsTr("Annotate")
-                        selected: app.secondaryRow === "annotate"
+                        selected: !app.overviewVisible && app.secondaryRow === "annotate"
                         display: categoryTools.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                         enabled: app.canModifyPdf
                         onClicked: app.toggleSecondaryRow("annotate")
@@ -603,9 +655,9 @@ ColumnLayout {
                         objectName: "editPdfButton"
                         mainLabel: true
                         fitLabel: true
-                        symbol: "pen"
+                        symbol: "edit-type"
                         text: qsTr("Edit")
-                        selected: app.secondaryRow === "edit"
+                        selected: !app.overviewVisible && app.secondaryRow === "edit"
                         display: categoryTools.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                         enabled: app.canModifyPdf
                         onClicked: app.toggleSecondaryRow("edit")
@@ -615,12 +667,11 @@ ColumnLayout {
                         objectName: "fillSignButton"
                         mainLabel: true
                         fitLabel: true
-                        symbol: "form"
+                        symbol: "form-list"
                         text: qsTr("Fill && Sign")
-                        icon.source: "qrc:/icons/form.svg"
                         Accessible.name:qsTr("Fill & Sign")
                         ToolTip.text:qsTr("Fill & Sign")
-                        selected: app.secondaryRow === "fill"
+                        selected: !app.overviewVisible && app.secondaryRow === "fill"
                         display: categoryTools.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                         enabled: app.canModifyPdf
                         onClicked: app.toggleSecondaryRow("fill")
@@ -630,21 +681,27 @@ ColumnLayout {
                         objectName: "exportButton"
                         mainLabel: true
                         fitLabel: true
-                        symbol: "export"
+                        symbol: "document-download"
                         text: qsTr("Export")
-                        selected: app.secondaryRow === "export"
+                        selected: !app.overviewVisible && app.secondaryRow === "export"
                         display: categoryTools.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                         enabled: app.currentReader.pageCount > 0
                         onClicked: app.toggleSecondaryRow("export")
                     }
+                    Item {
+                        width: 9; height: 32
+                        Rectangle { anchors.centerIn: parent; width: 1; height: 22; color: app.colors.separator }
+                    }
                     LyraToolButton {
                         id: lyraButton
+                        icon.width: 20
+                        icon.height: 20
                         objectName: "lyraButton"
                         mainLabel: true
                         fitLabel: true
                         symbol: "lyra-quill"
                         text: qsTr("Lyra")
-                        selected: app.secondaryRow === "lyra"
+                        selected: !app.overviewVisible && app.secondaryRow === "lyra"
                         display: categoryTools.compact ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                         enabled: app.currentReader.pageCount > 0
                         onClicked: app.toggleSecondaryRow("lyra")
@@ -755,10 +812,42 @@ ColumnLayout {
                     visible:chrome.presentationWidth>=850
                     id: searchField
                     objectName: "searchField"
-                    Layout.preferredWidth: chrome.presentationWidth < 850 ? 120 : chrome.presentationWidth < 1000 ? 135 : 220
+                    Layout.preferredWidth: chrome.presentationWidth < 1050 ? 140 : 190
                     Layout.minimumWidth: 100
-                    implicitHeight: 30
-                    placeholderText: qsTr("Search document")
+                    implicitHeight: 32
+                    leftPadding: 29
+                    rightPadding: clearSearch.visible ? 29 : 5
+                    placeholderText: qsTr("Search")
+                    color: app.colors.textPrimary
+                    placeholderTextColor: app.colors.textSecondary
+                    background: Rectangle {
+                        color: app.colors.fieldBg
+                        radius: 6
+                        border.width: searchField.activeFocus ? 2 : 1
+                        border.color: searchField.activeFocus ? app.colors.focusRing : app.colors.controlBorder
+                    }
+                    LyraToolButton {
+                        anchors.left: parent.left
+                        anchors.leftMargin: 5
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 22; height: 24; padding: 3
+                        symbol: "search"
+                        icon.color: app.colors.iconSecondary
+                        enabled: false
+                        Accessible.ignored: true
+                    }
+                    LyraToolButton {
+                        id: clearSearch
+                        objectName: "clearSearch"
+                        visible: searchField.text.length > 0
+                        anchors.right: parent.right
+                        anchors.rightMargin: 5
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 20; height: 24; padding: 3
+                        symbol: "close"
+                        text: qsTr("Clear search")
+                        onClicked: app.closeSearch()
+                    }
                     text: app.searchQuery
                     onTextEdited: {
                         app.searchQuery = text;

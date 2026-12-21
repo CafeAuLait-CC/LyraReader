@@ -1069,11 +1069,46 @@ void ReaderChecks::pageOverviewSupportsAccessibleSelectionAndKeyboardReading() {
         auto *window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());QVERIFY(window);workspace.openFile(QUrl::fromLocalFile(file));
         QTRY_COMPARE_WITH_TIMEOUT(workspace.activeReader()->pageCount(),3,10000);QTRY_COMPARE_WITH_TIMEOUT(workspace.activeReader()->pendingCommands(),0,10000);
         QTRY_VERIFY_WITH_TIMEOUT(visualItem(window->contentItem(),"pdfPage0") && visualItem(window->contentItem(),"pdfPage0")->property("texturesReady").toBool(),10000);
-        readerSurfaceForTest(window)->setProperty("overviewVisible",true);QTRY_VERIFY(visualItem(window->contentItem(),"overviewPage2"));
+        auto *pane=readerSurfaceForTest(window);
+        window->resize(1100,740);
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        pane->setProperty("overviewVisible",true);
+        QTRY_VERIFY(visualItem(window->contentItem(),"overviewPage2"));
+        auto *tools=visualItem(window->contentItem(),"overviewToolRow");
+        auto *side=visualItem(window->contentItem(),"sidebarToggle");
+        auto *zoom=visualItem(window->contentItem(),"zoomMenuButton");
+        auto *left=visualItem(window->contentItem(),"overviewRotateLeft");
+        QVERIFY(tools && side && zoom && left);
+        QTRY_COMPARE(tools->parentItem()->parentItem()->height(),46);
+        QTRY_COMPARE(tools->width(),pane->property("width").toDouble());
+        QVERIFY(!side->property("selected").toBool() && !zoom->isEnabled());
+        QVERIFY(!left->isEnabled());
         auto *third=visualItem(window->contentItem(),"overviewPage2");auto *first=visualItem(window->contentItem(),"overviewPage0");QVERIFY(third && first);
         auto *interface=QAccessible::queryAccessibleInterface(third);QVERIFY(interface);QCOMPARE(interface->role(),QAccessible::ListItem);QCOMPARE(interface->text(QAccessible::Name),QString("Overview page 3"));QVERIFY(interface->state().selectable);
         auto *action=interface->actionInterface();QVERIFY(action);QVERIFY(action->actionNames().contains(QAccessibleActionInterface::pressAction()));action->doAction(QAccessibleActionInterface::pressAction());
         QTRY_COMPARE(readerSurfaceForTest(window)->property("selectedPages").toList(),QVariantList({2}));QVERIFY(interface->state().selected);
+        auto *highlight=visualItem(window->contentItem(),"overviewHighlight2");
+        QVERIFY(highlight);
+        QTRY_VERIFY(left->isEnabled());
+        QVERIFY(highlight->width()<=188.01 && highlight->width()<third->width());
+        QVERIFY(highlight->property("chosen").toBool());
+        if (qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
+            QTest::mouseMove(window,QPoint(window->width()*3/4,window->height()*3/4));
+            QVERIFY(settleRasterWork(workspace.activeReader()));
+            QTest::qWait(100);
+            QVERIFY(window->grabWindow().save(qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE")+"/overview.png"));
+        }
+        auto *more=visualItem(window->contentItem(),"overviewMore");
+        auto *operations=window->findChild<QObject *>("overviewOperations");
+        QVERIFY(more && operations);
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,more->mapToScene(more->boundingRect().center()).toPoint());
+        QTRY_VERIFY(operations->property("visible").toBool());
+        QVERIFY(!pane->property("documentKeysEnabled").toBool());
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTRY_VERIFY(!operations->property("visible").toBool());
+        QVERIFY(pane->property("overviewVisible").toBool());
+        QCOMPARE(pane->property("selectedPages").toList(),QVariantList{2});
         auto *canvas=window->findChild<QQuickItem *>("pageList");QVERIFY(canvas);
         canvas->setProperty("contentY",workspace.activeReader()->pages().at(1).toMap().value("top").toDouble()*readerSurfaceForTest(window)->property("zoom").toDouble());QTest::qWait(50);
         QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),2); // Hidden canvas reflow must not change the overview's keyboard target.
@@ -1082,6 +1117,10 @@ void ReaderChecks::pageOverviewSupportsAccessibleSelectionAndKeyboardReading() {
         QTest::keyClick(window,Qt::Key_Space);QCOMPARE(readerSurfaceForTest(window)->property("selectedPages").toList(),QVariantList({0}));
         QTest::keyClick(window,Qt::Key_Right);QTRY_VERIFY(visualItem(window->contentItem(),"overviewPage1")->hasActiveFocus());
         QTest::keyClick(window,Qt::Key_Return);QTRY_VERIFY(!readerSurfaceForTest(window)->property("overviewVisible").toBool());QTRY_COMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),1);
+        pane->setProperty("overviewVisible",true);
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,side->mapToScene(side->boundingRect().center()).toPoint());
+        QTRY_VERIFY(!pane->property("overviewVisible").toBool());
+        QVERIFY(pane->property("sidebarVisible").toBool() && zoom->isEnabled());
     }
 
 void ReaderChecks::homeUsesCachedCoversAndMacLayout_data() {
@@ -1496,6 +1535,8 @@ void ReaderChecks::pagedReadingTurnsByScreenAndKeepsSpreadsTogether() {
     QVERIFY(toggle && toggle->isVisible());
     QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,toggle->mapToScene(toggle->boundingRect().center()).toPoint());
     QTRY_VERIFY(!pane->property("continuousScrolling").toBool());
+    QVERIFY(menu->property("visible").toBool());
+    QTest::keyClick(window,Qt::Key_Escape);
     QTRY_VERIFY(!menu->property("visible").toBool());
     QVERIFY(settleReaderViewport(window));
     QTRY_VERIFY(qAbs(top())<1);

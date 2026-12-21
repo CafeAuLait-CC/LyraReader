@@ -13,8 +13,9 @@ Basic.Popup {
     readonly property var commands: [single, facing, overview, scrolling, original, warm, night, white, focusMode, readText, fullScreen]
     readonly property int count: commands.length
     readonly property int currentIndex: commands.findIndex(button => button.activeFocus)
+    readonly property bool compact: app.nativeWindow.height < 490
     width: 350
-    padding: 12
+    padding: compact ? 10 : 14
     margins: 5
     focus: true
     popupType: Popup.Item
@@ -51,9 +52,19 @@ Basic.Popup {
         theme: options.theme
         Layout.fillWidth: true
         Layout.preferredWidth: 1
-        Layout.preferredHeight: 48
-        padding: 3
-        spacing: 3
+        Layout.preferredHeight: 56
+        icon.width: 16
+        icon.height: 16
+        padding: 4
+        spacing: 4
+        background: Rectangle {
+            radius: 7
+            color: parent.down ? options.theme.pressedBg : parent.selected ? options.theme.accentSoft
+                 : parent.hovered && parent.enabled ? options.theme.hoverBg : "transparent"
+            border.width: parent.visualFocus ? 2 : 1
+            border.color: parent.visualFocus ? options.theme.focusRing
+                : parent.selected ? options.theme.accentBorder : options.theme.border
+        }
         font.pixelSize: 12
         display: AbstractButton.TextUnderIcon
         Accessible.name: text
@@ -64,7 +75,8 @@ Basic.Popup {
         selected: options.app.paperAppearance === preset
         onClicked: options.app.applyReadingPreset(preset)
         contentItem: Column {
-            spacing: 3
+            topPadding: 4
+            spacing: 4
             Rectangle {
                 anchors.horizontalCenter: parent.horizontalCenter
                 width: 36; height: 21; radius: 4
@@ -108,7 +120,7 @@ Basic.Popup {
         }
     }
     contentItem: ColumnLayout {
-        spacing: 6
+        spacing: options.compact ? 5 : 10
         Keys.onPressed: function(event) {
             if (event.key === Qt.Key_Escape) {
                 options.close();
@@ -130,13 +142,13 @@ Basic.Popup {
                 id: single; objectName: "viewSingle"
                 symbol: "document"; text: qsTr("Single")
                 selected: !options.app.overviewVisible && options.app.layoutMode === "Continuous"
-                onClicked: { options.close(); options.app.choosePageLayout("Continuous"); }
+                onClicked: options.app.choosePageLayout("Continuous")
             }
             Tile {
                 id: facing; objectName: "viewFacing"
                 symbol: "view"; text: qsTr("Facing")
                 selected: !options.app.overviewVisible && options.app.layoutMode === "Facing"
-                onClicked: { options.close(); options.app.choosePageLayout("Facing"); }
+                onClicked: options.app.choosePageLayout("Facing")
             }
             Tile {
                 id: overview; objectName: "viewOverview"
@@ -152,7 +164,7 @@ Basic.Popup {
             hint: selected ? "✓" : ""
             selected: options.app.continuousScrolling
             Accessible.checkable: true
-            onClicked: { options.close(); options.app.setContinuousScrolling(!options.app.continuousScrolling); }
+            onClicked: options.app.setContinuousScrolling(!options.app.continuousScrolling)
         }
         Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: options.theme.separator }
         Heading { text: qsTr("Paper appearance") }

@@ -3865,6 +3865,7 @@ void ReaderChecks::fittedPagesUseBalancedContentSpacingAndCanonicalPositions() {
 
 void ReaderChecks::toolbarMenusAnchorAndOwnTheirKeyboard_data() {
         QTest::addColumn<QString>("buttonName");QTest::addColumn<QString>("menuName");QTest::addColumn<QString>("theme");QTest::addColumn<int>("width");
+        QTest::newRow("view-compact")<<QString("viewMenuButton")<<QString("viewSettingsMenu")<<QString("light")<<640;
         for(const auto &kind:{QString("more"),QString("view"),QString("zoom")})for(const auto &theme:{QString("light"),QString("dark")}) {
             const auto button=kind=="more"?QString("moreCommands"):kind=="view"?QString("viewMenuButton"):QString("zoomMenuButton");
             const auto menu=kind=="more"?QString("moreCommandsMenu"):kind=="view"?QString("viewSettingsMenu"):QString("zoomPresetMenu");
@@ -3875,7 +3876,7 @@ void ReaderChecks::toolbarMenusAnchorAndOwnTheirKeyboard_data() {
 void ReaderChecks::toolbarMenusAnchorAndOwnTheirKeyboard() {
         QFETCH(QString,buttonName);QFETCH(QString,menuName);QFETCH(QString,theme);QFETCH(int,width);
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("toolbar-menus.pdf");QVERIFY(QFile::copy(QCoreApplication::applicationDirPath()+"/fixtures/qt-nine-pages.pdf",path));
-        NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->resize(width,700);readerSurfaceForTest(window)->setProperty("appearance",theme);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
+        NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;window->resize(width,width==640?440:700);readerSurfaceForTest(window)->setProperty("appearance",theme);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
         QTRY_VERIFY(reader->pageCount()==9 && !reader->loading() && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"actualSize"));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,2),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));
         auto *button=visualItem(window->contentItem(),buttonName);auto *menu=window->findChild<QObject *>(menuName);QVERIFY(button && menu);
@@ -3898,11 +3899,12 @@ void ReaderChecks::toolbarMenusAnchorAndOwnTheirKeyboard() {
         auto anchor=button->mapToItem(window->contentItem(),QPointF(button->width()-menu->property("width").toDouble(),button->height()+5));
         anchor.setX(qBound(5.,anchor.x(),window->width()-menu->property("width").toDouble()-5));
         const auto expected=window->contentItem()->mapToGlobal(anchor);
+        QVERIFY(anchor.y()+menu->property("height").toDouble()<=window->height());
         qInfo()<<"Toolbar popup anchor"<<buttonName<<actual<<expected<<"window"<<window->size();
         QVERIFY2(QLineF(actual,expected).length()<2,"The menu must open below its own toolbar button");
         QTRY_VERIFY(menu->property("activeFocus").toBool());
-        if (buttonName == "viewMenuButton" && qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
-            const auto path = qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE") + "/view-" + theme + ".png";
+        if (qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
+            const auto path = qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE") + "/" + QTest::currentDataTag() + ".png";
             QVERIFY(window->grabWindow().save(path));
         }
         const auto page=readerSurfaceForTest(window)->property("currentPage");QTest::keyClick(window,Qt::Key_End,Qt::ControlModifier);QTest::qWait(40);QCOMPARE(readerSurfaceForTest(window)->property("currentPage"),page);
@@ -3910,6 +3912,24 @@ void ReaderChecks::toolbarMenusAnchorAndOwnTheirKeyboard() {
         QVERIFY(!button->property("selected").toBool());
         QVERIFY(!buttonAccessibility->state().selected);QCOMPARE(buttonAccessibility->text(QAccessible::Description),QString("Collapsed"));
         QTest::keyClick(window,Qt::Key_End,Qt::ControlModifier);QTRY_COMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),8);
+        if(buttonName=="zoomMenuButton") {
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,button->mapToScene(button->boundingRect().center()).toPoint());
+            QTRY_VERIFY(menu->property("visible").toBool());
+            QCOMPARE(menu->property("count").toInt(),10);
+            int index=4;
+            QQuickItem *target=nullptr;
+            for (int percent : {50,75,100,125,150,200}) {
+                QQmlExpression itemAt(QQmlEngine::contextForObject(menu),menu,QStringLiteral("itemAt(%1)").arg(index++));
+                auto *item=itemAt.evaluate().value<QQuickItem *>();
+                QVERIFY(!itemAt.hasError() && item);
+                QCOMPARE(item->property("text").toString(),QString::number(percent)+"%");
+                if (percent==125) target=item;
+            }
+            QVERIFY(target);
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,target->mapToScene(target->boundingRect().center()).toPoint());
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QTRY_COMPARE(readerSurfaceForTest(window)->property("zoomPercent").toDouble(),125.0);
+        }
         if(buttonName=="moreCommands") {
             // An opener may not have had focus before popup (e.g. a pointer click).
             // Escape must still return to that button, not the previous PDF item.

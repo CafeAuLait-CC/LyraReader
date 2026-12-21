@@ -182,7 +182,13 @@ Page {
         });
     }
     function toggleFocusReadingMode() { setFocusReadingMode(!focusReadingMode); }
-    function toggleSidebar() { setFocusReadingMode(false); sidebarVisible=!sidebarVisible; }
+    function toggleSidebar() {
+        setFocusReadingMode(false);
+        if (overviewVisible) {
+            overviewVisible = false;
+            sidebarVisible = true;
+        } else sidebarVisible = !sidebarVisible;
+    }
     function focusPageNumber() {
         if (!currentReader.pageCount) return;
         setFocusReadingMode(false);
@@ -257,7 +263,7 @@ Page {
     readonly property bool readerKeyboardEnabled: commandActive && !windowInputBlocked
         && (!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus
     // Action equivalents keep their menu hints; direct reader keys yield to popup navigation.
-    readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !appMenuOpen && !aiContent.taskMenuOpen
+    readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !secondaryTools.menuOpen && !appMenuOpen && !aiContent.taskMenuOpen
     // Only search navigation may run in a text field, and only in the search field itself.
     readonly property bool readerDialogVisible: aboutLyra.visible || fileDialog.visible || passwordDialog.visible || !!aiTaskReview.ticket
         || dialogs.tabTransferDialogVisible || aiContent.tabTransferDialogVisible || contentController.tabTransferDialogVisible
@@ -1406,8 +1412,12 @@ Page {
             accessibleTextView.zoomBy(factor);
             return;
         }
-        root.fitting = false;
-        changeZoom(Math.max(25, Math.min(400, Math.round(zoomPercent) + (factor > 1 ? 10 : -10))) / 100 * calibrationFactor, pageList.width / 2, pageList.height / 2);
+        zoomToPercent(Math.round(zoomPercent) + (factor > 1 ? 10 : -10));
+    }
+    function zoomToPercent(percent) {
+        fitting = false;
+        changeZoom(Math.max(25, Math.min(400, percent)) / 100 * calibrationFactor,
+                   pageList.width / 2, pageList.height / 2);
     }
     function actualSize() {
         fitting = false;
@@ -3810,6 +3820,8 @@ Page {
             }
             Item {
                 id: readingArea
+                // Cover both drawers in overview without resizing the hidden document.
+                z: root.effectiveOverviewVisible ? 1 : 0
                 objectName: "readingArea"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -3832,7 +3844,9 @@ Page {
                 }
                 PageOverview {
                     id: overviewContent
-                    anchors.fill: parent
+                    x: -readingArea.x
+                    width: readerColumns.width
+                    height: readingArea.height
                     app: root
                     visible: root.effectiveOverviewVisible && currentReader.pageCount > 0
                 }
@@ -3860,7 +3874,8 @@ Page {
                     visible: !root.focusReadingMode
                     app:root
                     anchors.top:parent.top
-                    width:parent.width
+                    x: presentedRow === "overview" ? -readingArea.x : 0
+                    width: presentedRow === "overview" ? readerColumns.width : parent.width
                 }
             }
             SlidingPanel {

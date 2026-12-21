@@ -3,10 +3,12 @@ import QtQuick.Controls
 
 Item {
     id:rows
+    readonly property bool menuOpen: overviewTools.menuOpen
     required property var app
     property alias fillTools:fill
     readonly property NumberAnimation revealAnimation: heightReveal
-    readonly property string requestedRow: app.currentReader.pageCount > 0 && !app.overviewVisible && !app.textViewVisible ? app.secondaryRow : ""
+    readonly property string requestedRow: app.currentReader.pageCount > 0 && !app.textViewVisible
+        ? (app.overviewVisible ? "overview" : app.secondaryRow) : ""
     property string presentedRow: ""
     property bool initialized: false
     function move() {
@@ -48,6 +50,13 @@ Item {
         y:rows.height-height
         Rectangle {anchors.fill:parent;color:app.colors.panelBg}
         MouseArea {anchors.fill:parent;acceptedButtons:Qt.AllButtons;hoverEnabled:true}
+        OverviewTools {
+            id: overviewTools
+            objectName: "overviewToolRow"
+            anchors.fill: parent
+            app: rows.app
+            visible: rows.presentedRow === "overview"
+        }
         AnnotationTools {objectName:"annotationToolRow";anchors.fill:parent;app:rows.app;visible:rows.presentedRow==="annotate"}
         FillSignTools {id:fill;objectName:"fillSignToolRow";anchors.fill:parent;app:rows.app;visible:rows.presentedRow==="fill"}
         SecondaryToolStrip {
