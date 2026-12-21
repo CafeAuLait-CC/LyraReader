@@ -772,6 +772,7 @@ void ReaderChecks::readerMenuAndPagePillFollowTheActiveDocument() {
     capture("home-menu");
     QTest::keyClick(window, Qt::Key_Escape);
     QTRY_VERIFY(!menu->property("visible").toBool());
+    QTRY_VERIFY(button->hasActiveFocus());
     session->openFile(QUrl::fromLocalFile(root + "/tests/fixtures/multipage.pdf"));
     auto *reader = session->activeReader();
     QTRY_VERIFY(reader->pageCount() == 3 && !reader->pendingCommands());

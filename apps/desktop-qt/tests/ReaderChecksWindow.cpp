@@ -3907,6 +3907,15 @@ void ReaderChecks::toolbarMenusAnchorAndOwnTheirKeyboard() {
         QVERIFY(!buttonAccessibility->state().selected);QCOMPARE(buttonAccessibility->text(QAccessible::Description),QString("Collapsed"));
         QTest::keyClick(window,Qt::Key_End,Qt::ControlModifier);QTRY_COMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),8);
         if(buttonName=="moreCommands") {
+            // An opener may not have had focus before popup (e.g. a pointer click).
+            // Escape must still return to that button, not the previous PDF item.
+            QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"focusReadingView"));
+            QTRY_VERIFY(!button->hasActiveFocus());
+            QVERIFY(QMetaObject::invokeMethod(button,"clicked"));
+            QTRY_VERIFY(menu->property("activeFocus").toBool());
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QTRY_VERIFY(button->hasActiveFocus());
             button->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);QTRY_VERIFY(menu->property("visible").toBool());
             bool selectedSettings=false;
             for(int step=0;step<menu->property("count").toInt()+2;++step) {

@@ -76,6 +76,16 @@ Basic.Menu {
         keyNavigationWraps: true
         interactive: contentHeight > height
         Keys.onPressed: function(event) {
+            if (event.key === Qt.Key_Escape && commands.parent instanceof LyraToolButton) {
+                // Only keyboard dismissal returns to the opener. Outside clicks and
+                // triggered commands may already have a new focus destination.
+                const opener = commands.parent;
+                event.accepted = true;
+                commands.close();
+                if (opener && opener.visible && opener.enabled && opener.Window.active)
+                    opener.forceActiveFocus(Qt.BacktabFocusReason);
+                return;
+            }
             if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
                 commands.moveSelection(event.key === Qt.Key_Down ? 1 : -1);
                 event.accepted = true;
