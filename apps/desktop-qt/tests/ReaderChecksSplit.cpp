@@ -139,7 +139,13 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
     if(window->rendererInterface()->graphicsApi()!=QSGRendererInterface::Software) {
         for(auto *pane:{primary,secondary}) {
             pane->setProperty("paperAppearance","original");
+            // The page counter paints its own glyphs over the PDF. Compare every
+            // PDF pixel with the source by suppressing only that overlay for this grab.
+            auto *pill = pane->findChild<QQuickItem *>("pagePill");
+            QVERIFY(pill && pill->isVisible());
+            pill->setOpacity(0);
             double error=1e9;QTRY_VERIFY_WITH_TIMEOUT((error=splitRasterInkError(pane,window))<.4,15000);
+            pill->setOpacity(1);
             qInfo()<<"Split native ink MAE"<<error<<"DPR"<<window->effectiveDevicePixelRatio();
         }
     }
@@ -242,7 +248,7 @@ void ReaderChecks::documentSplitPasswordAndNativeDialogsKeepTheWindowOwner() {
     QVERIFY(settings->close());QTRY_VERIFY(!settings->isVisible());QVERIFY(QMetaObject::invokeMethod(window,"closeSplit"));QTRY_VERIFY(!secondarySurface(window));
     QVERIFY(settleReaderViewport(window));const auto original=a->documentHandle();const auto originalWidth=window->width();
     auto *viewMenu=primary->findChild<QObject *>("viewMenu");QVERIFY(viewMenu);
-    QVERIFY(QMetaObject::invokeMethod(viewMenu,"open"));QTRY_VERIFY(viewMenu->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(primary,"showApplicationMenu",Q_ARG(QVariant,QVariant::fromValue(viewMenu))));QTRY_VERIFY(viewMenu->property("visible").toBool());
     auto *splitEntry=primary->findChild<QQuickItem *>("splitDocumentMenuItem");QVERIFY(splitEntry);QTRY_VERIFY(splitEntry->isVisible());
     QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,splitEntry->mapToScene(QPointF(splitEntry->width()/2,splitEntry->height()/2)).toPoint());
     auto *picker=window->findChild<QObject *>("splitDocumentPicker");QVERIFY(picker);QTRY_VERIFY(picker->property("visible").toBool());
@@ -725,4 +731,147 @@ void ReaderChecks::readerAcceleratorsRespectEditorsAndSplitOwnership() {
     QCOMPARE(first->activeReader(), reader);
     QVERIFY(window->close());
     QTRY_VERIFY(window.isNull());
+}
+
+void ReaderChecks::readerMenuAndPagePillFollowTheActiveDocument() {
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|Unable to assign|Required property|No such signal|Detected function).*"));
+    ReadingPreferenceGuard preferences;
+    ReaderWindowFactory windows;
+    QPointer<QQuickWindow> window(windows.createWindow());
+    QVERIFY(window);
+    window->resize(700, 480);
+    window->requestActivate();
+    QTRY_COMPARE(QGuiApplication::focusWindow(), window.data());
+    auto *primary = readerSurfaceForTest(window);
+    auto *session = paneSession(primary);
+    QVERIFY(session);
+    QVERIFY(!window->property("menuBar").value<QObject *>());
+    QVERIFY(!primary->property("footer").value<QObject *>());
+    auto *button = window->findChild<QQuickItem *>("lyraMenuButton");
+    auto *menu = primary->findChild<QObject *>("lyraMenu");
+    auto *pill = primary->findChild<QQuickItem *>("pagePill");
+    auto *number = primary->findChild<QQuickItem *>("pageNumber");
+    auto *area = primary->findChild<QQuickItem *>("readingArea");
+    auto *tabs = primary->findChild<QQuickItem *>("readerTabRow");
+    QVERIFY(button && menu && pill && number && area && tabs);
+    const auto rect = [](QQuickItem *item) { return item->mapRectToScene(item->boundingRect()); };
+    const auto click = [&](QQuickItem *item) {
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, rect(item).center().toPoint());
+    };
+    const auto capture = [&](const QString &name) {
+        const auto path = qEnvironmentVariable("LYRA_READER_TOOLBAR_EVIDENCE");
+        if (path.isEmpty()) return;
+        QTest::qWait(100);
+        QVERIFY(window->grabWindow().save(path + "-" + name + ".png"));
+    };
+    QTRY_VERIFY(button->isVisible() && !pill->isVisible());
+    QCOMPARE(rect(tabs).top(), 0.);
+    QTest::keyClick(window, Qt::Key_F10);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    QTRY_COMPARE(menu->property("currentIndex").toInt(), 0);
+    capture("home-menu");
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    session->openFile(QUrl::fromLocalFile(root + "/tests/fixtures/multipage.pdf"));
+    auto *reader = session->activeReader();
+    QTRY_VERIFY(reader->pageCount() == 3 && !reader->pendingCommands());
+    QVERIFY(settleReaderViewport(window));
+    QTRY_VERIFY(pill->isVisible());
+    QCOMPARE(rect(area).bottom(), qreal(window->height()));
+    QVERIFY(qAbs(rect(pill).center().x() - rect(area).center().x()) < 1);
+    QCOMPARE(rect(area).bottom() - rect(pill).bottom(), 16.);
+    const auto zoom = primary->property("zoom");
+    QTest::keyClick(window, Qt::Key_L, Qt::ControlModifier);
+    QTRY_VERIFY(number->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_2);
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_COMPARE(primary->property("currentPage").toInt(), 1);
+    QTRY_COMPARE(pill->property("label").toString(), QString("2 / 3"));
+    click(pill);
+    QTRY_VERIFY(number->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_3);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!number->hasActiveFocus());
+    QCOMPARE(primary->property("currentPage").toInt(), 1);
+    QCOMPARE(primary->property("zoom"), zoom);
+    capture("page-pill");
+    auto *status = primary->findChild<QQuickItem *>("operationStatusLabel");
+    QVERIFY(status);
+    primary->setProperty("operationStatus", "Example notification");
+    QTRY_VERIFY(status->isVisible());
+    QCOMPARE(status->property("text").toString(), QString("Example notification"));
+    QCOMPARE(rect(area).bottom(), qreal(window->height()));
+    primary->setProperty("operationStatus", "");
+    QTRY_VERIFY(!status->isVisible());
+
+    auto *recent = primary->findChild<QObject *>("openRecentMenu");
+    QVERIFY(recent);
+    QTRY_VERIFY(!session->recentDocuments().isEmpty());
+    QTest::keyClick(window, Qt::Key_F10);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    QTest::keyClick(window, Qt::Key_Down);
+    QTest::keyClick(window, Qt::Key_Right);
+    QTRY_VERIFY(recent->property("opened").toBool());
+    QTRY_VERIFY(recent->property("count").toInt() > 0);
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QCOMPARE(session->activeReader(), reader);
+    for (auto key : {Qt::Key_F, Qt::Key_V}) {
+        auto *popup = primary->findChild<QObject *>(key == Qt::Key_F ? "fileMenu" : "viewMenu");
+        QVERIFY(popup);
+        QTest::keyClick(window, key, Qt::AltModifier);
+        QTRY_VERIFY(popup->property("opened").toBool());
+        capture(key == Qt::Key_F ? "file-menu" : "view-menu");
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!popup->property("visible").toBool());
+        if (menu->property("visible").toBool()) QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+    }
+    QVERIFY(QMetaObject::invokeMethod(primary, "toggleFocusReadingMode"));
+    QTRY_VERIFY(!pill->isVisible() && !button->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(primary, "toggleFocusReadingMode"));
+    QTRY_VERIFY(pill->isVisible() && button->isVisible());
+    window->resize(1200, 800);
+    QVERIFY(settleReaderViewport(window));
+    session->openFile(QUrl::fromLocalFile(root + "/tests/fixtures/text-page.pdf"));
+    auto *secondTab = session->activeReader();
+    QTRY_VERIFY(secondTab->pageCount() == 1 && !secondTab->pendingCommands());
+    QVERIFY(settleReaderViewport(window));
+    auto *firstTab = visualItem(window->contentItem(), "tabSurface0");
+    auto *info = primary->findChild<QQuickItem *>("tabDocumentInformation");
+    auto *dialog = primary->findChild<QObject *>("documentInformationDialog");
+    QVERIFY(firstTab && info && dialog);
+    QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, firstTab->mapToScene({20,15}).toPoint());
+    QTRY_VERIFY(info->isVisible() && info->isEnabled());
+    QCOMPARE(session->activeReader(), secondTab);
+    capture("tab-menu");
+    click(info);
+    QTRY_VERIFY(dialog->property("visible").toBool());
+    QCOMPARE(session->activeReader(), reader);
+    QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+    QTRY_VERIFY(!dialog->property("visible").toBool() && !reader->pendingCommands());
+    QVERIFY(settleReaderViewport(window));
+    QVERIFY(currentWindowSplit(window));
+    auto *secondary = secondarySurface(window);
+    QVERIFY(secondary);
+    auto *other = paneSession(secondary);
+    other->openFile(QUrl::fromLocalFile(root + "/tests/fixtures/text-page.pdf"));
+    QTRY_COMPARE(other->activeReader()->pageCount(), 1);
+    auto *secondPill = secondary->findChild<QQuickItem *>("pagePill");
+    auto *secondMenu = secondary->findChild<QObject *>("lyraMenu");
+    QVERIFY(secondPill && secondMenu);
+    QTRY_VERIFY(secondPill->isVisible() && pill->isVisible());
+    QCOMPARE(secondPill->property("label").toString(), QString("1 / 1"));
+    QCOMPARE(window->findChildren<QQuickItem *>("lyraMenuButton").size(), 1);
+    click(secondPill);
+    QTRY_VERIFY(secondary->property("commandActive").toBool());
+    QTest::keyClick(window, Qt::Key_Escape);
+    click(button);
+    QTRY_VERIFY(secondMenu->property("opened").toBool());
+    QVERIFY(!menu->property("visible").toBool());
+    capture("split-menu");
+    QTest::keyClick(window, Qt::Key_Escape);
+    QVERIFY(QMetaObject::invokeMethod(window, "closeSplit"));
+    QTRY_VERIFY(!secondarySurface(window));
+    QVERIFY(window->close());
 }

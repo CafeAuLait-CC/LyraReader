@@ -100,7 +100,27 @@ ApplicationWindow {
     color: colors.windowBg
     palette: activePane.palette
     readonly property bool hasFocusPane: primary.focusReadingMode || (!!secondaryPane && secondaryPane.focusReadingMode)
-    menuBar: hasFocusPane ? null : activePane.mainMenuBar
+    // A single window command button stays outside both panes' tab hit regions.
+    readonly property alias lyraMenuAnchor: lyraButton
+    LyraToolButton {
+        id: lyraButton
+        objectName: "lyraMenuButton"
+        parent: host.sharedDocumentChrome ? sharedHeader : host.contentItem
+        x: 6; y: 6; z: 2
+        width: 36; height: 32
+        padding: 6
+        visible: !host.hasFocusPane
+        enabled: !host.passwordBlocking
+        theme: host.colors
+        symbol: "glasses"
+        icon.width: 24
+        icon.height: 12
+        icon.color: host.colors.accent
+        text: qsTr("Lyra menu")
+        selected: host.activePane.appMenuOpen
+        Accessible.description: selected ? qsTr("Expanded") : qsTr("Collapsed")
+        onClicked: host.activePane.toggleApplicationMenu()
+    }
     function prepareChromeLayout() {
         primary.documentCanvas.prepareFocusLayout(true);
         if(secondaryPane)secondaryPane.documentCanvas.prepareFocusLayout(true);
@@ -110,15 +130,7 @@ ApplicationWindow {
         if(pane!==primary && pane!==secondaryPane)return;
         const second=pane===secondaryPane;
         if(second===activeSecondary)return;
-        // Reparenting the active menu bar may transiently change content height.
-        // Treat that as chrome relocation, preserving both panes' zoom and anchor.
-        const canvases=[primary.documentCanvas];
-        if(secondaryPane)canvases.push(secondaryPane.documentCanvas);
-        for(const canvas of canvases)canvas.prepareFocusLayout(true);
         activeSecondary=second;
-        // Settle even when this platform keeps the menu height unchanged, so the
-        // relocation guard cannot mask a later real window resize.
-        for(const canvas of canvases)canvas.viewportChanged();
     }
     function inputOwner(item) {
         while(item) {
@@ -346,6 +358,7 @@ ApplicationWindow {
         primary.prepareClose(event);
     }
     header: Item {
+        id: sharedHeader
         objectName:"sharedDocumentHeader"
         visible:host.sharedDocumentChrome && !host.hasFocusPane
         implicitHeight:visible?90:0

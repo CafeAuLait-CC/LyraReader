@@ -22,6 +22,7 @@ private slots:
     void documentSelectionMarkupAndReadingRequestsKeepEveryPage();
     void documentSelectionPointerKeepsItsGrabAcrossPagesAndVirtualRows();
     void nativeHandoffInteractiveSmoke();
+    void readerMenuAndPagePillFollowTheActiveDocument();
     void documentSplitKeepsReadersNavigationAndCommandsIndependent();
     void splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheirPane();
     void documentSplitQuitCollectsBothRealPanes();

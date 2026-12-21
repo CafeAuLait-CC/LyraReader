@@ -122,7 +122,7 @@ Page {
     function focusPageNumber() {
         if (!currentReader.pageCount) return;
         setFocusReadingMode(false);
-        Qt.callLater(function() {pageNumber.forceActiveFocus();pageNumber.selectAll();});
+        Qt.callLater(pageHud.editPage);
     }
     readonly property var signatureStatus: currentReader.data.signature_status || {}
     readonly property bool originalReadOnly: !!signatureStatus.signed
@@ -193,9 +193,9 @@ Page {
     readonly property bool readerKeyboardEnabled: commandActive && !windowInputBlocked
         && (!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus
     // Action equivalents keep their menu hints; direct reader keys yield to popup navigation.
-    readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !mainFileMenu.visible && !mainViewMenu.visible && !aiContent.taskMenuOpen
+    readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !appMenuOpen && !aiContent.taskMenuOpen
     // Only search navigation may run in a text field, and only in the search field itself.
-    readonly property bool readerDialogVisible: fileDialog.visible || passwordDialog.visible || !!aiTaskReview.ticket
+    readonly property bool readerDialogVisible: aboutLyra.visible || fileDialog.visible || passwordDialog.visible || !!aiTaskReview.ticket
         || dialogs.tabTransferDialogVisible || aiContent.tabTransferDialogVisible || contentController.tabTransferDialogVisible
         || fillTools.tabTransferDialogVisible || pageExports.visible || pageExports.tabTransferDialogVisible
         || regionNotes.tabTransferDialogVisible || redactionReview.visible || documentReadingPopup.visible
@@ -849,6 +849,8 @@ Page {
     onAppearanceChanged: if (session)
         session.setPreference("appearance", appearance)
     onCurrentReaderChanged: {
+        operationStatus = "";
+        previewStatus = "";
         if (!currentReader || !currentReader.pageCount) performancePanelVisible = false;
         copyingObject=null;
         if(retiring)return;
@@ -904,13 +906,18 @@ Page {
         // Popups added by inspectors must be protected too. The invoking File menu
         // may still be open during Action.triggered; its own panel is harmless.
         const overlay=Overlay.overlay;
+        // The shared, passive hover tip has no pending input. Never exempt
+        // arbitrary overlays by name; a custom popup can own an editor.
+        const tip = root.ToolTip.toolTip;
+        const tipPanel = tip && tip.contentItem ? tip.contentItem.parent : null;
+        const appPanel=lyraMenu.contentItem ? lyraMenu.contentItem.parent : null;
         const menuPanel=mainFileMenu.contentItem ? mainFileMenu.contentItem.parent : null;
         const transferPanel=moveWindowMenu.contentItem ? moveWindowMenu.contentItem.parent : null;
         // Split commands originate in View; only that initiating menu may be ignored.
         const viewPanel=allowViewMenu===true && mainViewMenu.contentItem ? mainViewMenu.contentItem.parent : null;
         if(overlay)for(let i=0;i<overlay.children.length;++i) {
             const panel=overlay.children[i];
-            if(panel.visible && panel.children.length && panel!==menuPanel && panel!==transferPanel && panel!==viewPanel)
+            if(panel.visible && panel.children.length && panel!==tipPanel && panel!==appPanel && panel!==menuPanel && panel!==transferPanel && panel!==viewPanel)
                 return qsTr("Close the open dialog or panel before moving this tab. Its input stays here.");
         }
         if (closeApproved || closeOperation || closingTab!==-2 || pendingDocumentSave || printRequested || pendingAiReader || pendingAiPlan)
@@ -3028,10 +3035,13 @@ Page {
         sequence: "Ctrl+Shift+G"
         onActivated: root.stepSearch(-1)
     }
+    function toggleFullScreen() {
+        nativeWindow.visibility = nativeWindow.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen;
+    }
     Shortcut {
         enabled: root.documentKeysEnabled
         sequence: "F11"
-        onActivated: root.nativeWindow.visibility = root.nativeWindow.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen
+        onActivated: root.toggleFullScreen()
     }
     Shortcut {
         sequences: [StandardKey.Copy]
@@ -3158,23 +3168,130 @@ Page {
         autoRepeat:false
         onActivated: root.cancelReadingInteraction()
     }
-    readonly property alias mainMenuBar: paneMenuBar
-    MenuBar {
-        id: paneMenuBar
-        visible:root.commandActive
-        background: Rectangle {
-            color: theme.titlebarBg
+    readonly property alias tabInfoAction: infoAction
+    readonly property alias tabSplitAction: splitDocumentAction
+    readonly property alias tabSaveAction: saveDocumentAction
+    readonly property alias tabCopyAction: saveDocumentAsAction
+    readonly property alias tabReduceAction: reduceAction
+
+    function toggleApplicationMenu() {
+        if (lyraMenu.visible) lyraMenu.dismiss();
+        else showApplicationMenu(null);
+    }
+    onCommandActiveChanged: if (!commandActive && lyraMenu) lyraMenu.dismiss()
+    readonly property bool appMenuOpen: lyraMenu.visible || mainFileMenu.visible || mainViewMenu.visible
+    function showApplicationMenu(section) {
+        if (!commandActive || windowInputBlocked || readerDialogVisible) return;
+        if (focusReadingMode) setFocusReadingMode(false);
+        const anchor = nativeWindow.lyraMenuAnchor;
+        anchor.forceActiveFocus(Qt.MenuBarFocusReason);
+        lyraMenu.popup(anchor, 0, anchor.height + 4);
+        if (section && lyraMenu.visible) {
+            for (let i = 0; i < lyraMenu.count; ++i) {
+                if (lyraMenu.menuAt(i) !== section) continue;
+                lyraMenu.select(i);
+                section.open();
+                break;
+            }
         }
-        Menu {
+    }
+    Shortcut {
+        sequence: "F10"
+        enabled: root.documentKeysEnabled && !root.readerDialogVisible
+        onActivated: root.showApplicationMenu(null)
+    }
+    Shortcut {
+        sequence: "Alt+F"
+        enabled: root.documentKeysEnabled && !root.readerDialogVisible
+        onActivated: root.showApplicationMenu(mainFileMenu)
+    }
+    Shortcut {
+        sequence: "Alt+V"
+        enabled: root.documentKeysEnabled && !root.readerDialogVisible
+        onActivated: root.showApplicationMenu(mainViewMenu)
+    }
+    Dialog {
+        id: aboutLyra
+        implicitWidth: 300
+        objectName: "aboutLyraReader"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: qsTr("About LyraReader")
+        standardButtons: Dialog.Ok
+        contentItem: Label {
+            text: qsTr("LyraReader\nNative PDF reader for Linux")
+            color: theme.textPrimary
+            font.pixelSize: 14
+        }
+        background: Rectangle { color: theme.raisedBg; radius: 10; border.color: theme.border }
+    }
+    LyraMenu {
+        id: lyraMenu
+        objectName: "lyraMenu"
+        title: qsTr("Lyra menu")
+        parent: root.nativeWindow.lyraMenuAnchor
+        theme: root.colors
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
+        LyraMenuItem {
+            action: openAction
+            icon.source: "qrc:/icons/folder.svg"
+        }
+        LyraMenu {
+            id: recentMenu
+            objectName: "openRecentMenu"
+            title: qsTr("Open Recent")
+            icon.source: "qrc:/icons/history.svg"
+            icon.width: 14; icon.height: 14
+            enabled: !!root.session && root.session.recentDocuments.length > 0
+            width: Math.min(320, root.nativeWindow.width - 20)
+            // Keep the item under the pointer stable if another window publishes recents.
+            property var entries: []
+            onAboutToShow: {
+                const urls = root.session.recentDocuments.slice(0, 15).map(entry => String(entry.url));
+                const names = urls.map(url => url.split("/").pop());
+                entries = urls.map(function(url, index) {
+                    const path = url.split("/");
+                    const name = names.indexOf(names[index]) === names.lastIndexOf(names[index])
+                        ? names[index] : path.slice(-2).join("/");
+                    // URL components may include non-UTF-8 filesystem bytes.
+                    try { return { url: url, name: decodeURIComponent(name) }; }
+                    catch (error) { return { url: url, name: name }; }
+                });
+            }
+            Instantiator {
+                model: recentMenu.entries
+                delegate: LyraMenuItem {
+                    required property var modelData
+                    objectName: "recentFileMenuItem"
+                    text: modelData.name
+                    contentItem: Text {
+                        text: parent.text
+                        textFormat: Text.PlainText
+                        color: parent.foreground
+                        font: parent.font
+                        elide: Text.ElideMiddle
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                    ToolTip.visible: hovered
+                    ToolTip.text: modelData.url
+                    onTriggered: root.session.openFile(modelData.url)
+                }
+                onObjectAdded: function(index, object) { recentMenu.insertItem(index, object); }
+                onObjectRemoved: function(index, object) { recentMenu.removeItem(object); }
+            }
+        }
+        LyraMenuSeparator {}
+        LyraMenu {
             id: mainFileMenu
             objectName: "fileMenu"
-            title: qsTr("&File")
-            MenuItem {
-                action: openAction
-            }
-            MenuItem { action: saveDocumentAction }
-            MenuItem { action: saveDocumentAsAction }
-            MenuItem {
+            title: qsTr("File")
+            icon.source: "qrc:/icons/document.svg"
+            icon.width: 14; icon.height: 14
+            LyraMenuItem { action: saveDocumentAction; icon.source: "qrc:/icons/arrow-down.svg" }
+            LyraMenuItem { action: saveDocumentAsAction; icon.source: "qrc:/icons/copy.svg" }
+            LyraMenuItem {
+                icon.source: "qrc:/icons/export.svg"
                 action: Action {
                     text: qsTr("Export Annotations…")
                     shortcut: root.readerAccelerators ? "Ctrl+E" : ""
@@ -3182,7 +3299,8 @@ Page {
                     onTriggered: root.performExportAction("annotations")
                 }
             }
-            MenuItem {
+            LyraMenuItem {
+                icon.source: "qrc:/icons/print.svg"
                 action: Action {
                     text: qsTr("Print…")
                     shortcut: root.readerAccelerators ? "Ctrl+P" : ""
@@ -3190,15 +3308,18 @@ Page {
                     onTriggered: root.performExportAction("print")
                 }
             }
-            MenuItem {
+            LyraMenuItem {
+                icon.source: "qrc:/icons/info.svg"
                 action: Action {
+                    id: infoAction
                     text: qsTr("Document Information…")
                     shortcut: root.readerAccelerators ? "Ctrl+Alt+I" : ""
                     enabled: root.currentReader.pageCount > 0
                     onTriggered: root.showDocumentInformation()
                 }
             }
-            MenuItem {
+            LyraMenuItem {
+                icon.source: "qrc:/icons/copy.svg"
                 action: Action {
                     text: qsTr("Copy BibTeX")
                     shortcut: root.readerAccelerators ? "Ctrl+Shift+B" : ""
@@ -3206,25 +3327,27 @@ Page {
                     onTriggered: root.session.copyText(root.bibtex)
                 }
             }
-            MenuItem {
+            LyraMenuItem {
                 objectName: "reduceFileSizeMenuItem"
-                text: qsTr("Reduce File Size…")
-                enabled: currentReader.pageCount > 0 && !currentReader.loading && !root.originalReadOnly
-                         && !root.xfaReadOnly && !root.infoData.is_encrypted && !root.pageEditBusy
-                         && !root.pendingDocumentSave && !currentReader.pendingCommands
-                onTriggered: dialogs.reduceFileSize()
+                icon.source: "qrc:/icons/actual-size.svg"
+                action: Action {
+                    id: reduceAction
+                    text: qsTr("Reduce File Size…")
+                    enabled: currentReader.pageCount > 0 && !currentReader.loading && !root.originalReadOnly
+                             && !root.xfaReadOnly && !root.infoData.is_encrypted && !root.pageEditBusy
+                             && !root.pendingDocumentSave && !currentReader.pendingCommands
+                    onTriggered: dialogs.reduceFileSize()
+                }
             }
-            MenuItem { objectName:"reloadDocumentMenuItem";text:qsTr("Reload from Disk…");enabled:currentReader.pageCount>0 && !currentReader.pendingCommands && !externalReload.ticket;onTriggered:externalReload.check(true) }
-            MenuSeparator {}
-            MenuItem {
-                objectName: "settingsMenuItem"
-                action: settingsAction
-            }
-            MenuItem { action: detachTabAction }
-            Menu {
+            LyraMenuItem { objectName:"reloadDocumentMenuItem";icon.source: "qrc:/icons/history.svg";text:qsTr("Reload from Disk…");enabled:currentReader.pageCount>0 && !currentReader.pendingCommands && !externalReload.ticket;onTriggered:externalReload.check(true) }
+            LyraMenuSeparator {}
+            LyraMenuItem { action: detachTabAction; icon.source: "qrc:/icons/window.svg" }
+            LyraMenu {
                 id: moveWindowMenu
                 objectName: "moveTabToWindowMenu"
                 title: qsTr("Move Tab to Window")
+                icon.source: "qrc:/icons/window.svg"
+                icon.width: 14; icon.height: 14
                 enabled: !!root.session && currentReader.pageCount>0 && !root.session.tabTransferInProgress
                 width: Math.min(420,Math.max(220,root.width-32))
                 property var destinations: []
@@ -3233,7 +3356,7 @@ Page {
                 onAboutToShow: {sourceReader=root.currentReader;sourceGeneration=sourceReader.documentGeneration;destinations=root.session.tabTransferTargets();}
                 Instantiator {
                     model: moveWindowMenu.destinations
-                    delegate: MenuItem {
+                    delegate: LyraMenuItem {
                         id: destinationItem
                         required property var modelData
                         objectName: "moveTabDestination"
@@ -3248,22 +3371,54 @@ Page {
                     onObjectAdded: function(index,object) {moveWindowMenu.insertItem(index,object);}
                     onObjectRemoved: function(index,object) {moveWindowMenu.removeItem(object);}
                 }
-                MenuItem {text:qsTr("No other reader windows");enabled:false;visible:moveWindowMenu.destinations.length===0;height:visible ? implicitHeight : 0}
-            }
-            MenuSeparator {}
-            MenuItem {
-                action: quitAction
+                LyraMenuItem {text:qsTr("No other reader windows");enabled:false;visible:moveWindowMenu.destinations.length===0;height:visible ? implicitHeight : 0}
             }
         }
-        Menu {
+        LyraMenu {
             id: mainViewMenu
             objectName: "viewMenu"
-            title: qsTr("&View")
-            MenuItem { objectName: "focusModeMenuItem"; action: focusModeAction }
-            MenuItem { action: focusModeBorderAction }
-            MenuItem { action: performanceAction }
-            MenuItem {
+            rowSpacing: root.nativeWindow.height < 500 ? 0 : 2
+            title: qsTr("View")
+            icon.source: "qrc:/icons/view.svg"
+            icon.width: 14; icon.height: 14
+            LyraMenuItem {
+                text: qsTr("Go to Page… (Ctrl+L)")
+                icon.source: "qrc:/icons/pages.svg"
+                enabled: root.currentReader.pageCount > 0
+                onTriggered: root.focusPageNumber()
+            }
+            LyraMenuItem {
+                text: qsTr("Previous Page")
+                icon.source: "qrc:/icons/back.svg"
+                enabled: root.currentPage > 0
+                onTriggered: root.navigate(root.currentPage - 1)
+            }
+            LyraMenuItem {
+                text: qsTr("Next Page")
+                icon.source: "qrc:/icons/next.svg"
+                enabled: root.currentPage + 1 < root.currentReader.pageCount
+                onTriggered: root.navigate(root.currentPage + 1)
+            }
+            LyraMenuItem {
+                text: root.nativeWindow.visibility === Window.FullScreen ? qsTr("Exit Full Screen (F11)") : qsTr("Full Screen (F11)")
+                icon.source: "qrc:/icons/window.svg"
+                onTriggered: root.toggleFullScreen()
+            }
+            LyraMenuItem {
+                text: qsTr("Last Message")
+                icon.source: "qrc:/icons/info.svg"
+                enabled: !!pageHud.message
+                onTriggered: pageHud.showMessage()
+            }
+            LyraMenuSeparator {}
+            LyraMenuItem { objectName: "focusModeMenuItem"; action: focusModeAction; icon.source: "qrc:/icons/focus-enter.svg" }
+            LyraMenuItem { action: focusModeBorderAction; icon.source: "qrc:/icons/square.svg" }
+            LyraMenuItem { action: performanceAction; icon.source: "qrc:/icons/overview.svg" }
+            LyraMenuItem {
                 objectName: "splitDocumentMenuItem"
+                visible: !root.splitHost || !root.splitHost.splitOpen
+                height: !root.splitHost || !root.splitHost.splitOpen ? implicitHeight : 0
+                icon.source: "qrc:/icons/pages.svg"
                 action: Action {
                     id: splitDocumentAction
                     text: qsTr("Split with Another Document")
@@ -3272,8 +3427,11 @@ Page {
                     onTriggered: root.splitHost.chooseSplitDocument()
                 }
             }
-            MenuItem {
+            LyraMenuItem {
                 objectName: "splitLyraMenuItem"
+                visible: !root.splitHost || !root.splitHost.splitOpen
+                height: !root.splitHost || !root.splitHost.splitOpen ? implicitHeight : 0
+                icon.source: "qrc:/icons/glasses.svg"
                 action: Action {
                     text: qsTr("Split with Lyra")
                     shortcut: root.readerAccelerators ? "Ctrl+Alt+\\" : ""
@@ -3281,8 +3439,10 @@ Page {
                     onTriggered: root.splitHost.openSplit("lyra")
                 }
             }
-            MenuItem {
+            LyraMenuItem {
                 visible: swapAction.enabled
+                height: swapAction.enabled ? implicitHeight : 0
+                icon.source: "qrc:/icons/swap-panes.svg"
                 action: Action {
                     id: swapAction
                     text: qsTr("Swap Split Panes")
@@ -3291,9 +3451,11 @@ Page {
                     onTriggered: root.splitHost.swapSplitPanes()
                 }
             }
-            MenuItem {
+            LyraMenuItem {
                 objectName: "closeReaderSplitMenuItem"
                 visible: closeSplitAction.enabled
+                height: closeSplitAction.enabled ? implicitHeight : 0
+                icon.source: "qrc:/icons/close.svg"
                 action: Action {
                     id: closeSplitAction
                     text: qsTr("Close Split")
@@ -3302,59 +3464,73 @@ Page {
                     onTriggered: root.splitHost.closeSplit()
                 }
             }
-            MenuSeparator {}
-            MenuItem {
+            LyraMenuSeparator {}
+            LyraMenuItem {
                 action: readPageTextAction
+                icon.source: "qrc:/icons/free-text.svg"
             }
-            MenuItem {
-                action: zoomIn
-            }
-            MenuItem {
-                action: zoomOut
-            }
-            MenuItem {
-                action: fitAction
-            }
-            MenuItem { action: fitPageAction }
-            MenuItem {
-                action: actualAction
-            }
-            MenuItem {
-                action: Action {
-                    text: qsTr("Continuous Pages")
-                    shortcut: root.readerAccelerators ? "Ctrl+1" : ""
-                    enabled: fitAction.enabled
+            LyraMenu {
+                title: qsTr("Zoom and Layout")
+                icon.source: "qrc:/icons/fit-page.svg"
+                icon.width: 14; icon.height: 14
+                LyraMenuItem {
+                    action: zoomIn
+                    icon.source: "qrc:/icons/plus.svg"
+                }
+                LyraMenuItem {
+                    action: zoomOut
+                    icon.source: "qrc:/icons/minus.svg"
+                }
+                LyraMenuItem {
+                    action: fitAction
+                    icon.source: "qrc:/icons/fit-width.svg"
+                }
+                LyraMenuItem { action: fitPageAction; icon.source: "qrc:/icons/fit-page.svg" }
+                LyraMenuItem {
+                    action: actualAction
+                    icon.source: "qrc:/icons/actual-size.svg"
+                }
+                LyraMenuItem {
+                    icon.source: "qrc:/icons/pages.svg"
+                    action: Action {
+                        text: qsTr("Continuous Pages")
+                        shortcut: root.readerAccelerators ? "Ctrl+1" : ""
+                        enabled: fitAction.enabled
+                        checkable: true
+                        checked: root.layoutMode === "Continuous"
+                        onTriggered: root.setPageLayout("Continuous")
+                    }
+                }
+                LyraMenuItem {
+                    icon.source: "qrc:/icons/view.svg"
+                    action: Action {
+                        text: qsTr("Facing Pages")
+                        shortcut: root.readerAccelerators ? "Ctrl+3" : ""
+                        enabled: fitAction.enabled
+                        checkable: true
+                        checked: root.layoutMode === "Facing"
+                        onTriggered: root.setPageLayout("Facing")
+                    }
+                }
+                LyraMenuSeparator {}
+                LyraMenuItem {
+                    text: qsTr("Pages Sidebar")
+                    icon.source: "qrc:/icons/sidebar.svg"
                     checkable: true
-                    checked: root.layoutMode === "Continuous"
-                    onTriggered: root.setPageLayout("Continuous")
+                    checked: root.sidebarVisible
+                    onTriggered: root.toggleSidebar()
                 }
             }
-            MenuItem {
-                action: Action {
-                    text: qsTr("Facing Pages")
-                    shortcut: root.readerAccelerators ? "Ctrl+3" : ""
-                    enabled: fitAction.enabled
-                    checkable: true
-                    checked: root.layoutMode === "Facing"
-                    onTriggered: root.setPageLayout("Facing")
-                }
-            }
-            MenuSeparator {}
-            MenuItem {
-                text: qsTr("Pages Sidebar")
-                checkable: true
-                checked: root.sidebarVisible
-                onTriggered: root.toggleSidebar()
-            }
-            MenuSeparator {}
-            Menu {
+            LyraMenu {
                 id: readingAppearanceMenu
                 objectName: "paperAppearanceMenu"
                 title: qsTr("Paper Appearance")
+                icon.source: "qrc:/icons/document.svg"
+                icon.width: 14; icon.height: 14
                 ActionGroup { id: readingPresetGroup }
                 Instantiator {
                     model: root.readingPresets
-                    delegate: MenuItem {
+                    delegate: LyraMenuItem {
                         id: presetItem
                         required property var modelData
                         objectName: "paperPreset_" + modelData.id
@@ -3370,12 +3546,14 @@ Page {
                     onObjectRemoved: function(index,object) {readingAppearanceMenu.removeItem(object);}
                 }
             }
-            Menu {
+            LyraMenu {
                 title: qsTr("Appearance")
+                icon.source: "qrc:/icons/settings.svg"
+                icon.width: 14; icon.height: 14
                 ActionGroup {
                     id: appearanceGroup
                 }
-                MenuItem {
+                LyraMenuItem {
                     action: Action {
                         text: qsTr("Light")
                         checkable: true
@@ -3384,7 +3562,7 @@ Page {
                         onTriggered: root.appearance = "light"
                     }
                 }
-                MenuItem {
+                LyraMenuItem {
                     action: Action {
                         text: qsTr("Dark")
                         checkable: true
@@ -3393,7 +3571,7 @@ Page {
                         onTriggered: root.appearance = "dark"
                     }
                 }
-                MenuItem {
+                LyraMenuItem {
                     action: Action {
                         text: qsTr("Follow System")
                         checkable: true
@@ -3403,6 +3581,22 @@ Page {
                     }
                 }
             }
+        }
+        LyraMenuSeparator {}
+        LyraMenuItem {
+            objectName: "settingsMenuItem"
+            action: settingsAction
+            icon.source: "qrc:/icons/settings.svg"
+        }
+        LyraMenuItem {
+            text: qsTr("About LyraReader")
+            icon.source: "qrc:/icons/info.svg"
+            onTriggered: aboutLyra.open()
+        }
+        LyraMenuSeparator {}
+        LyraMenuItem {
+            action: quitAction
+            icon.source: "qrc:/icons/power.svg"
         }
     }
     header: ReaderChrome {
@@ -3673,81 +3867,15 @@ Page {
             }
         }
     }
-    footer: ToolBar {
-        objectName: "readerStatusBar"
-        visible: currentReader.pageCount > 0 && !root.focusReadingMode
-        padding: 5
-        background: Rectangle {
-            color: theme.statusbarBg
-        }
-        RowLayout {
-            anchors.fill: parent
-            ToolButton {
-                text: "‹"
-                font.pixelSize: 22
-                enabled: root.currentPage > 0
-                Accessible.name: qsTr("Previous page")
-                onClicked: root.navigate(root.currentPage - 1)
-            }
-            TextField {
-                id: pageNumber
-                objectName: "pageNumber"
-                text: (root.currentPage + 1).toString()
-                Layout.preferredWidth: 52
-                horizontalAlignment: Text.AlignHCenter
-                validator: IntValidator {
-                    bottom: 1
-                    top: Math.max(1, currentReader.pageCount)
-                }
-                Accessible.name: qsTr("Go to page")
-                onAccepted: {
-                    root.navigate(Number(text) - 1);
-                    root.focusReadingView();
-                }
-            }
-            Label {
-                textFormat: Text.PlainText
-                text: "/ " + currentReader.pageCount
-                color: theme.textTertiary
-            }
-            ToolButton {
-                text: "›"
-                font.pixelSize: 22
-                enabled: root.currentPage < currentReader.pageCount - 1
-                Accessible.name: qsTr("Next page")
-                onClicked: root.navigate(root.currentPage + 1)
-            }
-            Item {
-                Layout.fillWidth: true
-            }
-            Label {
-                textFormat: Text.PlainText
-                objectName: "operationStatusLabel"
-                text: root.previewStatus || root.operationStatus
-                elide: Text.ElideMiddle
-                Layout.maximumWidth: Math.max(100, root.width / 3)
-                color: root.colors.textSecondary
-                font.pixelSize: 11
-                visible: text.length > 0
-            }
-            ToolButton {
-                objectName:"documentReadingStatusButton"
-                text:currentReader.documentReading.phase==="reading" ? qsTr("Reading document…") : qsTr("Document reading")
-                visible:["preparing","starting","reading","failed"].indexOf(currentReader.documentReading.phase)>=0
-                onClicked:root.openDocumentReading()
-            }
-            ToolButton {
-                action: fitAction
-            }
-            Label {
-                textFormat: Text.PlainText
-                text: qsTr("Ctrl + scroll to zoom")
-                color: theme.textTertiary
-                font.pixelSize: 11
-                visible: root.width > 850
-                Layout.rightMargin: 12
-            }
-        }
+    // Keep the page editor after the drawers in keyboard order, without
+    // reserving a footer or covering a sidebar in either pane.
+    ReaderPageHud {
+        id: pageHud
+        app: root
+        x: readerColumns.x + readingArea.x
+        y: readerColumns.y + readingArea.y
+        width: readingArea.width
+        height: readingArea.height
     }
     FileDialogNavigation {id:fileDialogNavigation}
     FileDialog {
