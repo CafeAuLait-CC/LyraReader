@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import LyraReaderKit
+@testable import LyraReaderKit
 import SwiftUI
 
 extension ReaderChecks {
@@ -130,6 +130,7 @@ extension ReaderChecks {
     /// Page overview is a multi-column grid, not the single-column strip. Scroll it hard to the
     /// last row and require every visible cell there to have drawn a real thumbnail.
     @MainActor static func thumbnailOverviewChecks(root: URL) async throws {
+        try await overviewEditChecks(root: root)
         let source = root.appendingPathComponent("tests/fixtures/index-past-120.pdf")
         require(FileManager.default.fileExists(atPath: source.path),
                 "thumbnail-overview fixture exists")
@@ -205,6 +206,77 @@ extension ReaderChecks {
             require(done.filter { $0 == page }.count == 1,
                     "overview page \(page + 1) rasterizes exactly once after the jump")
         }
+    }
+
+    @MainActor private static func overviewEditChecks(root: URL) async throws {
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("overview-\(UUID()).pdf")
+        try FileManager.default.copyItem(at: root.appendingPathComponent("tests/fixtures/mixed-paper.pdf"), to: copy)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let state = AppState(engine: try RustEngine())
+        state.setViewportSize(CGSize(width: 1200, height: 800))
+        require(state.open(url: copy), "six-page overview fixture opens")
+        defer { state.discardPageEdits() }
+        state.pageOverviewVisible = true
+        let window = NSWindow(contentRect: CGRect(x: 80, y: 80, width: 1200, height: 800),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        let host = NSHostingView(rootView: SidebarView(state: state, pageOverview: true))
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil); window.contentView = nil }
+        let pages = 0..<6
+        try await eventually("the grid loads all six previews") {
+            host.layoutSubtreeIfNeeded()
+            return state.thumbnails.count == pages.count
+        }
+        let initial = state.thumbnails
+        var lostPreview = false
+        let observation = state.objectWillChange.sink { _ in
+            if pages.contains(where: { state.thumbnailPreview(for: $0) == nil }) { lostPreview = true }
+        }
+        defer { observation.cancel() }
+        let collector = ThumbnailTraceCollector()
+        PerfTrace.setEnabled(true)
+        PerfTrace.setCapture { collector.append($0) }
+        defer { PerfTrace.setEnabled(false); PerfTrace.setCapture(nil) }
+        let moved = await state.performThumbnailDrop(.init(pages: [2], destination: 0, pressedPage: 2))
+        let order = [2, 0, 1, 3, 4, 5]
+        require(moved && pages.allSatisfy { state.thumbnails[$0]?.generation == initial[order[$0]]?.generation },
+                "a drag reorders the six cached rasters without blank cells")
+        let rotated = await state.applyPageEditOperation(.rotate(pages: [1, 2], quarterTurns: 1), label: "Rotate two")
+        require(rotated && state.pageOverviewVisible, "the rotation stays in Overview")
+        try await eventually("the two rotated thumbnails have their new orientation") {
+            host.layoutSubtreeIfNeeded()
+            return [1, 2].allSatisfy { page in
+                guard let old = initial[order[page]], let new = state.thumbnails[page] else { return false }
+                return old.generation != new.generation && old.pointSize.width == new.pointSize.height
+                    && old.pointSize.height == new.pointSize.width
+            }
+        }
+        require(!lostPreview && collector.donePages.sorted() == [1, 2],
+                "no cell loses its preview and only rotated pages render again (got \(collector.donePages))")
+        state.undoPageEdit()
+        try await eventually("undo restores both original orientations") {
+            host.layoutSubtreeIfNeeded()
+            return state.pageEditPendingOperations.count == 1 &&
+                pages.allSatisfy { state.thumbnails[$0]?.pointSize == initial[order[$0]]?.pointSize }
+        }
+        state.undoPageEdit()
+        try await eventually("undo restores page order") {
+            state.pageEditPendingOperations.isEmpty &&
+                state.thumbnails[2]?.generation == initial[2]?.generation
+        }
+        state.redoPageEdit()
+        try await eventually("redo moves the original raster back to the first cell") {
+            state.pageEditPendingOperations.count == 1 &&
+                state.thumbnails[0]?.generation == initial[2]?.generation
+        }
+        state.redoPageEdit()
+        try await eventually("redo rotates only the two selected pages") {
+            host.layoutSubtreeIfNeeded()
+            return state.pageEditPendingOperations.count == 2 && state.thumbnails.count == 6
+        }
+        require(!lostPreview && collector.donePages.sorted() == [1, 1, 1, 2, 2, 2],
+                "undo and redo preserve the previews and only render rotations (got \(collector.donePages))")
     }
 }
 

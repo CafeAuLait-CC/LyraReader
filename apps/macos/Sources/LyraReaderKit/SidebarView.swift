@@ -287,7 +287,7 @@ public struct SidebarView: View {
 
     @ViewBuilder
     private func thumbnail(for page: Int) -> some View {
-        if let image = state.thumbnails[page], let rendered = Self.image(from: image) {
+        if let image = state.thumbnailPreview(for: page), let rendered = Self.image(from: image) {
             rendered
                 .resizable()
                 .interpolation(.high)
@@ -345,7 +345,7 @@ public struct SidebarView: View {
     /// hover state was.
     @MainActor
     private static func dragImage(state: AppState, page: Int, count: Int) -> NSImage? {
-        guard let pageImage = state.thumbnails[page],
+        guard let pageImage = state.thumbnailPreview(for: page),
               let cgImage = cgImage(from: pageImage) else { return nil }
         let width = max(48, state.thumbnailWidthPt)
         let aspect = CGFloat(pageImage.pixelHeight) / CGFloat(max(pageImage.pixelWidth, 1))
