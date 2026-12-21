@@ -389,7 +389,9 @@ enum FocusWindowLayout {
         let width = min(visible.width, max(minimumWidth, desired))
         // Both limits and the origin come from the same usable screen rectangle.
         // Keep the original ratio after hitting a limit so zooming back is reversible.
-        let scaled = heightPerWidth.map { (desired * $0 * scale).rounded() / scale } ?? frame.height
+        // AppKit rounds the window height to whole points. Match that before
+        // clamping the last page, even on screens with half-point pixels.
+        let scaled = heightPerWidth.map { (desired * $0).rounded() } ?? frame.height
         let height = min(visible.height, max(minimumHeight, scaled))
         let left = ((center.x - width / 2) * scale).rounded() / scale
         let bottom = ((center.y - height / 2) * scale).rounded() / scale
@@ -580,9 +582,9 @@ struct FocusWindowSizing: NSViewRepresentable {
 
         // Chrome changes wait for SwiftUI to release the normal minimum width.
         // Direct zoom input moves the native frame before the canvas submits.
-        func syncZoom() {
+        func syncZoom(scrollTarget: CGFloat) {
             guard originalFrame != nil, !draggingEdge else { return }
-            resize()
+            resize(scrollTarget: scrollTarget)
         }
 
         @objc func schedule() {
@@ -594,7 +596,7 @@ struct FocusWindowSizing: NSViewRepresentable {
             }
         }
 
-        private func resize() {
+        private func resize(scrollTarget: CGFloat? = nil) {
             guard !settingFrame, !draggingEdge, let window, let state, !enteringFullScreen, !window.styleMask.contains(.fullScreen),
                   let screen = window.screen else { return }
             let visible = screen.visibleFrame
@@ -638,9 +640,17 @@ struct FocusWindowSizing: NSViewRepresentable {
             if abs(current.width - target.width) >= 0.99 || abs(current.minX - target.minX) >= 0.99 ||
                 abs(current.height - target.height) >= 0.99 || abs(current.minY - target.minY) >= 0.99 {
                 settingFrame = true
+                defer { settingFrame = false }
+                // AppKit can ask Metal to draw synchronously inside setFrame.
+                // Publish the matching paper geometry before that first draw.
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                defer { CATransaction.commit() }
+                if let scrollTarget {
+                    state.prepareFocusZoom(frame: target, bordered: request.bordered, scrollTarget: scrollTarget)
+                }
                 window.setFrame(target, display: false)
                 window.contentView?.layoutSubtreeIfNeeded()
-                settingFrame = false
             }
             lastFrame = window.frame
         }

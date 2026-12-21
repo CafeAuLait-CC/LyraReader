@@ -706,6 +706,26 @@ extension ReaderChecks {
             try await eventually("reversing the pinch restores the window and reading position") {
                 windowFitsPaper(bordered: bordered) && abs(state.scrollYPt - pinchStart) < 0.01
             }
+            // Catch a one-frame gap before the scroll view's async report
+            // can correct it. Zoom from the bottom of the one-page fixture.
+            guard let canvas = harness.canvas else { fail("missing zoom canvas") }
+            let originalOffset = state.scrollYPt
+            let originalZoom = state.zoomPercent
+            state.zoomToPreset(80)
+            try await eventually("the smaller focus window settles") { windowFitsPaper(bordered: bordered) }
+            for _ in 0..<3 {
+                state.scroll(byScreenPoints: 1e7)
+                state.zoomByPinch(0.07, anchorViewY: canvas.bounds.height * 0.75)
+                let height = canvas.bounds.height
+                let bottom = (state.contentHeightPt - canvas.scrollYPt) * canvas.zoom
+                require(abs(state.viewportSizePt.height - height) < 0.01 && canvas.lastAttemptViewportSize.height == height,
+                        "the zoom commit and drawable use the resized viewport immediately")
+                require(bottom >= min(height, state.contentHeightPt * canvas.zoom) - 0.01,
+                        "the first zoom frame covers the bottom edge of the paper")
+            }
+            state.zoomToPreset(originalZoom)
+            state.scroll(byScreenPoints: (originalOffset - state.scrollYPt) * state.zoomFactor)
+            try await eventually("the original focus width returns") { windowFitsPaper(bordered: bordered) }
             try await checkFocusEdgeDrag(harness, bordered: bordered)
             state.zoomToPreset(bordered ? 130 : 100)
             try await eventually("preset zoom resizes the focus window") { windowFitsPaper(bordered: bordered) }

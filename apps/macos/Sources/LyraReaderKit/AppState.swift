@@ -366,11 +366,11 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
 
     /// Only explicit zoom actions set a preference. Display calibration, automatic
     /// sizing and viewport changes must never replace the last reader choice.
-    private func rememberFocusZoom() {
+    private func rememberFocusZoom(scrollTarget: CGFloat? = nil) {
         guard focusReadingMode else { return }
         let current = effectiveZoomPercent
         focusZoom?.manual = current
-        focusWindowSizer?.syncZoom()
+        focusWindowSizer?.syncZoom(scrollTarget: scrollTarget ?? scrollYPt)
     }
 
     /// Whether Focus Mode has a document to present. Without one the home screen stays.
@@ -740,6 +740,10 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
         didSet { refreshTranslationPaperColors() }
     }
     private var canvasTiles: [CanvasPage] = []
+    // Ordinary scroll can sharpen row by row. A zoom must replace the
+    // visible part of each page in one step, even across async tile drains.
+    private var plannedZoom: CGFloat?
+    private var pagesAwaitingZoom: Set<Int> = []
     /// Display-only pixels from the visible revision, never entries in the new render cache.
     /// Each page is retired atomically once its replacement covers the viewport.
     private var revisionCanvasFallbacks: [Int: [CanvasPage]] = [:]
@@ -3647,6 +3651,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     private func invalidateTiles() {
         cancelRapidMotion()
+        plannedZoom = nil
+        pagesAwaitingZoom.removeAll()
         revisionCanvasFallbacks = [:]
         tileCache.removeAll()
         tilesInFlight.removeAll()
@@ -5267,7 +5273,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             keepingContentY: anchorContentY, atViewY: anchorViewY, zoom: zoomFactor
         )
         scrollYPt = clampedScrollOffset(anchored)
-        rememberFocusZoom()
+        rememberFocusZoom(scrollTarget: anchored)
         trackMotion(zooming: true)
         refreshMotionViewport()
         // The anchored zoom is a scroll too: it moves the reading position, so it owes the same
@@ -5376,7 +5382,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                                              marginPt: 0)
             if !visible.isEmpty, liveFocus || visible.map(\.index) == onScreenThumbnailPages,
                visible.allSatisfy({ page in
-                   canvasTiles.contains { PlacementIndex.pageRasterPage($0.placement.index) == page.index }
+                   // A progressive scroll frame can contain both a preview and
+                   // sharp rows. Replan it before transforming a zoom frame.
+                   if liveFocus || lastMotionWasZoom,
+                      canvasTiles.contains(where: { $0.placement.index >= 0 && $0.placement.index >> 24 == page.index }) {
+                       return false
+                   }
+                   return canvasTiles.contains { PlacementIndex.pageRasterPage($0.placement.index) == page.index }
                }) {
                 let page = regionCurrentPage(at: scrollYPt + documentInsetPt) + 1
                 if page != currentPage { currentPage = page }
@@ -5443,6 +5455,17 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     // viewport; tiles, hit-test anchors and torn-page overlays use the drawing transform.
     private var presentationWidthPt: CGFloat?
     public var canvasPresentationWidthPt: CGFloat { presentationWidthPt ?? viewportSizePt.width }
+
+    /// During a focus pinch the regular scroll view report arrives one run-loop
+    /// turn after the drawable grows. Clamp the original pointer anchor against
+    /// the incoming viewport now. The actual clip view remains authoritative.
+    func prepareFocusZoom(frame: CGRect, bordered: Bool, scrollTarget: CGFloat) {
+        let inset = bordered ? FocusModeChrome.inset : 0
+        viewportSizePt = frame.insetBy(dx: inset, dy: inset).size
+        presentationWidthPt = max(viewportSizePt.width, contentWidthPt * zoomFactor)
+        let offset = clampedScrollOffset(scrollTarget)
+        if offset != scrollYPt { scrollYPt = offset }
+    }
 
     public func setViewportSize(_ size: CGSize, canvasWidth: CGFloat? = nil, focusBorder: Bool = true) {
         let chrome: ViewportChrome = focusReadingMode ? (focusBorder ? .bordered : .borderless) : .regular
@@ -16211,6 +16234,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// document current (`RustEngine.activateDocument(at:)`), so no file is read here.
     private func restoreDocumentState(_ state: TabDocumentState) {
         cancelRapidMotion()
+        plannedZoom = nil
+        pagesAwaitingZoom.removeAll()
         let wasChanging = isChangingDocumentState
         isChangingDocumentState = true
         defer { isChangingDocumentState = wasChanging }
@@ -17270,6 +17295,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // Which pages the reader can actually see. The trace uses the same set, but the startup
         // gate needs it whether or not the trace is enabled.
         let onScreenPageIndices = Set(onScreen.map(\.placement.index))
+        pagesAwaitingZoom.formIntersection(onScreenPageIndices)
+        if let plannedZoom, plannedZoom != zoomFactor {
+            pagesAwaitingZoom.formUnion(onScreenPageIndices)
+        }
+        plannedZoom = zoomFactor
         let perfOnScreen: Set<Int>? = PerfTrace.enabled ? onScreenPageIndices : nil
         var perfSharpSources: [Int: String]? = perfOnScreen == nil ? nil : [:]
         // What each on-screen page actually draws, including lower-quality fallbacks. Only built
@@ -17294,15 +17324,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 // A backend-clamped/invalid page raster must fall back to tiles,
                 // rather than treating an undersized image as screen-resolution.
                 if !attempted || isScreenPageCached(placement.index) {
-                    if let preview, isScreenPageCached(placement.index) || previous.isEmpty {
+                    pageSharp = isScreenPageCached(placement.index)
+                    let keepTiles = !pageSharp && tilesCoverViewport(previous, page: placement, viewport: viewport)
+                    if let preview, !keepTiles {
                         pages.append(canvasPageRaster(preview, placement: placement))
-                        // "Sharp" on this path means a page raster at least
-                        // `zoom × deviceScale`; a 1x preview is a backdrop, not sharpness.
-                        pageSharp = isScreenPageCached(placement.index)
                         perfContentSources?[placement.index] = pageSharp ? "page-raster" : "preview"
-                    } else if !previous.isEmpty {
-                        // Zooming out can expose rows outside the previous tile band.
-                        if let preview { pages.append(canvasPageRaster(preview, placement: placement)) }
+                    } else if keepTiles {
                         pages.append(contentsOf: previous)
                         perfContentSources?[placement.index] = "previous-tile"
                     } else if let backdrop = pageBackdrops.image(for: placement.index) {
@@ -17313,6 +17340,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                     } else if let thumbnail = thumbnails[placement.index] {
                         pages.append(canvasPageRaster(thumbnail, placement: placement))
                         perfContentSources?[placement.index] = "thumbnail"
+                    } else if !previous.isEmpty {
+                        pages.append(contentsOf: previous)
+                        perfContentSources?[placement.index] = "previous-tile"
                     }
                     if let perfOnScreen, perfOnScreen.contains(placement.index), pageSharp {
                         perfSharpSources?[placement.index] = "page-raster"
@@ -17387,15 +17417,21 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                     // A newly exposed row may be incomplete. Never blur tiles that were
                     // already shown sharply, including after a viewport widens.
                     sharpRows.append(contentsOf: previous.filter {
-                        ($0.placement.index >> 20) & 15 == Int(lod)
+                        $0.image.rasterScale == scale && ($0.placement.index >> 20) & 15 == Int(lod)
                             && ($0.placement.index >> 10) & 1023 == ty
                             && span.columns.contains($0.placement.index & 1023)
                     })
                 }
             }
+            let transitioning = changingDensity || pagesAwaitingZoom.contains(placement.index)
+            if !complete, transitioning, tilesCoverViewport(previous, page: placement, viewport: viewport) {
+                pages.append(contentsOf: previous)
+                perfContentSources?[placement.index] = "previous-tile"
+                continue
+            }
             if !complete {
-                // The fallback is only a backdrop for uncovered rows, never a replacement
-                // for the sharp content the reader is already looking at.
+                // During zoom an exposed strip of preview beside the old tiles can
+                // split glyphs or offset table rules. Use one source for the page.
                 let fallback = pagePreviews[placement.index]
                     ?? pageBackdrops.image(for: placement.index)
                     ?? thumbnails[placement.index]
@@ -17414,6 +17450,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                             perfContentSources?[placement.index] = "thumbnail"
                         }
                     }
+                    if transitioning { continue }
                 } else if !sharpRows.isEmpty {
                     perfContentSources?[placement.index] = "partial-tile"
                 }
@@ -17460,6 +17497,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 perfSharpSources?.removeValue(forKey: page)
             }
         }
+        pagesAwaitingZoom.subtract(revisedPagesReady)
         visibleTileKeysByPage = visibleKeysByPage
         // Submit in the plan's order: visible tiles first, then the ring by distance. The
         // planner's sort is stable, so equal distances keep the band's page/row/column order —
@@ -19307,6 +19345,23 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 self.reloadVisiblePages()
             }
         }
+    }
+
+    /// Tile rectangles in a single level form a non-overlapping grid.
+    /// Test the clipped area, since the bounding box alone can hide holes.
+    private func tilesCoverViewport(_ tiles: [CanvasPage], page: PagePlacement, viewport: CGRect) -> Bool {
+        guard let scale = tiles.first?.image.rasterScale else { return false }
+        let visible = CGRect(x: page.leftPt, y: page.topPt, width: page.widthPt, height: page.heightPt)
+            .intersection(viewport)
+        guard !visible.isEmpty else { return false }
+        var uncovered = visible.width * visible.height
+        for tile in tiles {
+            guard tile.image.rasterScale == scale else { return false }
+            let p = tile.placement
+            let clipped = visible.intersection(CGRect(x: p.leftPt, y: p.topPt, width: p.widthPt, height: p.heightPt))
+            uncovered -= clipped.width * clipped.height
+        }
+        return abs(uncovered) < 0.001
     }
 
     private func canvasPageRaster(_ image: PageImage, placement: PagePlacement) -> CanvasPage {
