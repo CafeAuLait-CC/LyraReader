@@ -329,7 +329,7 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
             // Focus Mode is a presentation of an open document. Closing the last tab returns
             // the window to its ordinary chrome instead of leaving an empty
             // window; a tab or document switch (`document` replaced by another one) keeps it.
-            if document == nil, focusReadingMode { focusReadingMode = false }
+            if document == nil, focusReadingMode { exitFocusReadingMode() }
         }
     }
     /// Whether the window presents only the document, without reader chrome.
@@ -350,6 +350,29 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
 
     // MARK: Focus / reading mode
 
+    private struct FocusZoom {
+        let percent: Int
+        let spacing: FitPageSpacingRecord?
+        let documentID: UUID?
+        let preference: String
+        let saved: CGFloat?
+        var manual: CGFloat?
+        var precise: CGFloat?
+    }
+    private var focusZoom: FocusZoom?
+    weak var focusWindowSizer: FocusWindowSizing.SizingView?
+    var effectiveZoomPercent: CGFloat { focusZoom?.precise ?? CGFloat(zoomPercent) }
+    var hasManualFocusZoom: Bool { focusZoom?.manual != nil || focusZoom?.saved != nil }
+
+    /// Only explicit zoom actions set a preference. Display calibration, automatic
+    /// sizing and viewport changes must never replace the last reader choice.
+    private func rememberFocusZoom() {
+        guard focusReadingMode else { return }
+        let current = effectiveZoomPercent
+        focusZoom?.manual = current
+        focusWindowSizer?.syncZoom()
+    }
+
     /// Whether Focus Mode has a document to present. Without one the home screen stays.
     public var canToggleFocusReadingMode: Bool { document != nil }
 
@@ -359,19 +382,54 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
         if focusReadingMode { exitFocusReadingMode() } else { enterFocusReadingMode() }
     }
 
-    /// Hides every piece of reader chrome and leaves the document in the window it has.
-    ///
-    /// Nothing is resized, zoomed or scrolled here. The window keeps its frame and native
-    /// controls; the chrome views derive their effective visibility from this flag.
+    /// The single reader sizes its own window once the chrome has collapsed.
     public func enterFocusReadingMode() {
         guard canToggleFocusReadingMode, !focusReadingMode else { return }
+        let key = readerSession?.isSplit == true ? "splitFocusZoomPercent" : "focusZoomPercent"
+        let saved = CGFloat(positionDefaults.double(forKey: key))
+        let manual = (CGFloat(Self.minimumZoomPercent)...CGFloat(Self.maximumZoomPercent)).contains(saved) ? saved : nil
+        focusZoom = FocusZoom(percent: zoomPercent, spacing: fittedPageSpacing,
+                              documentID: document?.id, preference: key, saved: manual)
+        let previous = effectiveZoomPercent
         focusReadingMode = true
+        if let manual {
+            setFocusWidthZoom(manual, remember: false)
+        } else if let display = focusWindowSizer?.window?.screen?.visibleFrame.size, let paper = focusPaperSize {
+            applyAutomaticFocusZoom(FocusWindowLayout.recommended(paper: paper, display: display))
+        }
+        if effectiveZoomPercent == previous { refreshDocumentEdges() }
     }
 
     /// Restores the chrome the reader had before entering Focus Mode.
     public func exitFocusReadingMode() {
         guard focusReadingMode else { return }
+        focusWindowSizer?.finishGesture()
+        let previous = effectiveZoomPercent
         focusReadingMode = false
+        guard let original = focusZoom else { return }
+        focusZoom = nil
+        if let chosen = original.manual { positionDefaults.set(Double(chosen), forKey: original.preference) }
+        guard document != nil else { zoomPercent = original.percent; return }
+        let spacing = original.documentID == document?.id ? original.spacing : nil
+        guard CGFloat(original.percent) != previous || fittedPageSpacing != spacing else {
+            refreshDocumentEdges()
+            return
+        }
+        guard let spacing else {
+            applyZoomPreset(original.percent, anchoring: .viewportTop)
+            return
+        }
+        // Restore Fit Page spacing around the current page, including turns made while focused.
+        let page = regionCurrentPage(at: scrollYPt + documentInsetPt)
+        let offset = scrollYPt - displayPageTop(page)
+        cancelScrollGlide()
+        pointerZoomRemainder = 0
+        zoomPercent = original.percent
+        fittedPageSpacing = spacing
+        rebuildContentDimensions()
+        scrollYPt = clampedScrollOffset(displayPageTop(page) + max(-documentInsetPt, offset))
+        reloadVisiblePages()
+        schedulePositionSave()
     }
     /// Whether the right-hand panel (the AI assistant's new home) is open.
     ///
@@ -556,7 +614,10 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     }
     /// 100% means actual physical size, scaled by the current screen's calibration.
     @Published public var zoomPercent: Int = 100 {
-        willSet {if newValue != zoomPercent,contentTextEditing {commitContentText?()}}
+        willSet {
+            if newValue != zoomPercent, contentTextEditing { commitContentText?() }
+            focusZoom?.precise = nil
+        }
     }
     @Published public private(set) var displayCalibration = DisplayCalibration.uncalibratedDefault
     @Published public var currentPage: Int = 1 {
@@ -760,10 +821,18 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
         return max(height, displayPageTop(count - 1) - documentInsetPt + viewportHeightContentPt)
     }
     var documentInsetPt: CGFloat {
-        guard let document, document.pageCount > 0 else { return 0 }
+        guard !focusReadingMode, let document, document.pageCount > 0 else { return 0 }
         // The policy's inset is in view points; placements and scroll offsets use PDF points.
         return max(fittedPageSpacing.map { CGFloat($0.insetPt) } ?? 0,
                    Self.zoomPresetInsetPt / max(zoomFactor, 0.01))
+    }
+
+    /// Even with unchanged zoom, changing the edge padding moves every page
+    /// and the scroll limit. Keep the current offset unless it now overscrolls.
+    private func refreshDocumentEdges() {
+        contentHeightPt = displayContentHeight()
+        scrollYPt = clampedScrollOffset(scrollYPt)
+        reloadVisiblePages()
     }
 
     /// Independent of single-column versus facing layout, and local to this reading pane.
@@ -4837,6 +4906,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         clearFitPageSpacing()
         zoomPercent = resolvedZoomPercent(mode: .percent, percent: zoomPercent, delta: 10)
             ?? zoomPercent
+        rememberFocusZoom()
         rebuildContentDimensions()
         scrollYPt = clampedScrollOffset(scrollYPt)
         reloadVisiblePages()
@@ -4846,6 +4916,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         clearFitPageSpacing()
         zoomPercent = resolvedZoomPercent(mode: .percent, percent: zoomPercent, delta: -10)
             ?? zoomPercent
+        rememberFocusZoom()
         rebuildContentDimensions()
         scrollYPt = clampedScrollOffset(scrollYPt)
         reloadVisiblePages()
@@ -4942,6 +5013,24 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return PageFitGeometry(page: page, pageHeightPt: rowHeight, widthToFitPt: width)
     }
 
+    /// Logical screen points at Actual Size. A facing spread needs room for both
+    /// pages even when its cover is currently the only page in the row.
+    var focusPaperSize: CGSize? {
+        guard let row = pageFitGeometry() else { return nil }
+        let width = layoutMode == .facing ? max(contentWidthPt, row.widthToFitPt) : row.widthToFitPt
+        return CGSize(width: width * displayCalibration.factor,
+                      height: row.pageHeightPt * displayCalibration.factor)
+    }
+
+    var hasFittedPageSpacing: Bool { fittedPageSpacing != nil }
+
+    public var focusZoomPresets: [Int] {
+        guard focusReadingMode, let session = readerSession, !session.isSplit,
+              let window = session.window, let screen = window.screen, let paper = focusPaperSize
+        else { return [] }
+        return FocusWindowLayout.presets(paper: paper, display: screen.visibleFrame.size)
+    }
+
     /// The integer percentage that fits `contentPt` into `viewportPt` minus the preset inset.
     ///
     /// Flooring is deliberate: a fit that rounds up would leave a sliver of the page outside the
@@ -4969,7 +5058,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// The percentage is an integer like every other zoom, so a preset and the toolbar show the
     /// same number. `reloadVisiblePages` then rebuilds the band and the tile/raster choice for
     /// the new effective scale, exactly as `zoomIn` does.
-    private func applyZoomPreset(_ percent: Int, anchoring anchor: ZoomPresetAnchor) {
+    private func applyZoomPreset(_ percent: Int, anchoring anchor: ZoomPresetAnchor, manual: Bool = false) {
         guard document != nil else { return }
         cancelScrollGlide()
         pointerZoomRemainder = 0
@@ -4986,6 +5075,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             rebuildContentDimensions()
             scrollYPt = clampedScrollOffset(displayPageTop(page) - documentInsetPt)
         }
+        if manual { rememberFocusZoom() }
         reloadVisiblePages()
         schedulePositionSave()
     }
@@ -5010,12 +5100,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// Idempotent: the fit is computed from the page and viewport, not from the current zoom, and
     /// the content point at the viewport top is kept.
     public func zoomFitWidth() {
+        // The shared fit policy subtracts two insets. Focus Mode uses the entire canvas.
+        let width = viewportSizePt.width + (focusReadingMode ? 2 * Self.zoomPresetInsetPt : 0)
         guard let geometry = pageFitGeometry(),
               let target = fitWidthZoomPercent(
                                           fittingContentPt: geometry.widthToFitPt,
-                                          intoViewportPt: viewportSizePt.width)
+                                          intoViewportPt: width)
         else { return }
-        applyZoomPreset(target, anchoring: .viewportTop)
+        applyZoomPreset(target, anchoring: .viewportTop, manual: true)
         statusMessage = "Fit width · \(zoomPercent)%"
     }
 
@@ -5026,7 +5118,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                   page: CGSize(width: geometry.widthToFitPt, height: geometry.pageHeightPt),
                   viewport: viewportSizePt)
         else { return }
-        applyZoomPreset(target, anchoring: .pageTop(page: geometry.page, heightPt: geometry.pageHeightPt))
+        applyZoomPreset(target, anchoring: .pageTop(page: geometry.page, heightPt: geometry.pageHeightPt), manual: true)
         statusMessage = "Fit page · \(zoomPercent)%"
     }
 
@@ -5100,13 +5192,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // first half-percent of zoom-out.
         if percentDelta * pointerZoomRemainder < 0 { pointerZoomRemainder = 0 }
         pointerZoomRemainder += percentDelta
-        let whole = pointerZoomRemainder.rounded(.towardZero)
+        let precise = focusReadingMode && focusWindowSizer != nil
+        let whole = precise ? pointerZoomRemainder : pointerZoomRemainder.rounded(.towardZero)
         guard whole != 0 else { return false }
         pointerZoomRemainder -= whole
 
-        let target = resolvedZoomPercent(mode: .percent, percent: zoomPercent, delta: Int(whole))
-            ?? zoomPercent
-        guard target != zoomPercent else {
+        let target = precise ? clampedFocusZoom(effectiveZoomPercent + whole)
+            : CGFloat(resolvedZoomPercent(mode: .percent, percent: zoomPercent, delta: Int(whole)) ?? zoomPercent)
+        guard target != effectiveZoomPercent else {
             // At a limit the remainder must not pile up, or the first step back would jump.
             pointerZoomRemainder = 0
             return false
@@ -5119,7 +5212,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         let anchorPage = regionCurrentPage(at: oldAnchorY)
         let pageLocalY = oldAnchorY - displayPageTop(anchorPage)
         clearFitPageSpacing()
-        zoomPercent = target
+        zoomPercent = Int(target.rounded())
+        if precise { focusZoom?.precise = target }
         rebuildContentDimensions()
         let anchorContentY = displayPageTop(anchorPage) + pageLocalY
         // The anchored offset replaces the old one outright; a glide still in flight would pull
@@ -5132,7 +5226,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             keepingContentY: anchorContentY, atViewY: anchorViewY, zoom: zoomFactor
         )
         scrollYPt = clampedScrollOffset(anchored)
-        reloadVisiblePages()
+        rememberFocusZoom()
+        refreshZoomViewport()
         // The anchored zoom is a scroll too: it moves the reading position, so it owes the same
         // debounced save every other scroll owes.
         if abs(scrollYPt - previousScrollYPt) > 0.01 { schedulePositionSave() }
@@ -5154,23 +5249,55 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     public func zoomToPreset(_ percent: Int) {
         guard let target = resolvedZoomPercent(mode: .percent, percent: percent) else { return }
-        applyZoomPreset(target, anchoring: .viewportTop)
+        applyZoomPreset(target, anchoring: .viewportTop, manual: true)
     }
 
-    /// Actual physical size: 100% of the calibrated scale (⌘0).
-    ///
-    /// The percentage is the reader's number; the calibration makes it physical. On a screen whose
-    /// logical density is 108.5 ppi the factor is ≈1.507, so a US Letter page is ≈922 logical
-    /// points wide, which is its real 8.5 inches on that panel.
-    public func zoomActual() {
-        guard document != nil else { return }
-        clearFitPageSpacing()
+    private func clampedFocusZoom(_ value: CGFloat) -> CGFloat {
+        min(CGFloat(Self.maximumZoomPercent), max(CGFloat(Self.minimumZoomPercent), value))
+    }
+
+    /// A dragged edge can stop between integer percentages. Keep that exact
+    /// display scale while exposing the usual rounded percentage to commands.
+    func setFocusWidthZoom(_ percent: CGFloat, remember: Bool = true) {
+        guard focusReadingMode, document != nil, percent.isFinite else { return }
+        let exact = clampedFocusZoom(percent)
+        guard abs(exact - effectiveZoomPercent) > 0.000001 else { return }
         cancelScrollGlide()
-        pointerZoomRemainder = 0
-        zoomPercent = 100
+        clearFitPageSpacing()
+        zoomPercent = Int(exact.rounded())
+        focusZoom?.precise = exact
+        if remember { focusZoom?.manual = exact }
         rebuildContentDimensions()
         scrollYPt = clampedScrollOffset(scrollYPt)
+        refreshZoomViewport()
+        schedulePositionSave()
+    }
+
+    /// During a live zoom, a complete page texture can be transformed directly.
+    /// Replan when a new page enters, and always at gesture/edge release.
+    private func refreshZoomViewport() {
+        if focusWindowSizer?.interactive == true, focusReadingMode, !canvasTiles.isEmpty {
+            let visible = regionVisiblePages(scrollYPt: scrollYPt, viewportHeightPt: viewportHeightContentPt,
+                                             marginPt: 0)
+            if !visible.isEmpty, visible.allSatisfy({ page in
+                canvasTiles.contains { PlacementIndex.pageRasterPage($0.placement.index) == page.index }
+            }) {
+                invalidateCanvasForModelCommit()
+                return
+            }
+        }
         reloadVisiblePages()
+    }
+
+    func applyAutomaticFocusZoom(_ percent: Int) {
+        guard focusReadingMode, !hasManualFocusZoom, percent != zoomPercent else { return }
+        applyZoomPreset(percent, anchoring: .viewportTop)
+    }
+
+    /// Actual physical size at 100% of the calibrated display scale (⌘0).
+    public func zoomActual() {
+        guard document != nil else { return }
+        zoomToPreset(100)
         statusMessage = "Actual size · 100%"
     }
 
@@ -5213,8 +5340,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// changes are coalesced into one rebuild shortly after the width stops moving, so a slide or
     /// a live window resize still settles correctly without doing that work per frame.
     ///
-    /// Focus Mode changes keep zoom, Fit Page spacing and the reading offset while rebuilding
-    /// only the visible band. A real window resize in the same mode still re-fits.
+    /// A manually chosen focus zoom takes precedence over automatic Fit Page.
     // The inspector may cover part of a wider drawing surface. Fit commands use the visible
     // viewport; tiles, hit-test anchors and torn-page overlays use the drawing transform.
     private var presentationWidthPt: CGFloat?
@@ -5237,9 +5363,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         let focusLayoutChanged = lastViewportChrome.map { $0 != chrome } ?? false
         lastViewportChrome = chrome
         if heightChanged, focusLayoutChanged, previous.height > 0 {
-            // Keep the zoom, the fitted-page spacing and the exact reading offset; only what
-            // can be seen changes.
-            reloadVisiblePages()
+            // Hiding the border can expose more space below the last page.
+            refreshDocumentEdges()
             return
         }
         if !heightChanged {
@@ -5263,7 +5388,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
         // A real viewport-height change is the resize/fullscreen signal. Width-only panel
         // movement returned above, so opening the sidebar or inspector never re-fits.
-        if applyFitPageOnViewportChange() {
+        if !hasManualFocusZoom && applyFitPageOnViewportChange() {
             // `applyZoomPreset` already clamped the scroll against the new viewport and rebuilt
             // the band once; doing it again here would double the visible-set work.
             return
@@ -5271,7 +5396,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // Keep an above-fit percentage, but discard padding calculated for the old viewport.
         clearFitPageSpacing()
         scrollYPt = clampedScrollOffset(scrollYPt)
-        reloadVisiblePages()
+        refreshZoomViewport()
     }
 
     /// Re-fit an undersized current page or spread after a real height change.
@@ -16784,7 +16909,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// page's physical width and 150% is 1.5× paper. The percentage stays the reader's setting;
     /// moving to another screen changes `displayCalibration.factor`, not `zoomPercent`.
     public var zoomFactor: CGFloat {
-        CGFloat(zoomPercent) / 100.0 * displayCalibration.factor
+        effectiveZoomPercent / 100.0 * displayCalibration.factor
     }
 
     /// Adopts the screen's calibration. The reader's percentage is kept: "100%" stays 100%, which
@@ -18895,6 +19020,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     private func pumpTiles() {
+        if focusWindowSizer?.interactive == true && !canvasTiles.isEmpty { return }
         while tilesInFlight.count < Self.maxConcurrentTileRasters, !pendingTiles.isEmpty {
             let (key, placement) = pendingTiles.removeFirst()
             startTile(key, placement: placement)
@@ -19228,6 +19354,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// One page request at a time: each wheel event updates the neighborhood and
     /// direction immediately, without waiting for scroll idle or queueing old pages.
     private func schedulePagePreview() {
+        // Scale existing pixels during a gesture. Still fill a newly exposed blank page.
+        if focusWindowSizer?.interactive == true &&
+            onScreenThumbnailPages.allSatisfy({ pagePreviews[$0] != nil }) { return }
         guard pagePreviewInFlight == nil,
               let page = desiredPreviewPages.first(where: {
                   (usesScreenPageRasters ? pagePreviewScales[$0] != desiredPreviewScale

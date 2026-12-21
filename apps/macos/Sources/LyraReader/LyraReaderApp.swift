@@ -219,6 +219,16 @@ struct ReaderCommands: Commands {
                               modifiers: FocusModeShortcut.modifiers)
             .disabled(focusedState?.canToggleFocusReadingMode != true)
             Toggle("Show Focus Mode Border", isOn: $showsFocusBorder)
+            if let focusedState, focusedState.focusReadingMode {
+                let presets = focusedState.focusZoomPresets
+                if !presets.isEmpty {
+                    Menu("Focus Zoom") {
+                        ForEach(presets, id: \.self) { percent in
+                            Button("\(percent)%") { focusedState.zoomToPreset(percent) }
+                        }
+                    }
+                }
+            }
             Picker("Paper Appearance", selection: $readingAppearance.mode) {
                 ForEach(PaperAppearance.allCases) { mode in Text(mode.title).tag(mode) }
             }

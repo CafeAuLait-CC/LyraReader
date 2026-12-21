@@ -151,11 +151,52 @@ extension ReaderChecks {
     /// Standalone entry point: `LyraReaderChecks --check-focus-mode .`
     @MainActor static func focusModeChecks(root: URL) async throws {
         focusModeShortcutChecks()
+        focusWindowGeometryChecks()
         focusModeEscapeRulesChecks()
         try await focusModeStateChecks(root: root)
         try focusModeSourceChecks(root: root)
         try await focusModeWindowChecks(root: root)
         print("Focus-mode checks passed")
+    }
+
+    @MainActor private static func focusWindowGeometryChecks() {
+        let paper = CGSize(width: 918, height: 1188)
+        let notebook = CGSize(width: 1440, height: 850)
+        let desktop = CGSize(width: 2560, height: 1380)
+        let small = FocusWindowLayout.recommended(paper: paper, display: notebook)
+        let large = FocusWindowLayout.recommended(paper: paper, display: desktop)
+        require(small < large && FocusWindowLayout.presets(paper: paper, display: notebook).contains(small),
+                "a smaller desktop offers a smaller focus preset")
+        let spread = CGSize(width: 1850, height: 1188)
+        require(FocusWindowLayout.recommended(paper: spread, display: notebook) < small,
+                "a facing spread fits both pages on a notebook")
+        let frame = CGRect(x: -1150, y: 10, width: 900, height: 800)
+        let visible = CGRect(x: -1440, y: 0, width: notebook.width, height: notebook.height)
+        for usable in [CGRect(x: 0, y: 80, width: 1440, height: 780),
+                       CGRect(x: 80, y: 0, width: 1360, height: 860),
+                       CGRect(x: -1440, y: 0, width: 1360, height: 860)] {
+            func resized(_ width: CGFloat) -> CGRect {
+                FocusWindowLayout.frame(from: frame, center: CGPoint(x: usable.minX + 300, y: 250),
+                    visible: usable, paperWidth: width, heightPerWidth: 0.8, bordered: false, scale: 2)
+            }
+            let normal = resized(800), tall = resized(1100), wider = resized(1250)
+            require(normal.height == 640 && tall.height == usable.height && wider.height == tall.height
+                    && wider.width > tall.width && usable.contains(wider) && usable.contains(normal),
+                    "focus scales proportionally then fills only usable height, including side Docks")
+        }
+        for scale: CGFloat in [1, 2] {
+            let fitted = FocusWindowLayout.frame(from: frame, center: CGPoint(x: -200, y: frame.midY), visible: visible,
+                paperWidth: 630.25, heightPerWidth: nil, bordered: true, scale: scale)
+            require(fitted.width == (scale == 2 ? 642.5 : 643) && fitted.maxX == 0 && fitted.height == 800,
+                    "focus width snaps to the backing pixel and stays on its display at \(scale)x")
+            let borderless = FocusWindowLayout.frame(from: frame, center: CGPoint(x: -800, y: frame.midY), visible: visible,
+                paperWidth: 630, heightPerWidth: nil, bordered: false, scale: scale)
+            require(borderless.width == 630, "borderless focus adds no side margins at \(scale)x")
+            let oversized = FocusWindowLayout.frame(from: frame, center: CGPoint(x: -1100, y: frame.midY), visible: visible,
+                paperWidth: 5000, heightPerWidth: nil, bordered: false, scale: scale)
+            require(oversized.width == visible.width && oversized.minX == visible.minX,
+                    "large zoom stops at the usable screen edges")
+        }
     }
 
     // MARK: - Shortcut and Escape rules
@@ -272,6 +313,23 @@ extension ReaderChecks {
         require(state.zoomPercent == zoom && state.scrollYPt == scroll,
                 "leaving Focus Mode changes neither zoom nor the reading offset")
 
+        // With no zoom or viewport change, the mode switch alone must update
+        // the canvas placements and clamp the old padded bottom offset.
+        let gap = state.displayPageTop(1) - state.displayPageTop(0)
+        state.scroll(toFraction: 1)
+        state.enterFocusReadingMode()
+        requireFocusBottom(state)
+        state.setViewportSize(CGSize(width: 912, height: 712), focusBorder: false)
+        requireFocusBottom(state)
+        state.gotoPage(0)
+        require(state.canvasPageFrames.first?.topPt == 0 && state.scrollYPt == 0,
+                "the first page touches the focus canvas at the top")
+        require(abs(state.displayPageTop(1) - gap) < 0.01,
+                "the space between pages is unchanged")
+        state.exitFocusReadingMode()
+        require(abs((state.canvasPageFrames.first?.topPt ?? 0) * state.zoomFactor - AppState.zoomPresetInsetPt) < 0.01,
+                "exiting at the same zoom restores the ordinary top inset")
+
         // Closing the last tab returns to the ordinary empty window instead of a chrome-less one.
         // A fresh state has no recovered draft that would legitimately hold the tab open.
         let closing = AppState(engine: focusModeEngine())
@@ -293,6 +351,7 @@ extension ReaderChecks {
         let fittedScroll = fitted.scrollYPt
         let fittedSpacing = fitted.fittedPageExtraGapPt
         fitted.enterFocusReadingMode()
+        require(fitted.displayPageTop(0) == 0, "Fit Page does not reintroduce a top inset in Focus Mode")
         // The sidebar, lane and toolbar collapse: the canvas grows in both axes while the
         // window itself keeps its frame. This is the layout change the mode flags; a real
         // window resize in the same mode must still feed Fit Page (asserted below).
@@ -319,6 +378,16 @@ extension ReaderChecks {
         require(fitted.zoomPercent > fittedZoom,
                 "a taller window still re-fits a Fit Page document "
                     + "(got \(fitted.zoomPercent)%, was \(fittedZoom)%)")
+    }
+
+    @MainActor
+    private static func requireFocusBottom(_ state: AppState) {
+        guard let page = state.canvasPageFrames.first(where: { $0.index == (state.document?.pageCount ?? 0) - 1 }) else {
+            fail("FAIL: missing final page in Focus Mode")
+        }
+        let bottom = (page.topPt + page.heightPt - state.scrollYPt) * state.zoomFactor
+        require(abs(bottom - state.viewportSizePt.height) < 0.01,
+                "the last page touches the focus canvas at the bottom (\(bottom) vs \(state.viewportSizePt.height))")
     }
 
     @MainActor
@@ -418,6 +487,8 @@ extension ReaderChecks {
         let selection = try await selectFocusModeCharacters(state: state)
         state.zoomPercent = 120
         state.scroll(byScreenPoints: 140)
+        let preset = FocusWindowLayout.recommended(paper: state.focusPaperSize!,
+            display: harness.window.screen!.visibleFrame.size)
         let beforeZoom = state.zoomPercent
         let beforeScroll = state.scrollYPt
         let beforePage = state.currentPage
@@ -427,6 +498,15 @@ extension ReaderChecks {
         let presentation = NSApp.presentationOptions
         let beforeFrame = harness.window.frame
         let beforeMinSize = harness.window.contentMinSize
+        func windowFitsPaper(bordered: Bool) -> Bool {
+            harness.host.layoutSubtreeIfNeeded()
+            let paper = state.document!.firstPageSize.width * state.zoomFactor
+            let width = paper + (bordered ? 12 : 0)
+            let available = harness.window.screen!.visibleFrame.width
+            return abs(harness.window.frame.width - min(width, available)) < 1 &&
+                abs(harness.canvasRect.width - min(paper, available - (bordered ? 12 : 0))) < 1 &&
+                abs(harness.host.bounds.width - harness.window.frame.width) < 1
+        }
         require(beforeViewport.width > 0 && beforeCanvas.width > 0,
                 "the reading window has a measured canvas before Focus Mode")
 
@@ -435,6 +515,7 @@ extension ReaderChecks {
         try await eventually("Focus Mode removes the tab strip and toolbar", {
             harness.host.layoutSubtreeIfNeeded()
             return harness.hoverArea != nil
+                && windowFitsPaper(bordered: true)
                 && harness.chromeView(.tabStrip) == nil
                 && harness.chromeView(.toolbar) == nil
                 && harness.chromeView(.scrollIndicatorLane) == nil
@@ -508,7 +589,8 @@ extension ReaderChecks {
         })
         defaults.set(false, forKey: FocusModeChrome.borderPreference)
         try await eventually("borderless mode gives the whole window to the canvas", {
-            harness.canvasRect == harness.host.bounds && state.viewportSizePt == harness.host.bounds.size
+            windowFitsPaper(bordered: false) && harness.canvasRect == harness.host.bounds
+                && state.viewportSizePt == harness.host.bounds.size
         })
         checkDragTargets()
         defaults.set(true, forKey: FocusModeChrome.borderPreference)
@@ -524,14 +606,12 @@ extension ReaderChecks {
                 "the canvas still receives a click at its centre while focused")
         require(harness.window.styleMask.contains(.resizable),
                 "the focus window keeps its resizable style")
-        require(harness.window.frame == beforeFrame,
-                "entering Focus Mode keeps the existing window frame")
-        require(harness.window.contentMinSize == beforeMinSize,
-                "entering Focus Mode does not change the window's minimum size")
+        require(harness.window.frame.height == beforeFrame.height &&
+                abs(harness.window.frame.midX - beforeFrame.midX) < 1 && windowFitsPaper(bordered: true),
+                "entering Focus Mode centers a paper-width window without changing height")
 
-        // The mode must not move the reader: same zoom, same offset, same page.
-        require(state.zoomPercent == beforeZoom,
-                "entering Focus Mode keeps the zoom (\(state.zoomPercent)% vs \(beforeZoom)%)")
+        require(state.zoomPercent == preset,
+                "first entry uses the display preset even from a custom normal zoom")
         require(abs(state.scrollYPt - beforeScroll) < 0.01,
                 "entering Focus Mode keeps the reading offset "
                     + "(\(state.scrollYPt) vs \(beforeScroll))")
@@ -557,6 +637,7 @@ extension ReaderChecks {
                 && harness.chromeView(.tabStrip) != nil
                 && harness.chromeView(.toolbar) != nil
                 && harness.hoverArea == nil
+                && harness.window.frame == beforeFrame && harness.window.contentMinSize == beforeMinSize
                 && harness.chromeView(.scrollIndicatorLane) != nil
                 && harness.chromeView(.pageHUD) != nil
                 && (harness.chromeRect(.sidebarSlot)?.width ?? 0) > 250
@@ -590,12 +671,44 @@ extension ReaderChecks {
         // tab switches: an unresolved recovered draft deliberately blocks document changes.
         state.contentTextRecovery = nil
 
+        state.zoomActual()
+        state.enterFocusReadingMode()
+        try await eventually("entry at actual size applies the display preset") {
+            state.zoomPercent == preset && windowFitsPaper(bordered: true)
+        }
+        state.exitFocusReadingMode()
+        try await eventually("leaving automatic focus restores the original zoom and frame") {
+            state.zoomPercent == 100 && harness.window.frame == beforeFrame
+        }
+        state.zoomToPreset(beforeZoom)
+
         for bordered in [true, false] {
             defaults.set(bordered, forKey: FocusModeChrome.borderPreference)
             state.enterFocusReadingMode()
             try await eventually("re-entering Focus Mode shows the hint again", {
-                harness.hoverArea != nil && harness.chromeView(.focusExitHint) != nil
+                harness.hoverArea != nil && harness.chromeView(.focusExitHint) != nil &&
+                    windowFitsPaper(bordered: bordered)
             })
+            require(state.zoomPercent == (bordered ? preset : 130),
+                    "automatic entry is temporary and the manual zoom survives a border change")
+            let base = harness.window.frame
+            state.zoomOut()
+            try await eventually("zoom out narrows the focus window") { windowFitsPaper(bordered: bordered) }
+            let smaller = harness.window.frame
+            require(smaller.height < base.height && abs(smaller.height - base.height * smaller.width / base.width) < 2,
+                    "zooming out preserves the focus window aspect ratio")
+            state.zoomIn()
+            try await eventually("zoom in widens the focus window") { windowFitsPaper(bordered: bordered) }
+            let pinchStart = state.scrollYPt
+            _ = state.zoomByPinch(-0.13, anchorViewY: 0)
+            try await eventually("trackpad zoom resizes the focus window") { windowFitsPaper(bordered: bordered) }
+            _ = state.zoomByPinch(0.13, anchorViewY: 0)
+            try await eventually("reversing the pinch restores the window and reading position") {
+                windowFitsPaper(bordered: bordered) && abs(state.scrollYPt - pinchStart) < 0.01
+            }
+            try await checkFocusEdgeDrag(harness, bordered: bordered)
+            state.zoomToPreset(bordered ? 130 : 100)
+            try await eventually("preset zoom resizes the focus window") { windowFitsPaper(bordered: bordered) }
             guard let area = harness.hoverArea else { fail("FAIL: missing exit control") }
             area.setHover(true)
             let button = area.exitButton
@@ -607,8 +720,10 @@ extension ReaderChecks {
             try await eventually("clicking exit restores the toolbar and removes the hint", {
                 !state.focusReadingMode && harness.chromeView(.toolbar) != nil
                     && harness.chromeView(.focusExitHint) == nil && harness.hoverArea == nil
+                    && harness.window.frame == beforeFrame
             })
             require(buttons.allSatisfy { !$0.isHidden }, "clicking exit restores the native buttons")
+            require(state.zoomPercent == beforeZoom, "manual focus zoom leaves the regular zoom intact")
         }
         defaults.set(true, forKey: FocusModeChrome.borderPreference)
 
@@ -620,7 +735,15 @@ extension ReaderChecks {
         state.enterFocusReadingMode()
         try await eventually("focus mode is active before the tab switch", {
             harness.hoverArea != nil && harness.chromeView(.tabStrip) == nil
+                && windowFitsPaper(bordered: true)
+                && abs(state.viewportSizePt.height - harness.canvasRect.height) < 1
         })
+        // Earlier edge drags and automatic fits can clamp a one-page
+        // document. Measure this switch from a known, nonzero position
+        // in the settled focus viewport on the current display.
+        state.scroll(toFraction: 0.5)
+        let switchOffset = state.scrollYPt
+        require(switchOffset > 0, "the first tab has a reading position to restore")
         state.selectTab(1)
         try await eventually("switching tabs keeps Focus Mode and hides its chrome", {
             harness.host.layoutSubtreeIfNeeded()
@@ -637,9 +760,9 @@ extension ReaderChecks {
             state.focusReadingMode && state.document?.pageCount == 1
                 && harness.hoverArea != nil
         })
-        require(abs(state.scrollYPt - beforeScroll) < 1,
+        require(abs(state.scrollYPt - switchOffset) < 1,
                 "the first tab's reading offset survives the focus-mode tab switch "
-                    + "(\(state.scrollYPt) vs \(beforeScroll))")
+                    + "(\(state.scrollYPt) vs \(switchOffset))")
         require(state.newTab(url: second), "a document switch can open while focused")
         try await eventually("opening a document while focused keeps the mode", {
             state.focusReadingMode && state.document?.pageCount == 3
@@ -651,7 +774,7 @@ extension ReaderChecks {
         })
         require(state.tabs.count == 3, "the tabs opened during Focus Mode remain open")
 
-        // Fit Page is the case where a change of chrome must not be treated as a resize.
+        // A remembered 100% must override automatic sizing and leave the normal fit intact.
         state.selectTab(0)
         try await eventually("the fitted tab is active", { state.document?.pageCount == 1 })
         state.zoomFitPage()
@@ -659,20 +782,32 @@ extension ReaderChecks {
         let focusedFitScroll = state.scrollYPt
         state.enterFocusReadingMode()
         try await eventually("the fitted document is in Focus Mode", {
-            state.focusReadingMode && harness.hoverArea != nil
+            state.focusReadingMode && harness.hoverArea != nil && windowFitsPaper(bordered: true)
         })
-        require(state.zoomPercent == focusedFitZoom,
-                "entering Focus Mode keeps a Fit Page percentage")
-        require(abs(state.scrollYPt - focusedFitScroll) < 0.5,
-                "entering Focus Mode keeps a fitted document's offset")
-        state.exitFocusReadingMode()
+        require(state.zoomPercent == 100, "manual 100% wins over the suggested display zoom")
+        state.zoomToPreset(50)
+        try await eventually("the whole page fits at low zoom without side gutters") {
+            windowFitsPaper(bordered: true) && state.scrollYPt == 0
+        }
+        try await escapeThroughInstalledMonitor(harness)
         try await eventually("leaving the fitted document's Focus Mode", {
-            !state.focusReadingMode && harness.chromeView(.tabStrip) != nil
+            !state.focusReadingMode && harness.chromeView(.tabStrip) != nil &&
+                harness.window.frame == beforeFrame
         })
-        require(state.zoomPercent == focusedFitZoom,
-                "leaving Focus Mode keeps a Fit Page percentage")
+        require(state.zoomPercent == focusedFitZoom && state.hasFittedPageSpacing,
+                "Escape restores the Fit Page percentage and spacing")
         require(abs(state.scrollYPt - focusedFitScroll) < 0.5,
                 "leaving Focus Mode keeps a fitted document's offset")
+
+        state.zoomToPreset(45)
+        state.enterFocusReadingMode()
+        try await eventually("the saved low focus zoom survives the change of viewport height") {
+            state.zoomPercent == 50 && windowFitsPaper(bordered: true)
+        }
+        state.exitFocusReadingMode()
+        try await eventually("a separate low normal zoom is restored even below Fit Page") {
+            harness.window.frame == beforeFrame && state.zoomPercent == 45 && harness.hoverArea == nil
+        }
 
         // Closing the window while focused must tear the monitor down, not trap the app in a
         // half-presented mode. The session owns no process-wide focus state, so the evidence is
@@ -680,7 +815,8 @@ extension ReaderChecks {
         state.contentTextRecovery = nil
         state.enterFocusReadingMode()
         try await eventually("the window is focused before it closes", {
-            state.focusReadingMode && harness.hoverArea != nil
+            state.focusReadingMode && harness.hoverArea != nil && state.zoomPercent == 50 &&
+                windowFitsPaper(bordered: true)
         })
         // A real window resize while focused: the native frame still changes.
         let focusedHeight = harness.canvasRect.height
@@ -700,6 +836,53 @@ extension ReaderChecks {
     }
 
     // MARK: Window helpers
+
+    @MainActor
+    private static func checkFocusEdgeDrag(_ harness: FocusModeHarness, bordered: Bool) async throws {
+        let window = harness.window
+        let state = harness.state
+        let center = NotificationCenter.default
+        let base = window.frame
+        let margin: CGFloat = bordered ? 12 : 0
+        for left in [false, true] {
+            center.post(name: NSWindow.willStartLiveResizeNotification, object: window)
+            let paper = state.focusPaperSize!.width
+            let sizer = state.focusWindowSizer!
+            require(sizer.constrainedDragWidth(1) == ceil(paper * CGFloat(AppState.minimumZoomPercent) / 100 + margin)
+                    && sizer.constrainedDragWidth(100000) == floor(paper * CGFloat(AppState.maximumZoomPercent) / 100 + margin),
+                    "the native drag stops at the document zoom limits")
+            var frame = base
+            for delta: CGFloat in [53, 71, 20] {
+                frame.size.width = base.width - delta
+                if left { frame.origin.x = base.minX + delta }
+                window.setFrame(frame, display: true)
+                let expected = frame.width - margin
+                try await eventually("the PDF follows the dragged edge at sub-percent precision") {
+                    harness.host.layoutSubtreeIfNeeded()
+                    return abs(state.document!.firstPageSize.width * state.zoomFactor - expected) < 0.01 &&
+                        abs(harness.canvasRect.width - expected) < 1
+                }
+            }
+            center.post(name: NSWindow.didEndLiveResizeNotification, object: window)
+            try await Task.sleep(for: .milliseconds(50))
+            require(window.frame == frame, "the opposite edge stays fixed after mouse-up")
+        }
+        guard let sizer = state.focusWindowSizer else { fail("missing focus window sizer") }
+        let zoom = state.effectiveZoomPercent
+        let scroll = state.scrollYPt
+        for _ in 0..<8 { _ = sizer.enqueue(0.18, anchor: 100) }
+        try await eventually("pinch packets combine without losing fractional magnification") {
+            abs(state.effectiveZoomPercent - zoom - 1.44) < 0.001 &&
+            abs(window.frame.width - margin - state.document!.firstPageSize.width * state.zoomFactor) < 1
+        }
+        // Reverse at the same pointer location so the zoom anchor does not
+        // intentionally advance the reading position before the tab-switch test.
+        _ = sizer.enqueue(-1.44, anchor: 100)
+        try await eventually("reversing the grouped gesture restores its page anchor") {
+            abs(state.effectiveZoomPercent - zoom) < 0.001 && abs(state.scrollYPt - scroll) < 0.01
+        }
+        try await eventually("the focus gesture releases its refresh driver") { !sizer.interactive }
+    }
 
     @MainActor
     private static func selectFocusModeCharacters(state: AppState) async throws -> ClosedRange<Int> {
