@@ -1468,6 +1468,8 @@ void ReaderChecks::pagedReadingTurnsByScreenAndKeepsSpreadsTogether() {
     auto *pane=readerSurfaceForTest(window);
     auto *list=visualItem(window->contentItem(),"pageList");
     QVERIFY(list);
+    window->requestActivate();
+    QTRY_VERIFY(window->isActive());
     auto page=[&]{return pane->property("currentPage").toInt();};
     auto top=[&]{return list->property("contentY").toDouble()-list->property("originY").toDouble();};
     auto wheel=[&](int delta,Qt::ScrollPhase phase=Qt::NoScrollPhase) {
@@ -1499,6 +1501,7 @@ void ReaderChecks::pagedReadingTurnsByScreenAndKeepsSpreadsTogether() {
     QTRY_VERIFY(qAbs(top())<1);
     wheel(-120);
     QTRY_COMPARE(page(),1);
+    QTRY_VERIFY(pane->property("readerPageNavigationEnabled").toBool());
     QTest::keyClick(window,Qt::Key_PageDown);
     QTRY_COMPARE(page(),2);
     wheel(-120);
