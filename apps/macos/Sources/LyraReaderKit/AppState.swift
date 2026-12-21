@@ -17076,6 +17076,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         max(viewportSizePt.height / max(zoomFactor, 0.01), 1)
     }
 
+    private func reposition(_ quad: CanvasPage, from old: PagePlacement, to page: PagePlacement) -> CanvasPage {
+        let p = quad.placement
+        return CanvasPage(placement: PagePlacement(index: p.index,
+            topPt: page.topPt + (p.topPt - old.topPt), leftPt: page.leftPt + (p.leftPt - old.leftPt),
+            widthPt: p.widthPt, heightPt: p.heightPt), image: quad.image,
+            blend: quad.blend, source: quad.source)
+    }
+
     /// Re-map retained rasters as a paper gap opens. Animation frames change geometry only:
     /// no tile plan, text prefetch, cache eviction, or new PDFium request is introduced.
     func refreshRegionPaperGeometry() {
@@ -17088,11 +17096,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             let page = quad.placement.index >= 0 ? quad.placement.index >> 24
                 : PlacementIndex.pageRasterPage(quad.placement.index)
             guard let page, let before = old[page], let after = next[page] else { return nil }
-            let p = quad.placement
-            return CanvasPage(placement: PagePlacement(index: p.index,
-                topPt: p.topPt + after.topPt - before.topPt, leftPt: p.leftPt,
-                widthPt: p.widthPt, heightPt: p.heightPt), image: quad.image,
-                blend: quad.blend, source: quad.source)
+            return reposition(quad, from: before, to: after)
         }
         visiblePagePlacements = visible
         contentHeightPt = displayContentHeight()
@@ -17258,6 +17262,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             tileKey(page: Int($0.page), lod: $0.lod, x: Int($0.x), y: Int($0.y))
         })
 
+        let priorPlacements = visiblePagePlacements
         visiblePagePlacements = Array(visible)
 
         // `wanted` is the scheduling set (viewport + prefetch band); it doubles as the pinned
@@ -17316,7 +17321,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             var sharpRows: [CanvasPage] = []
             var complete = true
             var pageSharp = false
-            let previous = canvasTiles.filter { $0.placement.index >= 0 && $0.placement.index >> 24 == placement.index }
+            var previous = canvasTiles.filter { $0.placement.index >= 0 && $0.placement.index >> 24 == placement.index }
+            // Zoom changes the inset in content points. Test coverage and draw the
+            // retained grid at the new page origin, keeping its original textures.
+            if !previous.isEmpty, let old = priorPlacements.first(where: { $0.index == placement.index }),
+               old.topPt != placement.topPt || old.leftPt != placement.leftPt {
+                previous = previous.map { reposition($0, from: old, to: placement) }
+            }
             let changingDensity = previous.contains { ($0.placement.index >> 20) & 15 != Int(lod) || $0.image.rasterScale != scale }
             if usesScreenPageRasters, !failedPreviewPages.contains(placement.index) {
                 let preview = pagePreviews[placement.index]
