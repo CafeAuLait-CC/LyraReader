@@ -156,6 +156,13 @@ public struct TileCache {
         return evicted
     }
 
+    /// A background tab has no visible tiles or pending insert to protect.
+    mutating func trimInactive(reservedBytes: Int) {
+        let lod = newest?.lod ?? 0
+        newest = nil
+        evictToFit(pinned: [], currentLod: lod, reservedBytes: reservedBytes)
+    }
+
     /// Drops every tile (document close, zoom invalidation). Counters and the peak survive, so
     /// the HUD still reports what the run reached.
     public mutating func removeAll() {

@@ -440,12 +440,17 @@ public final class ReaderWindowRegistry: ObservableObject {
         return state
     }
 
-    /// Adopts the `cacheBudgetMB` setting in *every* window, not just the focused one: it is one
-    /// process-wide budget (ADR 0007), and a reader who raises it expects all their windows to use
-    /// it. Called by the Settings window when the stepper moves.
-    public func applyCacheBudgetSetting() {
-        for session in sessions { session.state.applyCacheBudgetSetting() }
-        settingsStateStorage?.applyCacheBudgetSetting()
+    /// One preference sizes each document cache, including both sides of a split.
+    public func applyCacheBudgetSetting(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        defaults: UserDefaults = .standard
+    ) {
+        let bytes = AppState.configuredTileCacheBudgetBytes(environment: environment, defaults: defaults)
+        for session in sessions {
+            session.state.applyCacheBudget(bytes)
+            session.split?.secondaryState?.applyCacheBudget(bytes)
+        }
+        settingsStateStorage?.applyCacheBudget(bytes)
     }
 
     /// Adopts the stored facing/gap preferences in *every* window.

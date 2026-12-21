@@ -106,6 +106,12 @@ extension ReaderChecks {
                     == secondary.standardizedFileURL,
                 "the second document opened through the ordinary open path")
 
+        for size in [16, 64] {
+            harness.registry.applyCacheBudgetSetting(environment: ["LYRA_READER_CACHE_BUDGET_MB": String(size)])
+            require(harness.session.windowCloseStates.allSatisfy { $0.tileCacheBudgetBytes == size * 1024 * 1024 },
+                    "both document panes adopt a live cache change to \(size) MiB")
+        }
+        harness.registry.applyCacheBudgetSetting()
         let plan = split.plan
         require(plan.totalContentWidth == primaryWidthBefore && abs(plan.primaryWidth - plan.secondaryWidth) <= 1,
                 "the opening window width is divided equally between documents")
