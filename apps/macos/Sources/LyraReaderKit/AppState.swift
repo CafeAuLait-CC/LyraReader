@@ -3421,6 +3421,36 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     private var outlineLoadInFlight = false
     /// Small page previews for the sidebar, keyed by page index.
     @Published public private(set) var thumbnails: [Int: PageImage] = [:]
+    // Old pixels are safe in a thumbnail cell until its replacement arrives, but never
+    // as a canvas backdrop or a cache hit for the new revision.
+    private var thumbnailFallbacks: [Int: PageImage] = [:]
+
+    func thumbnailPreview(for page: Int) -> PageImage? {
+        thumbnails[page] ?? thumbnailFallbacks[page]
+    }
+
+    private struct RevisionThumbnails {
+        var ready: [Int: PageImage] = [:]
+        var fallbacks: [Int: PageImage] = [:]
+    }
+
+    private func revisionThumbnails(pageMap: [Int?]? = nil, changed: Set<Int>) -> RevisionThumbnails {
+        var result = RevisionThumbnails()
+        func destination(_ page: Int) -> Int? {
+            guard let pageMap else { return page }
+            return pageMap.indices.contains(page) ? pageMap[page] : nil
+        }
+        // A second edit can land before the first rotation finishes rendering.
+        for (page, image) in thumbnailFallbacks {
+            if let next = destination(page) { result.fallbacks[next] = image }
+        }
+        for (page, image) in thumbnails {
+            guard let next = destination(page) else { continue }
+            if changed.contains(page) { result.fallbacks[next] = image }
+            else { result.ready[next] = image }
+        }
+        return result
+    }
     private var thumbnailsInFlight: Set<Int> = []
     private var pendingThumbnails: [Int] = []
     /// Thumbnail width in points; height follows the page's aspect ratio.
@@ -4588,7 +4618,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
-    private func resetDocumentState(keepingCanvas: Bool = false) {
+    private func resetDocumentState(keepingCanvas: Bool = false,
+                                    revisionThumbnails: RevisionThumbnails = .init()) {
         cancelRegionPaperMotions()
         // The perf trace's close records describe the state the document still has, so they run
         // before any of it is cleared; the first open (no document yet) emits nothing.
@@ -4691,11 +4722,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         metadataLoadCompleted = false
         documentAnnotationsLoadCompleted = false
         isRestoringDocument = false
-        thumbnails = [:]
+        thumbnailFallbacks = revisionThumbnails.fallbacks
+        thumbnails = revisionThumbnails.ready
         thumbnailsInFlight = []
         pendingThumbnails = []
-        // A mounted strip cell must ask for its page again; the old images belong to the
-        // document (or revision) that is leaving.
+        // Mounted cells request any missing pages, including interrupted renders.
         thumbnailDemandGeneration &+= 1
         onScreenThumbnailPages = []
         searchHits = []
@@ -5140,6 +5171,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public func setDeviceScale(_ scale: CGFloat) {
         guard scale > 0, abs(scale - deviceScale) > 0.01 else { return }
         deviceScale = scale
+        thumbnailFallbacks.removeAll()
         thumbnails = [:]
         // Mounted cells stay in the hierarchy; this asks each of them for its page at the new
         // scale. The canvas pages are seeded below even when the sidebar is closed.
@@ -12074,6 +12106,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         var currentToOriginal: [Int]
         var operations: [String]
         let transaction: DocumentTransactionSession
+        // Only keep change metadata for undo/redo. The bitmaps live in the current view.
+        var thumbnailEdits: [URL: (parent: URL, rotated: Set<Int>)] = [:]
     }
 
     /// Whether the page commands can run at all.
@@ -13059,6 +13093,17 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             lastError = "Could not reopen the revision for \(redo ? "redo" : "undo"): \(AnnotationRecords.message(error))"
             return
         }
+        // Original page IDs survive reordering. Inserted pages have no unique original ID.
+        var destinations: [Int: Int] = [:]
+        for (index, original) in target.currentToOriginal.enumerated() where original >= 0 {
+            destinations[Int(original)] = index
+        }
+        let pageMap = session.currentToOriginal.map { destinations[$0] }
+        let edit = session.thumbnailEdits[redo ? revision : session.revisionURL]
+        let parent = redo ? session.revisionURL : revision
+        // Recovered history and content edits lack a reliable list of changed pages.
+        // Retain their previews only until fresh pixels arrive.
+        let changed = edit.flatMap { $0.parent == parent ? $0.rotated : nil } ?? Set(thumbnails.keys)
         guard (try? loadPageEditRevision(
             at: revision,
             title: session.title,
@@ -13068,6 +13113,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             slots: payload.slots,
             currentPage: payload.currentPage,
             selection: payload.selection,
+            previews: revisionThumbnails(pageMap: pageMap, changed: changed),
             preservingViewport: contentEditEnabled
         )) != nil else {
             lastError = "Could not reopen the revision for \(redo ? "redo" : "undo")"
@@ -13313,6 +13359,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             if let inserted = result.insertedPage {
                 pageSelectionAnchor = Int(inserted)
             }
+            let pageMap = result.pageMap.map { $0.map(Int.init) }
+            let rotatedPages = Set(rotating ?? [])
             guard (try? loadPageEditRevision(
                 at: revision,
                 title: session.title,
@@ -13321,18 +13369,20 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 bookmarks: payload.bookmarks,
                 slots: payload.slots,
                 currentPage: payload.currentPage,
-                selection: payload.selection
+                selection: payload.selection,
+                previews: revisionThumbnails(pageMap: pageMap, changed: rotatedPages)
             )) != nil else {
                 lastError = "The page change was written, but the revision could not be reopened; the original is unchanged"
                 return false
             }
             await inPlaceTranslation.restoreAfterPageEdit(
                 translationSnapshot,
-                pageMap: result.pageMap.map { $0.map(Int.init) },
-                rotatedPages: Set(rotating ?? []),
+                pageMap: pageMap,
+                rotatedPages: rotatedPages,
                 editedPages: [],
                 reason: "The page layout changed (\(label))."
             )
+            session.thumbnailEdits[revision] = (session.revisionURL, rotatedPages)
             session.revisionURL = revision
             session.revisionNumber = Int(state.revisionNumber)
             session.currentToOriginal = state.currentToOriginal.map(Int.init)
@@ -13385,6 +13435,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         slots newSlots: [AnnotationRecords.Slot],
         currentPage newCurrentPage: Int,
         selection newSelection: Set<Int>,
+        previews: RevisionThumbnails = .init(),
         preservingViewport: Bool = false
     ) throws {
         flushPendingWrites()
@@ -13428,7 +13479,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         } : []
         let fallbacks = Dictionary(grouping: retained, by: { $0.0 }).mapValues { $0.map { $0.1 } }
         let retainedSpacing = keepCanvas ? fittedPageSpacing : nil
-        resetDocumentState(keepingCanvas: keepCanvas)
+        resetDocumentState(keepingCanvas: keepCanvas, revisionThumbnails: previews)
         fittedPageSpacing = retainedSpacing
         revisionCanvasFallbacks = fallbacks
         if keepCanvas, var drag {
@@ -13573,8 +13624,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         _ = try await engine.saveAnnotationChanges(to: next, additions: changes.additions,
             bookmarks: marks, updates: changes.updates, deletions: changes.deletions)
         let oldScroll = scrollYPt
+        let markedPages = Set(changes.additions.map(\.page) + changes.updates.map(\.annotation.page)
+                              + changes.deletions.map(\.page))
         try loadPageEditRevision(at: next, title: session.title, annotationRecordsURL: session.annotationRecordsURL,
             annotations: [], bookmarks: [], slots: [], currentPage: currentPage, selection: pageSelection,
+            previews: revisionThumbnails(changed: markedPages),
             preservingViewport: true)
         session.revisionURL = next
         pendingFileDeletions = []
@@ -15860,6 +15914,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         outlineLoadCompleted = state.outlineLoadCompleted
         outlineError = state.outlineError
         outlineLoadInFlight = false
+        thumbnailFallbacks.removeAll()
         thumbnails = state.thumbnails
         annotations = state.annotations
         erasedInkStrokeIDs = state.erasedInkStrokeIDs
@@ -16092,8 +16147,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                                     epoch: self.documentEpoch)
                 }
                 guard epoch == self.documentEpoch else { return }
-                if backingScale == self.deviceScale { self.thumbnails[page] = reduced }
-                else { self.pendingThumbnails.insert(page, at: 0) }
+                if backingScale == self.deviceScale {
+                    self.thumbnails[page] = reduced
+                    self.thumbnailFallbacks.removeValue(forKey: page)
+                } else { self.pendingThumbnails.insert(page, at: 0) }
             } else if backingScale != self.deviceScale {
                 self.pendingThumbnails.insert(page, at: 0)
             }

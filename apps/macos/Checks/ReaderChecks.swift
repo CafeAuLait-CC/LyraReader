@@ -892,6 +892,12 @@ struct ReaderChecks {
             print("Page-selection checks passed")
             return
         }
+        if CommandLine.arguments.contains("--check-thumbnail-overview") {
+            let root = checkRoot(CommandLine.arguments.dropFirst(2).first)
+            try await thumbnailOverviewChecks(root: root)
+            print("Thumbnail overview checks passed")
+            return
+        }
         // Lets the thumbnail drag/reorder checks run on their own
         // (`LyraReaderChecks --check-thumbnail-drag .`).
         if CommandLine.arguments.contains("--check-thumbnail-drag") {
