@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
 import LyraReader 1.0
 
 Item {
@@ -558,10 +559,71 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         interactive: !canvas.contentPointerOwner
         flickableDirection: Flickable.AutoFlickIfNeeded
-        ScrollBar.vertical: ScrollBar {
+        // Qt owns the thumb geometry and pointer grab. Only the painted capsule
+        // moves with easing so the hit target remains exact during a scroll.
+        ScrollBar.vertical: Basic.ScrollBar {
+            id: lane
             objectName: "documentVerticalScrollBar"
-            minimumSize: 0.04
+            padding: 0
+            implicitWidth: 13
+            minimumSize: Math.min(1, 44 / Math.max(1, height))
             policy: app.focusReadingMode ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded
+            visible: policy !== ScrollBar.AlwaysOff && size > 0 && size < 1 && height > 44
+            hoverEnabled: true
+            wheelEnabled: false
+            readonly property bool inUse: idle.running || pressed || pageList.moving
+            onPositionChanged: if (visible) idle.restart()
+            onPressedChanged: if (pressed) {
+                pageList.cancelFlick();
+                ++canvas.interactionEpoch;
+                canvas.pendingPaperZoom = null;
+                canvas.stopPaperZoomSettlement();
+            }
+            Timer { id: idle; interval: 1200 }
+            contentItem: Item {}
+            background: Item {
+                Rectangle {
+                    objectName: "readerScrollCapsule"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 2
+                    width: lane.hovered || lane.pressed ? 9 : 6
+                    radius: width / 2
+                    height: lane.contentItem.height
+                    y: lane.contentItem.y
+                    color: lane.inUse ? app.colors.scrollThumbHover : app.colors.scrollThumb
+                    opacity: lane.inUse || lane.hovered ? 1 : 0
+                    Behavior on y {
+                        enabled: !lane.pressed && !app.reduceMotion
+                        NumberAnimation { duration: 150; easing.type: Easing.BezierSpline; easing.bezierCurve: [0,0,.58,1,1,1] }
+                    }
+                    Behavior on width {
+                        enabled: !app.reduceMotion
+                        NumberAnimation { duration: 250; easing.type: Easing.BezierSpline; easing.bezierCurve: [0,0,.58,1,1,1] }
+                    }
+                    Behavior on opacity {
+                        enabled: !app.reduceMotion
+                        NumberAnimation { duration: 250; easing.type: Easing.BezierSpline; easing.bezierCurve: [0,0,.58,1,1,1] }
+                    }
+                }
+            }
+            // Leave the native drag alone. A track click advances one screen
+            // with overlap instead of jumping to an arbitrary distant page.
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                onPressed: function(mouse) {
+                    const thumb = lane.contentItem;
+                    if (mouse.y >= thumb.y && mouse.y <= thumb.y + thumb.height) {
+                        mouse.accepted = false;
+                        return;
+                    }
+                    const forward = mouse.y > thumb.y;
+                    if (app.continuousScrolling)
+                        readingWheel.scrollRequested(0, (forward ? 1 : -1) * pageList.height * .9);
+                    else
+                        canvas.turnScreen(forward);
+                }
+            }
         }
         ScrollBar.horizontal: ScrollBar { policy: app.focusReadingMode ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded }
         onMovementStarted:++canvas.interactionEpoch

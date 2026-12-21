@@ -1615,7 +1615,7 @@ void ReaderChecks::readerWheelUsesScreenLinesAndAppliesPreciseMotionOnce() {
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"navigate",Q_ARG(QVariant,3),Q_ARG(QVariant,100)));
         auto *canvas=visualItem(view.window->contentItem(),"documentCanvas"),*list=visualItem(view.window->contentItem(),"pageList");
         QVERIFY(canvas && list);QVERIFY(settleReaderViewport(view.window));
-        const auto point=list->mapToScene(QPointF(list->width()/2,list->height()/2));
+        auto point=list->mapToScene(QPointF(list->width()/2,list->height()/2));
         const auto wheel=[&](QPoint pixels,QPoint angle,Qt::KeyboardModifiers modifiers=Qt::NoModifier) {
             QWheelEvent event(point,view.window->mapToGlobal(point.toPoint()),pixels,angle,
                               Qt::NoButton,modifiers,Qt::NoScrollPhase,false);
@@ -1639,6 +1639,48 @@ void ReaderChecks::readerWheelUsesScreenLinesAndAppliesPreciseMotionOnce() {
         QVERIFY2(qAbs(position()-stopped)<tolerance,
             qPrintable(QString("Post-input displacement %1").arg(position()-stopped)));
         QVERIFY(!list->property("moving").toBool());
+        auto *lane=visualItem(view.window->contentItem(),"documentVerticalScrollBar");
+        QVERIFY(lane && lane->isVisible());
+        QCOMPARE(lane->width(),13.0);
+        auto *hit=lane->property("contentItem").value<QQuickItem *>();
+        auto *capsule=visualItem(lane,"readerScrollCapsule");
+        QVERIFY(hit && capsule);
+        QVERIFY(hit->height()>=43.99);
+        QTest::mouseMove(view.window,point.toPoint());
+        QTRY_COMPARE(capsule->width(),6.0);
+        QTRY_COMPARE(capsule->opacity(),0.0);
+        const bool reduceMotion=zoom>1;
+        readerSurfaceForTest(view.window)->setProperty("reduceMotion",reduceMotion);
+        const auto originalWidth=list->width();
+        const auto center=hit->mapToScene(hit->boundingRect().center()).toPoint();
+        QTest::mouseMove(view.window,center);
+        if (reduceMotion) QCOMPARE(capsule->opacity(),1.0);
+        QTRY_COMPARE(capsule->opacity(),1.0);
+        QTRY_COMPARE(capsule->width(),9.0);
+        QTRY_COMPARE(capsule->y(),hit->y());
+        QCOMPARE(capsule->height(),hit->height());
+        QCOMPARE(list->width(),originalWidth);
+        if (qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
+            QTest::qWait(40);
+            const auto path=qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE")+"/scroll-"+QTest::currentDataTag()+".png";
+            QVERIFY(view.window->grabWindow().save(path));
+        }
+        QTest::mousePress(view.window,Qt::LeftButton,Qt::NoModifier,center);
+        QTRY_VERIFY(lane->property("pressed").toBool());
+        QTest::mouseMove(view.window,center+QPoint(-45,40));
+        QTest::mouseRelease(view.window,Qt::LeftButton,Qt::NoModifier,center+QPoint(-45,40));
+        QTRY_VERIFY(position()>stopped+40);
+        const auto track=lane->mapToScene(QPointF(6,lane->height()*.85));
+        y=position();
+        QTest::mouseClick(view.window,Qt::LeftButton,Qt::NoModifier,track.toPoint());
+        QTRY_VERIFY(qAbs(position()-y-list->height()*.9)<tolerance);
+        const auto middle=point;
+        point=track;
+        y=position();
+        wheel({},QPoint(0,-120));
+        QTRY_VERIFY(qAbs(position()-y-75)<tolerance);
+        if (reduceMotion) QCOMPARE(capsule->y(),hit->y());
+        point=middle;
         const auto oldZoom=readerSurfaceForTest(view.window)->property("zoom").toDouble();
         wheel({},QPoint(0,120),Qt::ControlModifier);
         QTRY_VERIFY(readerSurfaceForTest(view.window)->property("zoom").toDouble()>oldZoom);
