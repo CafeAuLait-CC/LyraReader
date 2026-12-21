@@ -1,5 +1,5 @@
 import AppKit
-import LyraReaderKit
+@testable import LyraReaderKit
 import Foundation
 
 /// A deterministic page geometry for the zoom checks.
@@ -520,6 +520,48 @@ extension ReaderChecks {
         try await eventually("deep zoom queues tile work", { engine.tileRequests > 0 })
     }
 
+    @MainActor private static func rapidMotionChecks(url: URL) async throws {
+        let engine = ZoomPageEngine(pageSize: CGSize(width: 600, height: 800), pageCount: 8)
+        let state = AppState(engine: engine, tileCacheBudgetBytes: 48 * 1024 * 1024,
+                             preferFullPageRasters: true)
+        let canvas = MetalCanvasView(frame: .zero)
+        state.attachedCanvas = canvas
+        defer { withExtendedLifetime(canvas) {} }
+        state.setViewportSize(CGSize(width: 520, height: 450))
+        state.setDeviceScale(2)
+        state.open(url: url)
+        state.setContinuousScrolling(true)
+        state.gotoPage(0)
+        state.zoomToPreset(100)
+        try await eventually("initial screen raster is ready") { state.isScreenPageCached(0) }
+
+        let before = state.viewportReloadCount
+        for _ in 0..<10 { state.zoomByPinch(0.02, anchorViewY: 0) }
+        require(state.zoomPercent == 120 && state.rapidMotion && state.canvasHostWidth == 520,
+                "a fast pinch applies every delta without growing the drawable on every event")
+        require(state.viewportReloadCount - before < 10, "covered zoom frames reuse the page raster")
+        state.finishRapidMotion()
+        require(!state.rapidMotion, "a pinch end requests sharp pixels immediately")
+        try await eventually("the final zoom restores horizontal overflow and sharp pixels") {
+            !state.rapidMotion && state.canvasHostWidth == state.contentWidthPt * state.zoomFactor
+                && state.isScreenPageCached(0)
+        }
+
+        let start = state.scrollYPt
+        for _ in 0..<12 { state.scroll(byScreenPoints: 100) }
+        require(state.rapidMotion && abs(state.scrollYPt - start - 1200 / state.zoomFactor) < 0.01,
+                "rapid scrolling keeps the full wheel distance across a page boundary")
+        try await eventually("the next page becomes sharp after the wheel stops") {
+            !state.rapidMotion && state.currentPage == 2 && state.isScreenPageCached(1)
+        }
+        require(state.pageRasterCacheUsedBytes + state.tileCacheUsedBytes <= state.tileCacheBudgetBytes,
+                "the motion previews share the normal page budget")
+        for _ in 0..<3 { state.zoomByPinch(0.02, anchorViewY: 0) }
+        state.zoomActual()
+        require(!state.rapidMotion && state.zoomPercent == 100,
+                "an explicit zoom command ends the burst immediately")
+    }
+
     /// The suite entry point (`LyraReaderChecks --check-zoom .`).
     @MainActor static func zoomChecks(root: URL) async throws {
         displayCalibrationFormulaChecks()
@@ -532,6 +574,7 @@ extension ReaderChecks {
         try facingSpreadFitChecks(fixtures: fixtures, calibration: fiveK)
         annotationPlacementChecks(calibration: fiveK)
         try await rasterPathChecks(url: url, calibration: fiveK)
+        try await rapidMotionChecks(url: url)
         print("Zoom checks passed")
     }
 }

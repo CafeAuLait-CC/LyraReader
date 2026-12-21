@@ -385,6 +385,7 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// The single reader sizes its own window once the chrome has collapsed.
     public func enterFocusReadingMode() {
         guard canToggleFocusReadingMode, !focusReadingMode else { return }
+        cancelRapidMotion()
         let key = readerSession?.isSplit == true ? "splitFocusZoomPercent" : "focusZoomPercent"
         let saved = CGFloat(positionDefaults.double(forKey: key))
         let manual = (CGFloat(Self.minimumZoomPercent)...CGFloat(Self.maximumZoomPercent)).contains(saved) ? saved : nil
@@ -768,7 +769,20 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     /// a window whose canvas has not attached yet simply keeps the old path.
     package weak var attachedCanvas: MetalCanvasView?
     /// Scroll offset in content points; 0 is the top of the first page.
-    @Published public internal(set) var scrollYPt: CGFloat = 0
+    // The Metal canvas receives every offset synchronously. During a fast
+    // wheel gesture limit invalidation of unrelated SwiftUI chrome to 20 Hz.
+    private var lastChromeScrollTime: TimeInterval = 0
+    public internal(set) var scrollYPt: CGFloat = 0 {
+        willSet {
+            guard newValue != scrollYPt else { return }
+            if rapidMotion && !lastMotionWasZoom {
+                let now = ProcessInfo.processInfo.systemUptime
+                guard now - lastChromeScrollTime >= 0.05 else { return }
+                lastChromeScrollTime = now
+            }
+            objectWillChange.send()
+        }
+    }
     /// True while the user is scrolling, so the indicator stays on screen.
     @Published public private(set) var isScrolling = false
     /// True while the pointer is in the indicator's lane, so a faded-out scroller comes back as
@@ -3632,6 +3646,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     private func invalidateTiles() {
+        cancelRapidMotion()
         revisionCanvasFallbacks = [:]
         tileCache.removeAll()
         tilesInFlight.removeAll()
@@ -4926,6 +4941,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func zoomIn() {
+        cancelRapidMotion()
         clearFitPageSpacing()
         zoomPercent = resolvedZoomPercent(mode: .percent, percent: zoomPercent, delta: 10)
             ?? zoomPercent
@@ -4936,6 +4952,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func zoomOut() {
+        cancelRapidMotion()
         clearFitPageSpacing()
         zoomPercent = resolvedZoomPercent(mode: .percent, percent: zoomPercent, delta: -10)
             ?? zoomPercent
@@ -5082,6 +5099,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// same number. `reloadVisiblePages` then rebuilds the band and the tile/raster choice for
     /// the new effective scale, exactly as `zoomIn` does.
     private func applyZoomPreset(_ percent: Int, anchoring anchor: ZoomPresetAnchor, manual: Bool = false) {
+        cancelRapidMotion()
         guard document != nil else { return }
         cancelScrollGlide()
         pointerZoomRemainder = 0
@@ -5250,7 +5268,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         )
         scrollYPt = clampedScrollOffset(anchored)
         rememberFocusZoom()
-        refreshZoomViewport()
+        trackMotion(zooming: true)
+        refreshMotionViewport()
         // The anchored zoom is a scroll too: it moves the reading position, so it owes the same
         // debounced save every other scroll owes.
         if abs(scrollYPt - previousScrollYPt) > 0.01 { schedulePositionSave() }
@@ -5292,19 +5311,75 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         if remember { focusZoom?.manual = exact }
         rebuildContentDimensions()
         scrollYPt = clampedScrollOffset(scrollYPt)
-        refreshZoomViewport()
+        refreshMotionViewport()
         schedulePositionSave()
     }
 
-    /// During a live zoom, a complete page texture can be transformed directly.
-    /// Replan when a new page enters, and always at gesture/edge release.
-    private func refreshZoomViewport() {
-        if focusWindowSizer?.interactive == true, focusReadingMode, !canvasTiles.isEmpty {
+    // Keep full quality on isolated steps. During a burst, scale already
+    // available pixels and spend raster time first on newly exposed pages.
+    private var lastMotionTime: TimeInterval = 0
+    private var lastMotionWasZoom = false
+    private var motionSettle: Task<Void, Never>?
+    var rapidMotion: Bool { motionSettle != nil }
+
+    // At the left scroll limit only the visible width needs a Metal
+    // drawable. Restore the full scrollable document once the pinch ends.
+    var canvasHostWidth: CGFloat {
+        if rapidMotion, lastMotionWasZoom, horizontalViewportOrigin == 0, viewportSizePt.width > 0 {
+            return viewportSizePt.width
+        }
+        return contentWidthPt * zoomFactor
+    }
+
+    private func cancelRapidMotion() {
+        motionSettle?.cancel()
+        motionSettle = nil
+        lastMotionTime = 0
+    }
+
+    /// Pinch and momentum events have an explicit end. A mouse wheel
+    /// without phases uses the idle timer instead.
+    func finishRapidMotion() {
+        guard rapidMotion else { return }
+        cancelRapidMotion()
+        reloadVisiblePages()
+    }
+
+    private func trackMotion(zooming: Bool, distance: CGFloat = 0) {
+        // Focus has its own display-link and release callback.
+        guard attachedCanvas != nil, !focusReadingMode, continuousScrolling else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - lastMotionTime
+        let burst = lastMotionTime > 0 && elapsed < 0.09 && zooming == lastMotionWasZoom
+            && (zooming || distance >= 1800 * elapsed)
+        if !burst && rapidMotion { cancelRapidMotion() }
+        lastMotionTime = now
+        lastMotionWasZoom = zooming
+        guard burst, motionSettle == nil else { return }
+        motionSettle = Task { @MainActor [weak self] in
+            while let last = self?.lastMotionTime {
+                let delay = 0.045 - (ProcessInfo.processInfo.systemUptime - last)
+                if delay <= 0 { break }
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            self?.finishRapidMotion()
+        }
+    }
+
+    /// Keep the current canvas while it covers the viewport. Replan at
+    /// page boundaries so new pixels and adjacent previews arrive in time.
+    private func refreshMotionViewport() {
+        let liveFocus = focusReadingMode && focusWindowSizer?.interactive == true
+        if !canvasTiles.isEmpty, liveFocus || (rapidMotion && revisionCanvasFallbacks.isEmpty && regionCards.isEmpty) {
             let visible = regionVisiblePages(scrollYPt: scrollYPt, viewportHeightPt: viewportHeightContentPt,
                                              marginPt: 0)
-            if !visible.isEmpty, visible.allSatisfy({ page in
-                canvasTiles.contains { PlacementIndex.pageRasterPage($0.placement.index) == page.index }
-            }) {
+            if !visible.isEmpty, liveFocus || visible.map(\.index) == onScreenThumbnailPages,
+               visible.allSatisfy({ page in
+                   canvasTiles.contains { PlacementIndex.pageRasterPage($0.placement.index) == page.index }
+               }) {
+                let page = regionCurrentPage(at: scrollYPt + documentInsetPt) + 1
+                if page != currentPage { currentPage = page }
                 invalidateCanvasForModelCommit()
                 return
             }
@@ -5419,7 +5494,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // Keep an above-fit percentage, but discard padding calculated for the old viewport.
         clearFitPageSpacing()
         scrollYPt = clampedScrollOffset(scrollYPt)
-        refreshZoomViewport()
+        refreshMotionViewport()
     }
 
     /// Re-fit an undersized current page or spread after a real height change.
@@ -5595,6 +5670,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     public func setContinuousScrolling(_ enabled: Bool) {
         guard continuousScrolling != enabled else { return }
+        cancelRapidMotion()
         cancelScrollGlide()
         pagingGesture = PagingGesture()
         continuousScrolling = enabled
@@ -5671,11 +5747,15 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         if delta != 0 { scrollDirection = delta > 0 ? 1 : -1 }
         let next = clampedScrollOffset(scrollYPt + contentDelta)
         beginScrollActivity()
-        guard abs(next - scrollYPt) > 0.01 else { return }
+        guard abs(next - scrollYPt) > 0.01 else {
+            finishRapidMotion()
+            return
+        }
+        trackMotion(zooming: false, distance: abs(delta))
         scrollYPt = next
         tracePerfInput(source: "wheel", phase: "changed", delta: delta, offset: next,
                        destination: next)
-        reloadVisiblePages()
+        refreshMotionViewport()
         schedulePositionSave()
     }
 
@@ -16130,6 +16210,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// Puts a retained document's state back. The engine has already been told to make its
     /// document current (`RustEngine.activateDocument(at:)`), so no file is read here.
     private func restoreDocumentState(_ state: TabDocumentState) {
+        cancelRapidMotion()
         let wasChanging = isChangingDocumentState
         isChangingDocumentState = true
         defer { isChangingDocumentState = wasChanging }
@@ -16692,7 +16773,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// Marks the indicator as in use and schedules it to fade out. The task is replaced on
     /// every scroll event, so momentum scrolling keeps it visible.
     private func beginScrollActivity() {
-        isScrolling = true
+        if !isScrolling { isScrolling = true }
         scrollIdleTask?.cancel()
         scrollIdleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(1200))
@@ -17220,6 +17301,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                         pageSharp = isScreenPageCached(placement.index)
                         perfContentSources?[placement.index] = pageSharp ? "page-raster" : "preview"
                     } else if !previous.isEmpty {
+                        // Zooming out can expose rows outside the previous tile band.
+                        if let preview { pages.append(canvasPageRaster(preview, placement: placement)) }
                         pages.append(contentsOf: previous)
                         perfContentSources?[placement.index] = "previous-tile"
                     } else if let backdrop = pageBackdrops.image(for: placement.index) {
@@ -17310,7 +17393,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                     })
                 }
             }
-            if !complete, !changingDensity {
+            if !complete {
                 // The fallback is only a backdrop for uncovered rows, never a replacement
                 // for the sharp content the reader is already looking at.
                 let fallback = pagePreviews[placement.index]
@@ -19046,6 +19129,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     private func pumpTiles() {
+        if rapidMotion, !onScreenThumbnailPages.isEmpty,
+           onScreenThumbnailPages.allSatisfy({ pagePreviews[$0] != nil && !failedPreviewPages.contains($0) }) {
+            return
+        }
         if focusWindowSizer?.interactive == true && !canvasTiles.isEmpty { return }
         while tilesInFlight.count < Self.maxConcurrentTileRasters, !pendingTiles.isEmpty {
             let (key, placement) = pendingTiles.removeFirst()
@@ -19331,7 +19418,16 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         let bandPages = Set(band.map(\.placement.index))
         let candidates: [PagePlacement]
         let budget: Int
-        if usesScreenPageRasters {
+        if rapidMotion && (lastMotionWasZoom || !usesScreenPageRasters) {
+            // A single PDF-point preview per page keeps temporary rasters
+            // small. Reuse any sharper pages without replacing them.
+            desiredPreviewScale = min(screenScale, 1)
+            candidates = visible.filter {
+                let ahead = ($0.index - current) * (scrollDirection > 0 ? 1 : -1)
+                return bandPages.contains($0.index) || (ahead >= 0 && ahead <= 2)
+            }
+            budget = tileCache.budgetBytes
+        } else if usesScreenPageRasters {
             candidates = regionVisiblePages(scrollYPt: scrollYPt, viewportHeightPt: viewportHeight,
                 marginPt: max(viewportHeight * 2, (document?.firstPageSize.height ?? 0) * 3))
                 .filter { abs($0.index - current) <= 3 && canRasterizeScreenPage($0, scale: screenScale) }
@@ -19383,10 +19479,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // Scale existing pixels during a gesture. Still fill a newly exposed blank page.
         if focusWindowSizer?.interactive == true &&
             onScreenThumbnailPages.allSatisfy({ pagePreviews[$0] != nil }) { return }
+        let exactScale = usesScreenPageRasters && !(rapidMotion && lastMotionWasZoom)
         guard pagePreviewInFlight == nil,
-              let page = desiredPreviewPages.first(where: {
-                  (usesScreenPageRasters ? pagePreviewScales[$0] != desiredPreviewScale
-                      : (pagePreviewScales[$0] ?? 0) < desiredPreviewScale) && !failedPreviewPages.contains($0)
+              let page = desiredPreviewPages.first(where: { page in
+                  guard !failedPreviewPages.contains(page) else { return false }
+                  let scale = pagePreviewScales[page] ?? 0
+                  return exactScale ? scale != desiredPreviewScale : scale < desiredPreviewScale
               }) else { return }
         pagePreviewInFlight = page
         let scale = desiredPreviewScale

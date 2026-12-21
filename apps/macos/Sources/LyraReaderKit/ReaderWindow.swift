@@ -414,7 +414,7 @@ public struct ReaderWindow: View {
             .background(ReaderChromeMarkerHost(kind: .sidebarSlot))
             .accessibilityHidden(!state.effectiveSidebarVisible)
             HorizontalDocumentViewport(
-                contentWidth: state.contentWidthPt * state.zoomFactor,
+                contentWidth: state.canvasHostWidth,
                 liveWidth: showsMainToolbar && state.focusReadingMode
                     ? { state.contentWidthPt * state.zoomFactor } : nil,
                 preservesHorizontalAnchor: state.effectiveContentEditInspectorVisible
