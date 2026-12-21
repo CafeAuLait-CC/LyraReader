@@ -473,6 +473,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
                 if oldValue != pageOverviewVisible { dismissals.set(.overview, visible: pageOverviewVisible) }
             }
             if pageOverviewVisible {
+                if !oldValue, pageSelection.isEmpty, let count = document?.pageCount, count > 0 {
+                    selectPage(min(count - 1, max(0, currentPage - 1)), extending: false, toggling: false)
+                }
                 blurFormField()
                 cancelRegionSelection(reason: "Region selection cancelled: page overview opened.")
                 // Page overview covers the page an armed tool would act on. A tool is armed for
@@ -664,7 +667,7 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     @Published public private(set) var rasterRedactionPrompt: RasterRedactionPrompt?
     private var pendingRasterRedaction: (command: ContentCommandRecord, page: Int, label: String)?
     private var contentRecoveryCommand: (command: ContentCommandRecord, page: Int, url: URL?)?
-    private var pendingContentClose: UUID?
+    private var pendingContentClose: (id: UUID, partnerID: UUID?)?
     var commitContentText: (() -> Void)?
     private var pendingCloseContinuation: (() -> Void)?
     private var contentEditTask: Task<Bool,Never>?
@@ -751,7 +754,10 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     }
     /// Total scrolling height in display space (paper plus insets, fitted row gaps, cards).
     func displayContentHeight() -> CGFloat {
-        engine.displayContentHeightPt(state: displayLayoutState)
+        let height = engine.displayContentHeightPt(state: displayLayoutState)
+        guard !continuousScrolling, let count = document?.pageCount, count > 0 else { return height }
+        // Even at low zoom the final spread must be able to reach the top of the viewport.
+        return max(height, displayPageTop(count - 1) - documentInsetPt + viewportHeightContentPt)
     }
     var documentInsetPt: CGFloat {
         guard let document, document.pageCount > 0 else { return 0 }
@@ -759,6 +765,10 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
         return max(fittedPageSpacing.map { CGFloat($0.insetPt) } ?? 0,
                    Self.zoomPresetInsetPt / max(zoomFactor, 0.01))
     }
+
+    /// Independent of single-column versus facing layout, and local to this reading pane.
+    @Published public private(set) var continuousScrolling = true
+    private var pagingGesture = PagingGesture()
 
     /// How pages are arranged horizontally (continuous or facing spreads).
     @Published public private(set) var layoutMode: ReaderLayoutMode = .continuous
@@ -3676,6 +3686,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     public let engine: PDFEngine
 
+    /// Window commands from the tab strip use the session that owns this pane.
+    weak var readerSession: ReaderSession?
     /// A document split shares its reader window, even before the new pane is mounted.
     weak var passwordWindow: NSWindow?
     private let passwordPrompter: PDFPasswordPrompting?
@@ -5140,6 +5152,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         ))
     }
 
+    public func zoomToPreset(_ percent: Int) {
+        guard let target = resolvedZoomPercent(mode: .percent, percent: percent) else { return }
+        applyZoomPreset(target, anchoring: .viewportTop)
+    }
+
     /// Actual physical size: 100% of the calibrated scale (⌘0).
     ///
     /// The percentage is the reader's number; the calibration makes it physical. On a screen whose
@@ -5158,11 +5175,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func nextPage() {
+        if !continuousScrolling { turnScreen(forward: true, wholePage: true); return }
         guard let document, document.pageCount > 0 else { return }
         gotoPage(min(document.pageCount, currentPage + 1) - 1)
     }
 
     public func previousPage() {
+        if !continuousScrolling { turnScreen(forward: false, wholePage: true); return }
         guard currentPage > 1 else { return }
         gotoPage(max(1, currentPage - 1) - 1)
     }
@@ -5426,6 +5445,76 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         pendingViewportReload = nil
     }
 
+    public func setContinuousScrolling(_ enabled: Bool) {
+        guard continuousScrolling != enabled else { return }
+        cancelScrollGlide()
+        pagingGesture = PagingGesture()
+        continuousScrolling = enabled
+        guard let count = document?.pageCount, count > 0 else { return }
+        rebuildContentDimensions()
+        if !enabled {
+            let row = pagedRow(containing: min(count - 1, max(0, currentPage - 1)), count: count)
+            scrollYPt = min(row.end, max(row.start, scrollYPt))
+        }
+        scrollYPt = clampedScrollOffset(scrollYPt)
+        reloadVisiblePages()
+        schedulePositionSave()
+    }
+
+    /// Trackpad momentum belongs to the gesture that already advanced the screen.
+    func handlePagedScroll(_ event: NSEvent, delta: CGFloat) -> Bool {
+        guard !continuousScrolling else { return false }
+        if let forward = pagingGesture.direction(delta: delta, phase: event.phase,
+                momentum: event.momentumPhase, precise: event.hasPreciseScrollingDeltas,
+                timestamp: event.timestamp) {
+            turnScreen(forward: forward)
+        }
+        return true
+    }
+
+    /// The offsets that show this row without scrolling past its paper.
+    /// The engine gives both pages of a facing spread the same top.
+    private func pagedRow(containing page: Int, count: Int) -> (start: CGFloat, end: CGFloat, next: Int) {
+        let top = displayPageTop(page)
+        let start = max(0, top - documentInsetPt)
+        var next = page + 1
+        if next < count, displayPageTop(next) == top { next += 1 }
+        let bottom = next < count
+            ? displayPageTop(next) - pageGapPt - fittedPageExtraGapPt
+            : engine.displayContentHeightPt(state: displayLayoutState) - documentInsetPt
+        return (start, max(start, bottom + documentInsetPt - viewportHeightContentPt), next)
+    }
+
+    private func turnScreen(forward: Bool, wholePage: Bool = false) {
+        guard let count = document?.pageCount, count > 0 else { return }
+        let page = min(count - 1, max(0, currentPage - 1))
+        let (start, end, next) = pagedRow(containing: page, count: count)
+        let stride = viewportHeightContentPt * 0.9
+        let destination: CGFloat
+        if forward {
+            if !wholePage, scrollYPt < end - 0.5 {
+                destination = min(end, scrollYPt + stride)
+            } else {
+                guard next < count else { return }
+                destination = displayPageTop(next) - documentInsetPt
+            }
+        } else if !wholePage, scrollYPt > start + 0.5 {
+            destination = max(start, scrollYPt - stride)
+        } else {
+            var previous = page - 1
+            if previous >= 0, displayPageTop(previous) == displayPageTop(page) { previous -= 1 }
+            guard previous >= 0 else { return }
+            let row = pagedRow(containing: previous, count: count)
+            destination = wholePage ? row.start : row.end
+        }
+        cancelScrollGlide()
+        scrollDirection = forward ? 1 : -1
+        beginScrollActivity()
+        scrollYPt = clampedScrollOffset(destination)
+        reloadVisiblePages()
+        schedulePositionSave()
+    }
+
     /// Scrolls by a delta measured in **screen points** (what `scrollWheel` reports).
     public func scroll(byScreenPoints delta: CGFloat) {
         guard document != nil else { return }
@@ -5445,12 +5534,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// Applies the wheel's accelerated distance immediately. Nothing is queued after the last
     /// event, so a fast spin keeps its full distance and stopping the wheel stops the document.
     public func scrollByWheelStep(_ delta: CGFloat) {
+        if !continuousScrolling, delta != 0 { turnScreen(forward: delta > 0); return }
         scroll(byScreenPoints: delta)
     }
 
     /// Scrolls by a **stepped** delta the reader asked for as a destination rather than a speed:
     /// Page Down, Page Up and the arrows keep a short animation to their full destination.
     public func scrollByKeyboardStep(_ delta: CGFloat) {
+        if !continuousScrolling, delta != 0 { turnScreen(forward: delta > 0); return }
         stepScroll(delta, mostAhead: nil)
     }
 
@@ -12189,9 +12280,18 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         pageEditOwners[DocumentEditCache.recoveryURL(for: document).path]?.value != nil
     }
 
-    /// The pages a command acts on: the thumbnail selection, or the current page when there is
-    /// no selection.
+    /// Overview allows a genuinely empty selection. Only ordinary reading falls back to
+    /// the current page when a command has no explicit targets.
+    private var hasPageTarget: Bool { document != nil && (!pageOverviewVisible || !pageSelection.isEmpty) }
+
+    public var canEditPageTarget: Bool { canPageEdit && hasPageTarget }
+    public var canExtractPageTarget: Bool { canPageOperations && hasPageTarget }
+    public var canDeletePageTarget: Bool {
+        canEditPageTarget && selectedPageIndices.count < (document?.pageCount ?? 0)
+    }
+
     public var selectedPageIndices: [Int] {
+        guard hasPageTarget else { return [] }
         let count = document?.pageCount ?? 0
         return LyraReaderBindings.selectedPageIndices(
             pageCount: UInt32(clamping: max(0, count)),
@@ -15386,6 +15486,72 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return true
     }
 
+    struct TabStripItem: Identifiable {
+        let owner: AppState
+        let index: Int
+        let tab: OpenTab
+        var id: UUID { tab.id }
+    }
+
+    /// Rendering and unsplitting use exactly the same order, including after Swap.
+    func tabStripItems(partner: AppState?, swapped: Bool) -> [TabStripItem] {
+        func entries(_ owner: AppState) -> [TabStripItem] {
+            owner.tabs.enumerated().map { TabStripItem(owner: owner, index: $0.offset, tab: $0.element) }
+        }
+        guard let partner else { return entries(self) }
+        let all = swapped ? entries(partner) + entries(self) : entries(self) + entries(partner)
+        return all.filter { $0.index == $0.owner.activeTabIndex }
+            + all.filter { $0.index != $0.owner.activeTabIndex }
+    }
+
+    func prepareToUnsplit(retry: @escaping @MainActor () -> Void) -> Bool {
+        guard !deferContentTransition(retry) else { return false }
+        guard !contentTextEditing, !contentCommandInFlight, !pageEditBusy, !annotationSaveInProgress,
+              !formSaveInProgress, !propertiesSaveInProgress, !flattenInProgress else {
+            lastError = "Finish the current edit or save before unsplitting."
+            return false
+        }
+        // A direct launch can open a PDF without going through the tab strip.
+        if activeTabID == nil, let document, let url = pageEditSession?.originalURL ?? document.url {
+            tabs.append(OpenTab(url: url, title: document.title, scrollYPt: scrollYPt))
+            activeTabIndex = tabs.count - 1
+        }
+        flushPendingWrites()
+        return true
+    }
+
+    /// Reunite the two in-window tab caches. No document is closed, saved to PDF,
+    /// or reopened from disk. Evicted tabs already have their URL and scroll offset.
+    func mergeSplitTabs(from other: AppState, swapped: Bool, focused: AppState) -> Bool {
+        let currentID = activeTabID
+        let focusID = focused.activeTabID ?? currentID ?? other.activeTabID
+        saveActiveTabPosition()
+        var incoming = other.retainedTabs.values.sorted { $0.lastUsed < $1.lastUsed }
+        if let active = other.prepareActiveDocumentForReplacement() { incoming.append(active) }
+        if let destination = engine as? RustEngine, let source = other.engine as? RustEngine {
+            let urls = incoming.map { $0.state.document.url ?? $0.url }
+            guard destination.adoptSplitDocuments(from: source, urls: urls) else {
+                lastError = "Couldn’t combine the open PDF versions. Both panes are still open."
+                return false
+            }
+        } else if other.tabs.indices.contains(where: other.tabHasUnsavedChanges) {
+            lastError = "Save the changes in the second pane before unsplitting with this engine."
+            return false
+        }
+        for var tab in incoming {
+            tab.lastUsed = nextUseTick()
+            retain(tab)
+        }
+        let ordered = tabStripItems(partner: other, swapped: swapped).map(\.tab)
+        tabs = ordered
+        activeTabIndex = ordered.firstIndex { $0.id == currentID }
+        if let index = ordered.firstIndex(where: { $0.id == focusID }), index != activeTabIndex {
+            selectTab(index)
+        }
+        trimRetainedDocuments()
+        return true
+    }
+
     // MARK: - Moving a tab to another window
 
     /// Why the tab at `index` cannot be moved to another window right now, or `nil` when it can.
@@ -15542,7 +15708,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             }
             return !tabs.contains(where: { $0.id == id })
         }
-        closeTab(index)
+        closeTab(index, partnerID: nil)
         return !tabs.contains(where: { $0.id == id })
     }
 
@@ -15570,7 +15736,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             candidates.contains(tabs[$0].id) && tabHasUnsavedChanges($0)
         }) {
             let closingID = tabs[dirty].id
-            closeTab(dirty)
+            closeTab(dirty, partnerID: nil)
             guard contentCloseRequested, activeTabID == closingID else { return }
             pendingCloseContinuation = { [weak self] in
                 // Let SwiftUI finish dismissing the previous confirmation first.
@@ -15592,11 +15758,17 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func closeTab(_ index: Int) {
+        // Capture the pair before a dirty background tab can become active for its prompt.
+        let partnerID = index == activeTabIndex ? readerSession?.splitPartner(of: self)?.activeTabID : nil
+        closeTab(index, partnerID: partnerID)
+    }
+
+    private func closeTab(_ index: Int, partnerID: UUID?) {
         guard tabs.indices.contains(index) else { return }
         let id = tabs[index].id
         if deferContentTransition({ [weak self] in
             guard let self, let current = self.tabs.firstIndex(where: { $0.id == id }) else { return }
-            self.closeTab(current)
+            self.closeTab(current, partnerID: partnerID)
         }) { return }
         if index != activeTabIndex, tabHasUnsavedChanges(index) {
             selectTab(index)
@@ -15604,7 +15776,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
         if index == activeTabIndex, hasUnsavedDocumentChanges {
             flushPendingWrites()
-            pendingContentClose = id
+            pendingContentClose = (id, partnerID)
             contentCloseRequested = true
             return
         }
@@ -15638,6 +15810,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         performancePanelVisible = false
         isRestoringDocument = false
         if let closingDocumentURL { releaseEngineDocumentIfUnused(closingDocumentURL) }
+        // Merge before selecting a neighbour, so the surviving PDF stays in front.
+        if let partnerID, let session = readerSession,
+           session.splitPartner(of: self)?.activeTabID == partnerID {
+            session.closeSplit()
+            if !session.isSplit { return }
+        }
         guard !tabs.isEmpty else { return }
         let next = min(index, tabs.count - 1)
         let nextTab = tabs[next]
@@ -16339,7 +16517,15 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         guard document != nil else { return }
         cancelScrollGlide()
         let scrollable = max(contentHeightPt - viewportHeightContentPt, 0)
-        let next = CGFloat(min(max(fraction, 0), 1)) * scrollable
+        var next = CGFloat(min(max(fraction, 0), 1)) * scrollable
+        if !continuousScrolling, let count = document?.pageCount, count > 0 {
+            let page = min(count - 1, regionCurrentPage(at: next + documentInsetPt))
+            let row = pagedRow(containing: page, count: count)
+            let stride = viewportHeightContentPt * 0.9
+            let step = floor(max(0, next - row.start) / stride)
+            next = next >= row.end ? row.end : row.start + step * stride
+            if fraction >= 1 { next = scrollable }
+        }
         beginScrollActivity()
         guard abs(next - scrollYPt) > 0.01 else { return }
         let previousOffset = scrollYPt
@@ -16454,7 +16640,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         guard document != nil else { return }
         cancelScrollGlide()
         let top = displayPageTop(max(0, page))
-        scrollYPt = fittedPageSpacing == nil
+        scrollYPt = fittedPageSpacing == nil && continuousScrolling
             ? (page == 0 ? 0 : top) : clampedScrollOffset(top - documentInsetPt)
         reloadVisiblePages()
         schedulePositionSave()
@@ -19720,13 +19906,13 @@ extension AppState {
             if self?.prepareWindowClose(continueClosing: continueClosing) == true { continueClosing() }
         }) { return false }
         guard let dirty = tabs.indices.first(where: { tabHasUnsavedChanges($0) }) else { return true }
-        closeTab(dirty)
+        closeTab(dirty, partnerID: nil)
         if contentCloseRequested { pendingCloseContinuation = continueClosing }
         return false
     }
 
     public func discardContentAndClose() {
-        guard let id = pendingContentClose, activeTabID == id, let index = activeTabIndex else {
+        guard let pending = pendingContentClose, activeTabID == pending.id, let index = activeTabIndex else {
             cancelContentClose()
             return
         }
@@ -19750,14 +19936,15 @@ extension AppState {
         undoStack = []
         redoStack = []
         persistPendingAnnotationState()
-        closeTab(index)
+        closeTab(index, partnerID: pending.partnerID)
         continueClosing?()
     }
     public func saveContentAndClose() {
-        guard let id = pendingContentClose, activeTabID == id else {
+        guard let pending = pendingContentClose, activeTabID == pending.id else {
             cancelContentClose()
             return
         }
+        let id = pending.id
         guard !closeRequiresReview else { reviewChangesBeforeClosing(); return }
         let continueClosing = pendingCloseContinuation
         cancelContentClose()
@@ -19810,7 +19997,7 @@ extension AppState {
                 statusMessage = "Changes remain unsaved · the document is still open"
                 return
             }
-            closeTab(current)
+            closeTab(current, partnerID: pending.partnerID)
             continueClosing?()
         }
     }
@@ -20213,5 +20400,164 @@ extension AppState {
                                               offsetPt: scrollYPt, contentSeq: perfContentSeq,
                                               anchorPage: anchorPage)
         tracePerfDrawnPages(pages)
+    }
+}
+
+// MARK: - Rename the file behind an open tab
+
+extension AppState {
+    /// The exclusive filesystem operation also protects against a destination created
+    /// after validation. A failed reopen must never overwrite a newly recreated source.
+    private static func moveExclusively(_ source: URL, to destination: URL) throws {
+        try source.withUnsafeFileSystemRepresentation { from in
+            try destination.withUnsafeFileSystemRepresentation { to in
+                guard let from, let to else { throw POSIXError(.EINVAL) }
+                if renamex_np(from, to, UInt32(RENAME_EXCL)) != 0 {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+        }
+    }
+
+    func renameTab(id: UUID, source: URL, name: String) throws {
+        func failure(_ message: String) -> NSError {
+            NSError(domain: "LyraReader.Rename", code: 1, userInfo: [NSLocalizedDescriptionKey: message])
+        }
+        guard activeTabID == id, let index = activeTabIndex, tabs[index].url == source,
+              source.isFileURL, source.pathExtension.lowercased() == "pdf",
+              document?.url == source, !externalDocumentCheckIsBlocked, !hasUnsavedDocumentChanges else {
+            throw failure("Finish saving or discard pending changes before renaming this PDF.")
+        }
+        var stem = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if stem == source.deletingPathExtension().lastPathComponent { return }
+        if stem.lowercased().hasSuffix(".pdf") { stem.removeLast(4) }
+        guard !stem.isEmpty, !stem.hasPrefix("."), !stem.contains("/"), !stem.contains(":"),
+              stem.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw failure("Enter a file name without a leading dot, slashes, colons or control characters.")
+        }
+        let destination = source.deletingLastPathComponent().appendingPathComponent(stem + "." + source.pathExtension)
+        guard source.path != destination.path else { return }
+        let states = readerSession?.openReaderStates ?? [self]
+        guard !states.contains(where: { other in
+            other.tabs.contains { $0.id != id && (Self.resolvesToSameFile($0.url, source) || $0.url == destination) }
+        }) else { throw failure("Close other copies of this PDF before renaming it.") }
+        let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true,
+              DocumentEditCache.documentIdentity(for: source) == document?.documentId else {
+            throw failure("The PDF changed on disk. Reload it before renaming.")
+        }
+        flushPendingWrites()
+        guard !hasUnsavedDocumentChanges, !hasPendingAnnotationWrite else {
+            throw failure("Finish saving changes before renaming this PDF.")
+        }
+        let oldCache = DocumentEditCache.directory(for: source)
+        let oldScroll = regionUnshiftedScrollYPt(scrollYPt)
+        let oldZoom = zoomPercent
+        do { try Self.moveExclusively(source, to: destination) }
+        catch POSIXError.EEXIST { throw failure("Name already in use.") }
+        do {
+            let loaded = try engine.reloadDocument(at: destination)
+            DocumentEditCache.adopt(documentId: loaded.documentId, for: destination)
+            let cache = DocumentEditCache.directory(for: destination)
+            try DocumentEditCache.copyForRename(from: oldCache, to: cache)
+            guard loadDocument(url: destination, restoringTabScroll: oldScroll, preparedDocument: loaded) else {
+                throw failure("Could not reopen the renamed PDF.")
+            }
+        } catch {
+            do { try Self.moveExclusively(destination, to: source) }
+            catch { throw failure("Could not restore the original name. Your PDF is at \(destination.path).") }
+            engine.closeDocument(at: destination)
+            _ = engine.activateDocument(at: source)
+            throw error
+        }
+        tabs[index] = OpenTab(id: id, url: destination, title: stem, scrollYPt: oldScroll)
+        releaseEngineDocumentIfUnused(source)
+        if oldZoom != zoomPercent { zoomToPreset(oldZoom) }
+        schedulePositionSave()
+        if Self.recordsRecentDocuments {
+            let store = RecentDocumentStore.shared
+            if let entry = store.entries.first(where: { $0.url == source.standardizedFileURL }) { store.remove(entry) }
+            store.record(destination, documentId: document?.documentId)
+        }
+        statusMessage = "Renamed to \(destination.lastPathComponent)"
+    }
+}
+
+// MARK: - Shared tools in a two-document split
+
+extension AppState {
+    /// Only pointer modes and their settings travel between documents. In particular,
+    /// invoking a markup *command* here would immediately mark the other PDF's selection.
+    struct SplitTools: Equatable {
+        let row: SecondaryRow?
+        let annotation: AnnotationTool
+        let color: AnnotationColor
+        let edit: String
+        let fill: FillSignTool?
+        let placement: FillSignPlacement?
+        let dateFormat: FillSignDateFormat
+        let rotation: FillSignDateRotation
+        let imageSize: FillSignImageSize
+        let stamp: StampStyle?
+        let signature: Data?
+        let picture: Bool
+        let region: Bool
+    }
+
+    var splitTools: SplitTools {
+        SplitTools(row: openSecondaryRows.first, annotation: annotationTool, color: annotationColor,
+                   edit: contentEditTool, fill: armedFillSignTool, placement: pendingFillSignPlacement,
+                   dateFormat: fillSignDateFormat, rotation: fillSignDateRotation,
+                   imageSize: fillSignImageSize, stamp: pendingStampStyle,
+                   signature: pendingSignatureImageData, picture: pendingSignatureIsPicture,
+                   region: regionSelectionArmed)
+    }
+
+    func applySplitTools(_ tools: SplitTools) {
+        guard document != nil, !pageOverviewVisible, !contentTextEditing, contentTextRecovery == nil,
+              !contentCommandInFlight, !pageEditBusy, !annotationSaveInProgress,
+              splitTools != tools else { return }
+        if openSecondaryRows.first != tools.row {
+            switch tools.row {
+            case .annotations: toggleAnnotationTools()
+            case .contentEdit:
+                guard canPageEdit else { return }
+                toggleContentEditing()
+            case .fillAndSign: toggleFillAndSign()
+            case .export: toggleExport()
+            case .lyra: toggleAITools()
+            case nil: closeAllSecondaryRows()
+            }
+        }
+        if annotationColor != tools.color { annotationColor = tools.color }
+        if tools.row == .contentEdit, contentEditTool != tools.edit {
+            selectContentTool(tools.edit)
+        }
+        if tools.row == .lyra, regionSelectionArmed != tools.region {
+            if tools.region && canArmRegionSelection { armRegionSelection() }
+            else if !tools.region { cancelRegionSelection() }
+        }
+        if tools.row == .fillAndSign {
+            guard canPlaceFillSignAnnotation else { return }
+            if armedFillSignTool != tools.fill {
+                if let fill = tools.fill { prepareFillSignTool(fill) }
+                else { clearFillSignTool() }
+            }
+            if fillSignDateFormat != tools.dateFormat { fillSignDateFormat = tools.dateFormat }
+            if fillSignDateRotation != tools.rotation { fillSignDateRotation = tools.rotation }
+            if fillSignImageSize != tools.imageSize { fillSignImageSize = tools.imageSize }
+        }
+        guard canEditAnnotations else { return }
+        if annotationTool != tools.annotation { annotationTool = tools.annotation }
+        // Changing the pointer clears any pending placement. Restore it afterwards.
+        if pendingStampStyle != tools.stamp { pendingStampStyle = tools.stamp }
+        if pendingSignatureImageData != tools.signature { pendingSignatureImageData = tools.signature }
+        if pendingSignatureIsPicture != tools.picture { pendingSignatureIsPicture = tools.picture }
+        if pendingFillSignPlacement != tools.placement { pendingFillSignPlacement = tools.placement }
+    }
+
+    var secondaryToolbarVisible: Bool {
+        pageOverviewVisible || annotationToolsVisible || contentEditEnabled
+            || fillAndSignVisible || exportVisible || aiToolsVisible
     }
 }

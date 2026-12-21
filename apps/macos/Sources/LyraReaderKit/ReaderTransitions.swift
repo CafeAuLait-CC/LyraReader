@@ -10,7 +10,7 @@ package final class ReaderChromeMarkerView: NSView {
         case toolbar
         /// The sidebar drawer's layout footprint (zero while Focus Mode hides it).
         case sidebarSlot
-        /// The scroll indicator's real layout lane (absent while Focus Mode hides it).
+        /// The scroll indicator's overlay hit area (absent while Focus Mode hides it).
         case scrollIndicatorLane
         /// The page-number pill, another overlay the mode hides.
         case pageHUD
@@ -44,11 +44,7 @@ public enum ReaderChrome {
     /// The annotation / page-overview row: 32 pt controls plus 7 pt padding above and below.
     public static let secondaryToolbarHeightPt: CGFloat = 46
     public static let editingPanelWidthPt: CGFloat = 292
-    /// Width of the scroll indicator's lane at the canvas's trailing edge.
-    ///
-    /// The indicator is a sibling of the canvas rather than an overlay, so this strip is real
-    /// layout: the page, Fit Width and the pointer anchor all use the canvas width *without* it,
-    /// and the right panel starts after it. The lane is only present while a document is open.
+    /// Transparent hit area over the canvas. It consumes no layout width.
     public static let scrollIndicatorLaneWidthPt: CGFloat = 13
 
     /// Trailing panels the secondary toolbar must avoid.

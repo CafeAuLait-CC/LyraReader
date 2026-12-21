@@ -247,19 +247,14 @@ struct ReaderCommands: Commands {
 
             Divider()
 
-            // Split reading. The window widens by the new pane instead of narrowing the current
-            // document; the second pane is another document or the Lyra workspace at full height.
-            // ⌘\ is the split-editor convention; ⌥⌘\ chooses the assistant, ⇧⌘\ closes the split.
-            Button("Split with Document…") { session?.presentSplitWithDocumentChooser() }
+            // Both documents share the current window's tab strip and toolbars.
+            Button("Split View…") { session?.presentSplitWithDocumentChooser() }
                 .keyboardShortcut("\\", modifiers: .command)
                 .disabled(session?.canSplitWithDocument != true)
-            Button("Split with Lyra") { session?.splitWithLyra() }
-                .keyboardShortcut("\\", modifiers: [.command, .option])
-                .disabled(session?.canSplitWithLyra != true)
             Button("Swap Split Panes") { session?.swapSplitPanes() }
                 .keyboardShortcut("\\", modifiers: [.command, .control])
                 .disabled(session?.canSwapSplitPanes != true)
-            Button("Close Split") { session?.closeSplit() }
+            Button(session?.canSwapSplitPanes == true ? "Unsplit" : "Close Split") { session?.closeSplit() }
                 .keyboardShortcut("\\", modifiers: [.command, .shift])
                 .disabled(session?.isSplit != true)
 
@@ -364,12 +359,17 @@ struct ReaderCommands: Commands {
                 .disabled(session?.commandState.canCopyMetadataBibtex != true)
 
             Menu("Page Layout") {
-                Button("Continuous") { session?.commandState.setLayoutMode(.continuous) }
+                Button("Single Page") { session?.commandState.setLayoutMode(.continuous) }
                     .keyboardShortcut("1", modifiers: .command)
                     .disabled(session == nil)
                 Button("Facing Pages") { session?.commandState.setLayoutMode(.facing) }
                     .keyboardShortcut("3", modifiers: .command)
                     .disabled(session == nil)
+                Toggle("Continuous Scrolling", isOn: Binding(
+                    get: { focusedState?.continuousScrolling ?? true },
+                    set: { focusedState?.setContinuousScrolling($0) }
+                ))
+                .disabled(focusedState?.document == nil)
                 Divider()
                 Button("Increase Page Gap") {
                     guard let state = session?.commandState else { return }
@@ -434,46 +434,46 @@ struct ReaderCommands: Commands {
             Button("Rotate Selected Pages Clockwise") {
                 session?.commandState.rotateSelectedPages(clockwise: true)
             }
-            .disabled(session?.commandState.canPageEdit != true)
+            .disabled(session?.commandState.canEditPageTarget != true)
             Button("Rotate Selected Pages Anticlockwise") {
                 session?.commandState.rotateSelectedPages(clockwise: false)
             }
-            .disabled(session?.commandState.canPageEdit != true)
+            .disabled(session?.commandState.canEditPageTarget != true)
             Button("Reset Rotation to the File's Original") {
                 session?.commandState.resetSelectedPageRotations()
             }
-            .disabled(session?.commandState.canPageEdit != true)
+            .disabled(session?.commandState.canEditPageTarget != true)
 
             Divider()
 
             Button("Delete Selected Pages…") {
                 session?.commandState.confirmDeleteSelectedPages()
             }
-            .disabled(session?.commandState.canPageEdit != true)
+            .disabled(session?.commandState.canDeletePageTarget != true)
 
             Button("Move Selected Pages Up") {
                 session?.commandState.moveSelectedPagesUp()
             }
-            .disabled(session?.commandState.canPageEdit != true)
+            .disabled(session?.commandState.canEditPageTarget != true)
             Button("Move Selected Pages Down") {
                 session?.commandState.moveSelectedPagesDown()
             }
-            .disabled(session?.commandState.canPageEdit != true)
+            .disabled(session?.commandState.canEditPageTarget != true)
 
             Divider()
 
             Button("Insert Blank Page Before") {
                 session?.commandState.insertBlankPage(before: true)
             }
-            .disabled(session?.commandState.canPageEdit != true)
+            .disabled(session?.commandState.canEditPageTarget != true)
             Button("Insert Blank Page After") {
                 session?.commandState.insertBlankPage(before: false)
             }
-            .disabled(session?.commandState.canPageEdit != true)
+            .disabled(session?.commandState.canEditPageTarget != true)
             Button("Extract Selected Pages…") {
                 session?.commandState.presentExtractPagesPanel()
             }
-            .disabled(focusedState?.document == nil)
+            .disabled(session?.commandState.canExtractPageTarget != true)
 
             Divider()
 

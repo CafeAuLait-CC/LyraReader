@@ -97,6 +97,7 @@ extension AppState {
             guard let self, event.keyCode == 53 else { return event }
             var consumed = false
             MainActor.assumeIsolated {
+                if let session = self.readerSession, session.commandState !== self { return }
                 if self.regionSelectionArmed {
                     self.cancelRegionSelection(
                         reason: "Region selection cancelled. Nothing was created."
@@ -752,12 +753,15 @@ extension AppState {
         viewportHeightPt height: CGFloat,
         marginPt margin: CGFloat
     ) -> [PagePlacement] {
-        engine.displayVisiblePages(
+        let band = engine.displayVisiblePages(
             scrollYPt: scroll,
             viewportHeightPt: height,
             marginPt: margin,
             state: displayLayoutState
         )
+        guard !continuousScrolling, document != nil else { return band }
+        let rowTop = displayPageTop(regionCurrentPage(at: scroll + documentInsetPt))
+        return band.filter { abs($0.topPt - rowTop) < 0.5 }
     }
 
     var regionViewportHeightContentPt: CGFloat {
@@ -768,7 +772,10 @@ extension AppState {
     func regionCurrentPage(at scroll: CGFloat) -> Int {
         // A viewport inside an inter-page gap has no page of its own; the page the reader was
         // already on is the historical answer.
-        engine.displayPage(atDisplayYPt: scroll, state: displayLayoutState)
+        // A paged turn subtracts and then adds the inset. Roundoff at the row boundary
+        // must not leave the anchor a fraction of a point inside the preceding gap.
+        let y = continuousScrolling ? scroll : scroll + 0.001
+        return engine.displayPage(atDisplayYPt: y, state: displayLayoutState)
             ?? max(0, currentPage - 1)
     }
 

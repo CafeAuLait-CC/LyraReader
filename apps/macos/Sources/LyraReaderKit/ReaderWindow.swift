@@ -93,7 +93,7 @@ public struct ReaderWindow: View {
     /// Whether this pane should report `isDocumentEdited` to the window. In a document split the
     /// split root combines both panes instead, so a clean pane cannot hide the other's drafts.
     private let reportsWindowEdited: Bool
-    /// A document split owns one shared toolbar and both tab strips at its root.
+    /// A split owns its entire header at the window root.
     private let showsMainToolbar: Bool
     /// Tracked so a toggle made while the window edge is being dragged changes layout at once
     /// instead of animating against the pointer (see ``WindowLiveResizeReporter``).
@@ -346,7 +346,10 @@ public struct ReaderWindow: View {
     @ViewBuilder
     private var readerTopChrome: some View {
         if !state.focusReadingMode {
-            TabStrip(state: state)
+            HStack(spacing: 0) {
+                ReaderMainMenu(state: state)
+                TabStrip(state: state)
+            }
                 .padding(.leading, integratesTitlebar ? TabRowLayout.tabStripLeadingInset : 0)
                 .background(LyraReaderTheme.tabbarBg)
                 .background(ReaderChromeMarkerHost(kind: .tabStrip))
@@ -373,6 +376,7 @@ public struct ReaderWindow: View {
             .accessibilityHidden(state.effectivePageOverviewVisible)
             if state.effectivePageOverviewVisible, state.document != nil {
                 SidebarView(state: state, opener: opener, pageOverview: true)
+                    .padding(.top, showsMainToolbar ? ReaderChrome.secondaryToolbarHeightPt : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -380,11 +384,18 @@ public struct ReaderWindow: View {
         // participate in (or be centred by) the content's layout. Focus Mode removes the row
         // entirely: it is reader chrome, and its rows return with their state intact.
         .overlay(alignment: .top) {
-            if !state.focusReadingMode { secondaryToolbarLayer }
+            if showsMainToolbar && !state.focusReadingMode { secondaryToolbarLayer }
         }
     }
 
-    /// The horizontal split: sidebar, canvas, scroll lane, search results, drawers, inspectors.
+    // The outgoing sidebar can keep animating after its replacement
+    // viewport has mounted. Only accept geometry for the current layout.
+    private var ownsViewport: Bool {
+        guard let session = state.readerSession else { return true }
+        return showsMainToolbar ? !session.isSplit : session.isSplit
+    }
+
+    /// The horizontal split: sidebar, canvas, search results, drawers, inspectors.
     private var readerColumns: some View {
         HStack(spacing: 0) {
             // A sliding drawer, not a conditional: the panel keeps its content width
@@ -403,18 +414,22 @@ public struct ReaderWindow: View {
                 preservesHorizontalAnchor: state.effectiveContentEditInspectorVisible
                     || state.effectiveFillSignInspectorVisible,
                 onViewport: { size, canvasWidth in
+                    guard ownsViewport else { return }
                     state.setViewportSize(size, canvasWidth: canvasWidth, focusBorder: showsFocusBorder)
                 },
-                onHorizontalScroll: { state.setHorizontalViewportOrigin($0) }
+                onHorizontalScroll: { origin in
+                    guard ownsViewport else { return }
+                    state.setHorizontalViewportOrigin(origin)
+                }
             ) { canvas }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            // The scroll indicator is a real lane, not an overlay: the canvas viewport
-            // and the page column end before it, and the right panel starts after it.
-            if state.showsScrollIndicatorLane {
-                ScrollIndicator(state: state)
-                    .frame(width: ReaderChrome.scrollIndicatorLaneWidthPt)
-                    .background(LyraReaderTheme.canvasBg)
-                    .background(ReaderChromeMarkerHost(kind: .scrollIndicatorLane))
+            // Pin to the viewport so horizontal panning and opening a drawer
+            // never move the indicator off the visible page area.
+            .overlay(alignment: .trailing) {
+                if state.showsScrollIndicatorLane {
+                    ScrollIndicator(state: state)
+                        .background(ReaderChromeMarkerHost(kind: .scrollIndicatorLane))
+                }
             }
             if state.effectiveSearchSidebarVisible {
                 SearchResultSidebar(state: state).frame(width: ReaderChrome.sidebarTotalWidthPt)
@@ -422,26 +437,9 @@ public struct ReaderWindow: View {
             }
             if !suppressesAssistantDrawer { assistantDrawer }
             if state.performancePanelVisible { performanceDrawer }
-            // The two inspectors share the right-hand slot, so they also share the
-            // test seam that pins the panel's progress. The override applies only to
-            // the inspector that is actually visible: an editing-panel pin must not
-            // force the Fill & Sign inspector open (or the other way round).
-            ReaderEditingPanelTransition(
-                isVisible: state.effectiveContentEditInspectorVisible,
-                progressOverride: state.effectiveContentEditInspectorVisible
-                    ? state.transitionProgressOverride?.editingPanel : nil
-            ) {
-                ContentEditInspector(state: state)
+            if state.readerSession?.split?.mode != .document {
+                ReaderInspectorPanels(state: state)
             }
-            .background(ReaderChromeMarkerHost(kind: .editingInspectorSlot))
-            ReaderEditingPanelTransition(
-                isVisible: state.effectiveFillSignInspectorVisible,
-                progressOverride: state.effectiveFillSignInspectorVisible
-                    ? state.transitionProgressOverride?.editingPanel : nil
-            ) {
-                FillSignInspector(state: state)
-            }
-            .background(ReaderChromeMarkerHost(kind: .fillSignInspectorSlot))
         }
     }
 
@@ -710,7 +708,7 @@ public struct ReaderWindow: View {
                     .allowsHitTesting(false)
             }
             ReaderSecondaryToolbarTransition(
-                isVisible: secondaryToolbarVisible,
+                isVisible: state.secondaryToolbarVisible,
                 progressOverride: state.transitionProgressOverride?.row
             ) {
                 ReaderSecondaryToolbar(state: state, model: aiAssistant)
@@ -728,8 +726,8 @@ public struct ReaderWindow: View {
         .padding(.trailing, secondaryToolbarTrailingInset)
         // Include the slot marker and leading spacer in the hit gate: neither the row's
         // native scroll host nor its closing animation may leave a transparent hit surface.
-        .allowsHitTesting(secondaryToolbarVisible || state.transitionProgressOverride?.row != nil)
-        .animation(secondaryRowAnimation, value: secondaryToolbarVisible)
+        .allowsHitTesting(state.secondaryToolbarVisible || state.transitionProgressOverride?.row != nil)
+        .animation(secondaryRowAnimation, value: state.secondaryToolbarVisible)
         .animation(sidebarAnimation, value: state.sidebarVisible)
         .animation(sidebarAnimation, value: state.searchSidebarVisible)
         .animation(panelAnimation, value: state.rightPanelVisible)
@@ -756,13 +754,6 @@ public struct ReaderWindow: View {
     private var panelAnimation: Animation? {
         if state.transitionProgressOverride != nil { return nil }
         return isLiveResizing ? nil : ReaderMotion.panelAnimation
-    }
-
-    /// One row slot, selected exactly like the old `if pageOverviewVisible … else if
-    /// annotationToolsVisible` chain: page overview wins and the two can never be shown twice.
-    private var secondaryToolbarVisible: Bool {
-        state.pageOverviewVisible || state.annotationToolsVisible || state.contentEditEnabled
-            || state.fillAndSignVisible || state.exportVisible || state.aiToolsVisible
     }
 
     /// The row's leading inset: the sidebar's *animated* width, not its settled width.
@@ -1209,5 +1200,35 @@ struct FileDropOverlay: View {
             .padding(40)
         }
         .allowsHitTesting(false)
+    }
+}
+
+/// The two-document split mounts this slot once at the window's trailing edge.
+struct ReaderInspectorPanels: View {
+    @ObservedObject var state: AppState
+
+    var body: some View {
+        HStack(spacing: 0) {
+            // The two inspectors share the right-hand slot, so they also share the
+            // test seam that pins the panel's progress. The override applies only to
+            // the inspector that is actually visible: an editing-panel pin must not
+            // force the Fill & Sign inspector open (or the other way round).
+            ReaderEditingPanelTransition(
+                isVisible: state.effectiveContentEditInspectorVisible,
+                progressOverride: state.effectiveContentEditInspectorVisible
+                    ? state.transitionProgressOverride?.editingPanel : nil
+            ) {
+                ContentEditInspector(state: state)
+            }
+            .background(ReaderChromeMarkerHost(kind: .editingInspectorSlot))
+            ReaderEditingPanelTransition(
+                isVisible: state.effectiveFillSignInspectorVisible,
+                progressOverride: state.effectiveFillSignInspectorVisible
+                    ? state.transitionProgressOverride?.editingPanel : nil
+            ) {
+                FillSignInspector(state: state)
+            }
+            .background(ReaderChromeMarkerHost(kind: .fillSignInspectorSlot))
+        }
     }
 }

@@ -65,11 +65,15 @@ extension ReaderSession {
     }
 
     // Handle Find before AppKit's standard Find submenu or the field editor.
-    // Only intercept plain Command shortcuts dispatched to this reader window.
+    // Keep the Lyra split shortcut available even while the sidebar is closed.
     func consumeReaderKey(_ event: NSEvent, pasteboard: NSPasteboard = .general) -> Bool {
         guard event.type == .keyDown, let window, event.window === window,
               window.attachedSheet == nil else { return false }
         let modifiers = event.modifierFlags.intersection([.shift, .control, .option, .command])
+        if modifiers == [.option, .command], event.charactersIgnoringModifiers == "\\", canSplitWithLyra {
+            if !event.isARepeat { splitWithLyra() }
+            return true
+        }
         guard modifiers == .command else { return consumeReaderEscape(event) }
         let key = event.charactersIgnoringModifiers?.lowercased()
         switch key {

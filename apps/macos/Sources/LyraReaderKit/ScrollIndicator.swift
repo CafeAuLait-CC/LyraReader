@@ -92,23 +92,11 @@ public struct ScrollIndicatorGeometry: Equatable, Sendable {
 struct ScrollIndicator: View {
     @ObservedObject var state: AppState
 
-    /// Thumb width in points.
-    private let width: CGFloat = 9
-    /// The hit-testable lane: the thumb plus room to aim at a 9 pt bar. It is real layout
-    /// (`ReaderChrome.scrollIndicatorLaneWidthPt`), not an overlay, so the page column ends
-    /// before it and the right-hand panel starts after it.
+    /// Keep the resting thumb inside the usual page margin. Hovering or
+    /// dragging expands it inwards without moving the outside edge.
     private var laneWidth: CGFloat { ReaderChrome.scrollIndicatorLaneWidthPt }
-    /// Distance from the lane's trailing edge to the thumb.
-    private var trailingInset: CGFloat { (laneWidth - width) / 2 }
-
-    /// The drag in flight, if any. Cleared when the document changes, so a cancelled gesture
-    /// cannot leave the next press thinking it is a continuation.
-    @State private var drag: DragSession?
-
-    private struct DragSession {
-        let isThumb: Bool
-        let grabOffset: CGFloat
-    }
+    private let trailingInset: CGFloat = 2
+    private var width: CGFloat { state.isDraggingScrollIndicator || state.isScrollIndicatorHovered ? 9 : 6 }
 
     var body: some View {
         GeometryReader { proxy in
@@ -117,21 +105,15 @@ struct ScrollIndicator: View {
                 viewportFraction: state.viewportFraction
             )
             ZStack(alignment: .topTrailing) {
-                // One gesture for the whole lane: the first event decides whether the press landed
-                // on the thumb (drag it) or on the track (page toward the click). A single hit
-                // area means no invisible sibling can cover the track, as the old separate thumb
-                // gesture could.
-                Color.clear
+                ScrollIndicatorInput(state: state)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
                     .onHover { state.setScrollIndicatorHovered($0) }
-                    .gesture(laneGesture(geometry: geometry))
 
                 Capsule()
                     .fill(active ? LyraReaderTheme.scrollThumbHover : LyraReaderTheme.scrollThumb)
                     .frame(width: width, height: geometry.thumbHeight)
                     .padding(.trailing, trailingInset)
-                    // Visual only: the gesture above owns the hit area, so the thumb's position
+                    // Visual only: the native view owns the hit area, so the thumb's position
                     // can be animated without moving where the mouse grabs.
                     .offset(y: geometry.thumbTop(forFraction: state.scrollFraction))
                     .animation(
@@ -149,58 +131,65 @@ struct ScrollIndicator: View {
         // Interaction is the document's fact, not the fade's: a scrollable document is grabbable
         // even while the capsule is transparent, and a document that fits is not grabbable at all.
         .allowsHitTesting(state.scrollIndicatorIsInteractive)
-        .onChange(of: state.document?.id) { _, _ in drag = nil }
     }
 
     private var active: Bool {
         state.isScrolling || state.isDraggingScrollIndicator
     }
+}
 
-    private func laneGesture(geometry: ScrollIndicatorGeometry) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .local)
-            .onChanged { value in
-                guard geometry.isScrollable else { return }
-                if drag == nil {
-                    let fraction = state.scrollFraction
-                    if geometry.hitsThumb(pointerY: value.startLocation.y, at: fraction) {
-                        drag = DragSession(
-                            isThumb: true,
-                            grabOffset: geometry.grabOffset(
-                                pointerY: value.startLocation.y, at: fraction
-                            )
-                        )
-                        state.beginScrollIndicatorDrag()
-                    } else {
-                        drag = DragSession(isThumb: false, grabOffset: 0)
-                        // A press on the track pages one screen toward the click, the platform
-                        // convention: it is reversible, never skips content the way a teleport
-                        // would, and repeated clicks keep moving. Page Down is the same
-                        // destination, so it goes through the same entry point
-                        // (`AppState.scrollByKeyboardStep`), which owns the short glide and the
-                        // tile/prefetch rebuild. A thumb drag is different: it is continuous
-                        // input, so it uses `AppState.scroll(toFraction:)`, the immediate path
-                        // that cancels any glide and rebuilds the band at the pointer's fraction.
-                        let direction = geometry.trackPageDirection(
-                            pointerY: value.startLocation.y, at: fraction
-                        )
-                        if direction != 0 {
-                            state.scrollByKeyboardStep(CGFloat(direction) * geometry.trackHeight * 0.9)
-                        }
-                    }
-                }
-                // While the thumb is held the capsule follows the pointer with the animation
-                // switched off, and the document is set to the same fraction on every event.
-                if let drag, drag.isThumb {
-                    state.scroll(toFraction: geometry.fraction(
-                        draggingTo: value.location.y, grabOffset: drag.grabOffset
-                    ))
-                }
+/// Keep pointer capture on the thumb when a drag crosses the split divider.
+/// Forward wheel events to this pane's canvas so the overlay has no dead strip.
+private struct ScrollIndicatorInput: NSViewRepresentable {
+    let state: AppState
+
+    func makeNSView(context: Context) -> Lane { Lane() }
+    func updateNSView(_ view: Lane, context: Context) { view.state = state }
+
+    final class Lane: NSView {
+        weak var state: AppState?
+        private var grabOffset: CGFloat?
+        private var documentID: UUID?
+
+        override var isFlipped: Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            state?.scrollIndicatorIsInteractive == true ? super.hitTest(point) : nil
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let state, state.scrollIndicatorIsInteractive else { return }
+            let geometry = ScrollIndicatorGeometry(trackHeight: bounds.height, viewportFraction: state.viewportFraction)
+            let y = convert(event.locationInWindow, from: nil).y
+            let fraction = state.scrollFraction
+            if geometry.hitsThumb(pointerY: y, at: fraction) {
+                documentID = state.document?.id
+                grabOffset = geometry.grabOffset(pointerY: y, at: fraction)
+                state.beginScrollIndicatorDrag()
+            } else {
+                let direction = geometry.trackPageDirection(pointerY: y, at: fraction)
+                state.scrollByKeyboardStep(CGFloat(direction) * geometry.trackHeight * 0.9)
             }
-            .onEnded { _ in
-                if let drag, drag.isThumb {
-                    state.endScrollIndicatorDrag()
-                }
-                drag = nil
-            }
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let state, let grabOffset, state.document?.id == documentID,
+                  state.isDraggingScrollIndicator else { return }
+            let geometry = ScrollIndicatorGeometry(trackHeight: bounds.height, viewportFraction: state.viewportFraction)
+            let y = convert(event.locationInWindow, from: nil).y
+            state.scroll(toFraction: geometry.fraction(draggingTo: y, grabOffset: grabOffset))
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            if grabOffset != nil { state?.endScrollIndicatorDrag() }
+            grabOffset = nil
+            documentID = nil
+        }
+
+        override func scrollWheel(with event: NSEvent) {
+            state?.attachedCanvas?.scrollWheel(with: event)
+        }
     }
 }

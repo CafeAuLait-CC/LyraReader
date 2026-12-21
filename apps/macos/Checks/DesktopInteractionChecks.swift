@@ -26,6 +26,7 @@ extension ReaderChecks {
     /// list becomes tabs, a refused file changes nothing and says why, and the sidebar's drop
     /// routes through the registry rather than through pixels.
     @MainActor static func desktopInteractionChecks(a: URL, b: URL, linkFixture: URL) async throws {
+        try await recentSubmenuChecks()
         try await tabContextMenuChecks(fixture: b)
         try await canvasContextMenuChecks(a: a)
         try await annotationClipboardChecks(fixture: b)
@@ -33,6 +34,53 @@ extension ReaderChecks {
         try await thumbnailContextMenuChecks(b: b)
         try await sidebarNewWindowDropChecks(a: a, b: b)
         try await existingDropHardeningChecks(a: a, b: b)
+    }
+
+    @MainActor private static func recentSubmenuChecks() async throws {
+        _ = NSApplication.shared
+        let presenter = LyraReaderMenuPresenter.shared
+        let screen = NSScreen.main!.visibleFrame
+        let window = NSWindow(contentRect: NSRect(x: screen.minX + 20, y: screen.midY, width: 300, height: 100),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        let owner = NSView()
+        window.contentView = owner
+        window.orderFront(nil)
+        defer { presenter.dismiss(owner: owner); window.orderOut(nil) }
+        var opened = false
+        let files = [LyraReaderMenuItem("Paper.pdf", icon: "doc") { opened = true }]
+        let items = [LyraReaderMenuItem("Open File…", icon: "folder") {},
+                     LyraReaderMenuItem("Open Recent", icon: "clock", submenu: files)]
+        require(!LyraReaderMenuItem("Open Recent", icon: "clock", submenu: []).enabled,
+                "an empty recent list disables the submenu")
+        presenter.show(items: items, below: window.frame, in: window, owner: owner, leading: true, dismiss: {})
+        guard let menu = window.childWindows?.first else { fail("main menu did not open") }
+        let frame = menu.frame
+        func click(_ panel: NSWindow, y: CGFloat) {
+            for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp] {
+                let event = NSEvent.mouseEvent(with: type, location: NSPoint(x: 50, y: panel.frame.height - y),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+                NSApp.sendEvent(event)
+            }
+        }
+        menu.contentView?.layoutSubtreeIfNeeded()
+        await Task.yield()
+        click(menu, y: 52)
+        try await eventually("Open Recent presents a child panel") { menu.childWindows?.first?.isVisible == true }
+        guard let child = menu.childWindows?.first else { fail("recent menu missing") }
+        require(menu.isVisible && menu.frame == frame && child.frame.minX >= frame.maxX
+                && abs(child.frame.maxY - (frame.maxY - 32)) < 1,
+                "the main menu stays open and the first file aligns with Open Recent")
+        let edge = NSRect(x: screen.maxX - 170, y: screen.minY + 10, width: 160, height: 100)
+        let flipped = LyraReaderMenuPresenter.submenuFrame(parent: edge, rowTop: 37, visible: screen,
+                                                          size: NSSize(width: 300, height: 490))
+        require(flipped.maxX <= edge.minX && screen.contains(flipped),
+                "the submenu opens left and stays visible at the lower right corner")
+        child.contentView?.layoutSubtreeIfNeeded()
+        click(child, y: 20)
+        try await eventually("a file click runs its action and closes both menus") {
+            opened && !menu.isVisible && !child.isVisible
+        }
     }
 
     @MainActor private static func tabContextMenuChecks(fixture: URL) async throws {
@@ -48,10 +96,60 @@ extension ReaderChecks {
         require(state.openDocuments(urls) == 4, "tab menu fixtures open")
         let ids = state.tabs.map(\.id)
         var revealed: URL?
+        let renameSource = directory.appendingPathComponent("Source.PDF")
+        try FileManager.default.copyItem(at: fixture, to: renameSource)
+        let rename = AppState(engine: try RustEngine())
+        require(rename.newTab(url: renameSource), "rename fixture opens")
+        let renameID = rename.tabs[0].id
+        let renamed = directory.appendingPathComponent("New Name.PDF")
+        let bytes = try Data(contentsOf: renameSource)
+        try Data("existing".utf8).write(to: renamed)
+        for invalid in ["New Name", "../escape", "", ".hidden", "folder/file"] {
+            do {
+                try rename.renameTab(id: renameID, source: renameSource, name: invalid)
+                fail("invalid or conflicting name accepted")
+            } catch {}
+        }
+        let untouched = try Data(contentsOf: renamed)
+        require(untouched == Data("existing".utf8) && rename.document?.url == renameSource,
+                "rename never overwrites an existing file or changes the active URL on failure")
+        try FileManager.default.removeItem(at: renamed)
+        let cacheEntry = "document-knowledge-v1.json"
+        let cacheData = Data("{}".utf8)
+        try cacheData.write(to: DocumentEditCache.directory(for: renameSource).appendingPathComponent(cacheEntry))
+        rename.zoomToPreset(125)
+        try rename.renameTab(id: renameID, source: renameSource, name: "New Name.pdf")
+        let moved = try Data(contentsOf: renamed)
+        let savedData = try Data(contentsOf: DocumentEditCache.directory(for: renamed).appendingPathComponent(cacheEntry))
+        require(savedData == cacheData, "rename carries reading data to the new document identity")
+        require(moved == bytes && !FileManager.default.fileExists(atPath: renameSource.path),
+                "rename moves the original bytes, preserving the extension")
+        require(rename.activeTabID == renameID && rename.tabs[0].url == renamed
+                && rename.document?.url == renamed && rename.zoomPercent == 125,
+                "rename keeps the tab and binds the engine to the new name")
+        require(rename.newTab(url: urls[0]), "switch away after renaming")
+        rename.selectTab(0)
+        require(rename.activeTabID == renameID && rename.document?.url == renamed,
+                "the renamed tab can be reactivated")
         let menu = TabContextMenu.items(state: state, id: ids[1]) { revealed = $0 }
+        let excluded = ["Rename", "Rename…", "Print…", "Copy BibTeX", "Export BibTeX…", "Move to New Window", "Move to Window",
+                        "Reload from Disk…", "Split with Lyra", "Split with Document…"]
+        let more = menu.first { $0.title == "More" }?.submenu ?? []
+        let commands = ["Save", "Save As…", "Save as Flattened…", "Reduce File Size…", "Export Annotations…"]
+        require(menu.filter { !$0.isSeparator }.suffix(3).map(\.title) == ["More", "Close Tab", "Close Other Tabs"],
+                "More precedes the close commands")
+        require(more.filter { !$0.isSeparator }.prefix(commands.count).map(\.title) == commands
+                && !menu.contains { commands.contains($0.title) },
+                "file commands appear only inside More in their original order")
+        require(!(menu + more).contains(where: { excluded.contains($0.title) }), "tab menu omits redundant commands")
         menu.first { $0.title == "Show in Finder" }?.action()
         require(revealed == urls[1] && state.activeTabID == ids[3],
                 "Show in Finder targets the background tab without selecting it")
+        menu.first { $0.title == "Document Information…" }?.action()
+        require(state.showDocumentInformation && state.activeTabID == ids[1],
+                "document information uses the clicked tab")
+        state.showDocumentInformation = false
+        state.selectTab(3)
         state.closeTab(0)
         menu.first { $0.title == "Close Tab" }?.action()
         require(state.tabs.map(\.id) == Array(ids.suffix(2)) && state.activeTabID == ids[3],

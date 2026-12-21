@@ -428,7 +428,7 @@ extension ReaderChecks {
       guard let clip = view.enclosingScrollView?.contentView else { return false }
       let inspectorWidth = state.contentEditInspectorVisible
         ? ReaderEditingPanelTransition<ContentEditInspector>.width : 0
-      let expected = host.bounds.width - ReaderChrome.scrollIndicatorLaneWidthPt - inspectorWidth
+      let expected = host.bounds.width - inspectorWidth
       // The viewport is reported asynchronously. At low DPI the paragraph is centered, so
       // calculating a click before that report produces a stale X coordinate on CI.
       return abs(clip.bounds.width - expected) < 0.5
@@ -485,7 +485,7 @@ extension ReaderChecks {
             "hosted caret editing opens the text inspector")
     try await eventually("the caret's inspector finishes changing the canvas width") {
       host.layoutSubtreeIfNeeded()
-      let expectedWidth = host.bounds.width - ReaderChrome.scrollIndicatorLaneWidthPt
+      let expectedWidth = host.bounds.width
         - ReaderEditingPanelTransition<ContentEditInspector>.width
       return abs(state.canvasViewportWidthPt - expectedWidth) < 0.5
     }

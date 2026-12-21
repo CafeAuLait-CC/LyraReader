@@ -167,8 +167,10 @@ public struct PageOperationCommand: Identifiable, Equatable, Sendable {
     public func isEnabled(_ state: AppState) -> Bool {
         switch action {
         case .rotateClockwise, .rotateAnticlockwise, .insertBlankPageAfter:
-            return state.canPageEdit
-        case .extractSelectedPages, .appendPagesFromPDFs, .splitPages:
+            return state.canEditPageTarget
+        case .extractSelectedPages:
+            return state.canExtractPageTarget
+        case .appendPagesFromPDFs, .splitPages:
             return state.canPageOperations
         }
     }

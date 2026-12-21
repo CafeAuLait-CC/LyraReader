@@ -734,6 +734,7 @@ final class ContentEditorView: NSView, NSTextViewDelegate {
     if origin != nil { cancelDrag() }
     let delta = wheelMotion.delta(scrollingDeltaY: event.scrollingDeltaY,
       precise: event.hasPreciseScrollingDeltas, timestamp: event.timestamp)
+    if state.handlePagedScroll(event, delta: delta) { return }
     if event.hasPreciseScrollingDeltas {
       state.scroll(byScreenPoints: delta)
     } else {

@@ -60,10 +60,6 @@ private final class RightPanelHarness {
 
     var liveCanvas: MetalCanvasView? { findCanvas(in: host) }
 
-    private var laneWidth: CGFloat {
-        state.document == nil ? 0 : ReaderChrome.scrollIndicatorLaneWidthPt
-    }
-
     /// The panel's whole footprint (handle + separator + content), measured from the real
     /// AppKit frames. Zero when it is closed.
     var panelTotalWidth: CGFloat {
@@ -599,20 +595,19 @@ extension ReaderChecks {
         })
         let expectedCanvas = harness.host.bounds.width
             - ReaderChrome.sidebarTotalWidthPt
-            - ReaderChrome.scrollIndicatorLaneWidthPt
             - harness.panelTotalWidth
         require(abs(harness.canvasRect.width - expectedCanvas) < 0.5,
                 "both panels open: canvas width \(harness.canvasRect.width) pt = window "
                     + "\(harness.host.bounds.width) - sidebar \(ReaderChrome.sidebarTotalWidthPt) "
-                    + "- indicator \(ReaderChrome.scrollIndicatorLaneWidthPt) - panel \(harness.panelTotalWidth) pt")
+                    + "- panel \(harness.panelTotalWidth) pt")
         require(abs(state.canvasViewportWidthPt - expectedCanvas) < 0.5,
                 "the canvas viewport equals the same number (\(state.canvasViewportWidthPt) pt)")
         require(harness.canvasRect.minX >= ReaderChrome.sidebarTotalWidthPt - 0.5,
                 "the canvas starts after the left sidebar (x=\(harness.canvasRect.minX) pt)")
-        require(abs(harness.canvasRect.maxX + ReaderChrome.scrollIndicatorLaneWidthPt
+        require(abs(harness.canvasRect.maxX
                     + harness.panelTotalWidth
                     - harness.host.bounds.width) < 0.5,
-                "the scroll lane separates the document viewport from the right panel")
+                "the document viewport ends flush against the right panel")
         require(abs(harness.panelTotalWidth
                     - ReaderSidePanelMetrics.totalWidth(contentWidth: state.rightPanelWidthPt)) < 0.5,
                 "the two panels coexist without either changing the other's width")
@@ -626,7 +621,6 @@ extension ReaderChecks {
         })
         var expectedResizedCanvas = harness.host.bounds.width
             - ReaderChrome.sidebarTotalWidthPt
-            - ReaderChrome.scrollIndicatorLaneWidthPt
             - harness.panelTotalWidth
         require(abs(harness.canvasRect.width - expectedResizedCanvas) < 0.5,
                 "the canvas follows the minimum width (\(harness.canvasRect.width) pt)")
@@ -647,7 +641,6 @@ extension ReaderChecks {
         })
         expectedResizedCanvas = harness.host.bounds.width
             - ReaderChrome.sidebarTotalWidthPt
-            - ReaderChrome.scrollIndicatorLaneWidthPt
             - harness.panelTotalWidth
         require(abs(harness.canvasRect.width - expectedResizedCanvas) < 0.5,
                 "the canvas follows the maximum width (\(harness.canvasRect.width) pt)")

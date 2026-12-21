@@ -99,6 +99,12 @@ struct AIReadingSidebar: View {
             Image(systemName: navigation.selectedTab.icon).foregroundStyle(LyraReaderTheme.accent)
             Text(aiReadingLabel(navigation.selectedTab.title)).font(.system(size: 14, weight: .semibold))
             Spacer()
+            if showsCloseButton, let session = state.readerSession, session.canSplitWithLyra {
+                Button { session.splitWithLyra() } label: {
+                    Image(systemName: "rectangle.split.2x1").frame(width: 24, height: 28)
+                }
+                .help("Move to Split View").accessibilityLabel("Move to Split View")
+            }
             if showsCloseButton {
                 Button { state.toggleRightPanel() } label: { Image(systemName: "xmark") }.accessibilityLabel(aiReadingLabel("Close AI assistant"))
             }
