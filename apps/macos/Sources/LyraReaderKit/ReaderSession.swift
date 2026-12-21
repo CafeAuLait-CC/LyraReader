@@ -558,6 +558,13 @@ private final class ReaderWindowCloseDelegate: NSObject, NSWindowDelegate {
         self.session = session
         self.previous = previous
     }
+    func windowWillResize(_ sender: NSWindow, to frameSize: NSSize) -> NSSize {
+        var size = previous?.windowWillResize?(sender, to: frameSize) ?? frameSize
+        if let sizer = session?.state.focusWindowSizer, sizer.window === sender {
+            size.width = sizer.constrainedDragWidth(size.width)
+        }
+        return size
+    }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         if let session {
             for state in session.windowCloseStates {

@@ -127,7 +127,7 @@ public struct ReaderWindow: View {
         _aiAssistant = StateObject(wrappedValue: aiAssistant ?? AIAssistantModel())
     }
 
-    public var body: some View {
+    private var readerLayout: some View {
         VStack(spacing: 0) {
             if showsMainToolbar { readerTopChrome }
             readerContent
@@ -150,7 +150,18 @@ public struct ReaderWindow: View {
                 }
             }
         }
-        .frame(minWidth: minimumContentWidth, minHeight: showsMainToolbar ? 600 : 0)
+        .frame(minWidth: showsMainToolbar && state.focusReadingMode
+               ? FocusWindowLayout.minimumWidth : minimumContentWidth,
+               minHeight: showsMainToolbar ? (state.focusReadingMode ? FocusWindowLayout.minimumHeight : 600) : 0)
+        .background {
+            if showsMainToolbar {
+                FocusWindowSizing(state: state, bordered: showsFocusBorder)
+            }
+        }
+    }
+
+    public var body: some View {
+        readerLayout
         .background(LyraReaderTheme.windowBg)
         .background(WindowLiveResizeReporter { isLiveResizing = $0 })
         .background {
@@ -404,6 +415,8 @@ public struct ReaderWindow: View {
             .accessibilityHidden(!state.effectiveSidebarVisible)
             HorizontalDocumentViewport(
                 contentWidth: state.contentWidthPt * state.zoomFactor,
+                liveWidth: showsMainToolbar && state.focusReadingMode
+                    ? { state.contentWidthPt * state.zoomFactor } : nil,
                 preservesHorizontalAnchor: state.effectiveContentEditInspectorVisible
                     || state.effectiveFillSignInspectorVisible,
                 onViewport: { size, canvasWidth in
@@ -531,9 +544,12 @@ public struct ReaderWindow: View {
                 // fallback when macOS Accessibility zoom has taken Ctrl over. Pinch works in
                 // either case because it is not a scroll gesture at all.
                 onZoomScroll: { delta, anchorViewY in
+                    if state.focusWindowSizer?.enqueue(delta * AppState.zoomPercentPerScrollPoint,
+                                                       anchor: anchorViewY) == true { return }
                     state.zoomByScroll(delta: delta, anchorViewY: anchorViewY)
                 },
                 onMagnify: { magnification, anchorViewY in
+                    if state.focusWindowSizer?.enqueue(magnification * 100, anchor: anchorViewY) == true { return }
                     state.zoomByPinch(magnification, anchorViewY: anchorViewY)
                 },
                 onPointerDown: { point in state.beginSelection(at: point) },
