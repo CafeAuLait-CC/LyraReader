@@ -3382,6 +3382,23 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         var currentHitIndex: Int?
         var searchError: String?
         var tileCache: TileCache
+
+        // No inactive page is pinned. Keep the nearest previews and evict stale
+        // tiles first. Canvas lists also own pixels, and are rebuilt on activation.
+        mutating func resizeInactiveCache(to bytes: Int) {
+            guard tileCache.budgetBytes != bytes else { return }
+            tileCache.setBudget(bytes)
+            var reserved = pagePreviews.values.reduce(0) { $0 + $1.bgra.count }
+            guard tileCache.usedBytes + reserved > bytes else { return }
+            canvasTiles.removeAll()
+            canvasPages.removeAll()
+            let center = currentPage - 1
+            for page in pagePreviews.keys.sorted(by: { abs($0 - center) > abs($1 - center) }) where reserved > bytes {
+                reserved -= pagePreviews.removeValue(forKey: page)?.bgra.count ?? 0
+                pagePreviewScales.removeValue(forKey: page)
+            }
+            tileCache.trimInactive(reservedBytes: reserved)
+        }
         /// Where the lifetime cache peak stood when this document opened; the panel's peak is
         /// measured from here, and it travels with the tab like the counters below.
         var tileCachePeakBaseline: Int
@@ -3659,7 +3676,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         defaults: UserDefaults = .standard
     ) {
-        let bytes = Self.configuredTileCacheBudgetBytes(environment: environment, defaults: defaults)
+        applyCacheBudget(Self.configuredTileCacheBudgetBytes(environment: environment, defaults: defaults))
+    }
+
+    func applyCacheBudget(_ bytes: Int) {
+        for id in retainedTabs.keys {
+            retainedTabs[id]?.state.resizeInactiveCache(to: bytes)
+        }
         guard bytes != tileCache.budgetBytes else { return }
         tileCache.setBudget(bytes)
         reloadVisiblePages()
@@ -16150,7 +16173,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         searchHits = state.searchHits
         currentHitIndex = state.currentHitIndex
         searchError = state.searchError
+        // A snapshot transferred from another pane must not restore its old setting.
+        let liveBudget = tileCache.budgetBytes
         tileCache = state.tileCache
+        tileCache.setBudget(liveBudget)
         tileCachePeakBaseline = state.tileCachePeakBaseline
         tileRequestCount = state.tileRequestCount
         tileRasterCount = state.tileRasterCount

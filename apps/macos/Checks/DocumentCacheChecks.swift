@@ -78,10 +78,14 @@ extension ReaderChecks {
             shapeRect: CGRect(x: 40, y: 60, width: 30, height: 30)), "the first tab gains a pending mark")
         require(tracked.newTab(url: otherTab) && tracked.tabHasUnsavedChanges(0),
                 "the inactive tab retains its pending-change indicator")
+        tracked.applyCacheBudgetSetting(environment: ["LYRA_READER_CACHE_BUDGET_MB": "16"])
         tracked.selectTab(0)
+        require(tracked.tileCacheBudgetBytes == 16 * 1024 * 1024, "an inactive tab adopts a smaller budget")
         tracked.undo()
         require(!tracked.tabHasUnsavedChanges(0), "returning to a tab retains its saved baseline for Undo")
+        tracked.applyCacheBudgetSetting(environment: ["LYRA_READER_CACHE_BUDGET_MB": "64"])
         tracked.selectTab(1)
+        require(tracked.tileCacheBudgetBytes == 64 * 1024 * 1024, "a restored tab keeps the increased budget")
         require(!tracked.tabHasUnsavedChanges(0), "the now-clean inactive tab stays clean")
 
         let source = try fixture("paper.pdf")
