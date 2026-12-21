@@ -278,6 +278,30 @@ import LyraReaderBindings
         "region-conversations-v1.json",
     ]
 
+    /// A previously used filename can have its own drafts, even when no PDF remains.
+    /// Refuse conflicts and allow the caller to roll back the filesystem rename.
+    static func copyForRename(from source: URL, to destination: URL) throws {
+        guard source != destination else { return }
+        let manager = FileManager.default
+        let files = carriedFileNames + ["session.json"]
+        for name in files {
+            let old = source.appendingPathComponent(name)
+            let new = destination.appendingPathComponent(name)
+            if manager.fileExists(atPath: new.path), !manager.contentsEqual(atPath: old.path, andPath: new.path) {
+                throw NSError(domain: "LyraReader.Rename", code: 2, userInfo: [
+                    NSLocalizedDescriptionKey: "This name has different saved reading data. Choose another name."
+                ])
+            }
+        }
+        for name in carriedFileNames {
+            let old = source.appendingPathComponent(name)
+            let new = destination.appendingPathComponent(name)
+            if manager.fileExists(atPath: old.path), !manager.fileExists(atPath: new.path) {
+                try manager.copyItem(at: old, to: new)
+            }
+        }
+    }
+
     /// Copy the persistent files from the previous identity's directory into the new one.
     ///
     /// Called by the shell immediately after an in-place write changed the bytes. Never

@@ -8,6 +8,7 @@ public struct TabDropTarget {
     public let state: AppState
     /// The gap in the target window's order, in `0...target.tabs.count`.
     public let insertionIndex: Int
+    var visibleGap: Int?
 
     public init(state: AppState, insertionIndex: Int) {
         self.state = state
@@ -55,9 +56,8 @@ public final class TabDragCoordinator: ObservableObject {
     /// reports success, so a refused move never closes the window that still owns its tab.
     public var closeEmptiedSource: ((AppState) -> Void)?
 
-    /// The strip the pointer is over while a drag is in flight, unless it is the source strip
-    /// (the source draws its own local insertion indicator). Published so the target strip can
-    /// show the same indicator before the drop.
+    /// A shared strip also publishes local drops because its visual gaps differ from each
+    /// document's tab indices. A regular strip draws its own local indicator.
     @Published public private(set) var hover: TabDropTarget?
 
     /// Incremented when Escape cancels the drag. Tab strips clear their source placeholder
@@ -70,9 +70,13 @@ public final class TabDragCoordinator: ObservableObject {
     private struct Zone {
         weak var state: AppState?
         weak var view: NSView?
+        var tabOriginX: CGFloat
         var tabWidth: CGFloat
         var tabCount: Int
         var spacing: CGFloat
+        // Each pane registers the same row. A nil slot belongs to its neighbour.
+        var slots: [Int?]?
+        var acceptsTrailingSpace: Bool
     }
 
     private var zones: [ObjectIdentifier: Zone] = [:]
@@ -87,25 +91,32 @@ public final class TabDragCoordinator: ObservableObject {
     // MARK: - Drop zones
 
     /// Registers (or updates) a window's tab strip. `view` is a zero-effect reporter whose bounds
-    /// are the strip's content rectangle, so its frame follows horizontal scrolling and window
-    /// moves without the coordinator knowing anything about SwiftUI layout.
+    /// cover the tab row, including the draggable space beyond the new-tab button.
     public func registerDropZone(
         for state: AppState,
         view: NSView,
         tabWidth: CGFloat,
         tabCount: Int,
-        spacing: CGFloat = TabRowLayout.tabSpacing
+        tabOriginX: CGFloat = 0,
+        spacing: CGFloat = TabRowLayout.tabSpacing,
+        slots: [Int?]? = nil,
+        acceptsTrailingSpace: Bool = true
     ) {
         zones[ObjectIdentifier(state)] = Zone(
             state: state,
             view: view,
+            tabOriginX: tabOriginX,
             tabWidth: tabWidth,
             tabCount: tabCount,
-            spacing: spacing
+            spacing: spacing,
+            slots: slots,
+            acceptsTrailingSpace: acceptsTrailingSpace
         )
     }
 
-    public func unregisterDropZone(for state: AppState) {
+    public func unregisterDropZone(for state: AppState, view: NSView? = nil) {
+        // A replacement strip may register before SwiftUI dismantles the previous one.
+        if let view, zones[ObjectIdentifier(state)]?.view !== view { return }
         zones.removeValue(forKey: ObjectIdentifier(state))
         if hover?.state === state { hover = nil }
     }
@@ -118,36 +129,45 @@ public final class TabDragCoordinator: ObservableObject {
             guard let state = zone.state, let view = zone.view, let window = view.window,
                   window.isVisible, !window.isMiniaturized, !view.isHiddenOrHasHiddenAncestor else { continue }
             let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
-            // The strip's reporting view spans the full (possibly scrolled) content, which can be
-            // wider than the viewport. Only the visible portion can accept a drop; keep the
-            // unclipped origin for insertion math after horizontal scrolling.
+            // Only the visible part of this pane's row may accept a drop.
             let visible = window.convertToScreen(view.convert(view.visibleRect, to: nil))
                 .intersection(rect).intersection(window.frame)
             guard !visible.isNull, visible.contains(point) else { continue }
             if let best, best.window.orderedIndex <= window.orderedIndex { continue }
-            let insertion = TabReorder.insertionIndex(
-                forX: point.x - rect.minX,
-                tabWidth: zone.tabWidth,
-                spacing: zone.spacing,
-                tabCount: zone.tabCount
-            )
-            best = (window, TabDropTarget(state: state, insertionIndex: insertion))
+            let x = max(0, point.x - rect.minX - zone.tabOriginX)
+            let gap = TabReorder.insertionIndex(forX: x, tabWidth: zone.tabWidth,
+                                                spacing: zone.spacing, tabCount: zone.slots?.count ?? zone.tabCount)
+            var insertion = gap
+            if let slots = zone.slots {
+                let index = Int(x / max(1, zone.tabWidth + zone.spacing))
+                if slots.indices.contains(index) {
+                    guard let local = slots[index] else { continue }
+                    insertion = local + (gap - index)
+                } else {
+                    guard zone.acceptsTrailingSpace else { continue }
+                    insertion = zone.tabCount
+                }
+            }
+            var target = TabDropTarget(state: state, insertionIndex: insertion)
+            if zone.slots != nil { target.visibleGap = gap }
+            best = (window, target)
         }
         return best?.target
     }
 
     /// Convert through the stable strip reporter, never through the moving preview/input view.
     func localLocation(atScreenPoint point: CGPoint, in state: AppState) -> CGPoint? {
-        guard let view = zones[ObjectIdentifier(state)]?.view, let window = view.window else { return nil }
+        guard let zone = zones[ObjectIdentifier(state)], let view = zone.view, let window = view.window else { return nil }
         let local = view.convert(window.convertPoint(fromScreen: point), from: nil)
-        return CGPoint(x: local.x - view.bounds.minX,
+        return CGPoint(x: local.x - view.bounds.minX - zone.tabOriginX,
                        y: view.isFlipped ? local.y - view.bounds.minY : view.bounds.maxY - local.y)
     }
 
     private func tabFrame(in state: AppState, index: Int) -> CGRect? {
         guard let zone = zones[ObjectIdentifier(state)], let view = zone.view, let window = view.window else { return nil }
         let strip = window.convertToScreen(view.convert(view.bounds, to: nil))
-        return CGRect(x: strip.minX + CGFloat(index) * (zone.tabWidth + zone.spacing),
+        let slot = zone.slots?.firstIndex(of: index) ?? index
+        return CGRect(x: strip.minX + zone.tabOriginX + CGFloat(slot) * (zone.tabWidth + zone.spacing),
                       y: strip.maxY - TabRowLayout.height, width: zone.tabWidth, height: TabRowLayout.height)
     }
 
@@ -197,16 +217,15 @@ public final class TabDragCoordinator: ObservableObject {
         removeMouseUpMonitor()
     }
 
-    /// Tracks the strip under the pointer for the target window's insertion indicator. The source
-    /// strip keeps its local `TabDragSession` indicator instead, so it is not published here.
+    /// Tracks the target strip and the visible gap under the pointer.
     public func updateHover(screenPoint: CGPoint, source: AppState) {
         guard isDragging, !isCancelled else {
             if hover != nil { hover = nil }
             return
         }
         let target = target(atScreenPoint: screenPoint)
-        let next = target?.state === source ? nil : target
-        if next?.state !== hover?.state || next?.insertionIndex != hover?.insertionIndex {
+        let next = target?.state === source && target?.visibleGap == nil ? nil : target
+        if next?.state !== hover?.state || next?.insertionIndex != hover?.insertionIndex || next?.visibleGap != hover?.visibleGap {
             hover = next
         }
     }
@@ -240,6 +259,7 @@ public final class TabDragCoordinator: ObservableObject {
 
         if let target = target(atScreenPoint: screenPoint) {
             if target.state === source {
+                let localInsertionIndex = target.visibleGap == nil ? localInsertionIndex : target.insertionIndex
                 let destination = TabReorder.destinationIndex(sourceIndex: sourceIndex,
                     insertionIndex: localInsertionIndex, tabCount: source.tabs.count) ?? sourceIndex
                 landing = tabFrame(in: source, index: destination)
@@ -254,6 +274,8 @@ public final class TabDragCoordinator: ObservableObject {
                 landing = tabFrame(in: target.state, index: target.insertionIndex)
                 returnToSource = false
                 closeEmptiedSourceIfNeeded(source)
+                target.state.activateTabPane()
+                zones[ObjectIdentifier(target.state)]?.view?.window?.makeKeyAndOrderFront(nil)
                 return .moved
             }
             return .refused(source.lastError ?? "The tab could not be moved to the other window.")
@@ -320,6 +342,9 @@ struct TabDropZoneReporter: NSViewRepresentable {
     let state: AppState
     let tabWidth: CGFloat
     let tabCount: Int
+    let tabOriginX: CGFloat
+    var slots: [Int?]? = nil
+    var acceptsTrailingSpace = true
 
     func makeNSView(context: Context) -> NSView {
         let view = ZoneView()
@@ -329,29 +354,29 @@ struct TabDropZoneReporter: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        (nsView as? ZoneView)?.appState = state
+        if let view = nsView as? ZoneView, view.appState !== state {
+            if let previous = view.appState {
+                TabDragCoordinator.shared.unregisterDropZone(for: previous, view: view)
+            }
+            view.appState = state
+        }
         register(nsView)
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: ()) {
         guard let view = nsView as? ZoneView, let state = view.appState else { return }
-        TabDragCoordinator.shared.unregisterDropZone(for: state)
+        TabDragCoordinator.shared.unregisterDropZone(for: state, view: view)
     }
 
     private func register(_ view: NSView) {
         TabDragCoordinator.shared.registerDropZone(
-            for: state, view: view, tabWidth: tabWidth, tabCount: tabCount)
+            for: state, view: view, tabWidth: tabWidth, tabCount: tabCount, tabOriginX: tabOriginX,
+            slots: slots, acceptsTrailingSpace: acceptsTrailingSpace)
     }
 
     final class ZoneView: NSView {
         weak var appState: AppState?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            guard window == nil, let appState else { return }
-            TabDragCoordinator.shared.unregisterDropZone(for: appState)
-        }
     }
 }

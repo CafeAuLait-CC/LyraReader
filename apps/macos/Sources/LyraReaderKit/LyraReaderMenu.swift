@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Commands shared by toolbar dropdowns and document context menus.
 struct LyraReaderMenuItem: Identifiable {
-    let id: String
+    var id: String
     let title: String
     let icon: String
     var nativeImage: NSImage? = nil
@@ -16,6 +16,7 @@ struct LyraReaderMenuItem: Identifiable {
     var color: Color? = nil
     var action: () -> Void = {}
     var isSeparator = false
+    var submenu: [LyraReaderMenuItem]?
 
     init(_ title: String, icon: String, shortcut: String? = nil, enabled: Bool = true,
          help: String? = nil, selected: Bool = false, color: Color? = nil,
@@ -23,6 +24,11 @@ struct LyraReaderMenuItem: Identifiable {
         id = title; self.title = title; self.icon = icon; self.shortcut = shortcut
         self.enabled = enabled; self.help = help; self.selected = selected
         self.color = color; self.action = action
+    }
+
+    init(_ title: String, icon: String, submenu: [LyraReaderMenuItem]) {
+        self.init(title, icon: icon, enabled: !submenu.isEmpty, action: {})
+        self.submenu = submenu
     }
 
     static func separator(_ id: String) -> Self {
@@ -35,6 +41,7 @@ struct LyraReaderMenuItem: Identifiable {
 struct LyraReaderMenu<Label: View>: View {
     let title: String
     let items: [LyraReaderMenuItem]
+    var leading = false
     @ViewBuilder let label: () -> Label
     @State private var presented = false
     @State private var placement = CGRect.zero
@@ -44,28 +51,58 @@ struct LyraReaderMenu<Label: View>: View {
             .lyraToolStyle(selected: presented)
             .help(title).accessibilityLabel(title)
             .accessibilityValue(presented ? "Expanded" : "Collapsed")
-            .background(LyraReaderMenuAnchor(presented: $presented, items: items, placement: placement))
+            .background(LyraReaderMenuAnchor(presented: $presented, items: items, placement: placement, leading: leading))
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { placement = $0 }
     }
 }
 
-private struct LyraReaderMenuContent: View {
+/// The parent panel keeps keyboard focus while its child is open. Both panels
+/// observe the same child selection so pointer and arrow keys can alternate.
+@MainActor private final class MenuSelection: ObservableObject {
     let items: [LyraReaderMenuItem]
+    let label: String
+    @Published var activeID: String?
+    var active: LyraReaderMenuItem? { items.first { $0.id == activeID } }
+
+    init(_ items: [LyraReaderMenuItem], label: String) {
+        self.items = items
+        self.label = label
+        activeID = items.first { $0.enabled && !$0.isSeparator }?.id
+    }
+
+    func move(_ direction: Int) {
+        let enabled = items.filter { $0.enabled && !$0.isSeparator }
+        guard !enabled.isEmpty else { return }
+        let current = enabled.firstIndex { $0.id == activeID } ?? 0
+        activeID = enabled[(current + direction + enabled.count) % enabled.count].id
+    }
+}
+
+private struct LyraReaderMenuContent: View {
+    @ObservedObject var selection: MenuSelection
     let dismiss: () -> Void
-    @State private var activeID: String?
+    let reveal: (String) -> Void
+    let presentChild: ((MenuSelection?, CGFloat) -> Void)?
+    @State private var child: MenuSelection?
+    @State private var rowTops: [String: CGFloat] = [:]
+    @State private var hoveredID: String?
+    private var items: [LyraReaderMenuItem] { selection.items }
     @FocusState private var keyboardFocused: Bool
 
-    private var hasCheckmarks: Bool { items.contains(where: \.selected) }
-
     static func width(for items: [LyraReaderMenuItem]) -> CGFloat {
-        let title = items.filter { !$0.isSeparator }.map {
-            ($0.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width
-        }.max() ?? 0
-        let shortcut = items.compactMap(\.shortcut).map {
-            ($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width
-        }.max() ?? 0
-        let checks: CGFloat = items.contains(where: \.selected) ? 20 : 0
-        return ceil(max(160, 10 + 16 + 18 + 16 + title + (shortcut > 0 ? shortcut + 8 : 0) + checks))
+        // A shortcut and a checkmark on different rows can share the trailing space.
+        var width: CGFloat = 160
+        for item in items where !item.isSeparator {
+            let title = (item.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width
+            var row = 10 + 16 + 18 + 16 + title
+            if let shortcut = item.shortcut {
+                row += 8 + (shortcut as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width
+            }
+            if item.submenu != nil { row += 16 }
+            if item.selected { row += 20 }
+            width = max(width, row)
+        }
+        return ceil(width)
     }
 
     static func height(for items: [LyraReaderMenuItem]) -> CGFloat {
@@ -88,55 +125,100 @@ private struct LyraReaderMenuContent: View {
                                 .font(.system(size: 14))
                                 .foregroundStyle(item.enabled ? (item.color ?? LyraReaderTheme.iconPrimary) : LyraReaderTheme.textDisabled)
                                 .frame(width: 18)
-                            Text(item.title).font(.system(size: 12))
+                            Text(item.title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 0)
+                            if item.submenu != nil {
+                                Image(systemName: "chevron.right").font(.system(size: 10, weight: .medium))
+                            }
                             if let shortcut = item.shortcut {
                                 Text(shortcut).font(.system(size: 11)).foregroundStyle(LyraReaderTheme.textTertiary)
                             }
-                            if hasCheckmarks {
+                            if item.selected {
                                 Image(systemName: "checkmark")
-                                    .opacity(item.selected ? 1 : 0).accessibilityHidden(true)
+                                    .accessibilityHidden(true)
                                     .font(.system(size: 10, weight: .semibold)).frame(width: 12)
                             }
                         }
                         .foregroundStyle(!item.enabled ? LyraReaderTheme.textDisabled :
-                            (activeID == item.id ? LyraReaderTheme.menuSelectedFg : LyraReaderTheme.textPrimary))
+                            (selection.activeID == item.id ? LyraReaderTheme.menuSelectedFg : LyraReaderTheme.textPrimary))
                         .padding(.horizontal, 8).frame(height: 30)
-                        .background(activeID == item.id && item.enabled ? LyraReaderTheme.menuSelectedBg : .clear,
+                        .background(selection.activeID == item.id && item.enabled ? LyraReaderTheme.menuSelectedBg : .clear,
                                     in: RoundedRectangle(cornerRadius: 5))
                         .contentShape(RoundedRectangle(cornerRadius: 5))
                     }
                     .buttonStyle(.plain).disabled(!item.enabled).focusable(false)
                     .help(item.help ?? item.title)
-                    .onHover { hovered in if hovered && item.enabled { activeID = item.id } }
+                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { y in
+                        guard item.submenu != nil else { return }
+                        rowTops[item.id] = y
+                        if let child, selection.activeID == item.id { presentChild?(child, y) }
+                    }
+                    .onHover { inside in
+                        if inside && item.enabled {
+                            if child == nil && item.submenu == nil { selection.activeID = item.id }
+                            else { hoveredID = item.id }
+                        } else if hoveredID == item.id { hoveredID = nil }
+                    }
                     .accessibilityValue(item.selected ? "Selected" : "")
                 }
             }
         }
-        .padding(5).frame(width: Self.width(for: items))
+        .padding(5).frame(maxWidth: .infinity)
         .background(LyraReaderTheme.menuBg)
-        .focusable().focused($keyboardFocused).focusEffectDisabled()
-        .onAppear { activeID = items.first(where: { $0.enabled && !$0.isSeparator })?.id; keyboardFocused = true }
+        .focusable(presentChild != nil).focused($keyboardFocused).focusEffectDisabled()
+        .onAppear { keyboardFocused = presentChild != nil }
+        .onChange(of: selection.activeID) { _, id in if let id { reveal(id) } }
+        .task(id: hoveredID) {
+            guard let item = items.first(where: { $0.id == hoveredID }) else { return }
+            // Allow diagonal travel from the parent row into the recent files.
+            if child != nil && item.id != selection.activeID {
+                do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+                hideChild()
+            }
+            selection.activeID = item.id
+            if item.submenu != nil {
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                if selection.activeID == item.id { showChild(item) }
+            }
+        }
         .onMoveCommand { direction in
-            if direction == .down { move(1) }
-            if direction == .up { move(-1) }
+            hoveredID = nil
+            if direction == .down { (child ?? selection).move(1) }
+            if direction == .up { (child ?? selection).move(-1) }
+            if direction == .right, let item = selection.active { showChild(item) }
+            if direction == .left { hideChild() }
         }
         .onKeyPress(.return) { activate(); return .handled }
         .onKeyPress(.space) { activate(); return .handled }
-        .onExitCommand(perform: dismiss)
+        .onExitCommand {
+            hoveredID = nil
+            if child != nil { hideChild() } else { dismiss() }
+        }
     }
 
-    private func move(_ direction: Int) {
-        let enabled = items.filter { $0.enabled && !$0.isSeparator }
-        guard !enabled.isEmpty else { return }
-        let current = enabled.firstIndex { $0.id == activeID } ?? 0
-        activeID = enabled[(current + direction + enabled.count) % enabled.count].id
+    private func showChild(_ item: LyraReaderMenuItem) {
+        guard let presentChild, let submenu = item.submenu, !submenu.isEmpty,
+              let top = rowTops[item.id] else { return }
+        if child != nil && selection.activeID == item.id { return }
+        selection.activeID = item.id
+        let next = MenuSelection(submenu, label: item.title)
+        child = next
+        presentChild(next, top)
     }
+
+    private func hideChild() {
+        guard child != nil else { return }
+        child = nil
+        presentChild?(nil, 0)
+    }
+
     private func activate() {
-        if let item = items.first(where: { $0.id == activeID }) { perform(item) }
+        if let item = (child ?? selection).active { perform(item) }
     }
+
     private func perform(_ item: LyraReaderMenuItem) {
         guard item.enabled else { return }
+        if item.submenu != nil { hoveredID = nil; showChild(item); return }
         dismiss()
         // Close the transient panel before presenting a save sheet, note prompt, or Settings.
         DispatchQueue.main.async { item.action() }
@@ -149,6 +231,7 @@ private struct LyraReaderMenuAnchor: NSViewRepresentable {
     @Binding var presented: Bool
     let items: [LyraReaderMenuItem]
     let placement: CGRect
+    let leading: Bool
 
     func makeNSView(context: Context) -> AnchorView { AnchorView() }
     func updateNSView(_ view: AnchorView, context: Context) {
@@ -158,7 +241,7 @@ private struct LyraReaderMenuAnchor: NSViewRepresentable {
             guard let view, view.requested, let window = view.window else { return }
             let rect = window.convertToScreen(view.convert(view.bounds, to: nil))
             LyraReaderMenuPresenter.shared.show(items: items, below: rect, in: window,
-                                              owner: view, dismiss: { presented = false })
+                                              owner: view, leading: leading, dismiss: { presented = false })
         }
         if presented { view.schedulePresentation() }
         else {
@@ -190,10 +273,11 @@ private struct LyraReaderMenuAnchor: NSViewRepresentable {
     }
 }
 
-/// One transient command surface at a time. No NSPopover edge flipping or system menu padding.
+/// One transient menu and its optional child share a dismissal and keyboard focus.
 @MainActor final class LyraReaderMenuPresenter {
     static let shared = LyraReaderMenuPresenter()
     private var panel: CommandPanel?
+    private var childPanel: CommandPanel?
     private weak var owner: NSView?
     private var onDismiss: (() -> Void)?
     private var mouseMonitor: Any?
@@ -215,7 +299,8 @@ private struct LyraReaderMenuAnchor: NSViewRepresentable {
     }
 
     func show(items: [LyraReaderMenuItem], below anchor: NSRect, in window: NSWindow,
-              owner: NSView, contextMenu: Bool = false, dismiss: @escaping () -> Void) {
+              owner: NSView, contextMenu: Bool = false, leading: Bool = false,
+              dismiss: @escaping () -> Void) {
         guard !items.isEmpty else { close(); return }
         let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
         let width = LyraReaderMenuContent.width(for: items)
@@ -223,7 +308,7 @@ private struct LyraReaderMenuAnchor: NSViewRepresentable {
         let top = anchor.minY - (contextMenu ? 0 : 5)
         let available = max(1, top - visible.minY - 5)
         let height = contextMenu ? min(naturalHeight, visible.height - 10) : min(naturalHeight, available)
-        let preferredX = contextMenu ? anchor.minX : anchor.maxX - width
+        let preferredX = contextMenu || leading ? anchor.minX : anchor.maxX - width
         let x = min(max(preferredX, visible.minX + 5), visible.maxX - width - 5)
         let y = contextMenu ? max(visible.minY + 5, top - height) : top - height
         let frame = NSRect(x: x, y: y, width: width, height: height)
@@ -236,30 +321,14 @@ private struct LyraReaderMenuAnchor: NSViewRepresentable {
         close()
         self.owner = owner
         onDismiss = dismiss
-        let panel = CommandPanel(contentRect: frame,
-                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.appearance = window.effectiveAppearance
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        panel.hidesOnDeactivate = true
-        panel.isReleasedWhenClosed = false
-        panel.setAccessibilityLabel(contextMenu ? "Document commands" : "Toolbar commands")
-        let content = ScrollView(.vertical) {
-            LyraReaderMenuContent(items: items, dismiss: { [weak self] in self?.close() })
-        }
-        .scrollIndicators(.hidden)
-        .frame(width: width, height: height)
-        .background(LyraReaderTheme.menuBg)
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay(RoundedRectangle(cornerRadius: 9).stroke(LyraReaderTheme.border, lineWidth: 1))
-        panel.contentView = NSHostingView(rootView: content)
+        let selection = MenuSelection(items, label: contextMenu ? "Document commands" : "Toolbar commands")
+        let panel = makePanel(selection: selection, frame: frame, parent: window)
         self.panel = panel
         window.addChildWindow(panel, ordered: .above)
         panel.makeKeyAndOrderFront(nil)
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self, weak panel] event in
             MainActor.assumeIsolated {
-                if event.window !== panel { self?.close() }
+                if let self, event.window !== panel && event.window !== self.childPanel { self.close() }
             }
             return event
         }
@@ -275,6 +344,76 @@ private struct LyraReaderMenuAnchor: NSViewRepresentable {
         }
     }
 
+    private func makePanel(selection: MenuSelection, frame: NSRect, parent: NSWindow) -> CommandPanel {
+        let panel = CommandPanel(contentRect: frame,
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.appearance = parent.effectiveAppearance
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = true
+        panel.isReleasedWhenClosed = false
+        panel.setAccessibilityLabel(selection.label)
+        panel.isSubmenu = parent === self.panel
+        var presentChild: ((MenuSelection?, CGFloat) -> Void)?
+        if !panel.isSubmenu {
+            presentChild = { [weak self, weak panel] child, top in
+                guard let self, let panel, self.panel === panel else { return }
+                self.showChild(child, at: top, in: panel)
+            }
+        }
+        let content = ScrollViewReader { scroll in
+            ScrollView(.vertical) {
+                LyraReaderMenuContent(selection: selection, dismiss: { [weak self] in self?.close() },
+                                      reveal: { scroll.scrollTo($0) }, presentChild: presentChild)
+            }
+        }
+        .scrollIndicators(.hidden)
+        .frame(width: frame.width, height: frame.height)
+        .background(LyraReaderTheme.menuBg)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(LyraReaderTheme.border, lineWidth: 1))
+        panel.contentView = NSHostingView(rootView: content)
+        return panel
+    }
+
+    private func showChild(_ selection: MenuSelection?, at rowTop: CGFloat, in parent: CommandPanel) {
+        guard let selection else { closeChild(); return }
+        let visible = (parent.screen ?? NSScreen.main)?.visibleFrame ?? parent.frame
+        let frame = Self.submenuFrame(parent: parent.frame, rowTop: rowTop, visible: visible,
+            size: NSSize(width: LyraReaderMenuContent.width(for: selection.items),
+                         height: LyraReaderMenuContent.height(for: selection.items)))
+        if let childPanel, childPanel.selection === selection {
+            childPanel.setFrame(frame, display: true)
+            return
+        }
+        closeChild()
+        let child = makePanel(selection: selection, frame: frame, parent: parent)
+        child.selection = selection
+        childPanel = child
+        parent.addChildWindow(child, ordered: .above)
+        child.orderFront(nil)
+    }
+
+    static func submenuFrame(parent: NSRect, rowTop: CGFloat, visible: NSRect, size: NSSize) -> NSRect {
+        let bounds = visible.insetBy(dx: 5, dy: 5)
+        let right = bounds.maxX - parent.maxX - 2
+        let left = parent.minX - bounds.minX - 2
+        let width = min(360, size.width, max(1, right, left))
+        let height = min(bounds.height, size.height)
+        let x = right >= width ? parent.maxX + 2 : parent.minX - width - 2
+        // Align the first file with its parent row, accounting for the menu padding.
+        let y = min(bounds.maxY - height, max(bounds.minY, parent.maxY - rowTop + 5 - height))
+        return NSRect(x: x, y: y, width: width, height: height)
+    }
+
+    private func closeChild() {
+        guard let childPanel else { return }
+        childPanel.parent?.removeChildWindow(childPanel)
+        childPanel.orderOut(nil)
+        self.childPanel = nil
+    }
+
     func dismiss(owner: NSView) { if self.owner === owner { close() } }
 
     private func close() {
@@ -282,6 +421,7 @@ private struct LyraReaderMenuAnchor: NSViewRepresentable {
         mouseMonitor = nil
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         observers = []
+        closeChild()
         if let panel {
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)
@@ -296,7 +436,9 @@ private struct LyraReaderMenuAnchor: NSViewRepresentable {
     }
 
     private final class CommandPanel: NSPanel {
-        override var canBecomeKey: Bool { true }
+        var isSubmenu = false
+        weak var selection: MenuSelection?
+        override var canBecomeKey: Bool { !isSubmenu }
         override var canBecomeMain: Bool { false }
     }
 }

@@ -2821,6 +2821,23 @@ public final class RustEngine: PDFEngine {
         return loaded
     }
 
+    /// A split uses another engine, but both panes own ordinary Rust document handles.
+    /// Retain the handles with their snapshots, including unlocked PDFs and working copies.
+    /// Check the whole batch first so a conflict cannot leave half a merge behind.
+    func adoptSplitDocuments(from source: RustEngine, urls: [URL]) -> Bool {
+        let keys = Set(urls.map(\.standardizedFileURL))
+        for key in keys {
+            guard source.openDocuments[key] != nil, let loaded = source.loadedDocuments[key] else { return false }
+            if let existing = loadedDocuments[key], existing.documentId != loaded.documentId { return false }
+        }
+        for key in keys where openDocuments[key] == nil {
+            openDocuments[key] = source.openDocuments[key]
+            loadedDocuments[key] = source.loadedDocuments[key]
+            figuresCaches[key] = source.figuresCaches[key]
+        }
+        return true
+    }
+
     public func activateDocument(at url: URL) -> Bool {
         let key = url.standardizedFileURL
         guard let existing = openDocuments[key] else { return false }

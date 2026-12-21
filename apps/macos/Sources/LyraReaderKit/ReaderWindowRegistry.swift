@@ -287,7 +287,8 @@ public final class ReaderWindowRegistry: ObservableObject {
     /// has no “terminate after last window closes” policy to trigger.
     public func closeWindowAfterTabMove(from source: AppState) {
         guard source.tabs.isEmpty,
-              let session = sessions.first(where: { $0.state === source }),
+              let session = sessions.first(where: { $0.windowCloseStates.contains { $0 === source } }),
+              session.windowCloseStates.allSatisfy({ $0.tabs.isEmpty }),
               let window = session.window
         else { return }
         window.performClose(nil)

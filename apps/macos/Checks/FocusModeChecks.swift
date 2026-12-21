@@ -411,7 +411,6 @@ extension ReaderChecks {
         })
         let expectedViewportWidth = harness.host.bounds.width
             - ReaderChrome.sidebarTotalWidthPt
-            - ReaderChrome.scrollIndicatorLaneWidthPt
             - expectedPanelWidth
         try await eventually("the canvas reports the settled drawer widths", {
             abs(state.viewportSizePt.width - expectedViewportWidth) < 2
@@ -519,7 +518,7 @@ extension ReaderChecks {
         require(canvasRect.height > beforeCanvas.height + 70,
                 "the canvas gains the height of both top rows minus the frame")
         require(state.viewportSizePt.width > beforeViewport.width + 200,
-                "hiding the sidebar, assistant and scroll lane gives their width to the document "
+                "hiding the sidebar and assistant gives their width to the document "
                     + "(\(beforeViewport.width) → \(state.viewportSizePt.width))")
         require(harness.canvasOwnsCentreHit(),
                 "the canvas still receives a click at its centre while focused")
@@ -583,8 +582,9 @@ extension ReaderChecks {
         require(abs(tabStrip.height - TabRowLayout.height) < 0.5,
                 "the restored tab strip has its own height")
         require(toolbar.height > 20, "the restored toolbar has its own height")
-        require(abs(lane.width - ReaderChrome.scrollIndicatorLaneWidthPt) < 0.5,
-                "the restored scroll lane has its own width")
+        require(abs(lane.width - ReaderChrome.scrollIndicatorLaneWidthPt) < 0.5
+                && abs(lane.maxX - harness.canvasRect.maxX) < 0.5,
+                "the restored indicator overlays the trailing edge of the viewport")
 
         // The draft has now been proven to survive Focus Mode and Escape. Resolve it before the
         // tab switches: an unresolved recovered draft deliberately blocks document changes.

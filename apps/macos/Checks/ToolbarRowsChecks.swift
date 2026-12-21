@@ -102,9 +102,7 @@ extension ReaderChecks {
                 }, "every Fill & Sign row icon exists on this macOS")
 
         let rowWidth = 1200 - ReaderChrome.sidebarTotalWidthPt
-            - ReaderChrome.scrollIndicatorLaneWidthPt
         let minimumRowWidth = 900 - ReaderChrome.sidebarTotalWidthPt
-            - ReaderChrome.scrollIndicatorLaneWidthPt
         func frame(_ id: String, _ frames: [String: CGRect], _ label: String) -> CGRect {
             guard let frame = frames[id] else {
                 fatalError("FAIL: \(label) reports no frame for \(id)")
@@ -296,7 +294,6 @@ extension ReaderChecks {
         func waitForInspector(_ visible: Bool, _ message: String) async throws {
             try await eventually(message, {
                 let width = harness.host.bounds.width - harness.canvasRect.maxX
-                    - ReaderChrome.scrollIndicatorLaneWidthPt
                 let expected: CGFloat = visible
                     ? ReaderChrome.editingPanelWidthPt : 0
                 return abs(width - expected) < 1
@@ -335,9 +332,8 @@ extension ReaderChecks {
                     "the Fill & Sign row ends flush against its inspector column")
             require(abs(slot.width - ReaderChrome.editingPanelWidthPt) < 0.5,
                     "the Fill & Sign inspector column is the full 292 pt")
-            require(abs(slot.minX - (harness.canvasRect.maxX
-                                     + ReaderChrome.scrollIndicatorLaneWidthPt)) < 0.5,
-                    "the Fill & Sign inspector begins after the canvas and its scroll lane")
+            require(abs(slot.minX - harness.canvasRect.maxX) < 0.5,
+                    "the Fill & Sign inspector begins at the canvas edge")
             require(abs(slot.maxY - harness.canvasRect.maxY) < 0.5,
                     "the Fill & Sign inspector begins at the content top")
         } else {
@@ -956,7 +952,7 @@ extension ReaderChecks {
         require(!windowCode.contains(".animation(secondaryRowAnimation, value: state.aiToolsVisible)"),
                 "the Lyra row has no second animation")
         require(windowCode.components(
-                    separatedBy: ".animation(secondaryRowAnimation, value: secondaryToolbarVisible)")
+                    separatedBy: ".animation(secondaryRowAnimation, value: state.secondaryToolbarVisible)")
                 .count == 2,
                 "the row host has exactly one reveal animation transaction")
         require(windowCode.contains("ReaderSecondaryToolbar(state: state, model: aiAssistant)"),

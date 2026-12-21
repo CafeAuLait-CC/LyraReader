@@ -123,29 +123,17 @@ public final class ReaderSession: ObservableObject, Identifiable {
     }
 
     public func resizeSplit(primaryWidth: CGFloat, windowWidth: CGFloat) {
-        guard let plan = split?.plan, windowWidth >= plan.minimumContentWidth else { return }
+        guard let plan = split?.plan, windowWidth > plan.dividerWidth else { return }
         let usable = windowWidth - plan.dividerWidth
         let width = plan.primaryWidth(in: windowWidth, fraction: primaryWidth / usable)
         if splitFraction != width / usable { splitFraction = width / usable }
     }
 
-    /// A sentence explaining a screen-clamped split, cleared when the split closes. The status
-    /// line also carries it; this property is what the hosted checks assert without parsing UI
-    /// copy.
-    @Published public private(set) var splitNotice: String?
-
-    /// The screen a split is planned against. `nil` in production, where the window's screen is
-    /// used; the native checks inject narrow/wide frames so the geometry does not depend on the
-    /// display the test happens to run on.
-    public var splitScreenFrameOverride: CGRect?
-
-    /// The full-screen state a split is planned against. `nil` in production.
-    public var splitFullScreenOverride: Bool?
-
     private var readerKeyMonitor: Any?
     private var windowObservers: [NSObjectProtocol] = []
     private var titlebarLayout: ReaderTitlebarLayout?
     private var closeDelegate: ReaderWindowCloseDelegate?
+    private var secondaryDocumentMonitor: ExternalDocumentMonitor?
     private lazy var externalDocumentMonitor = ExternalDocumentMonitor(state: state)
 
     /// `state` is injectable so the checks can drive a session against a known engine; the app
@@ -158,6 +146,7 @@ public final class ReaderSession: ObservableObject, Identifiable {
         self.previewPanels = ReferencePreviewPanelController()
         self.aiAssistant = aiAssistant ?? AIAssistantModel()
         self.registry = registry
+        self.state.readerSession = self
     }
 
     /// Installs the app's "make another reader window" command into the registry.
@@ -219,11 +208,17 @@ public final class ReaderSession: ObservableObject, Identifiable {
     public var canSplitWithLyra: Bool { split == nil && state.document != nil }
     public var canSwapSplitPanes: Bool { split?.mode == .document }
 
+    func splitPartner(of reader: AppState) -> AppState? {
+        guard let secondary = split?.secondaryState else { return nil }
+        if reader === state { return secondary }
+        return reader === secondary ? state : nil
+    }
+
     /// Asks for the second PDF and opens it in a document split. Cancelling changes nothing.
     public func presentSplitWithDocumentChooser() {
         guard canSplitWithDocument else { return }
         let panel = NSOpenPanel()
-        panel.title = "Split with Document"
+        panel.title = "Split View"
         panel.message = "Choose a PDF to read alongside this document. Drag the divider to resize the panes."
         panel.allowedContentTypes = [.pdf]
         panel.allowsMultipleSelection = false
@@ -252,19 +247,19 @@ public final class ReaderSession: ObservableObject, Identifiable {
         enterSplit(mode: .lyra, documentURL: nil)
     }
 
-    /// Closes the split. A second pane with unsaved changes goes through the same per-tab
-    /// confirmation as closing a window; cancelling keeps the split and the work.
+    /// Unsplit is a layout change. Only a window close should ask to discard a PDF.
     public func closeSplit() {
         guard let split else { return }
-        guard let secondary = split.secondaryState else {
-            finishClosingSplit()
-            return
+        if let secondary = split.secondaryState {
+            let retry: @MainActor () -> Void = { [weak self, weak secondary] in
+                guard let self, let secondary, self.split?.secondaryState === secondary else { return }
+                self.closeSplit()
+            }
+            guard state.prepareToUnsplit(retry: retry), secondary.prepareToUnsplit(retry: retry) else { return }
         }
-        // `prepareWindowClose` opens the secondary pane's own confirmation dialog (that reader
-        // window's `ReaderConfirmationModifier`) and calls the closure after save/discard. The
-        // closure re-checks rather than closing at once, so several dirty tabs are each offered.
-        let recheck: () -> Void = { [weak self] in self?.closeSplit() }
-        guard secondary.prepareWindowClose(continueClosing: recheck) else { return }
+        fitSplitColumns(restoring: true)
+        if let secondary = split.secondaryState,
+           !state.mergeSplitTabs(from: secondary, swapped: splitPanesSwapped, focused: commandState) { return }
         finishClosingSplit()
     }
 
@@ -281,10 +276,34 @@ public final class ReaderSession: ObservableObject, Identifiable {
     public func activateSplitPane(_ pane: ReaderSplitPane) {
         guard let split, split.mode == .document else { return }
         guard activeSplitPane != pane else { return }
+        let incoming = pane == .primary ? state : split.secondaryState
+        if commandState.document != nil, !commandState.pageOverviewVisible {
+            incoming?.applySplitTools(commandState.splitTools)
+            if commandState.aiToolsVisible, commandState.rightPanelVisible,
+               let incoming, incoming.document != nil, let assistant = split.secondaryAssistant {
+                let current = activeSplitPane == .primary ? aiAssistant : assistant
+                let next = pane == .primary ? aiAssistant : assistant
+                next.selectedTab = current.selectedTab
+                commandState.rightPanelVisible = false
+                incoming.rightPanelVisible = true
+            }
+        }
         activeSplitPane = pane
     }
 
-    private func enterSplit(mode: ReaderSplitMode, documentURL: URL?) -> Bool {
+    @discardableResult
+    func moveToNewSplit(tabID: UUID) -> Bool {
+        guard canSplitWithDocument, state.tabs.count > 1,
+              let index = state.tabs.firstIndex(where: { $0.id == tabID }),
+              let transfer = state.prepareTabTransfer(at: index) else { return false }
+        return enterSplit(mode: .document, documentURL: transfer.url, moving: transfer)
+    }
+
+    var openReaderStates: [AppState] {
+        windowCloseStates + (registry?.sessions.filter { $0 !== self }.flatMap(\.windowCloseStates) ?? [])
+    }
+
+    private func enterSplit(mode: ReaderSplitMode, documentURL: URL?, moving: TabTransfer? = nil) -> Bool {
         guard split == nil else {
             reportSplit("A split is already open. Close it before opening another.")
             return false
@@ -297,12 +316,6 @@ public final class ReaderSession: ObservableObject, Identifiable {
             reportSplit("This window isn’t ready to split yet. Try again in a moment.")
             return false
         }
-        let isFullScreen = splitFullScreenOverride ?? window.styleMask.contains(.fullScreen)
-        guard !isFullScreen else {
-            reportSplit("Exit full screen to split the window.")
-            return false
-        }
-
         var validatedDocument: URL?
         if mode == .document {
             guard let documentURL,
@@ -319,15 +332,9 @@ public final class ReaderSession: ObservableObject, Identifiable {
         }
 
         let contentWidth = window.contentView?.bounds.width ?? 0
-        let availableWidth = splitAvailableContentWidth(for: window)
-        let plan: ReaderSplitGeometry.Plan
-        switch ReaderSplitGeometry.resolve(mode: mode, primaryWidth: contentWidth,
-                                           availableWidth: availableWidth) {
-        case .refused(let refusal):
-            reportSplit(refusal.message)
+        guard let plan = ReaderSplitGeometry.plan(mode: mode, windowWidth: contentWidth) else {
+            reportSplit("This window is too narrow for two panes.")
             return false
-        case .opened(let opened):
-            plan = opened
         }
 
         var secondaryState: AppState?
@@ -335,7 +342,9 @@ public final class ReaderSession: ObservableObject, Identifiable {
         var secondaryPanels: ReferencePreviewPanelController?
         if let validatedDocument {
             let newState = AppState()
+            newState.setDisplayCalibration(state.displayCalibration)
             newState.passwordWindow = window
+            newState.readerSession = self
             // A split pane is a reading surface, not another full editor: start lean so the
             // document gets the width the geometry plan reserved for it.
             newState.sidebarVisible = false
@@ -343,7 +352,14 @@ public final class ReaderSession: ObservableObject, Identifiable {
             let newOpener = DocumentOpenCoordinator(state: newState, registry: registry)
             newOpener.markReady()
             let newPanels = ReferencePreviewPanelController()
-            guard newOpener.openDocuments([validatedDocument]) == 1,
+            let opened: Bool
+            if let moving {
+                newState.zoomPercent = state.zoomPercent
+                opened = TabMove.commit(moving, from: state, to: newState, insertionIndex: 0)
+            } else {
+                opened = newOpener.openDocuments([validatedDocument]) == 1
+            }
+            guard opened,
                   newState.document != nil else {
                 let detail = newState.lastError.map { " \($0)" } ?? ""
                 reportSplit("Couldn’t open “\(validatedDocument.lastPathComponent)” in the "
@@ -353,6 +369,9 @@ public final class ReaderSession: ObservableObject, Identifiable {
                 newPanels.close()
                 return false
             }
+            if !state.pageOverviewVisible { newState.applySplitTools(state.splitTools) }
+            secondaryDocumentMonitor = ExternalDocumentMonitor(state: newState)
+            secondaryDocumentMonitor?.start()
             secondaryState = newState
             secondaryOpener = newOpener
             secondaryPanels = newPanels
@@ -370,14 +389,8 @@ public final class ReaderSession: ObservableObject, Identifiable {
         if restoreSidebar { setOutlineForSplit(false) }
         split = splitState
         splitPanesSwapped = false
-        activeSplitPane = .primary
-        splitNotice = plan.wasClamped
-            ? "Both panes fit this screen. Drag the divider to adjust their widths."
-            : nil
-        applySplitWindowGeometry(plan, to: window)
-        if let splitNotice {
-            state.statusMessage = splitNotice
-        } else if let validatedDocument {
+        activeSplitPane = moving == nil ? .primary : .secondary
+        if let validatedDocument {
             state.statusMessage = "Split with “\(validatedDocument.lastPathComponent)”"
         } else {
             state.statusMessage = "Lyra opened in the split pane"
@@ -396,18 +409,14 @@ public final class ReaderSession: ObservableObject, Identifiable {
 
     private func finishClosingSplit() {
         guard let split else { return }
-        // Land the second pane's pending position and annotation drafts before its state (and
-        // engine) goes away. Dirty tabs were already resolved through `prepareWindowClose`.
-        fitSplitColumns(restoring: true)
-        split.secondaryState?.flushPendingWrites()
+        secondaryDocumentMonitor?.stop()
+        secondaryDocumentMonitor = nil
         split.secondaryPreviewPanels?.close()
         self.split = nil
         splitPanesSwapped = false
         activeSplitPane = .primary
-        splitNotice = nil
         if restoreSidebar { setOutlineForSplit(true) }
         restoreSidebar = false
-        restoreSplitWindowGeometry(primaryWidth: split.plan.originalWidth)
         state.statusMessage = "Split closed"
         FileHandle.standardError.write(Data("lyra-reader-split: closed\n".utf8))
     }
@@ -417,57 +426,13 @@ public final class ReaderSession: ObservableObject, Identifiable {
     private func discardSplitForWindowClose() {
         guard let split else { return }
         fitSplitColumns(restoring: true)
+        secondaryDocumentMonitor?.stop()
+        secondaryDocumentMonitor = nil
         split.secondaryState?.flushPendingWrites()
         split.secondaryPreviewPanels?.close()
         self.split = nil
         splitPanesSwapped = false
         activeSplitPane = .primary
-        splitNotice = nil
-    }
-
-    /// The screen width a split can use, in content points. The window's frame chrome (none for
-    /// a standard titled window) is subtracted so the comparison is against content width.
-    private func splitAvailableContentWidth(for window: NSWindow) -> CGFloat? {
-        let visible = splitScreenFrameOverride
-            ?? window.screen?.visibleFrame
-            ?? NSScreen.main?.visibleFrame
-        guard let visible else { return nil }
-        let contentWidth = window.contentView?.bounds.width ?? window.frame.width
-        let chrome = max(0, window.frame.width - contentWidth)
-        return max(0, visible.width - chrome)
-    }
-
-    /// Grow up to the visible screen width. The split root enforces the minimum.
-    private func applySplitWindowGeometry(_ plan: ReaderSplitGeometry.Plan, to window: NSWindow) {
-        let contentHeight = window.contentView?.bounds.height ?? window.frame.height
-        window.setContentSize(NSSize(width: plan.totalContentWidth, height: contentHeight))
-        clampSplitWindowOrigin(window)
-    }
-
-    private func restoreSplitWindowGeometry(primaryWidth: CGFloat) {
-        guard let window else { return }
-        let contentHeight = window.contentView?.bounds.height ?? window.frame.height
-        window.setContentSize(NSSize(width: primaryWidth, height: contentHeight))
-        clampSplitWindowOrigin(window)
-    }
-
-    /// Keeps the window fully inside the screen horizontally after a programmatic resize. The
-    /// window grows to the right; if its right edge would leave the screen it shifts left.
-    private func clampSplitWindowOrigin(_ window: NSWindow) {
-        let visible = splitScreenFrameOverride
-            ?? window.screen?.visibleFrame
-            ?? NSScreen.main?.visibleFrame
-        guard let visible, window.frame.width > 0 else { return }
-        var frame = window.frame
-        if frame.width <= visible.width {
-            frame.origin.x = min(max(frame.origin.x, visible.minX),
-                                 visible.maxX - frame.width)
-        } else {
-            frame.origin.x = visible.minX
-        }
-        if abs(frame.origin.x - window.frame.origin.x) > 0.01 {
-            window.setFrame(frame, display: true)
-        }
     }
 
     private func reportSplit(_ message: String) {
@@ -477,10 +442,9 @@ public final class ReaderSession: ObservableObject, Identifiable {
     }
 
     private func traceSplit(mode: ReaderSplitMode, plan: ReaderSplitGeometry.Plan) {
-        let clamped = plan.wasClamped ? " (clamped to the screen)" : ""
         let line = "lyra-reader-split: \(mode.rawValue) primary \(Int(plan.primaryWidth)) pt"
             + " + divider \(Int(plan.dividerWidth)) pt + second \(Int(plan.secondaryWidth)) pt"
-            + "\(clamped)\n"
+            + "\n"
         FileHandle.standardError.write(Data(line.utf8))
     }
 

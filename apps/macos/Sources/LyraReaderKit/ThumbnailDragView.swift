@@ -53,6 +53,7 @@ struct ThumbnailDragOverlay: NSViewRepresentable {
     let payloadIdentity: @MainActor () -> ThumbnailDragIdentity?
     let dragImage: @MainActor (Int, Int) -> NSImage?
     let onClick: @MainActor (Int, NSEvent.ModifierFlags) -> Void
+    var onBlankClick: (@MainActor () -> Void)? = nil
     var onDoubleClick: (@MainActor (Int) -> Void)? = nil
     let onDrop: @MainActor (ThumbnailDropRequest) -> Void
     let onRefusal: @MainActor (ThumbnailDragRefusal) -> Void
@@ -75,6 +76,7 @@ struct ThumbnailDragOverlay: NSViewRepresentable {
         view.payloadIdentity = payloadIdentity
         view.dragImage = dragImage
         view.onClick = onClick
+        view.onBlankClick = onBlankClick
         view.onDoubleClick = onDoubleClick
         view.onDrop = onDrop
         view.onRefusal = onRefusal
@@ -100,6 +102,7 @@ final class ThumbnailDragHostView: NSView, NSDraggingSource {
     var payloadIdentity: () -> ThumbnailDragIdentity?
     var dragImage: (Int, Int) -> NSImage?
     var onClick: (Int, NSEvent.ModifierFlags) -> Void
+    var onBlankClick: (() -> Void)?
     var onDoubleClick: ((Int) -> Void)?
     var onDrop: (ThumbnailDropRequest) -> Void
     var onRefusal: (ThumbnailDragRefusal) -> Void
@@ -158,6 +161,7 @@ final class ThumbnailDragHostView: NSView, NSDraggingSource {
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         guard let page = page(at: point) else {
+            onBlankClick?()
             press = nil
             return
         }

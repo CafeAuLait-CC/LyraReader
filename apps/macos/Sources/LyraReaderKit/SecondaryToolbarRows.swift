@@ -144,9 +144,9 @@ extension ReaderToolbarProbe {
 /// at the minimum width, without a screenshot.
 extension ReaderToolbarProbe {
     /// Hosts the real primary toolbar at `width` and reports the labels and Fill & Sign button.
-    public static func toolbarFrames(state: AppState, width: CGFloat) -> [String: CGRect] {
+    public static func toolbarFrames(state: AppState, width: CGFloat, centersInWindow: Bool = false) -> [String: CGRect] {
         measure(
-            ReaderToolbar(state: state),
+            ReaderToolbar(state: state, centersInWindow: centersInWindow),
             width: width,
             height: 60
         )

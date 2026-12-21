@@ -66,12 +66,12 @@ extension ReaderChecks {
         func point(_ view: NSView, x: CGFloat) -> CGPoint {
             view.window!.convertPoint(toScreen: view.convert(CGPoint(x: x, y: 22), to: nil))
         }
-        func event(_ type: NSEvent.EventType, view: NSView, screen: CGPoint) -> NSEvent {
+        func event(_ type: NSEvent.EventType, view: NSView, screen: CGPoint, clicks: Int = 1) -> NSEvent {
             let window = view.window!
             return NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: screen),
                 modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
-                clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+                clickCount: clicks, pressure: type == .leftMouseUp ? 0 : 1)!
         }
         func drag(_ view: TabDragInputView, from start: CGPoint, to end: CGPoint, release: Bool = true) {
             view.mouseDown(with: event(.leftMouseDown, view: view, screen: start))
@@ -83,7 +83,22 @@ extension ReaderChecks {
         sessions[0].installTabDragActions()
         let ids = source.tabs.map(\.id)
         let sourceFrame = windows[0].frame
+        let label = try await surface(ids[2], host: hosts[0])
+        let titlePoint = point(label, x: 42)
+        label.mouseDown(with: event(.leftMouseDown, view: label, screen: titlePoint, clicks: 2))
+        label.mouseUp(with: event(.leftMouseUp, view: label, screen: titlePoint, clicks: 2))
+        let stem = urls[2].deletingPathExtension().lastPathComponent
+        try await eventually("double-click selects just the filename in the tab, with no sheet") {
+            guard let editor = windows[0].firstResponder as? NSTextView else { return false }
+            return editor.string == stem && editor.selectedRange() == NSRange(location: 0, length: stem.utf16.count)
+                && windows[0].attachedSheet == nil
+        }
+        let editor = windows[0].firstResponder as? NSTextView
+        editor?.string = "Do not commit"
+        editor?.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
         let third = try await surface(ids[2], host: hosts[0])
+        require(source.tabs[2].url == urls[2] && !(windows[0].firstResponder is NSText),
+                "Escape cancels inline rename and restores tab dragging")
         for x in [CGFloat(35), third.bounds.width - 40, third.bounds.width - 2] {
             let local = CGPoint(x: x, y: 22)
             let inHost = hosts[0].convert(local, from: third)
@@ -173,6 +188,21 @@ extension ReaderChecks {
                 "the last-tab pointer tear-off closes the emptied source window")
         require(coordinator.feedbackFrame == nil && !coordinator.isDragging,
                 "a completed tear-off leaves no drag state or preview")
+
+        // Round trip from a newly torn-off window to empty titlebar space after "+".
+        guard let newState else { fail("missing tear-off window") }
+        let returning = try await surface(onlyID, host: hosts[2])
+        let anchor = try await surface(target.tabs[0].id, host: hosts[1])
+        let blank = CGPoint(x: windows[1].frame.maxX - 45, y: point(anchor, x: 35).y)
+        windows[1].orderFront(nil)
+        let existing = target.tabs.map(\.id)
+        drag(returning, from: point(returning, x: 45), to: blank, release: false)
+        require(coordinator.hover?.state === target && coordinator.hover?.insertionIndex == existing.count,
+                "empty space beyond the target's plus button previews an append")
+        returning.mouseUp(with: event(.leftMouseUp, view: returning, screen: blank))
+        require(target.tabs.map(\.id) == existing + [onlyID] && newState.tabs.isEmpty &&
+                windows.count == 3 && !windows[2].isVisible,
+                "dropping back on the empty row appends once and closes the torn-off window")
 
         // A drop on a guarded 4 pt gap between two tabs must still resolve to that insertion
         // index. The guard owns the press, not the drop target: the coordinator resolves a drop

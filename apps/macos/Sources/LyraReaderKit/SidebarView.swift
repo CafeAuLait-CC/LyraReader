@@ -129,9 +129,21 @@ public struct SidebarView: View {
     // MARK: - Thumbnails
 
     private var thumbnailStrip: some View {
+        GeometryReader { viewport in
+            ScrollViewReader { scroll in
+                thumbnails(minimumHeight: pageOverview ? viewport.size.height : 0)
+                    .onAppear {
+                        if pageOverview { scroll.scrollTo(max(0, state.currentPage - 1), anchor: .center) }
+                    }
+            }
+        }
+    }
+
+    private func thumbnails(minimumHeight: CGFloat) -> some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: thumbnailWidth + 16), spacing: pageOverview ? 28 : 10)], spacing: pageOverview ? 24 : 10) {
                 ForEach(0..<max(state.document?.pageCount ?? 0, 0), id: \.self) { page in
+                    let highlighted = pageOverview ? state.pageSelection.contains(page) : page + 1 == state.currentPage
                     Button {
                         state.handleThumbnailClick(
                             page,
@@ -158,7 +170,7 @@ public struct SidebarView: View {
                     .padding(4)
                     .background(
                         RoundedRectangle(cornerRadius: 6)
-                            .fill(page + 1 == state.currentPage ? LyraReaderTheme.selectedBg : .clear)
+                            .fill(highlighted ? LyraReaderTheme.selectedBg : .clear)
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 6)
@@ -184,6 +196,7 @@ public struct SidebarView: View {
                 }
             }
             .padding(pageOverview ? 28 : 10)
+            .frame(minHeight: minimumHeight, alignment: .top)
             .coordinateSpace(name: Self.thumbnailStripSpace)
             // One AppKit view owns the strip's pointer: it keeps a press under the drag
             // threshold a click (navigating exactly as the Button does), turns a longer press
@@ -231,6 +244,7 @@ public struct SidebarView: View {
             onClick: { [weak state] page, modifiers in
                 state?.handleThumbnailClick(page, modifiers: modifiers)
             },
+            onBlankClick: { [weak state] in if pageOverview { state?.clearPageSelection() } },
             onDoubleClick: overviewDoubleClick,
             onDrop: { [weak state] request in
                 Task { @MainActor [weak state] in

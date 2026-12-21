@@ -9,12 +9,60 @@ enum TabContextMenu {
         state: AppState, id: UUID,
         reveal: @escaping (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     ) -> [LyraReaderMenuItem] {
-        guard state.containsTab(id: id) else { return [] }
-        return [
+        guard let tab = state.tabs.first(where: { $0.id == id }) else { return [] }
+        // Right-clicking never switches tabs. Resolve the UUID again when a command needs
+        // the live editor, and abort if a pending edit prevented the switch.
+        func document(_ title: String, _ icon: String, shortcut: String? = nil,
+                      enabled: @escaping @MainActor (AppState) -> Bool = { $0.document != nil },
+                      perform: @escaping @MainActor (AppState) -> Void) -> LyraReaderMenuItem {
+            LyraReaderMenuItem(title, icon: icon, shortcut: shortcut,
+                               enabled: state.activeTabID != id || enabled(state)) { [weak state] in
+                guard let state, let index = state.tabs.firstIndex(where: { $0.id == id && $0.url == tab.url }) else { return }
+                state.selectTab(index)
+                guard state.activeTabID == id, enabled(state) else { return }
+                perform(state)
+            }
+        }
+        var more: [LyraReaderMenuItem] = [
+            document("Save", "square.and.arrow.down", shortcut: "⌘S", enabled: { $0.canSaveDocument && $0.hasUnsavedDocumentChanges }) { $0.saveDocument() },
+            document("Save As…", "doc.on.doc", shortcut: "⇧⌘S", enabled: { $0.canSaveDocument }) { $0.presentSaveDocumentCopyPanel() },
+            document("Save as Flattened…", "square.3.layers.3d", enabled: { $0.canFlattenDocument }) { $0.presentFlattenCopyPanel() },
+            document("Reduce File Size…", "arrow.down.right.and.arrow.up.left", enabled: { $0.canReduceFileSize }) { $0.showFileReduction = true },
+            .separator("output"),
+            document("Export Annotations…", "square.and.arrow.up", shortcut: "⌘E", enabled: { $0.canExportAnnotations }) { $0.presentExportAnnotationsPanel() },
+        ]
+        if state.activeTabID != id || state.formHasPendingChanges {
+            more += [
+                .separator("forms"),
+                document("Save Filled Form Copy…", "doc.badge.plus", enabled: { $0.canSaveFilledForm }) {
+                    $0.presentSaveFilledFormPanel()
+                },
+                document("Write Form Values to Original…", "square.and.pencil", enabled: { $0.canReplaceOriginalWithFilledForm }) {
+                    $0.presentReplaceOriginalWithFilledFormConfirmation()
+                },
+            ]
+        }
+        var items: [LyraReaderMenuItem] = [
+            document("Document Information…", "info.circle") { $0.showDocumentInformation = true },
             LyraReaderMenuItem("Show in Finder", icon: "folder") { [weak state] in
                 guard let tab = state?.tabs.first(where: { $0.id == id }) else { return }
                 reveal(tab.url)
             },
+            .separator("actions"),
+        ]
+        if let session = state.readerSession, !session.isSplit {
+            if state.tabs.count > 1 {
+                items.append(.init("Move to New Split View", icon: "rectangle.split.2x1") {
+                    session.moveToNewSplit(tabID: id)
+                })
+            } else {
+                items.append(document("Split View…", "rectangle.split.2x1", shortcut: "⌘\\") { _ in
+                    session.presentSplitWithDocumentChooser()
+                })
+            }
+        }
+        return items + [
+            .init("More", icon: "ellipsis", submenu: more),
             .separator("close"),
             LyraReaderMenuItem("Close Tab", icon: "xmark") { [weak state] in
                 guard let state, let index = state.tabs.firstIndex(where: { $0.id == id }) else { return }

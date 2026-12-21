@@ -410,6 +410,7 @@ public final class MetalCanvasView: NSView {
     ///
     /// This is the *continuous* path: a trackpad's precise deltas, and its momentum, arrive here
     /// already animated by the system and are applied one to one.
+    var onPagedScroll: ((NSEvent, CGFloat) -> Bool)?
     public var onScroll: ((CGFloat) -> Void)?
     /// Wheel input, accelerated by cadence and reported as a distance in screen points.
     public var onScrollStep: ((CGFloat) -> Void)?
@@ -1090,8 +1091,6 @@ public final class MetalCanvasView: NSView {
             precise: event.hasPreciseScrollingDeltas,
             timestamp: event.timestamp
         )
-        guard delta != 0 else { return }
-
         let modifierZoom = event.modifierFlags.contains(.control)
             || event.modifierFlags.contains(.command)
         // Momentum events are synthesised by the trackpad driver and are not guaranteed to carry
@@ -1102,6 +1101,11 @@ public final class MetalCanvasView: NSView {
         if event.phase == .cancelled || event.momentumPhase == .ended { gestureIsZoom = false }
         let zooming = modifierZoom || (event.momentumPhase != [] && gestureIsZoom)
 
+        if !zooming, onPagedScroll?(event, delta) == true {
+            syncInteraction()
+            return
+        }
+        guard delta != 0 else { return }
         if zooming {
             onZoomScroll?(delta, pointerViewY(for: event))
         } else if event.hasPreciseScrollingDeltas || event.momentumPhase != [] {
@@ -2596,6 +2600,9 @@ public struct PDFCanvasView: NSViewRepresentable {
         view.onDeviceScale = onDeviceScale
         view.onDisplayCalibration = onDisplayCalibration
         view.onViewportSize = onViewportSize
+        view.onPagedScroll = { [weak regionState] event, delta in
+            regionState?.handlePagedScroll(event, delta: delta) ?? false
+        }
         view.onScroll = onScroll
         view.onScrollStep = onScrollStep
         view.onKeyboardStep = onKeyboardStep

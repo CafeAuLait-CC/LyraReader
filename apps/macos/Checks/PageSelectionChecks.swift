@@ -65,6 +65,15 @@ extension ReaderChecks {
         require(state.open(url: three), "page-selection fixture opens")
         require(state.document?.pageCount == 3, "page-selection fixture has three pages")
 
+        state.pageOverviewVisible = true
+        check(state, [0], 0, "overview starts with the current page selected")
+        state.clearPageSelection()
+        require(state.selectedPageIndices.isEmpty && !state.canEditPageTarget
+                && !state.canDeletePageTarget && !state.canExtractPageTarget,
+                "a cleared overview cannot act on the current page")
+        state.pageOverviewVisible = false
+        require(state.selectedPageIndices == [0], "reading commands retain their current-page fallback")
+
         // ── plain / shift / command transitions ───────────────────────────────
         state.clearPageSelection()
         check(state, [], nil, "clear empties the selection and the anchor")

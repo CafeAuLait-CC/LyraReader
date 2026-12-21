@@ -3,6 +3,7 @@ import AppKit
 
 extension ReaderChecks {
     @MainActor static func readerKeyboardChecks(root: URL) async throws {
+        try pagingChecks(root: root)
         let suite = "reader-keyboard-\(UUID())"
         let defaults = UserDefaults(suiteName: suite) ?? .standard
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -57,6 +58,18 @@ extension ReaderChecks {
         reader.toggleAnnotationTools()
         reader.toggleExport()
         reader.pageOverviewVisible = true
+        try await h.waitForLayout("the overview grid covers the empty space under the toolbar") {
+            h.allViews(ThumbnailDragHostView.self).contains { $0.bounds.width > 500 && !$0.frames.isEmpty }
+        }
+        guard let grid = h.allViews(ThumbnailDragHostView.self).first(where: { $0.bounds.width > 500 }) else {
+            fail("the overview grid is present")
+        }
+        let blank = grid.convert(CGPoint(x: 8, y: 60), to: nil)
+        let click = NSEvent.mouseEvent(with: .leftMouseDown, location: blank, modifierFlags: [],
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        grid.mouseDown(with: click)
+        require(reader.pageOverviewVisible && reader.selectedPageIndices.isEmpty,
+                "clicking the grid margin clears the selection and keeps overview open")
         require(h.session.consumeReaderEscape(escape) && !reader.pageOverviewVisible
                 && reader.exportVisible, "overview returns to the previously visible row")
         require(h.session.consumeReaderEscape(escape) && !reader.exportVisible
@@ -92,5 +105,54 @@ extension ReaderChecks {
         try await eventually("Close Window releases the empty reader", { !window.isVisible })
         require(!LyraReaderAppDelegate(registry: h.registry).applicationShouldTerminateAfterLastWindowClosed(NSApp),
                 "closing the last window keeps the application running")
+    }
+
+    @MainActor private static func pagingChecks(root: URL) throws {
+        let state = AppState(engine: try RustEngine())
+        state.setViewportSize(CGSize(width: 1200, height: 850))
+        require(state.newTab(url: root.appendingPathComponent("tests/fixtures/multipage.pdf")), "paging fixture opens")
+        state.gotoPage(0)
+        state.zoomToPreset(50)
+        require(state.continuousScrolling, "ordinary reading starts continuous")
+        state.scrollByWheelStep(50)
+        state.setContinuousScrolling(false)
+        require(state.scrollYPt < 0.01, "entering paged mode reveals the entire short page")
+        require(state.visiblePagePlacements.map(\.index) == [0], "low zoom displays just one page")
+        state.scrollByWheelStep(30)
+        require(state.currentPage == 2 && state.visiblePagePlacements.map(\.index) == [1],
+                "a wheel notch advances one page")
+        state.scrollByKeyboardStep(40)
+        require(state.currentPage == 3, "the last page remains reachable at low zoom")
+        state.scrollByWheelStep(30)
+        require(state.currentPage == 3, "paging stops at the end")
+        state.setLayoutMode(.facing)
+        state.gotoPage(0)
+        state.scrollByWheelStep(30)
+        require(!state.continuousScrolling && state.visiblePagePlacements.map(\.index) == [1, 2],
+                "paging keeps the two halves of a spread together")
+        state.scrollByWheelStep(-30)
+        require(state.currentPage == 1, "paging back lands on the cover")
+        state.setLayoutMode(.continuous)
+        state.zoomToPreset(200)
+        state.gotoPage(0)
+        state.scrollByKeyboardStep(40)
+        require(state.currentPage == 1 && state.scrollYPt > 0, "a zoomed page advances by screen")
+        state.scroll(toFraction: 1)
+        require(state.currentPage == 3 && state.visiblePagePlacements.map(\.index) == [2],
+                "dragging to the bottom reaches the last screen")
+        state.gotoPage(0)
+        state.setContinuousScrolling(true)
+        let offset = state.scrollYPt
+        state.scrollByWheelStep(10)
+        require(abs(state.scrollYPt - offset - 10 / state.zoomFactor) < 0.01,
+                "turning continuous back on restores native wheel distances")
+
+        var gesture = PagingGesture()
+        require(gesture.direction(delta: 3, phase: .began, momentum: [], precise: true, timestamp: 1) == nil
+                && gesture.direction(delta: 14, phase: .changed, momentum: [], precise: true, timestamp: 1.01) == true
+                && gesture.direction(delta: 70, phase: .changed, momentum: [], precise: true, timestamp: 1.02) == nil
+                && gesture.direction(delta: 70, phase: [], momentum: .began, precise: true, timestamp: 1.03) == nil
+                && gesture.direction(delta: -24, phase: .began, momentum: [], precise: true, timestamp: 1.1) == false,
+                "one swipe turns once, skips momentum and allows a new swipe")
     }
 }

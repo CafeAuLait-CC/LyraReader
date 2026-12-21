@@ -2,14 +2,7 @@ import AppKit
 @testable import LyraReaderKit
 import SwiftUI
 
-/// Same-window split reading: balanced and resizable panes, the document
-/// pane lifecycle, the full-height Lyra pane, screen clamping, active-pane command routing and
-/// cleanup of both panes.
-///
-/// The layout assertions read the real AppKit frames of a hosted `ReaderSplitRoot` — the same view
-/// tree the app puts in a reader window — rather than a mirror of its arithmetic. The screen widths
-/// the clamp applies to are injected (`ReaderSession.splitScreenFrameOverride`) so the result does
-/// not depend on the display the suite runs on.
+/// Hosted AppKit measurements of the shared header and independently rendered panes.
 extension ReaderChecks {
     @MainActor static func splitReadingChecks(root: URL) async throws {
         splitGeometryChecks()
@@ -35,118 +28,36 @@ extension ReaderChecks {
             defaults: settingsDefaults, keyStore: InMemoryAPIKeyStore(key: nil))
 
         try await splitDocumentChecks(primary: primary, secondary: secondary, settings: settings)
+        try await splitTabCloseChecks(primary: primary, secondary: secondary, settings: settings)
         try await splitLyraChecks(primary: primary, settings: settings)
-        try await splitClampChecks(primary: primary, secondary: secondary, settings: settings)
+        try await splitResizeChecks(primary: primary, secondary: secondary, settings: settings)
         try await splitFailureChecks(primary: primary, secondary: secondary, invalid: invalid,
                                      settings: settings)
         try await splitWindowCloseChecks(primary: primary, secondary: secondary, settings: settings)
         print("Split-reading checks passed")
     }
 
-    // MARK: - The width rule (pure, modelled screens)
-
     @MainActor
     private static func splitGeometryChecks() {
-        func plan(_ outcome: ReaderSplitGeometry.Outcome) -> ReaderSplitGeometry.Plan? {
-            if case .opened(let plan) = outcome { return plan }
-            return nil
-        }
-        func refused(_ outcome: ReaderSplitGeometry.Outcome) -> Bool {
-            if case .refused = outcome { return true }
-            return false
-        }
-
-        // A wide screen fits two equal documents: the window grows by the second pane, and the
-        // primary keeps exactly the width it captured.
-        if let wide = plan(ReaderSplitGeometry.resolve(
-            mode: .document, primaryWidth: 1200, availableWidth: 2560)) {
-            require(wide.primaryWidth == 1200, "the wide plan keeps the 1200 pt primary")
-            require(wide.secondaryWidth == 1200,
-                    "a document split asks for a second pane as wide as the primary")
-            require(wide.dividerWidth == ReaderSplitGeometry.dividerWidth,
-                    "the window growth includes the divider")
-            require(wide.totalContentWidth == 2401,
-                    "the wide plan is primary + divider + second pane "
-                        + "(measured \(wide.totalContentWidth))")
-            require(!wide.wasClamped, "a 2560 pt screen does not clamp a 2401 pt split")
-        } else {
-            fail("the 2560 pt screen must fit a 1200 pt document split")
-        }
-
-        for original in [900.0, 1200.0] {
-            guard let normal = plan(ReaderSplitGeometry.resolve(
-                mode: .document, primaryWidth: original, availableWidth: 1440)) else {
-                fail("the screen fits two equal reading columns")
+        for width: CGFloat in [900, 991, 1200, 1440, 2560] {
+            for mode in ReaderSplitMode.allCases {
+                guard let plan = ReaderSplitGeometry.plan(mode: mode, windowWidth: width) else {
+                    fail("a regular reader window can split")
+                }
+                require(plan.totalContentWidth == width, "both panes and divider fit the existing window")
+                if mode == .document {
+                    require(abs(plan.primaryWidth - plan.secondaryWidth) <= 1, "document widths match")
+                } else {
+                    require((360...640).contains(plan.secondaryWidth) && plan.primaryWidth > plan.secondaryWidth,
+                            "Lyra keeps a readable width and leaves the larger side to the PDF")
+                }
+                require(plan.primaryWidth(in: width, fraction: 0) == 360 &&
+                        plan.primaryWidth(in: width, fraction: 1) == width - 361,
+                        "both edges retain their minimum width")
             }
-            require(normal.originalWidth == original && normal.wasClamped,
-                    "the pre-split width is retained for closing")
-            require(normal.primaryWidth == 720 && normal.secondaryWidth == 719,
-                    "documents share the available space around a single point divider")
-            require(normal.primaryWidth(in: 1440, fraction: 0) == 360 &&
-                    normal.primaryWidth(in: 1440, fraction: 1) == 1079,
-                    "dragging stops before either document becomes unreadable")
         }
-        require(refused(ReaderSplitGeometry.resolve(
-            mode: .document, primaryWidth: 0, availableWidth: 1440)),
-                "a window with no measurable width is refused")
-        require(refused(ReaderSplitGeometry.resolve(
-            mode: .lyra, primaryWidth: 1200, availableWidth: 1080)),
-                "Lyra needs space for both the toolbar and the assistant")
-        guard let narrow = plan(ReaderSplitGeometry.resolve(
-            mode: .lyra, primaryWidth: 1200, availableWidth: 1440)) else {
-            fail("a laptop screen can open the Lyra workspace")
-        }
-        require(narrow.primaryWidth == 935 && narrow.secondaryWidth == 504,
-                "Lyra gets about a third of the screen")
-        require(narrow.primaryWidth(in: 1440, fraction: 0) == 720 &&
-                narrow.primaryWidth(in: 1440, fraction: 1) == 1079,
-                "Lyra resizing respects both minimums")
-
-        // No screen (headless): no clamp, the preferred width is used.
-        if let unbounded = plan(ReaderSplitGeometry.resolve(
-            mode: .document, primaryWidth: 900, availableWidth: nil)) {
-            require(unbounded.secondaryWidth == 900 && !unbounded.wasClamped,
-                    "without a screen the preferred second width is used unclamped")
-            require(unbounded.totalContentWidth == 1801,
-                    "the unbounded plan still counts the divider")
-        } else {
-            fail("a split without a screen must still plan")
-        }
-
-        // The Lyra pane is a 480...640 pt reading column, not half of a huge window.
-        if let lyra = plan(ReaderSplitGeometry.resolve(
-            mode: .lyra, primaryWidth: 1200, availableWidth: 1920)) {
-            require(lyra.secondaryWidth == 600,
-                    "a 1200 pt primary asks for a 600 pt Lyra pane "
-                        + "(measured \(lyra.secondaryWidth))")
-            require(lyra.totalContentWidth == 1801, "the Lyra plan keeps the primary width too")
-            require(!lyra.wasClamped, "the 1920 pt screen fits the 600 pt Lyra pane")
-        } else {
-            fail("the Lyra plan must open at 1200 + 600 + divider on a 1920 pt screen")
-        }
-        require(ReaderSplitGeometry.preferredLyraPaneWidth(primaryWidth: 600) == 480,
-                "a small window still gives Lyra its 480 pt minimum")
-        require(ReaderSplitGeometry.preferredLyraPaneWidth(primaryWidth: 4000) == 640,
-                "a very large window does not stretch Lyra past 640 pt")
-
-        // Several modelled screens: whatever opens, the columns start equal, the
-        // second pane is at least its minimum, and the window does not exceed the screen.
-        for screenWidth in [1440.0, 1920.0, 2560.0] {
-            let outcome = ReaderSplitGeometry.resolve(
-                mode: .document, primaryWidth: 900, availableWidth: screenWidth)
-            guard let opened = plan(outcome) else {
-                fail("a 900 pt primary must split on a \(Int(screenWidth)) pt screen")
-            }
-            require(abs(opened.primaryWidth - opened.secondaryWidth) <= 1,
-                    "screen \(Int(screenWidth)): the panes are balanced")
-            require(opened.secondaryWidth >= ReaderSplitGeometry.minimumDocumentPaneWidth,
-                    "screen \(Int(screenWidth)): the second pane is not a sliver")
-            require(opened.totalContentWidth <= screenWidth + 0.5,
-                    "screen \(Int(screenWidth)): the window is clamped to the screen")
-            require(opened.totalContentWidth
-                        == opened.primaryWidth + opened.dividerWidth + opened.secondaryWidth,
-                    "screen \(Int(screenWidth)): the total is primary + divider + second")
-        }
+        require(ReaderSplitGeometry.plan(mode: .document, windowWidth: 0) == nil,
+                "an unmeasured window cannot split")
     }
 
     // MARK: - Document split
@@ -158,13 +69,16 @@ extension ReaderChecks {
         defer { harness.teardown() }
         try await harness.mount()
         try await harness.openPrimary(primary)
-        // Model a wide desktop so the first split is not clamped: the window can grow by a full
-        // second document. The clamp path is exercised separately below.
-        harness.session.splitScreenFrameOverride = CGRect(x: 0, y: 79, width: 1920, height: 976)
-
-        let primaryWidthBefore = harness.windowContentWidth
+        _ = try await harness.stablePrimaryCanvasWidth()
+        harness.state.zoomActual()
+        let paper = harness.state.document!.firstPageSize.width * harness.state.zoomFactor
+        let paperColumn = ceil(paper + 2 * AppState.zoomPresetInsetPt)
+        let original = max(900, paperColumn + ReaderChrome.sidebarTotalWidthPt)
+        harness.setWindowContent(width: original, height: 700)
         let canvasWidthBefore = try await harness.stablePrimaryCanvasWidth()
+        let primaryWidthBefore = harness.windowContentWidth
         let initialZoom = harness.state.zoomPercent
+        let originalFrame = harness.window.frame
         require(primaryWidthBefore >= 900,
                 "the hosted window is at least the readers' 900 pt minimum "
                     + "(measured \(primaryWidthBefore))")
@@ -186,17 +100,11 @@ extension ReaderChecks {
                 "the second document opened through the ordinary open path")
 
         let plan = split.plan
-        require(abs(plan.primaryWidth - primaryWidthBefore) < 0.5,
-                "the plan captured the window's content width "
-                    + "(\(plan.primaryWidth) vs \(primaryWidthBefore))")
-        require(abs(plan.secondaryWidth - primaryWidthBefore) < 0.5,
-                "the document split asks for a pane as wide as the primary")
-        require(!plan.wasClamped,
-                "the modelled 1920 pt screen fits two \(Int(primaryWidthBefore)) pt panes")
-
-        try await harness.waitForLayout("the window grows by the second pane and the divider") {
+        require(plan.totalContentWidth == primaryWidthBefore && abs(plan.primaryWidth - plan.secondaryWidth) <= 1,
+                "the opening window width is divided equally between documents")
+        try await harness.waitForLayout("the split fits within the existing frame") {
             abs(harness.windowContentWidth - plan.totalContentWidth) < 0.5
-                && abs((harness.paneFrame(.primary)?.width ?? 0) - primaryWidthBefore) < 0.5
+                && abs((harness.paneFrame(.primary)?.width ?? 0) - plan.primaryWidth) < 0.5
                 && abs((harness.paneFrame(.secondary)?.width ?? 0) - plan.secondaryWidth) < 0.5
         }
         require(harness.paneFrame(.secondary) != nil,
@@ -210,11 +118,13 @@ extension ReaderChecks {
         require(abs(harness.window.contentMinSize.width - plan.minimumContentWidth) < 0.5,
                 "the window cannot be dragged below the minimum split width "
                     + "(min \(harness.window.contentMinSize.width), expected \(plan.minimumContentWidth))")
-        require(harness.window.frame.minX >= -0.5 && harness.window.frame.maxX <= 1920.5,
-                "the grown window stays inside the modelled screen "
-                    + "(x \(harness.window.frame.minX)..\(harness.window.frame.maxX))")
-
-        _ = try await harness.stablePrimaryCanvasWidth()
+        require(harness.window.frame == originalFrame, "entering split leaves the entire window frame alone")
+        try await harness.waitForLayout("the PDF fits its narrower column") {
+            harness.state.zoomPercent < initialZoom &&
+                harness.state.document!.firstPageSize.width * harness.state.zoomFactor <= plan.primaryWidth
+        }
+        let splitCanvas = try await harness.stablePrimaryCanvasWidth()
+        require(abs(splitCanvas - plan.primaryWidth) < 1, "the scroll overlay takes no column width")
         require(!harness.state.sidebarVisible && split.secondaryState?.sidebarVisible == false,
                 "both panes begin with their outlines closed")
         guard let rule = harness.allViews(ReaderSplitDividerMarkerView.self).first else { fail("missing divider") }
@@ -223,8 +133,28 @@ extension ReaderChecks {
         guard let handle = harness.host.hitTest(CGPoint(x: line.midX + 3, y: line.midY)) else {
             fail("the transparent divider region accepts hits")
         }
+        let dragTarget = max(370, plan.primaryWidth - 90)
+        let thumbEdge = CGPoint(x: line.minX - 3, y: line.midY)
+        require(harness.host.hitTest(thumbEdge) !== handle, "the divider leaves the scroll thumb draggable")
+        let thumbPoint = CGPoint(x: line.minX - 6, y: line.maxY - 20)
+        guard let lane = harness.host.hitTest(thumbPoint) else { fail("missing overlay scroll thumb") }
+        let initialFraction = harness.session.splitFraction
+        let otherOffset = split.secondaryState?.scrollYPt
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
-            let point = CGPoint(x: type == .leftMouseDown ? line.midX + 3 : 643.5, y: line.midY)
+            let point = type == .leftMouseDown ? thumbPoint : CGPoint(x: line.maxX + 5, y: thumbPoint.y - 80)
+            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: harness.window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!
+            if type == .leftMouseDown { lane.mouseDown(with: event) }
+            else if type == .leftMouseDragged { lane.mouseDragged(with: event) }
+            else { lane.mouseUp(with: event) }
+        }
+        require(harness.state.scrollYPt > 0 && !harness.state.isDraggingScrollIndicator &&
+                otherOffset == split.secondaryState?.scrollYPt && harness.session.splitFraction == initialFraction,
+                "dragging the overlay thumb across the divider scrolls only the first pane")
+        harness.state.scroll(toFraction: 0)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+            let point = CGPoint(x: type == .leftMouseDown ? line.midX + 3 : dragTarget + 3.5, y: line.midY)
             let event = NSEvent.mouseEvent(with: type, location: point,
                 modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: harness.window.windowNumber, context: nil, eventNumber: 1,
@@ -234,12 +164,12 @@ extension ReaderChecks {
             else { handle.mouseUp(with: event) }
         }
         try await harness.waitForLayout("the divider moves without resizing the window") {
-            abs((harness.paneFrame(.primary)?.width ?? 0) - 640) < 0.5 &&
+            abs((harness.paneFrame(.primary)?.width ?? 0) - dragTarget) < 0.5 &&
                 abs(harness.windowContentWidth - plan.totalContentWidth) < 0.5
         }
         harness.session.resetSplitRatio()
         try await harness.waitForLayout("reset restores equal widths") {
-            abs((harness.paneFrame(.primary)?.width ?? 0) - primaryWidthBefore) < 0.5
+            abs((harness.paneFrame(.primary)?.width ?? 0) - plan.primaryWidth) < 0.5
         }
 
         guard let primaryPane = harness.paneFrame(.primary),
@@ -247,6 +177,14 @@ extension ReaderChecks {
             fail("both document pane markers have frames")
         }
         _ = try await harness.stablePrimaryCanvasWidth()
+
+        for pane in [primaryPane, secondaryPane] {
+            let lanes = harness.views(ReaderChromeMarkerView.self, inside: pane).filter { $0.kind == .scrollIndicatorLane }
+            guard lanes.count == 1, let lane = lanes.first else { fail("one scroll indicator per document") }
+            let frame = lane.convert(lane.bounds, to: nil)
+            require(abs(frame.maxX - pane.maxX) < 1 && abs(frame.width - ReaderChrome.scrollIndicatorLaneWidthPt) < 1,
+                    "each scroll indicator follows its own trailing edge")
+        }
 
         let primaryCanvases = harness.views(MetalCanvasView.self, inside: primaryPane)
         let secondaryCanvases = harness.views(MetalCanvasView.self, inside: secondaryPane)
@@ -262,6 +200,15 @@ extension ReaderChecks {
         require(harness.allViews(ReaderChromeMarkerView.self).filter { $0.kind == .toolbar }.count == 1,
                 "both panes share one toolbar")
 
+        for width: CGFloat in [900, 1050, 1440, plan.totalContentWidth] {
+            let frames = ReaderToolbarProbe.toolbarFrames(state: harness.state, width: width, centersInWindow: true)
+            guard let tools = frames["toolbar.categories"], let zoom = frames["toolbar.zoomDivider"],
+                  let search = frames["toolbar.search"] else { fail("missing split toolbar measurements") }
+            require(abs(tools.midX - width / 2) <= 0.5 && tools.minX > zoom.maxX && tools.maxX < search.minX,
+                    "shared tools center in the \(width) pt window without overlapping zoom or search")
+        }
+
+        try await checkLinkedTools(harness, rule: rule)
         // The second document is independent: scrolling and zooming it changes neither the
         // primary document's position nor its zoom.
         guard let second = split.secondaryState else { fail("the second state exists") }
@@ -304,7 +251,7 @@ extension ReaderChecks {
             return left.minX < right.minX
         }
         require(harness.session.splitPanesSwapped, "the session records the swapped arrangement")
-        require(abs((harness.paneFrame(.primary)?.width ?? 0) - primaryWidthBefore) < 0.5,
+        require(abs((harness.paneFrame(.primary)?.width ?? 0) - plan.primaryWidth) < 0.5,
                 "swapping does not change the primary pane's width")
         harness.session.swapSplitPanes()
         try await harness.waitForLayout("the panes swap back") {
@@ -366,6 +313,190 @@ extension ReaderChecks {
         try await harness.waitForLayout("the primary canvas is unchanged after closing the split") {
             abs(harness.state.canvasViewportWidthPt - canvasWidthBefore) < 1
         }
+        require(harness.state.tabs.map(\.url) == [primary, secondary] &&
+                harness.state.tabs[1].id == second.activeTabID && harness.state.activeTabIndex == 0,
+                "unsplitting keeps both original tabs in order with the focused PDF selected")
+        let movedID = harness.state.tabs[1].id
+        harness.state.selectTab(1)
+        require(harness.state.document?.url == secondary && harness.state.currentPage == second.currentPage,
+                "the second document remains selectable at its reading position")
+
+        require(harness.session.moveToNewSplit(tabID: movedID), "move a tab into a new split")
+        require(harness.state.tabs.count == 1 && harness.state.document?.url == primary
+                && harness.session.commandState.activeTabID == movedID
+                && harness.session.commandState.document?.url == secondary,
+                "the split receives the original tab and takes command focus without duplicating it")
+        guard let partner = harness.session.split?.secondaryState else { fail("missing moved document") }
+        try await harness.waitForLayout("the linked tabs are ready to receive a click") {
+            harness.allViews(TabDragInputView.self).count == 2
+        }
+        require(partner.addInkAnnotation(page: 0, points: [CGPoint(x: 42, y: 42), CGPoint(x: 82, y: 77)]),
+                "the second document has a pending ink stroke")
+        let mark = partner.annotations.last?.id
+        try await chooseSplitCommand(harness, row: 0)
+        try await harness.waitForLayout("the link menu swaps the two panes") {
+            harness.session.splitPanesSwapped
+        }
+        try await chooseSplitCommand(harness, row: 1)
+        try await harness.waitForLayout("Unsplit keeps both PDFs without a save or discard prompt") {
+            harness.session.split == nil && harness.state.tabs.count == 2
+        }
+        require(harness.state.tabs.map(\.url) == [secondary, primary] &&
+                harness.state.activeTabID == movedID && harness.state.tabHasUnsavedChanges(0) &&
+                harness.state.annotations.last?.id == mark,
+                "the swapped order, focused tab, and unsaved stroke survive unsplitting")
+        harness.state.selectTab(1)
+        require(harness.state.document?.url == primary && !harness.state.tabHasUnsavedChanges(1),
+                "the other PDF remains independent")
+        harness.state.selectTab(0)
+        require(harness.state.annotations.last?.id == mark, "the merged tab still owns its annotation")
+        harness.state.undo()
+        require(!harness.state.annotations.contains { $0.id == mark }, "undo still works in the merged tab")
+    }
+
+    @MainActor
+    private static func splitTabCloseChecks(primary: URL, secondary: URL,
+                                            settings: AISettingsStore) async throws {
+        let harness = SplitReadingHarness(engine: try RustEngine(), settings: settings)
+        defer { harness.teardown() }
+        try await harness.mount()
+        try await harness.openPrimary(primary)
+        harness.state.sidebarVisible = false
+        let fullWidth = try await harness.stablePrimaryCanvasWidth()
+        let frame = harness.window.frame
+        let original = harness.state.activeTabID
+
+        func clickClose(_ owner: AppState) async throws {
+            harness.window.makeKeyAndOrderFront(nil)
+            try await harness.waitForLayout("the linked tabs are mounted") {
+                harness.allViews(TabDragInputView.self).contains { $0.tabID == owner.activeTabID && $0.bounds.width > 0 }
+                    && harness.paneMarker(.secondary) != nil
+            }
+            guard let input = harness.allViews(TabDragInputView.self).first(where: { $0.tabID == owner.activeTabID })
+                else { fail("missing linked tab") }
+            let x = input.bounds.width - input.closeInset - TabRowLayout.closeButtonTrailingInset
+                - TabRowLayout.closeButtonWidth / 2
+            clickSplitControl(harness.window, input.convert(CGPoint(x: x, y: input.bounds.midY), to: nil))
+            try await harness.waitForLayout("closing a paired tab restores a single full-width reader") {
+                !harness.session.isSplit && harness.paneMarker(.secondary) == nil &&
+                    abs(harness.state.canvasViewportWidthPt - fullWidth) < 1 && harness.window.frame == frame
+            }
+        }
+
+        require(harness.session.splitWithDocument(secondary), "open a pair for closing the second tab")
+        guard let second = harness.session.split?.secondaryState else { fail("missing second PDF") }
+        try await clickClose(second)
+        require(harness.state.tabs.count == 1 && harness.state.activeTabID == original &&
+                harness.state.document?.url == primary, "closing the second tab keeps the first PDF")
+
+        let extra = primary.deletingLastPathComponent().appendingPathComponent("close-pair.pdf")
+        try FileManager.default.copyItem(at: primary, to: extra)
+        require(harness.state.newTab(url: extra) && harness.session.splitWithDocument(secondary),
+                "open a pair with another tab in the background")
+        guard let partner = harness.session.split?.secondaryState else { fail("missing partner") }
+        let survivor = partner.activeTabID
+        require(partner.addInkAnnotation(page: 0, points: [CGPoint(x: 42, y: 42), CGPoint(x: 82, y: 77)]),
+                "mark the surviving PDF")
+        let mark = partner.annotations.last?.id
+        try await clickClose(harness.state)
+        require(harness.state.tabs.map(\.url) == [secondary, primary] &&
+                harness.state.activeTabID == survivor && harness.state.document?.url == secondary &&
+                harness.state.annotations.last?.id == mark && harness.state.hasUnsavedDocumentChanges,
+                "the partner, including its draft, wins over the background tab")
+        require(harness.session.moveToNewSplit(tabID: original!), "pair again to check confirmation")
+        harness.session.swapSplitPanes()
+        harness.session.activateSplitPane(.primary)
+        harness.session.closeCurrentTabOrWindow()
+        require(harness.state.contentCloseRequested && harness.session.isSplit, "ask before closing a dirty tab")
+        harness.state.cancelContentClose()
+        require(harness.session.isSplit && harness.state.annotations.last?.id == mark, "cancel preserves the pair")
+        harness.session.closeCurrentTabOrWindow()
+        harness.state.discardContentAndClose()
+        require(!harness.session.isSplit && harness.state.activeTabID == original &&
+                harness.state.tabs.count == 1, "confirmed close after swapping keeps the other document")
+    }
+
+    @MainActor
+    private static func clickSplitControl(_ window: NSWindow, _ point: CGPoint) {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!)
+        }
+    }
+
+    @MainActor
+    private static func chooseSplitCommand(_ harness: SplitReadingHarness, row: Int) async throws {
+        harness.window.makeKeyAndOrderFront(nil)
+        harness.layout()
+        let frames = harness.allViews(TabDragInputView.self).map { $0.convert($0.bounds, to: nil) }
+            .sorted { $0.minX < $1.minX }
+        guard frames.count == 2 else { fail("expected a linked pair") }
+        clickSplitControl(harness.window, CGPoint(x: (frames[0].maxX + frames[1].minX) / 2, y: frames[0].midY))
+        func menu() -> NSWindow? {
+            harness.window.childWindows?.first { $0.accessibilityLabel() == "Toolbar commands" }
+        }
+        try await harness.waitForLayout("the tab link opens the Lyra split menu") { menu() != nil }
+        guard let panel = menu() else { fail("missing split menu") }
+        panel.contentView?.layoutSubtreeIfNeeded()
+        clickSplitControl(panel, CGPoint(x: 45, y: panel.frame.height - 20 - CGFloat(row) * 32))
+    }
+
+    @MainActor
+    private static func checkLinkedTools(_ harness: SplitReadingHarness, rule: NSView) async throws {
+        let left = harness.state
+        guard let right = harness.session.split?.secondaryState else { fail("missing partner") }
+        func tabs() -> [TabDragInputView] {
+            harness.allViews(TabDragInputView.self).sorted {
+                $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX
+            }
+        }
+        let inputs = tabs()
+        require(inputs.count == 2 && inputs[0].state === left && inputs[1].state === right,
+                "both displayed documents lead one shared strip")
+        let a = inputs[0].convert(inputs[0].bounds, to: nil)
+        let b = inputs[1].convert(inputs[1].bounds, to: nil)
+        require(abs(b.minX - a.maxX - TabRowLayout.tabSpacing) < 1 && a.minY == b.minY,
+                "linked tabs touch the same gap regardless of divider position")
+        left.toggleAnnotationTools()
+        left.toggleAnnotationTool(.pen)
+        left.annotationColor = AppState.annotationPalette[1].color
+        try await harness.waitForLayout("one full-width tools row sits above the divider and arms both PDFs") {
+            let slots = harness.allViews(ReaderChromeMarkerView.self).filter { $0.kind == .secondaryRowSlot }
+            guard slots.count == 1, let slot = slots.first else { return false }
+            let frame = slot.convert(slot.bounds, to: nil)
+            let divider = rule.convert(rule.bounds, to: nil)
+            return abs(frame.minY - divider.maxY) < 1 && abs(frame.width - harness.windowContentWidth) < 1 &&
+                abs(frame.height - ReaderChrome.secondaryToolbarHeightPt) < 1 &&
+                right.annotationToolsVisible && right.annotationTool == .pen && right.annotationColor == left.annotationColor
+        }
+        harness.session.activateSplitPane(.secondary)
+        require(harness.session.commandState === right && right.annotationTool == .pen, "the shared pen survives focus changes")
+        right.toggleAnnotationTool(.highlight)
+        try await harness.waitForLayout("tool changes propagate in either direction") {
+            left.annotationTool == .highlight
+        }
+        right.toggleFillAndSign()
+        right.selectFillSignTool(.date)
+        try await harness.waitForLayout("Fill & Sign replaces Annotate on both sides") {
+            left.openSecondaryRows == [.fillAndSign] && left.armedFillSignTool == .date && left.hasPendingFillSignPlacement
+        }
+        try await harness.waitForLayout("a single shared inspector stays against the window edge") {
+            let slots = harness.allViews(ReaderChromeMarkerView.self).filter { $0.kind == .fillSignInspectorSlot }
+            guard slots.count == 1, let slot = slots.first else { return false }
+            let frame = slot.convert(slot.bounds, to: nil)
+            return abs(frame.maxX - harness.windowContentWidth) < 1 && frame.width > 200
+        }
+        right.toggleExport()
+        try await harness.waitForLayout("Export clears pending tools in both documents") {
+            left.exportVisible && !left.hasPendingFillSignPlacement && left.armedFillSignTool == nil
+        }
+        right.toggleExport()
+        try await harness.waitForLayout("closing the row frees the shared slot") {
+            left.openSecondaryRows.isEmpty && harness.allViews(ReaderChromeMarkerView.self)
+                .filter { $0.kind == .secondaryRowSlot }.allSatisfy { $0.bounds.height < 1 }
+        }
+        harness.session.activateSplitPane(.primary)
     }
 
     // MARK: - Lyra pane
@@ -376,7 +507,6 @@ extension ReaderChecks {
         defer { harness.teardown() }
         try await harness.mount()
         try await harness.openPrimary(primary)
-        harness.session.splitScreenFrameOverride = CGRect(x: 0, y: 79, width: 1920, height: 976)
         harness.setWindowContent(width: 1000, height: 700)
         try await harness.waitForLayout("the Lyra harness window is 1000 pt wide") {
             abs(harness.windowContentWidth - 1000) < 0.5
@@ -403,23 +533,19 @@ extension ReaderChecks {
         require(split.secondaryState == nil,
                 "the Lyra split does not create a second document engine")
         let plan = split.plan
-        require(plan.primaryWidth == windowWidthBefore,
-                "the Lyra split keeps the primary window width")
-        require(plan.secondaryWidth >= 480 && plan.secondaryWidth <= 640,
-                "the Lyra pane is a 480...640 pt reading column "
-                    + "(measured \(plan.secondaryWidth))")
-
-        try await harness.waitForLayout("the window grows by the Lyra pane") {
+        require(plan.totalContentWidth == windowWidthBefore && plan.secondaryWidth == 360,
+                "the Lyra pane uses part of the existing 1000 pt window")
+        try await harness.waitForLayout("the window keeps its size with Lyra open") {
             abs(harness.windowContentWidth - plan.totalContentWidth) < 0.5
                 && abs((harness.paneFrame(.lyra)?.width ?? 0) - plan.secondaryWidth) < 0.5
-                && abs((harness.paneFrame(.primary)?.width ?? 0) - windowWidthBefore) < 0.5
+                && abs((harness.paneFrame(.primary)?.width ?? 0) - plan.primaryWidth) < 0.5
         }
         require(harness.state.rightPanelVisible,
                 "the primary assistant drawer's visibility state is preserved")
         require(harness.sidePanelWidth < 0.5,
                 "the narrow assistant drawer is not also drawn beside the full-height pane")
-        try await harness.waitForLayout("the document keeps or grows its drawer-open canvas width") {
-            harness.state.canvasViewportWidthPt >= drawerCanvasWidth - 1
+        try await harness.waitForLayout("the PDF fills its remaining width beside Lyra") {
+            abs(harness.state.canvasViewportWidthPt - plan.primaryWidth) < 1
         }
 
         // The pane's content is the existing assistant, and it follows the existing workspace
@@ -447,14 +573,15 @@ extension ReaderChecks {
         try await harness.waitForLayout("the drawer returns when the Lyra split closes") {
             harness.sidePanelWidth > 1
         }
-        try await harness.waitForLayout("the window returns to its single-pane width") {
-            abs(harness.windowContentWidth - windowWidthBefore) < 0.5
+        try await harness.waitForLayout("the manual resize from the chat test persists after closing") {
+            abs(harness.windowContentWidth - 1501) < 0.5
         }
         require(harness.session.split == nil, "the Lyra split state is gone")
         require(model.question == "kept selection question"
                     && model.chatQuestion == "kept chat draft"
                     && model.targetLanguage == "French",
                 "closing the Lyra split does not discard the primary AI state")
+        harness.setWindowContent(width: windowWidthBefore, height: 700)
         try await harness.waitForLayout("the primary canvas returns to its drawer-open width") {
             abs(harness.state.canvasViewportWidthPt - drawerCanvasWidth) < 1
         }
@@ -500,6 +627,7 @@ extension ReaderChecks {
         try await harness.waitForLayout("selecting a draft restores it and dismisses the overlay") {
             reading.sessionID == original && reading.chat.chatQuestion == "First draft" && control("history-list") == nil
         }
+        harness.setWindowContent(width: 1501, height: 700)
         harness.session.resizeSplit(primaryWidth: 850, windowWidth: harness.windowContentWidth)
         try await harness.waitForLayout("a wide chat has a pinned conversation list beside the editor") {
             guard let list = control("history-list"),
@@ -525,73 +653,30 @@ extension ReaderChecks {
         }
     }
 
-    // MARK: - Screen clamp and refusal
+    // MARK: - Manual window resizing
 
     @MainActor
-    private static func splitClampChecks(primary: URL, secondary: URL,
+    private static func splitResizeChecks(primary: URL, secondary: URL,
                                          settings: AISettingsStore) async throws {
         let harness = SplitReadingHarness(engine: try RustEngine(), settings: settings)
         defer { harness.teardown() }
         try await harness.mount()
         try await harness.openPrimary(primary)
 
-        harness.session.splitScreenFrameOverride = CGRect(x: 0, y: 79, width: 1440, height: 976)
-        harness.setWindowContent(width: 990, height: 700)
-        try await harness.waitForLayout("the clamp harness is 990 pt wide") {
-            abs(harness.windowContentWidth - 990) < 0.5
+        let before = harness.window.frame
+        require(harness.session.splitWithDocument(secondary), "a minimum-width window still splits")
+        try await harness.waitForLayout("the minimum-width split fits") {
+            harness.paneMarker(.secondary) != nil && harness.window.frame == before
         }
-        _ = try await harness.stablePrimaryCanvasWidth()
-        require(harness.session.splitWithDocument(secondary),
-                "a 1440 pt screen can still hold a 990 pt primary plus a usable pane")
-        guard let split = harness.session.split else {
-            fail("the clamped split has a state")
+        harness.setWindowContent(width: 1030, height: 680)
+        try await harness.waitForLayout("a manual resize distributes space between both panes") {
+            abs((harness.paneFrame(.primary)?.width ?? 0) - 515) < 1
         }
-        let plan = split.plan
-        require(plan.wasClamped, "the narrow screen reports that the split was clamped")
-        require(harness.session.splitNotice != nil,
-                "the clamp is reported in a sentence, not silently applied")
-        require(plan.primaryWidth == 720 && plan.secondaryWidth == 719,
-                "screen clamping preserves equal reading widths")
-        try await harness.waitForLayout("the clamped window fills, but does not exceed, the screen") {
-            abs(harness.windowContentWidth - 1440) < 0.5
-                && abs((harness.paneFrame(.primary)?.width ?? 0) - 720) < 0.5
-                && abs((harness.paneFrame(.secondary)?.width ?? 0) - 719) < 0.5
-        }
-        require(harness.window.frame.minX >= -0.5 && harness.window.frame.maxX <= 1440.5,
-                "the clamped window stays on the modelled 1440 pt screen")
+        let resized = harness.window.frame
         harness.session.closeSplit()
-        try await harness.waitForLayout("the window returns to 990 pt after the clamp is closed") {
-            abs(harness.windowContentWidth - 990) < 0.5
+        try await harness.waitForLayout("closing preserves the manually resized frame") {
+            harness.paneMarker(.secondary) == nil && harness.window.frame == resized
         }
-        require(harness.session.splitNotice == nil, "the clamp notice clears with the split")
-
-        // A screen that cannot fit a minimum second pane refuses instead of opening a sliver.
-        harness.session.splitScreenFrameOverride = CGRect(x: 0, y: 79, width: 800, height: 976)
-        harness.setWindowContent(width: 900, height: 700)
-        try await harness.waitForLayout("the refusal harness is 900 pt wide") {
-            abs(harness.windowContentWidth - 900) < 0.5
-        }
-        let canvasBeforeRefusal = try await harness.stablePrimaryCanvasWidth()
-        require(!harness.session.splitWithDocument(secondary),
-                "an 800 pt screen refuses a split with no room for the second pane")
-        require(harness.session.split == nil, "the refused split leaves no split state")
-        require(harness.state.lastError?.localizedCaseInsensitiveContains("room") == true,
-                "the refusal names the screen room, not a silent failure")
-        require(abs(harness.windowContentWidth - 900) < 0.5,
-                "the refused split leaves the window width alone")
-        require(abs(harness.state.canvasViewportWidthPt - canvasBeforeRefusal) < 1,
-                "the refused split leaves the primary canvas width alone")
-        harness.state.lastError = nil
-
-        // Full screen has no spare width to grow into; refusing is coherent instead of failing
-        // in an unreachable frame.
-        harness.session.splitFullScreenOverride = true
-        require(!harness.session.splitWithLyra(),
-                "a split is refused in full screen rather than trying to widen the screen")
-        require(harness.state.lastError?.localizedCaseInsensitiveContains("full screen") == true,
-                "the full-screen refusal says what to do")
-        harness.session.splitFullScreenOverride = nil
-        harness.state.lastError = nil
     }
 
     // MARK: - Open-path failures and cancelling
@@ -603,7 +688,6 @@ extension ReaderChecks {
         defer { harness.teardown() }
         try await harness.mount()
         try await harness.openPrimary(primary)
-        harness.session.splitScreenFrameOverride = CGRect(x: 0, y: 79, width: 1920, height: 976)
 
         // The chooser ends at the same policy every open uses: a refused file leaves the primary
         // window untouched and reports the policy's own message.
@@ -640,10 +724,58 @@ extension ReaderChecks {
         defer { harness.teardown() }
         try await harness.mount()
         try await harness.openPrimary(primary)
-        harness.session.splitScreenFrameOverride = CGRect(x: 0, y: 79, width: 1920, height: 976)
         require(harness.session.splitWithDocument(secondary), "the close-path split opens")
         require(harness.session.windowCloseStates.count == 2,
                 "closing the window asks both panes about their drafts")
+
+        // Emptying one pane must not close the window containing the other document.
+        guard let right = harness.session.split?.secondaryState else { fail("missing second pane") }
+        let coordinator = TabDragCoordinator.shared
+        harness.session.installTabDragActions()
+        defer { coordinator.tearOff = nil; coordinator.closeEmptiedSource = nil }
+        func destination() -> CGPoint {
+            guard let input = harness.allViews(TabDragInputView.self).first(where: { $0.state === right })
+            else { return .zero }
+            return harness.window.convertPoint(toScreen: input.convert(CGPoint(x: 32, y: 22), to: nil))
+        }
+        try await eventually("the linked second tab accepts drops into its pane") {
+            harness.layout()
+            return coordinator.target(atScreenPoint: destination())?.state === right
+        }
+        coordinator.beginDrag()
+        let outcome = coordinator.finishDrag(source: harness.state, sourceIndex: 0,
+                                               localInsertionIndex: 0, screenPoint: destination())
+        require(outcome == .moved && harness.state.tabs.isEmpty && right.tabs.count == 2 &&
+                harness.window.isVisible && harness.session.commandState === right,
+                "emptying the first pane keeps the window open and activates the receiving pane")
+
+        // A third tab in the first pane must leave the two visible documents together,
+        // even though the active document of the right pane is last in its local order.
+        let extra = primary.deletingLastPathComponent().appendingPathComponent("extra.pdf")
+        try FileManager.default.copyItem(at: primary, to: extra)
+        require(harness.state.newTab(url: extra), "the empty side can reopen a document")
+        func tabOrder() -> [UUID] {
+            harness.allViews(TabDragInputView.self)
+                .sorted { $0.convert($0.bounds, to: nil).minX < $1.convert($1.bounds, to: nil).minX }
+                .compactMap(\.tabID)
+        }
+        let pair = [harness.state.tabs[0].id, right.tabs[0].id]
+        let inactive = right.tabs[1].id
+        try await harness.waitForLayout("additional tabs follow the linked pair") {
+            tabOrder() == pair + [inactive]
+        }
+        harness.session.swapSplitPanes()
+        try await harness.waitForLayout("swapping panes also swaps just the paired tabs") {
+            tabOrder() == [pair[1], pair[0], inactive]
+        }
+        right.selectTab(1)
+        try await harness.waitForLayout("switching the second document updates its linked tab") {
+            tabOrder() == [inactive, pair[0], pair[1]]
+        }
+        right.closeTab(0)
+        try await harness.waitForLayout("a background close preserves both linked documents") {
+            tabOrder() == [inactive, pair[0]] && harness.state.activeTabID == pair[0]
+        }
 
         // The red close path (windowShouldClose → willClose) must release the split too.
         harness.window.performClose(nil)

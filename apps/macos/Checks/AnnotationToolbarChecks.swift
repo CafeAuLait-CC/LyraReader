@@ -56,9 +56,7 @@ extension ReaderChecks {
 
         // ── Frames at the 1200 pt window and at the 900 pt minimum ──────────────────
         let wideRowWidth = 1200 - ReaderChrome.sidebarTotalWidthPt
-            - ReaderChrome.scrollIndicatorLaneWidthPt
         let minimumRowWidth = 900 - ReaderChrome.sidebarTotalWidthPt
-            - ReaderChrome.scrollIndicatorLaneWidthPt
 
         func frame(_ id: String, _ frames: [String: CGRect], _ label: String) -> CGRect {
             guard let frame = frames[id] else {

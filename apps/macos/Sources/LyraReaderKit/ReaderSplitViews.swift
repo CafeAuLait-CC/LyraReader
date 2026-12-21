@@ -21,6 +21,7 @@ public struct ReaderSplitState {
     public let plan: ReaderSplitGeometry.Plan
     /// The second document's state, or `nil` in Lyra mode.
     public let secondaryState: AppState?
+    let secondaryAssistant: AIAssistantModel?
     /// The second document's open coordinator, so files dropped on its canvas and the split's
     /// own chooser use the same open path as every other document.
     public let secondaryOpener: DocumentOpenCoordinator?
@@ -35,6 +36,7 @@ public struct ReaderSplitState {
         self.mode = mode
         self.plan = plan
         self.secondaryState = secondaryState
+        secondaryAssistant = secondaryState.map { _ in AIAssistantModel() }
         self.secondaryOpener = secondaryOpener
         self.secondaryPreviewPanels = secondaryPreviewPanels
     }
@@ -52,6 +54,7 @@ public struct ReaderSplitRoot: View {
     /// Observed for the split state only. The primary state is observed inside ``ReaderWindow``;
     /// re-rendering this root on every scroll would rebuild both panes' outer trees.
     @ObservedObject private var session: ReaderSession
+    @State private var hoveringDivider = false
     /// The session's assistant, shared by the primary reader and the Lyra pane. A plain
     /// reference, not a `@StateObject`: this root must not re-render on every streamed token.
     /// ``ReaderWindow`` observes it internally, exactly as it did before the split existed.
@@ -84,54 +87,15 @@ public struct ReaderSplitRoot: View {
     }
 
     private func splitBody(_ split: ReaderSplitState) -> some View {
-        GeometryReader { proxy in
-            let total = proxy.size.width
-            let first = split.plan.primaryWidth(in: total, fraction: session.splitFraction)
-            let swapped = session.splitPanesSwapped
-            let left = swapped ? total - first - split.plan.dividerWidth : first
-            VStack(spacing: 0) {
-                // The shared document header belongs to both panes. If either
-                // document is in Focus Mode, its tab strip and toolbar must
-                // disappear with that document's other chrome; otherwise Focus
-                // Mode would keep a 44 pt tab row and its toolbar above the page.
-                if let second = split.secondaryState {
-                    SplitDocumentHeader(primary: session.state, secondary: second) {
-                        documentHeader(left: left, second: second)
-                    }
+        VStack(spacing: 0) {
+            SplitHeader(session: session, primary: session.state,
+                        secondary: split.secondaryState ?? session.state, split: split)
+            HStack(spacing: 0) {
+                splitColumns(split)
+                if split.mode == .document {
+                    ReaderInspectorPanels(state: session.commandState)
+                        .id(session.activeSplitPane)
                 }
-                HStack(spacing: 0) {
-                    if swapped {
-                        secondaryDocumentPane(split)
-                    } else {
-                        primaryDocumentPane(split, first: first)
-                    }
-                    Rectangle().fill(LyraReaderTheme.separator)
-                        .frame(width: split.plan.dividerWidth)
-                        .background(ReaderSplitDividerMarker())
-                    if swapped {
-                        primaryDocumentPane(split, first: first)
-                    } else if split.mode == .lyra {
-                        lyraPane()
-                    } else {
-                        secondaryDocumentPane(split)
-                    }
-                }
-                .overlay(alignment: .leading) {
-                    SplitResizeHandle(
-                        onDrag: { x in
-                            session.resizeSplit(primaryWidth: swapped ? total - x - split.plan.dividerWidth : x,
-                                                windowWidth: total)
-                        },
-                        onReset: { session.resetSplitRatio() }
-                    )
-                    .frame(width: 11).frame(maxHeight: .infinity)
-                    .offset(x: left - 5)
-                }
-            }
-            .task(id: [first, total]) {
-                // Coalesce live resize events and wait for both viewports to report.
-                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
-                session.fitSplitColumns()
             }
         }
         .frame(minWidth: split.plan.minimumContentWidth, minHeight: 600)
@@ -142,47 +106,59 @@ public struct ReaderSplitRoot: View {
         }
     }
 
-    private func documentHeader(left: CGFloat, second: AppState) -> some View {
-        let swapped = session.splitPanesSwapped
-        return VStack(spacing: 0) {
+    private func splitColumns(_ split: ReaderSplitState) -> some View {
+        GeometryReader { proxy in
+            let total = proxy.size.width
+            let first = split.plan.primaryWidth(in: total, fraction: session.splitFraction)
+            let swapped = session.splitPanesSwapped
+            let left = swapped ? total - first - split.plan.dividerWidth : first
             HStack(spacing: 0) {
-                tabs(swapped ? second : session.state, pane: swapped ? .secondary : .primary)
-                    .padding(.leading, TabRowLayout.tabStripLeadingInset)
-                    .frame(width: left)
-                LyraReaderTheme.separator.frame(width: 1, height: TabRowLayout.height)
-                tabs(swapped ? session.state : second, pane: swapped ? .primary : .secondary)
-                HStack(spacing: 2) {
-                    Button(action: session.swapSplitPanes) {
-                        Image(systemName: "arrow.left.arrow.right").frame(width: 28, height: 30)
-                    }
-                    .help(aiReadingLabel("Swap split panes")).accessibilityLabel(aiReadingLabel("Swap split panes"))
-                    Button(action: session.closeSplit) {
-                        Image(systemName: "xmark").frame(width: 28, height: 30)
-                    }
-                    .help(aiReadingLabel("Close split")).accessibilityLabel(aiReadingLabel("Close split"))
+                if swapped {
+                    secondaryDocumentPane(split)
+                } else {
+                    primaryDocumentPane(split, first: first)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(LyraReaderTheme.iconSecondary)
-                .padding(.trailing, 8)
+                Rectangle().fill(LyraReaderTheme.controlBorder)
+                    .frame(width: split.plan.dividerWidth)
+                    .background(ReaderSplitDividerMarker())
+                if swapped {
+                    primaryDocumentPane(split, first: first)
+                } else if split.mode == .lyra {
+                    lyraPane()
+                } else {
+                    secondaryDocumentPane(split)
+                }
             }
-            .background(LyraReaderTheme.tabbarBg)
-            SplitToolbar(state: session.commandState)
-                .id(session.activeSplitPane)
+            .overlay(alignment: .leading) {
+                SplitResizeHandle(
+                    onDrag: { x in
+                        session.resizeSplit(primaryWidth: swapped ? total - x - split.plan.dividerWidth : x,
+                                            windowWidth: total)
+                    },
+                    onReset: { session.resetSplitRatio() }
+                )
+                .frame(width: 11).frame(maxHeight: .infinity)
+                .background {
+                    if hoveringDivider {
+                        LyraReaderTheme.accent.frame(width: 3).allowsHitTesting(false)
+                    }
+                }
+                .onHover { hoveringDivider = $0 }
+                .offset(x: left - 5)
+            }
+            .task(id: [first, total]) {
+                // Coalesce live resize events and wait for both viewports to report.
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                session.fitSplitColumns()
+            }
         }
-        .background(ReaderChromeMarkerHost(kind: .tabStrip))
-    }
-
-    private func tabs(_ state: AppState, pane: ReaderSplitPane) -> some View {
-        TabStrip(state: state, paneActive: session.activeSplitPane == pane)
-            .background(ReaderSplitPaneMarker(label: "Document tabs", value: nil,
-                                              onActivate: { session.activateSplitPane(pane) }))
     }
 
     private func primaryDocumentPane(_ split: ReaderSplitState, first: CGFloat) -> some View {
         ReaderWindow(
             state: session.state, opener: session.opener, previewPanels: session.previewPanels,
             integratesTitlebar: split.mode == .lyra, aiAssistant: aiAssistant, minimumContentWidth: 0,
-            suppressesAssistantDrawer: split.mode == .lyra, showsMainToolbar: split.mode == .lyra,
+            suppressesAssistantDrawer: split.mode == .lyra, showsMainToolbar: false,
             reportsWindowEdited: split.mode == .lyra
         )
         .frame(width: first)
@@ -195,7 +171,7 @@ public struct ReaderSplitRoot: View {
         if let state = split.secondaryState, let opener = split.secondaryOpener {
             ReaderWindow(
                 state: state, opener: opener, previewPanels: split.secondaryPreviewPanels ?? .shared,
-                minimumContentWidth: 0, showsMainToolbar: false, reportsWindowEdited: false
+                aiAssistant: split.secondaryAssistant, minimumContentWidth: 0, showsMainToolbar: false, reportsWindowEdited: false
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(ReaderSplitPaneMarker(label: "Secondary reading pane", value: nil,
@@ -211,24 +187,49 @@ public struct ReaderSplitRoot: View {
     }
 }
 
-/// Observes both documents so Focus Mode collapses the shared tab/toolbar
-/// row even though `ReaderSplitRoot` itself must not re-render on every scroll.
-private struct SplitDocumentHeader<Content: View>: View {
+/// The header owns all three rows, so the divider and both viewports always
+/// begin on the same baseline. Only the document receiving commands changes.
+private struct SplitHeader: View {
+    @ObservedObject var session: ReaderSession
     @ObservedObject var primary: AppState
     @ObservedObject var secondary: AppState
-    @ViewBuilder let content: () -> Content
+    let split: ReaderSplitState
 
     var body: some View {
-        if !primary.focusReadingMode && !secondary.focusReadingMode { content() }
-    }
-}
+        let active = session.commandState
+        let model = active === primary ? session.aiAssistant : split.secondaryAssistant ?? session.aiAssistant
+        if !primary.focusReadingMode && !secondary.focusReadingMode {
+            HStack(spacing: 0) {
+                ReaderMainMenu(state: active)
+                // Home or an empty pane has no paired tab edge to host the menu.
+                if split.mode == .document && (primary.activeTabID == nil || secondary.activeTabID == nil) {
+                    SplitTabMenu(session: session)
+                }
+                TabStrip(state: primary, partner: split.secondaryState,
+                         paneActive: active === primary, swapped: session.splitPanesSwapped)
+            }
+            .padding(.leading, TabRowLayout.tabStripLeadingInset)
+            .background(LyraReaderTheme.tabbarBg)
+            .background(ReaderChromeMarkerHost(kind: .tabStrip))
 
-private struct SplitToolbar: View {
-    @ObservedObject var state: AppState
-    var body: some View {
-        if !state.focusReadingMode {
-            ReaderToolbar(state: state)
+            ReaderToolbar(state: active, centersInWindow: true)
                 .background(ReaderChromeMarkerHost(kind: .toolbar))
+                .id(session.activeSplitPane)
+            ReaderSecondaryToolbarTransition(isVisible: active.secondaryToolbarVisible) {
+                ReaderSecondaryToolbar(state: active, model: model)
+            }
+            .background(ReaderChromeMarkerHost(kind: .secondaryRowSlot))
+            .animation(ReaderMotion.secondaryRowAnimation, value: active.secondaryToolbarVisible)
+            .task(id: [primary.document?.id, secondary.document?.id]) {
+                // A newly selected tab may have a different paper width.
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                session.fitSplitColumns()
+            }
+            .onChange(of: active.splitTools) { _, tools in
+                guard split.mode == .document, active.document != nil, !active.pageOverviewVisible else { return }
+                let other = active === primary ? secondary : primary
+                other.applySplitTools(tools)
+            }
         }
     }
 }
@@ -275,6 +276,12 @@ private struct SplitResizeHandle: NSViewRepresentable {
         var onReset: (() -> Void)?
         private var offset: CGFloat = 0
 
+        // Leave the left pane's scroll thumb fully draggable. Its outer edge
+        // stops two points before the rule, inside the splitter's 11 pt hit area.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard convert(point, from: superview).x >= bounds.midX - 2.5 else { return nil }
+            return super.hitTest(point)
+        }
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func accessibilityPerformIncrement() -> Bool { adjust(16) }
         override func accessibilityPerformDecrement() -> Bool { adjust(-16) }

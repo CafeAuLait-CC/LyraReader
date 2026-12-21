@@ -18,33 +18,46 @@ public struct TabStrip: View {
     @ObservedObject private var dragCoordinator = TabDragCoordinator.shared
     /// The drag in flight, if any. `nil` means no tab is being dragged.
     @State private var tabDrag: TabDragSession?
+    @State private var draggingID: UUID?
+    @State private var renamingID: UUID?
+    @State private var tabOriginX = TabRowLayout.tabStripHorizontalPadding
 
+    // Changes to either set of tabs (including a background rename or close)
+    // must redraw this strip even when the command target stays the same.
+    @ObservedObject private var secondary: AppState
+    private var partner: AppState? { secondary === state ? nil : secondary }
     private let paneActive: Bool
+    private let swapped: Bool
 
-    public init(state: AppState, paneActive: Bool = true) {
+    public init(state: AppState, partner: AppState? = nil, paneActive: Bool = true, swapped: Bool = false) {
         self.paneActive = paneActive
         self.state = state
+        self.secondary = partner ?? state
+        self.swapped = swapped
     }
 
     public var body: some View {
-        GeometryReader { geometry in
+        let row = state.tabStripItems(partner: partner, swapped: swapped)
+        let active = paneActive ? state : partner ?? state
+        let linked = row.count >= 2 && state.activeTabID != nil && partner?.activeTabID != nil
+        return GeometryReader { geometry in
             // Reserve the add button and a small draggable gap before dividing the remaining
             // space equally. Filename length never participates in a tab's width.
-            let count = CGFloat(max(1, state.tabs.count))
+            let count = CGFloat(max(1, row.count))
             let available = max(0, geometry.size.width - 20 - 24 - 6)
             let tabWidth = min(TabRowLayout.maximumTabWidth,
                                max(TabRowLayout.minimumTabWidth,
-                                   (available - 32 - CGFloat(state.tabs.count) * 4) / count))
-            let stripWidth = min(available, CGFloat(state.tabs.count) * (tabWidth + 4) + 32)
+                                   (available - 32 - CGFloat(row.count) * 4) / count))
+            let stripWidth = min(available, CGFloat(row.count) * (tabWidth + 4) + 32)
             // One indicator for three sources: the local drag while the pointer is over this
             // strip, the target-window indicator while another window's drag hovers here, and
             // nothing while that drag is over a third strip or off every strip.
             let hover = dragCoordinator.hover
             let indicatorX: CGFloat? = {
-                if let hover, hover.state === state {
+                if let hover, hover.state === state || hover.state === partner {
                     return TabReorder.indicatorX(
-                        insertionIndex: hover.insertionIndex, tabWidth: tabWidth,
-                        tabCount: state.tabs.count)
+                        insertionIndex: hover.visibleGap ?? hover.insertionIndex, tabWidth: tabWidth,
+                        tabCount: row.count)
                 }
                 if hover != nil { return nil }
                 if let tabDrag, tabDrag.isInsideStrip { return tabDrag.indicatorX }
@@ -57,9 +70,12 @@ public struct TabStrip: View {
                 ScrollViewReader { scroll in
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(alignment: .center, spacing: 0) {
-                            ForEach(Array(state.tabs.enumerated()), id: \.element.id) { index, tab in
-                                tabItem(tab, index: index, width: tabWidth)
-                                    .id(tab.id)
+                            ForEach(row) { item in
+                                let first = linked && item.id == row.first?.id
+                                let second = linked && item.id == row[1].id
+                                tabItem(item.tab, index: item.index, width: tabWidth, state: item.owner,
+                                        paneActive: item.owner === active, linkedLeft: first, linkedRight: second)
+                                    .id(item.id)
                                     .transition(.opacity)
                                 // The 4 pt between two tabs, and between the last tab and the
                                 // + button, is tab-row whitespace: it swallows presses instead
@@ -68,7 +84,7 @@ public struct TabStrip: View {
                                     .frame(width: TabRowLayout.tabSpacing,
                                            height: TabRowLayout.height)
                             }
-                            Button { state.showHome() } label: { Image(systemName: "plus") }
+                            Button { active.showHome() } label: { Image(systemName: "plus") }
                                 .lyraToolStyle()
                                 .frame(width: TabRowLayout.plusButtonSize,
                                        height: TabRowLayout.plusButtonSize, alignment: .center)
@@ -76,16 +92,18 @@ public struct TabStrip: View {
                                 .accessibilityLabel("New Tab").id("new-tab")
                         }
                         .frame(height: TabRowLayout.height)
-                        // The drag location is reported in the row's own content coordinates, so
-                        // scrolling the strip cannot move the insertion gap under the pointer.
-                        .coordinateSpace(name: TabReorder.coordinateSpaceName)
-                        .background {
-                            TabDropZoneReporter(
-                                state: state,
-                                tabWidth: tabWidth,
-                                tabCount: state.tabs.count
-                            )
+                        .overlay(alignment: .leading) {
+                            if linked, let session = state.readerSession {
+                                SplitTabMenu(session: session)
+                                    .frame(width: 36)
+                                    .offset(x: tabWidth + TabRowLayout.tabSpacing / 2 - 18)
+                            }
                         }
+                        // The full row accepts drops, but insertion indices start at the
+                        // first tab, whose position follows the horizontal scroll offset.
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.frame(in: .named(TabReorder.coordinateSpaceName)).minX
+                        } action: { tabOriginX = $0 }
                         .overlay(alignment: .topLeading) {
                             if let indicatorX {
                                 Capsule()
@@ -99,10 +117,11 @@ public struct TabStrip: View {
                         }
                     }
                     .frame(height: TabRowLayout.height)
-                    .onChange(of: state.activeTabIndex) { _, index in
-                        guard let index, state.tabs.indices.contains(index) else { return }
-                        if index == state.tabs.count - 1 { scroll.scrollTo("new-tab", anchor: .trailing) }
-                        else { scroll.scrollTo(state.tabs[index].id) }
+                    .onChange(of: active.activeTabID) { _, id in
+                        guard let id else { return }
+                        if linked { scroll.scrollTo(row[0].id, anchor: .leading) }
+                        else if id == row.last?.id { scroll.scrollTo("new-tab", anchor: .trailing) }
+                        else { scroll.scrollTo(id) }
                     }
                 }
                 .frame(width: stripWidth)
@@ -117,12 +136,31 @@ public struct TabStrip: View {
                            height: TabRowLayout.height)
             }
             .frame(height: TabRowLayout.height)
+            .coordinateSpace(name: TabReorder.coordinateSpaceName)
+            .background {
+                if let partner {
+                    ForEach(0..<2) { pane in
+                        let owner = pane == 0 ? state : partner
+                        TabDropZoneReporter(state: owner, tabWidth: tabWidth, tabCount: owner.tabs.count,
+                                            tabOriginX: tabOriginX,
+                                            slots: row.map { $0.owner === owner ? $0.index : nil },
+                                            acceptsTrailingSpace: owner === active)
+                    }
+                } else {
+                    TabDropZoneReporter(state: state, tabWidth: tabWidth, tabCount: row.count,
+                                        tabOriginX: tabOriginX)
+                }
+            }
         }
         .frame(height: Self.height)
         .background(LyraReaderTheme.tabbarBg)
         .overlay(alignment: .bottom) { LyraReaderTheme.separator.frame(height: 1) }
+        .onChange(of: active.activeTabID) { _, id in
+            if renamingID != id { renamingID = nil }
+        }
         // Clear the source placeholder and insertion line immediately when Escape cancels.
         .onChange(of: dragCoordinator.cancelGeneration) { _, _ in
+            draggingID = nil
             tabDrag = nil
         }
     }
@@ -132,13 +170,21 @@ public struct TabStrip: View {
     /// so a click still selects while a drag never half-switches. The drag reorders the tab on
     /// drop. The row's blank space is owned by ``TabStripPressGuard``; the only AppKit
     /// window-drag area is the explicit one to the right of the strip.
-    private func tabItem(_ tab: AppState.OpenTab, index: Int, width: CGFloat) -> some View {
+    private func tabItem(_ tab: AppState.OpenTab, index: Int, width: CGFloat, state: AppState,
+                         paneActive: Bool, linkedLeft: Bool, linkedRight: Bool) -> some View {
         let active = index == state.activeTabIndex
+        let editing = active && renamingID == tab.id
         return ZStack(alignment: .trailing) {
             HStack(spacing: 4) {
                 Image(systemName: active && state.isReadOnlyDocument ? "lock.doc" : "doc.text")
-                Text(tab.title)
-                    .lineLimit(1).truncationMode(.tail)
+                if editing {
+                    TabNameEditor(tab: tab, state: state) {
+                        if renamingID == tab.id { renamingID = nil }
+                    }
+                } else {
+                    Text(tab.title)
+                        .lineLimit(1).truncationMode(.tail)
+                }
                 if active && state.isReadOnlyDocument {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 8, weight: .semibold))
@@ -151,16 +197,16 @@ public struct TabStrip: View {
                 Spacer(minLength: 0)
             }
             .font(.system(size: 12, weight: active ? .medium : .regular))
-            .padding(.leading, 12)
+            .padding(.leading, linkedRight ? 20 : 12)
             .padding(.trailing, TabRowLayout.closeButtonWidth
-                     + TabRowLayout.closeButtonTrailingInset + 6)
+                     + TabRowLayout.closeButtonTrailingInset + (linkedLeft ? 22 : 6))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .accessibilityElement(children: .ignore)
+            .accessibilityElement(children: editing ? .contain : .ignore)
             .accessibilityLabel(tab.title)
             .accessibilityAddTraits(.isButton)
-            .accessibilityValue(active ? "Selected" : "")
-            .accessibilityAction { state.selectTab(index) }
+            .accessibilityValue(active ? (paneActive ? "Selected" : "Linked") : "")
+            .accessibilityAction { state.activateTabPane(); state.selectTab(index) }
 
             Button { state.closeTab(index) } label: {
                 Group {
@@ -179,18 +225,19 @@ public struct TabStrip: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .padding(.trailing, TabRowLayout.closeButtonTrailingInset)
+            .padding(.trailing, TabRowLayout.closeButtonTrailingInset + (linkedLeft ? 16 : 0))
             .help(state.tabHasUnsavedChanges(index) ? "Unsaved changes · Close \(tab.title)" : "Close \(tab.title)")
             .accessibilityLabel("Close \(tab.title)")
         }
         .frame(width: width, height: TabRowLayout.height)
         // Keep a dimmed source slot while the floating preview follows the pointer.
-        .opacity(tabDrag?.sourceIndex == index ? 0.35 : 1)
+        .opacity(draggingID == tab.id ? 0.35 : 1)
         .foregroundStyle(active && paneActive ? LyraReaderTheme.textPrimary : LyraReaderTheme.textSecondary)
         .background {
             if active {
-                UnevenRoundedRectangle(topLeadingRadius: 7, topTrailingRadius: 7)
-                    .fill(LyraReaderTheme.raisedBg.opacity(paneActive ? 1 : 0.55))
+                UnevenRoundedRectangle(topLeadingRadius: linkedRight ? 0 : 7, topTrailingRadius: linkedLeft ? 0 : 7)
+                    .fill(LyraReaderTheme.raisedBg.opacity(paneActive ? 1 : 0.78))
+                    .padding(.trailing, linkedLeft ? -TabRowLayout.tabSpacing : 0)
                     .padding(.top, (TabRowLayout.height - TabRowLayout.contentHeight) / 2)
             }
         }
@@ -204,13 +251,42 @@ public struct TabStrip: View {
             }
         }
         .overlay {
-            TabDragInput(state: state, tabID: tab.id) { tabDrag = $0 }
+            if !editing {
+                TabDragInput(state: state, tabID: tab.id, closeInset: linkedLeft ? 16 : 0, beginRename: { renamingID = tab.id }) {
+                    draggingID = $0 == nil ? nil : tab.id
+                    tabDrag = $0
+                }
                 .frame(width: width, height: TabRowLayout.height)
                 .accessibilityHidden(true)
+            }
         }
         .help(tab.title)
     }
 
+}
+
+/// A shared toolbar needs equal room on both sides of the tools. Reporting that
+/// ideal width lets ViewThatFits select the icon-only row before anything overlaps.
+private struct SplitToolbarLayout: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let side = max(sizes[0].width, sizes[2].width) + spacing
+        return CGSize(width: proposal.width ?? (2 * side + sizes[1].width),
+                      height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let left = subviews[0].sizeThatFits(.unspecified).width
+        let half = subviews[1].sizeThatFits(.unspecified).width / 2
+        let right = subviews[2].sizeThatFits(.unspecified).width
+        let center = max(bounds.minX + left + spacing + half,
+                         min(bounds.midX, bounds.maxX - right - spacing - half))
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: center, y: bounds.midY), anchor: .center, proposal: .unspecified)
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+    }
 }
 
 /// Reader controls and tool categories. Unimplemented commands have reserved, disabled
@@ -221,6 +297,7 @@ public struct TabStrip: View {
 /// move the document. The primary row keeps its position and height.
 struct ReaderToolbar: View {
     @ObservedObject var state: AppState
+    var centersInWindow = false
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -236,9 +313,29 @@ struct ReaderToolbar: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func primaryRow(compact: Bool) -> some View {
+    @ViewBuilder private func primaryRow(compact: Bool) -> some View {
+        let spacing: CGFloat = compact ? 3 : 7
+        let tools = categories(compact: compact)
+            .fixedSize(horizontal: true, vertical: false)
+            .background(AnnotationToolbarFrameReader(id: "toolbar.categories"))
+        if centersInWindow {
+            SplitToolbarLayout(spacing: spacing) {
+                navigation(compact: compact)
+                tools
+                search(compact: compact)
+            }
+        } else {
+            HStack(spacing: spacing) {
+                navigation(compact: compact)
+                tools.frame(maxWidth: .infinity)
+                search(compact: compact)
+            }
+        }
+    }
+
+    private func navigation(compact: Bool) -> some View {
         HStack(spacing: compact ? 3 : 7) {
-            tool("Toggle sidebar", "sidebar.left", selected: state.sidebarVisible) {
+            tool("Toggle sidebar", "sidebar.left", selected: state.sidebarVisible && !state.pageOverviewVisible) {
                 if state.pageOverviewVisible {
                     state.pageOverviewVisible = false
                     state.sidebarVisible = true
@@ -247,42 +344,24 @@ struct ReaderToolbar: View {
             tool("Page overview", "square.grid.2x2", selected: state.pageOverviewVisible) {
                 state.pageOverviewVisible.toggle()
             }.disabled(state.document == nil)
-            LyraReaderMenu(title: "View settings", items: ReaderLayoutMode.allCases.map { mode in
-                LyraReaderMenuItem(mode.title, icon: mode == .facing ? "book" : "rectangle",
-                             selected: state.layoutMode == mode) { state.setLayoutMode(mode) }
-            }) { menuLabel("book") }.disabled(state.pageOverviewVisible)
+            ReaderViewSettings(state: state)
             separator
             HStack(spacing: 0) {
                 tool("Zoom out (⌘−)", "minus") { state.zoomOut() }
-                LyraReaderMenu(title: "Zoom", items: [
-                    LyraReaderMenuItem("Actual Size (100%)", icon: "1.magnifyingglass", shortcut: "⌘0") { state.zoomActual() },
-                    LyraReaderMenuItem("Fit Width", icon: "arrow.left.and.right", shortcut: "⌘9") { state.zoomFitWidth() },
-                    LyraReaderMenuItem("Fit Page", icon: "arrow.up.left.and.arrow.down.right", shortcut: "⇧⌘9") { state.zoomFitPage() },
-                    LyraReaderMenuItem("Zoom In", icon: "plus.magnifyingglass", shortcut: "⌘+") { state.zoomIn() },
-                    LyraReaderMenuItem("Zoom Out", icon: "minus.magnifyingglass", shortcut: "⌘−") { state.zoomOut() },
-                ]) {
+                LyraReaderMenu(title: "Zoom", items: zoomItems, leading: true) {
                     HStack(spacing: 4) {
                         Text("\(state.zoomPercent)%").monospacedDigit().fixedSize()
                         Image(systemName: "chevron.down").font(.system(size: 8))
                     }.font(.system(size: 12)).frame(minWidth: 60, minHeight: 32)
                 }
                 tool("Zoom in (⌘+)", "plus") { state.zoomIn() }
-            }.disabled(state.pageOverviewVisible)
+            }.disabled(state.pageOverviewVisible || state.document == nil)
             LyraReaderTheme.separator.frame(width: 1, height: 22)
                 .background(AnnotationToolbarFrameReader(id: "toolbar.zoomDivider"))
                 .padding(.leading, 4)
-            HStack(spacing: 0) {
-                Spacer(minLength: 0)
-                categories(compact: compact)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .background(AnnotationToolbarFrameReader(id: "toolbar.categories"))
-                Spacer(minLength: 0)
-            }
-            search(compact: compact)
         }
     }
 
-    /// Centre between the zoom divider and search field, independently of either sidebar.
     private func categories(compact: Bool) -> some View {
         HStack(spacing: compact ? 3 : 7) {
             // Annotate is a mode toggle, not a menu: the icon and label are the whole button,
@@ -372,11 +451,17 @@ struct ReaderToolbar: View {
         }
     }
 
-    private func menuLabel(_ icon: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-            Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
-        }.padding(.horizontal, 4)
+    private var zoomItems: [LyraReaderMenuItem] {
+        [
+            LyraReaderMenuItem("Fit Width", icon: "arrow.left.and.right", shortcut: "⌘9") { state.zoomFitWidth() },
+            LyraReaderMenuItem("Fit Page", icon: "arrow.up.left.and.arrow.down.right", shortcut: "⇧⌘9") { state.zoomFitPage() },
+            LyraReaderMenuItem("Actual Size", icon: "1.magnifyingglass", shortcut: "⌘0") { state.zoomActual() },
+            .separator("percentages"),
+        ] + [50, 75, 100, 125, 150, 200].map { percent in
+            LyraReaderMenuItem("\(percent)%", icon: "magnifyingglass", selected: state.zoomPercent == percent) {
+                state.zoomToPreset(percent)
+            }
+        }
     }
 
     private func search(compact: Bool) -> some View {
@@ -462,7 +547,7 @@ struct ReaderSecondaryToolbar: View {
             // slid cleanly. The transition affects content insertion only; the 46 pt slot still
             // animates through the host.
             if state.pageOverviewVisible {
-                overviewRow.transition(.identity)
+                OverviewTools(state: state).transition(.identity)
             } else if state.contentEditEnabled {
                 contentEditRow.transition(.identity)
             } else if state.fillAndSignVisible {
@@ -479,48 +564,6 @@ struct ReaderSecondaryToolbar: View {
         .background(LyraReaderTheme.panelBg)
         .overlay(alignment: .bottom) { LyraReaderTheme.separator.frame(height: 1) }
         .lyraToolStyle()
-    }
-
-    /// Help for a tool that changes the document: a signed file says where the edit can go.
-    private func writeHelp(_ normal: String) -> String {
-        if state.isXfaDocument {
-            return normal + " · not available: this XFA form is rendered read-only from its XML"
-        }
-        return state.isReadOnlyDocument ? normal + " · edits are saved to a copy" : normal
-    }
-
-    private var overviewRow: some View {
-        HStack(spacing: ReaderSecondaryRowMetrics.itemSpacing) {
-            Button { state.insertBlankPage(before: false) } label: {
-                ReaderToolbarLabel(title: "Insert Page", id: "overview.insert") {
-                    Image(systemName: "doc.badge.plus")
-                }
-            }.disabled(!state.canPageEdit)
-            Button { state.rotateSelectedPages(clockwise: true) } label: {
-                ReaderToolbarLabel(title: "Rotate", id: "overview.rotate") {
-                    Image(systemName: "rotate.right")
-                }
-            }.disabled(!state.canPageEdit)
-            Button { state.presentExtractPagesPanel() } label: {
-                ReaderToolbarLabel(title: "Extract", id: "overview.extract") {
-                    Image(systemName: "square.and.arrow.up")
-                }
-            }.disabled(!state.canPageOperations)
-             .help(writeHelp("Write the selected pages to a new PDF"))
-            Button { state.confirmDeleteSelectedPages() } label: {
-                ReaderToolbarLabel(title: "Delete", id: "overview.delete") {
-                    Image(systemName: "trash")
-                }
-            }.disabled(!state.canPageEdit || state.selectedPageIndices.count >= (state.document?.pageCount ?? 0))
-            Text("\(state.selectedPageIndices.count) selected")
-                .font(ReaderToolbarTypography.rowLabelFont)
-                .foregroundStyle(LyraReaderTheme.textSecondary)
-            Button { state.pageOverviewVisible = false } label: {
-                ReaderToolbarLabel(title: "Done", id: "overview.done") {
-                    Image(systemName: "checkmark")
-                }
-            }.accessibilityLabel("Close page overview")
-        }
     }
 
     private var contentEditRow: some View {
