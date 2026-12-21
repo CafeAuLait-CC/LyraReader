@@ -405,6 +405,11 @@ extension ReaderChecks {
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: detailMenu.windowNumber, context: nil,
                 characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!)
             try await eventually("the Lyra detail menu selects \(detail) using the keyboard", { reading.detail == detail })
+            // A synthetic click bypasses WindowServer activation. Restore the host
+            // after the nonactivating panel closes before injecting another click.
+            try await eventually("the detail menu closes after selection", { !detailMenu.isVisible })
+            window.makeKey()
+            window.displayIfNeeded()
             try await eventually("the detail field renders \(detail)", { chevronInset(detail) != nil })
             require(chevronInset(detail).map { abs($0 - initialChevronInset) <= 1 } == true,
                     "the detail chevron stays fixed when switching to \(detail)")
