@@ -2618,16 +2618,40 @@ void ReaderChecks::tabAddButtonFollowsTheLastTabInScrollableContent() {
         for(int count:{1,2,8}) {
             while(view.workspace.tabs().size()<count)view.workspace.newTab();
             for(int width:{1600,700}) {
-                view.window->setWidth(width);QTest::qWait(70);
-                QVERIFY(QMetaObject::invokeMethod(strip,"positionViewAtEnd"));
-                QQuickItem *surface=nullptr,*add=nullptr;
-                QTRY_VERIFY((surface=visualItem(strip,"tabSurface"+QString::number(count-1)))
-                    && (add=visualItem(strip,"openPdfTabButton")));
-                const auto last=surface->parentItem()->mapRectToItem(strip,surface->parentItem()->boundingRect());
-                const auto button=add->mapRectToItem(strip,add->boundingRect());
-                QVERIFY2(qAbs(button.left()-last.right()-4)<1.01,
+                view.window->setWidth(width);
+                QTRY_COMPARE(view.window->width(),width);
+                QTRY_VERIFY(strip->width()>width-120 && strip->width()<=width);
+                QTRY_COMPARE(view.workspace.activeIndex(),count-1);
+                // The strip must reveal the active tab itself when the compositor
+                // narrows a window. Manually scrolling here masks a hidden tab.
+                const auto visibleInStrip=[&](const QString &name) {
+                    const auto *item=visualItem(strip,name);
+                    if(!item)return false;
+                    const auto frame=item->mapRectToItem(strip,item->boundingRect());
+                    return frame.width()>0 && frame.left()>=-1 && frame.right()<=strip->width()+1;
+                };
+                QTRY_VERIFY_WITH_TIMEOUT(visibleInStrip("openPdfTabButton"),2500);
+                if(count==8 && width==700) {
+                    view.workspace.selectTab(0);
+                    QTRY_VERIFY(visibleInStrip("tabSurface0"));
+                    view.workspace.selectTab(4);
+                    QTRY_VERIFY(visibleInStrip("tabSurface4"));
+                    view.workspace.selectTab(count-1);
+                    QTRY_VERIFY(visibleInStrip("openPdfTabButton"));
+                }
+                QRectF last,button;
+                QQuickItem *add=nullptr;
+                const auto aligned=[&] {
+                    auto *surface=visualItem(strip,"tabSurface"+QString::number(count-1));
+                    add=visualItem(strip,"openPdfTabButton");
+                    if(!surface || !add)return false;
+                    last=surface->parentItem()->mapRectToItem(strip,surface->parentItem()->boundingRect());
+                    button=add->mapRectToItem(strip,add->boundingRect());
+                    return last.left()>=-1 && qAbs(button.left()-last.right()-4)<1.01
+                        && button.left()>=0 && button.right()<=strip->width()+1;
+                };
+                QTRY_VERIFY2(aligned(),
                     qPrintable(QString("Plus gap %1 at %2 tabs, width %3").arg(button.left()-last.right()).arg(count).arg(width)));
-                QVERIFY(button.left()>=0 && button.right()<=strip->width()+1);
                 if(count==1)QVERIFY(button.right()<400);
                 const auto evidence=qEnvironmentVariable("LYRA_READER_RASTER_EVIDENCE");
                 if(!evidence.isEmpty() && width==700 && count!=2)
