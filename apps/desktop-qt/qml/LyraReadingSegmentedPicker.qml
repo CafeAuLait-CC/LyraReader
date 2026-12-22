@@ -21,7 +21,7 @@ Item {
         button.forceActiveFocus(reason);
     }
     Behavior on indicatorIndex {
-        enabled: !picker.app.reduceMotion && picker.currentIndex >= 0 && picker.indicatorIndex >= 0
+        enabled: picker.visible && !!picker.Window.window && picker.Window.window.visible && !picker.app.reduceMotion && picker.currentIndex >= 0 && picker.indicatorIndex >= 0
         NumberAnimation {
             id: indicatorMotion
             duration: 180

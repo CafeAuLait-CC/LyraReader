@@ -46,7 +46,37 @@ ApplicationWindow {
     property var splitColumnZooms: ({})
     readonly property bool sharedDocumentChrome: splitMode==="document" && !!secondaryPane
     readonly property alias sharedToolbarHost: sharedToolHost
-    function tabHostFor(pane) { return (pane===primary) !== splitSwapped ? sharedLeftTabs : sharedRightTabs; }
+    readonly property alias sharedTabHost: sharedTabs
+    // The displayed order is also the order committed by Unsplit.
+    readonly property var splitTabs: {
+        if (!sharedDocumentChrome || !secondarySession) return [];
+        const panes = splitSwapped ? [secondaryPane, primary] : [primary, secondaryPane];
+        const front = [], background = [];
+        for (const pane of panes) {
+            if (!pane || !pane.session) return [];
+            const active = pane.session.activeIndex;
+            pane.session.tabs.forEach(function(tab, index) {
+                (index === active ? front : background).push({
+                    pane: pane, reader: tab.reader, title: tab.title, loading: tab.loading
+                });
+            });
+        }
+        return front.concat(background);
+    }
+    readonly property bool tabsLinked: sharedDocumentChrome && !!secondarySession
+        && session.activeIndex >= 0 && secondarySession.activeIndex >= 0
+    function cycleSplitTabs() {
+        // The two visible tabs move to the front after each activation.
+        // Traverse stable pane-local indices so every background tab is reachable.
+        let pane = activePane;
+        let index = pane.session.activeIndex + 1;
+        if (index >= pane.session.tabs.length) {
+            pane = pane === primary ? secondaryPane : primary;
+            index = 0;
+        }
+        activatePane(pane);
+        pane.selectReaderTab(index);
+    }
     function boundPrimaryWidth(value) {
         const usable=Math.max(1,width-splitDividerWidth);
         if(usable<splitMinimumPrimary+360)return usable/2;
@@ -325,6 +355,33 @@ ApplicationWindow {
         if(splitRestoreSidebar)primary.sidebarVisible=true;splitRestoreSidebar=false;finishSplitLayout(layout);
         primary.focusReadingView();
     }
+    function unsplit() {
+        if (splitMode === "lyra") { closeLyraSplit(); return; }
+        if (!sharedDocumentChrome || !secondarySession || passwordBlocking) return;
+        const reason = primary.splitUiBlockReason() || secondaryPane.splitUiBlockReason();
+        if (reason) { activePane.operationStatus = reason; return; }
+        const current = activePane.session.activeIndex >= 0 ? activePane :
+                        primary.session.activeIndex >= 0 ? primary : secondaryPane;
+        const focus = current.session.activeIndex >= 0 ? current.currentReader : session.activeReader;
+        const order = splitTabs.map(t => t.reader);
+        if (order.some(reader => reader.loading || reader.pendingCommands)) {
+            activePane.operationStatus = qsTr("Finish the current operation before unsplitting. Both panes are still open.");
+            return;
+        }
+        const layout = beginSplitLayout();
+        fitSplitColumns(true);
+        primary.saveReadingPosition();
+        secondaryPane.saveReadingPosition();
+        const failure = session.reunitePane(secondarySession, order, focus);
+        if (failure) {
+            finishSplitLayout(layout);
+            activePane.operationStatus = failure;
+            return;
+        }
+        finishDocumentSplit(layout);
+    }
+    // Closing a pane explicitly still reviews its dirty documents. Unsplit
+    // never uses that close/discard flow.
     function closeSplit() {
         if(splitMode==="lyra"){closeLyraSplit();return;}
         if(splitMode!=="document" || !secondaryPane)return;
@@ -339,7 +396,11 @@ ApplicationWindow {
         if(!session.releasePaneWorkspace(closing)) {
             secondaryPane.operationStatus=qsTr("The second pane still has pending changes. Finish or cancel them before closing.");return;
         }
-        const layout=beginSplitLayout();fitSplitColumns(true);secondaryPane.retireSurface();
+        const layout=beginSplitLayout();fitSplitColumns(true);
+        finishDocumentSplit(layout);
+    }
+    function finishDocumentSplit(layout) {
+        secondaryPane.retireSurface();
         primary.prepareSplitLayout();secondarySession=null;activeSecondary=false;splitMode="";splitSwapped=false;pendingCloseKind="";
         // Do not undo a manual user resize or a compositor layout decision.
         if(!splitWithinWindow && Math.abs(width-splitRequestedWidth)<2)width=splitOriginalWidth;
@@ -363,13 +424,7 @@ ApplicationWindow {
         visible:host.sharedDocumentChrome && !host.hasFocusPane
         implicitHeight:visible?90:0
         height:implicitHeight
-        Row {
-            width:parent.width;height:44
-            Item {id:sharedLeftTabs;width:host.splitSwapped?host.secondaryWidth:host.primaryWidth;height:44}
-            Rectangle {width:1;height:44;color:host.colors.separator}
-            Item {id:sharedRightTabs;width:Math.max(0,parent.width-sharedLeftTabs.width-1-64);height:44}
-            Item {id:sharedControlHost;width:64;height:44}
-        }
+        Item {id:sharedTabs;width:parent.width;height:44}
         Item {id:sharedToolHost;y:44;width:parent.width;height:46}
     }
     ReaderPane {
@@ -410,25 +465,14 @@ ApplicationWindow {
         Keys.onRightPressed:host.resizeSplitPrimary(host.primaryWidth+(host.splitSwapped?-16:16))
         Keys.onPressed: function(event) {if(event.key===Qt.Key_Home){host.resetSplitRatio();event.accepted=true;}else event.accepted=false;}
     }
-    Row {
-        id:splitControls
-        parent:host.sharedDocumentChrome ? sharedControlHost : lyraControlHost
+    LyraToolButton {
+        parent:lyraControlHost
         anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter
-        width:host.sharedDocumentChrome?64:32;height:32;spacing:2
-        visible:host.splitOpen && (!host.sharedDocumentChrome || !host.hasFocusPane)
-        LyraToolButton {
-            objectName:"swapSplitPanes"
-            theme:host.colors;symbol:"swap-panes";text:qsTr("Swap split panes")
-            width:30;height:30;padding:7
-            visible:host.sharedDocumentChrome
-            onClicked:host.swapSplitPanes()
-        }
-        LyraToolButton {
-            objectName:"closeReaderSplit"
-            theme:host.colors;symbol:"close";text:qsTr("Close split")
-            width:30;height:30;padding:7
-            onClicked:host.closeSplit()
-        }
+        objectName:"closeReaderSplit"
+        theme:host.colors;symbol:"close";text:qsTr("Close split")
+        width:30;height:30;padding:7
+        visible:host.splitMode==="lyra"
+        onClicked:host.closeLyraSplit()
     }
 
     Pane {

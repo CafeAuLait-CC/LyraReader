@@ -55,6 +55,8 @@ public:
     Q_INVOKABLE bool attachReaderSurface(QObject *surface,QWindow *window);
     Q_INVOKABLE WorkspaceController *createPaneWorkspace();
     Q_INVOKABLE bool releasePaneWorkspace(WorkspaceController *workspace);
+    Q_INVOKABLE QString reunitePane(WorkspaceController *other, const QVariantList &visibleOrder,
+                                    ReaderController *focused);
     Q_INVOKABLE QVariantMap splitWindowPlan(const QString &mode)const;
     QString windowTransferId()const{return m_windowTransferId;}
     Q_INVOKABLE QVariantList tabTransferTargets()const;

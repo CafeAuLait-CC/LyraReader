@@ -25,6 +25,7 @@ private slots:
     void readerMenuAndPagePillFollowTheActiveDocument();
     void documentSplitKeepsReadersNavigationAndCommandsIndependent();
     void splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheirPane();
+    void linkedTabsUnsplitWithoutClosingReaders();
     void documentSplitQuitCollectsBothRealPanes();
     void documentSplitFrozenPreviewsAndTransfersKeepTheirOwners();
     void lyraSplitKeepsTheOriginalAssistantAndNeverSendsDuringRelocation_data();
