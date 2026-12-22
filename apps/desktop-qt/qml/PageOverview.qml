@@ -58,13 +58,26 @@ Item {
                 positionViewAtIndex(currentIndex, center || tall ? ListView.Center : ListView.Contain);
             }
             function syncPage() { targetPage(app.currentPage, true); }
-            function reflow() { targetPage(keyboardPage < 0 ? app.currentPage : keyboardPage, true); }
             function resetDrag() {
                 overview.draggingPage = -1;
                 overview.dropIndex = -1;
             }
-            onColumnsChanged: { resetDrag(); Qt.callLater(reflow); }
-            onPagesChanged: { resetDrag(); Qt.callLater(syncPage); }
+            // Coalesce row changes after layout. Destroy the pending work with its pane.
+            Timer {
+                id: layoutTimer
+                interval: 0
+                onTriggered: grid.targetPage(grid.keyboardPage < 0 ? app.currentPage : grid.keyboardPage, true)
+            }
+            onColumnsChanged: {
+                resetDrag();
+                if (pages.length) layoutTimer.restart();
+            }
+            onPagesChanged: {
+                resetDrag();
+                keyboardPage = -1;
+                if (pages.length) layoutTimer.restart();
+                else layoutTimer.stop();
+            }
             Connections {
                 target: app
                 function onCurrentPageChanged() {

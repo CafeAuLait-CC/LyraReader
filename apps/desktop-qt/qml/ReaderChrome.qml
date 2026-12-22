@@ -587,9 +587,27 @@ ColumnLayout {
                 onEntered: function(drag) { drag.accepted = chrome.acceptsTabDrop(drag, false); }
                 onDropped: function(drop) {
                     const gap = tabStrip.dropGap(drop.x);
-                    const target = tabStrip.model[gap];
-                    const owner = target ? target.pane || app : chrome.sharedDocument ? app.splitHost.activePane : app;
-                    owner.tabCommands.tabDropped(drop, target ? target.reader : null, false);
+                    if (!chrome.sharedDocument) {
+                        const next = tabStrip.model[gap];
+                        chrome.tabDropped(drop, next ? next.reader : null, false);
+                        return;
+                    }
+                    // The linked pair comes first visually, not in either pane's tab list.
+                    // Pick the pane under the pointer before resolving its local gap.
+                    const offset = drop.x + tabStrip.contentX - tabStrip.originX;
+                    const slot = Math.max(0, Math.floor(offset / (tabStrip.tabWidth + tabStrip.spacing)));
+                    const hit = tabStrip.model[slot];
+                    const owner = hit ? hit.pane : app.splitHost.activePane;
+                    if (!owner || !owner.session) { drop.accepted = false; return; }
+                    let before = null;
+                    if (hit) {
+                        const tabs = owner.session.tabs;
+                        const index = tabs.findIndex(t => t.reader === hit.reader);
+                        if (index < 0) { drop.accepted = false; return; }
+                        const next = tabs[index + (gap > slot ? 1 : 0)];
+                        if (next) before = next.reader;
+                    }
+                    owner.tabCommands.tabDropped(drop, before, false);
                 }
                 Rectangle {
                     visible: tabDrop.containsDrag

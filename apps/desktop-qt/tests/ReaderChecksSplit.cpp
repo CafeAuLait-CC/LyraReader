@@ -5,6 +5,16 @@
 #include <QWheelEvent>
 
 namespace {
+void openSplitFixture(const QString &root,const QTemporaryDir &dir,WorkspaceController *session,const QString &name) {
+    const auto path=dir.filePath(name+".pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+    QFile fixture(path);
+    QVERIFY(fixture.open(QIODevice::Append));
+    QVERIFY(fixture.write("%"+name.toUtf8()+"\n")>0);
+    fixture.close();
+    session->openFile(QUrl::fromLocalFile(path));
+    QTRY_VERIFY(session->activeReader()->pageCount()==3 && !session->activeReader()->pendingCommands());
+}
 QObject *secondarySurface(QQuickWindow *window) {
     return window->property("secondaryPane").value<QObject *>();
 }
@@ -215,25 +225,15 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
 void ReaderChecks::tabMenuMovesAnExistingReaderAfterSplitConfirmation() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const auto open=[&](WorkspaceController *session, const QString &name) {
-        const auto path=dir.filePath(name+".pdf");
-        QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
-        QFile fixture(path);
-        QVERIFY(fixture.open(QIODevice::Append));
-        QVERIFY(fixture.write("%"+name.toUtf8()+"\n")>0);
-        fixture.close();
-        session->openFile(QUrl::fromLocalFile(path));
-        QTRY_VERIFY(session->activeReader()->pageCount()==3 && !session->activeReader()->pendingCommands());
-    };
     ReaderWindowFactory factory;
     QPointer<QQuickWindow> window(factory.createWindow());
     QVERIFY(window);
     window->resize(1210,800);
     auto *primary=readerSurfaceForTest(window);
     auto *first=paneSession(primary);
-    open(first,"Parked A");
+    openSplitFixture(root,dir,first,"Parked A");
     auto *parkedA=first->activeReader();
-    open(first,"Left");
+    openSplitFixture(root,dir,first,"Left");
     auto *a=first->activeReader();
     QVERIFY(settleReaderViewport(window));
     const auto parkedDocument=parkedA->documentHandle();
@@ -310,37 +310,93 @@ void ReaderChecks::tabMenuMovesAnExistingReaderAfterSplitConfirmation() {
     QVERIFY(window->close());
 }
 
+void ReaderChecks::nativeTabDropTargetsTheHoveredSplitPane_data() {
+    QTest::addColumn<int>("slot");
+    QTest::addColumn<bool>("after");
+    QTest::addColumn<bool>("rightPane");
+    QTest::addColumn<int>("localIndex");
+    // The linked row displays the active pair before either parked tab.
+    QTest::newRow("after-left-active") << 0 << true << false << 2;
+    QTest::newRow("before-right-active") << 1 << false << true << 1;
+    QTest::newRow("after-right-active") << 1 << true << true << 2;
+    QTest::newRow("after-right-parked") << 3 << true << true << 1;
+}
+
+void ReaderChecks::nativeTabDropTargetsTheHoveredSplitPane() {
+    QFETCH(int,slot);
+    QFETCH(bool,after);
+    QFETCH(bool,rightPane);
+    QFETCH(int,localIndex);
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    ReaderWindowFactory factory;
+    QPointer<QQuickWindow> source(factory.createWindow()), window(factory.createWindow());
+    QVERIFY(source && window);
+    window->resize(1210,800);
+    auto *origin=paneSession(readerSurfaceForTest(source));
+    auto *first=paneSession(readerSurfaceForTest(window));
+    QVERIFY(origin && first);
+    openSplitFixture(root,dir,origin,"Remaining");
+    openSplitFixture(root,dir,origin,"Incoming");
+    auto *incoming=origin->activeReader();
+    openSplitFixture(root,dir,first,"Parked A");
+    openSplitFixture(root,dir,first,"Left");
+    QVERIFY(settleReaderViewport(source));
+    QVERIFY(settleReaderViewport(window));
+    QVERIFY(currentWindowSplit(window));
+    auto *second=paneSession(secondarySurface(window));
+    QVERIFY(second);
+    openSplitFixture(root,dir,second,"Parked B");
+    openSplitFixture(root,dir,second,"Right");
+    QVERIFY(settleReaderViewport(window,secondarySurface(window)));
+    auto *owner=rightPane ? second : first;
+    auto *other=rightPane ? first : second;
+    const auto untouched=other->tabs();
+    auto *tab=visualItem(window->contentItem(),"readerTab"+QString::number(slot));
+    QVERIFY(tab && tab->width()>100);
+    QCOMPARE(paneSession(tab->property("readerOwner").value<QObject *>()),owner);
+    const auto point=tab->mapToScene(QPointF(tab->width()*(after ? 0.75 : 0.25),22)).toPoint();
+    const auto token=origin->prepareNativeTabDrag(incoming);
+    QVERIFY(!token.isEmpty());
+    QMimeData payload;
+    payload.setData("application/x-lyrareader-tab",token.toUtf8());
+    QDragEnterEvent enter(point,Qt::MoveAction,&payload,Qt::LeftButton,Qt::NoModifier);
+    QCoreApplication::sendEvent(window,&enter);
+    QDropEvent drop(point,Qt::MoveAction,&payload,Qt::NoButton,Qt::NoModifier);
+    if(enter.isAccepted())QCoreApplication::sendEvent(window,&drop);
+    origin->finishNativeTabDrag(token,drop.isAccepted());
+    QVERIFY(enter.isAccepted() && drop.isAccepted());
+    QTRY_COMPARE(origin->tabs().size(),1);
+    QCOMPARE(incoming->parent(),owner);
+    QCOMPARE(other->tabs(),untouched);
+    QCOMPARE(owner->tabs().size(),3);
+    QCOMPARE(owner->tabs().at(localIndex).toMap().value("reader").value<ReaderController *>(),incoming);
+    source->close();
+    window->close();
+    QTRY_VERIFY(source.isNull() && window.isNull());
+}
+
 void ReaderChecks::linkedTabsUnsplitWithoutClosingReaders() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
-    const auto open=[&](WorkspaceController *session, const QString &name) {
-        const auto path=dir.filePath(name+".pdf");
-        QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
-        QFile fixture(path);
-        QVERIFY(fixture.open(QIODevice::Append));
-        QVERIFY(fixture.write("%"+name.toUtf8()+"\n")>0);
-        fixture.close();
-        session->openFile(QUrl::fromLocalFile(path));
-        QTRY_VERIFY(session->activeReader()->pageCount()==3 && !session->activeReader()->pendingCommands());
-    };
     ReaderWindowFactory factory;
     QPointer<QQuickWindow> window(factory.createWindow());
     QVERIFY(window);
     window->resize(1210,800);
     auto *primary=readerSurfaceForTest(window);
     auto *first=paneSession(primary);
-    open(first,"Parked A");
+    openSplitFixture(root,dir,first,"Parked A");
     auto *parkedA=first->activeReader();
-    open(first,"Left");
+    openSplitFixture(root,dir,first,"Left");
     auto *a=first->activeReader();
     QVERIFY(settleReaderViewport(window));
     QVERIFY(currentWindowSplit(window));
     auto *secondary=secondarySurface(window);
     QPointer<WorkspaceController> second(paneSession(secondary));
     QVERIFY(second);
-    open(second,"Parked B");
+    openSplitFixture(root,dir,second,"Parked B");
     auto *parkedB=second->activeReader();
-    open(second,"Right");
+    openSplitFixture(root,dir,second,"Right");
     auto *b=second->activeReader();
     const auto aDoc=a->documentHandle(), bDoc=b->documentHandle();
     QVERIFY(settleReaderViewport(window,secondary));
@@ -466,6 +522,7 @@ void ReaderChecks::documentSplitCloseProtectsDirtyTabsAndSavesOnlyItsOwner() {
 }
 
 void ReaderChecks::documentSplitPasswordAndNativeDialogsKeepTheWindowOwner() {
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|Binding loop|ReferenceError:|invalid context).*"));
     ReaderWindowFactory windows;QPointer<QQuickWindow> window(windows.createWindow());QVERIFY(window);auto *primary=readerSurfaceForTest(window);auto *first=paneSession(primary);
     first->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));auto *a=first->activeReader();QTRY_VERIFY(a->pageCount()==1 && !a->pendingCommands());QVERIFY(settleReaderViewport(window));QVERIFY(currentWindowSplit(window));
     auto *secondary=secondarySurface(window);auto *second=paneSession(secondary);second->openFile(QUrl::fromLocalFile(root+"/tests/fixtures/password-inline-aes256.pdf"));auto *b=second->activeReader();
