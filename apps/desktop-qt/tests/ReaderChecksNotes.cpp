@@ -786,7 +786,27 @@ void ReaderChecks::regionContinuationReopensFrozenSnapshotsAndProtectsPendingPre
         auto *continueNote=visualItem(window->contentItem(),"continueRegionConversation");QVERIFY(continueNote);QTRY_VERIFY(continueNote->isEnabled());continueNote->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(reader->aiRegion().value("history_id").toString(),id);QCOMPARE(reader->aiRegion().value("image_png"),png);QCOMPARE(reader->aiRegion().value("completed_turn_count").toInt(),1);QVERIFY(reader->aiState().value("results").toMap().value("region").toMap().value("output").toString().contains("COMPLETED_CONTEXT_ANSWER"));QCOMPARE(server.requests.size(),1);
         reader->setAiRegionQuestion("AFTER_REOPEN_FOLLOWUP");reader->prepareAiRegion(settings);QTRY_VERIFY_WITH_TIMEOUT(!reader->aiState().value("plan").toMap().isEmpty(),10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);body=reader->aiState().value("plan").toMap().value("parts").toList().first().toMap().value("wire_body").toString();QVERIFY(body.contains("COMPLETED_CONTEXT_ANSWER"));QVERIFY(body.contains("AFTER_REOPEN_FOLLOWUP"));QCOMPARE(server.requests.size(),1);
         reader->setAiRegionQuestion("LOCAL_TYPING_WINS");QVERIFY(reader->reopenAiRegion(id,reader->regionHistory().value("revision").toString()));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(reader->aiRegion().value("question").toString(),QString("LOCAL_TYPING_WINS"));
-        QVERIFY(reader->reopenAiRegion(id,reader->regionHistory().value("revision").toString()));reader->clearAiRegion();QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(!reader->aiRegion().contains("image_png"));QTRY_VERIFY(!window->findChild<QObject *>("aiRegionCard")->property("opened").toBool());
+        QVERIFY(reader->reopenAiRegion(id,reader->regionHistory().value("revision").toString()));
+        reader->clearAiRegion();
+        // Flushing the last draft can drain the command queue one event before
+        // finishDeferredRegionAction clears the card. Wait for both outcomes.
+        QTRY_VERIFY_WITH_TIMEOUT(!reader->pendingCommands() && !reader->aiRegion().contains("image_png"),10000);
+        auto *card=window->findChild<QObject *>("aiRegionCard");
+        QVERIFY(card);
+        QTRY_VERIFY(!card->property("opened").toBool());
+
+        QSignalSpy readback(reader,&ReaderController::commandFinished);
+        const auto request=reader->submit("region_get",{{"id",id}});
+        QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        QVariantMap persisted;
+        for(const auto &row:readback)if(row[0].toULongLong()==request) {
+            QVERIFY2(row[3].toString().isEmpty(),qPrintable(row[3].toString()));
+            persisted=row[2].toMap();
+        }
+        QCOMPARE(persisted.value("draftQuestion").toString(),QString("LOCAL_TYPING_WINS"));
+        QVERIFY(!reader->aiRegion().contains("image_png"));
+        QVERIFY(!card->property("opened").toBool());
+        QCOMPARE(server.requests.size(),1);
         QVERIFY(originalFile.open(QIODevice::ReadOnly));QCOMPARE(originalFile.readAll(),original);
     }
 
