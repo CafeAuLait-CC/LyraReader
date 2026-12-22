@@ -13,6 +13,123 @@ static QByteArray contentFixture(const QList<QByteArray> &objects) {
     return pdf;
 }
 
+void ReaderChecks::revisionThumbnailsReuseOnlyMappedPages() {
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path=scratch.filePath("revision-thumbnails.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+    ReaderController reader;
+    reader.openFile(QUrl::fromLocalFile(path));
+    QTRY_VERIFY(reader.pageCount()==3 && !reader.loading() && !reader.pendingCommands());
+    auto thumb=[&](int page,double scale=.25){return reader.cachedPage(page,scale,true);};
+    auto change=[&](const QString &op,const QVariantMap &args=QVariantMap{}) {
+        const auto generation=reader.documentGeneration();
+        reader.submit(op,args);
+        QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
+        QVERIFY2(reader.error().isEmpty(),qPrintable(reader.error()));
+        QVERIFY(reader.documentGeneration()!=generation);
+    };
+    auto stage=[&](const QString &kind,const QVariantMap &argument) {
+        change("page_stage",{{"operation",QVariantMap{{kind,argument}}}});
+    };
+    const QVariantMap rotate{{"pages",QVariantList{0}},{"quarter_turns",1}};
+    for(int page=0;page<3;++page)reader.requestPage(page,.25,true);
+    reader.requestPage(0,.375,true);
+    reader.requestPage(0,.25,false);
+    QTRY_COMPARE_WITH_TIMEOUT(reader.pendingRasters(),0,10000);
+    const auto first=thumb(0),second=thumb(1),last=thumb(2),large=thumb(0,.375);
+    QVERIFY(!first.isNull() && !second.isNull() && !last.isNull() && !large.isNull());
+    QVERIFY(!reader.cachedPage(0,.25).isNull());
+    const auto count=reader.completedRasters();
+
+    stage("Move",{{"pages",QVariantList{2}},{"destination",0}});
+    QCOMPARE(thumb(0).cacheKey(),last.cacheKey());
+    QCOMPARE(thumb(1).cacheKey(),first.cacheKey());
+    QCOMPARE(thumb(1,.375).cacheKey(),large.cacheKey());
+    QCOMPARE(thumb(2).cacheKey(),second.cacheKey());
+    QVERIFY(reader.cachedPage(0,.25).isNull() && reader.cachedPage(1,.25).isNull());
+    QVERIFY(reader.cachedBackdrop(1).isNull());
+    change("page_undo");
+    QCOMPARE(thumb(0).cacheKey(),first.cacheKey());
+    change("page_redo");
+    for(int page=0;page<3;++page)reader.requestPage(page,.25,true);
+    QTRY_COMPARE(reader.pendingRasters(),0);
+    QCOMPARE(reader.completedRasters(),count);
+    stage("Rotate",rotate);
+    QVERIFY(thumb(0).isNull());
+    QCOMPARE(reader.cachedBackdrop(0,true).cacheKey(),last.cacheKey());
+    QVERIFY(reader.cachedBackdrop(0).isNull());
+    QCOMPARE(thumb(1).cacheKey(),first.cacheKey());
+    // Another edit can arrive before a replacement thumbnail finishes.
+    stage("InsertBlank",{{"index",0}});
+    QVERIFY(thumb(0).isNull() && reader.cachedBackdrop(0,true).isNull());
+    QVERIFY(thumb(1).isNull());
+    QCOMPARE(reader.cachedBackdrop(1,true).cacheKey(),last.cacheKey());
+    QCOMPARE(thumb(2).cacheKey(),first.cacheKey());
+    change("page_undo");
+    QCOMPARE(reader.cachedBackdrop(0,true).cacheKey(),last.cacheKey());
+    for(int page=0;page<3;++page)reader.requestPage(page,.25,true);
+    QTRY_COMPARE_WITH_TIMEOUT(reader.pendingRasters(),0,10000);
+    QCOMPARE(reader.completedRasters(),count+1);
+    QVERIFY(reader.cachedBackdrop(0,true).isNull());
+    QCOMPARE(thumb(0).size(),last.size().transposed());
+    stage("Delete",{{"pages",QVariantList{1}}});
+    QCOMPARE(thumb(1).cacheKey(),second.cacheKey());
+    QVERIFY(thumb(1,.375).isNull());
+    change("page_discard");
+    for(int page=0;page<3;++page) {
+        QVERIFY(thumb(page).isNull());
+        QVERIFY(reader.cachedBackdrop(page,true).isNull());
+    }
+}
+
+void ReaderChecks::redactionNeverReusesAnEditedThumbnailOrItsPreview() {
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path=scratch.filePath("thumbnail-redaction.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/form-text-pages.pdf",path));
+    ReaderController reader;
+    reader.openFile(QUrl::fromLocalFile(path));
+    QTRY_VERIFY(reader.pageCount()>=2 && !reader.loading() && !reader.pendingCommands());
+    for(int page=0;page<2;++page)reader.requestPage(page,.25,true);
+    QTRY_COMPARE_WITH_TIMEOUT(reader.pendingRasters(),0,10000);
+    auto thumb=[&](int page){return reader.cachedPage(page,.25,true);};
+    const auto sensitive=thumb(0),other=thumb(1);
+    QVERIFY(!sensitive.isNull() && !other.isNull());
+    reader.submit("content_objects",{{"page",0}});
+    QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,10000);
+    const auto model=reader.data().value("content_objects").toMap();
+    QVariantMap bounds;
+    for(const auto &v:model.value("items").toList()) {
+        const auto item=v.toMap();
+        if(item.value("text").toString().contains("In shared form")) {
+            bounds=item.value("bounds").toMap();
+            break;
+        }
+    }
+    QVERIFY(!bounds.isEmpty());
+    const QVariantMap command{{"Redact",QVariantMap{{"revision",model.value("revision")},{"bounds",bounds},{"blackout",true}}}};
+    const auto count=reader.completedRasters();
+    for(const auto &op:QStringList{"content_stage","page_undo","page_redo"}) {
+        const auto generation=reader.documentGeneration();
+        if(op=="content_stage")reader.submit(op,{{"page",0},{"command",command},{"allow_raster",true}});
+        else reader.submit(op);
+        QTRY_COMPARE_WITH_TIMEOUT(reader.pendingCommands(),0,15000);
+        QVERIFY2(reader.error().isEmpty(),qPrintable(reader.error()));
+        QVERIFY(reader.documentGeneration()!=generation);
+        QVERIFY(thumb(0).isNull() && reader.cachedBackdrop(0,true).isNull());
+        QCOMPARE(thumb(1).cacheKey(),other.cacheKey());
+        for(int page=0;page<2;++page)reader.requestPage(page,.25,true);
+        QTRY_COMPARE_WITH_TIMEOUT(reader.pendingRasters(),0,10000);
+        QVERIFY(!thumb(0).isNull());
+        QCOMPARE(thumb(0)==sensitive,op=="page_undo");
+    }
+    QCOMPARE(reader.completedRasters(),count+3);
+    reader.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));
+    QTRY_VERIFY(reader.pageCount()==3 && !reader.loading());
+    QVERIFY(thumb(1).isNull() && reader.cachedBackdrop(1,true).isNull());
+}
+
 void ReaderChecks::revisitBackdropCacheIsBoundedAndKeepsItsResidentLease() {
         QTRY_COMPARE_WITH_TIMEOUT(RenderBudget::statistics().value("residentBytes").toLongLong(),0,10000);
         const auto prefix=QUuid::createUuid().toString()+"/backdrop-test/";

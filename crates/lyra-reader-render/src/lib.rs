@@ -14,6 +14,7 @@
 pub mod cache;
 pub mod grid;
 pub mod plan;
+pub mod thumbnail;
 pub mod tile;
 
 pub use cache::{CacheEntry, CacheStats, TileCache};
