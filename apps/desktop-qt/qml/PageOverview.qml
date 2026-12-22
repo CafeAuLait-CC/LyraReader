@@ -143,6 +143,17 @@ Item {
                     app.activateThumbnail(index, modifiers);
                 }
                 Accessible.role: Accessible.ListItem
+                Keys.onMenuPressed: app.pageMenu.present(cell, index, Qt.point(width / 2, height / 2))
+                Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+                        app.pageMenu.present(cell, index, Qt.point(width / 2, height / 2));
+                        event.accepted = true;
+                    }
+                }
+                TapHandler {
+                    acceptedButtons: Qt.RightButton
+                    onTapped: function(point) { app.pageMenu.present(cell, cell.index, point.position); }
+                }
                 Accessible.name: qsTr("Overview page %1").arg(index + 1)
                 Accessible.description: qsTr("Space selects this page; Enter opens it. Control or Shift extends the selection.")
                 Accessible.selectable: true

@@ -25,7 +25,7 @@ Dialog {
     height: Math.min(650, app.height - 32)
     modal: true
     standardButtons: Dialog.Cancel
-    title: merging ? qsTr("Merge PDF Documents") : qsTr("Split PDF into New Files")
+    title: merging ? qsTr("Append PDFs") : qsTr("Split PDF into New Files")
     function show(merge) {
         owner = app.currentReader;
         if (!owner || !owner.pageCount)
@@ -143,7 +143,7 @@ Dialog {
         anchors.fill: parent
         Label {
             textFormat: Text.PlainText
-            text: exportsDialog.merging ? qsTr("The open document comes first. PDFs below are appended in order. Appended outlines are imported as labelled groups. Embedded annotations travel with their pages.") : qsTr("Type disjoint page ranges using the page numbers shown by the reader, or split every N pages. Existing PDFs stop the split before writing.")
+            text: exportsDialog.merging ? qsTr("The open document comes first. PDFs below are appended in order to a new file. The source files stay unchanged. Appended outlines are imported as labelled groups. Embedded annotations travel with their pages.") : qsTr("Type disjoint page ranges using the page numbers shown by the reader, or split every N pages. Existing PDFs stop the split before writing.")
             wrapMode: Text.Wrap
             Layout.fillWidth: true
         }
