@@ -6,11 +6,18 @@ use serde::Serialize;
 
 const MAX_RESPONSE_BYTES: usize = 128 * 1024;
 
+// Only the writer produces tags. Provider text is escaped before reaching them.
+// The primary markup stays readable for copy, inline math and non-overlay hosts.
+const ROOT_OPEN: &str = r#"<span style="color:transparent">√(</span>"#;
+const ROOT_CLOSE: &str = r#"<span style="color:transparent">)</span>"#;
+
 #[derive(Serialize)]
 struct MarkupSpan {
     start: usize,
     end: usize,
     markup: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    radical_layout: Option<String>,
     // Presentation metadata only; existing UTF-16 ranges and markup remain
     // unchanged. Callers must not infer parse success from displayed text.
     rendered: bool,
@@ -46,7 +53,23 @@ fn spans(text: &str) -> Vec<MarkupSpan> {
                     escape(ch, &mut markup);
                 }
             }
+            let mut radical_layout = None;
+            if markup.contains(ROOT_OPEN) {
+                let readable = markup.replace(ROOT_OPEN, "√(").replace(ROOT_CLOSE, ")");
+                // Table cells and wrapped prose have independent baselines. Keep
+                // their explicit group delimiters instead of spanning rows.
+                if formula.display
+                    && !markup.contains("<table")
+                    && markup.matches("<br/>").count() == 2
+                    && markup.len() <= 16 * 1024
+                    && markup.matches(ROOT_OPEN).count() <= 32
+                {
+                    radical_layout = Some(markup);
+                }
+                markup = readable;
+            }
             MarkupSpan {
+                radical_layout,
                 start,
                 end,
                 markup,
@@ -195,9 +218,9 @@ fn write_node(node: &Node, alphabet: Option<&Style>, markup: &mut String) {
             markup.push_str("</sub>");
         }
         Node::Root(value) => {
-            markup.push_str("√(");
+            markup.push_str(ROOT_OPEN);
             write_node(value, alphabet, markup);
-            markup.push(')');
+            markup.push_str(ROOT_CLOSE);
         }
         Node::Styled(style @ (Style::Script | Style::DoubleStruck), value) => {
             // These alphabets are encoded with Unicode's mathematical letterforms.
@@ -347,6 +370,17 @@ mod tests {
         assert_eq!(result.len(), 2);
         assert!(result.iter().all(|span| span.rendered));
         assert!(result[0].markup.contains("<sup>3</sup>√(y)"));
+        let radicals = result[0].radical_layout.as_ref().unwrap();
+        assert_eq!(radicals.matches(ROOT_OPEN).count(), 2);
+        assert_eq!(radicals.matches(ROOT_CLOSE).count(), 2);
+        assert!(!result[0].markup.contains("transparent"));
+        assert!(result[1].radical_layout.is_none());
+        for source in [r"\(\sqrt{x}\)", r"\[\frac{1}{\sqrt{x}}\]", r"\[√(x)\]"] {
+            let runs = spans(source);
+            assert_eq!(runs.len(), 1);
+            assert!(runs[0].radical_layout.is_none());
+            assert!(!runs[0].markup.contains("transparent"));
+        }
         assert_eq!(result[1].markup.matches("<table ").count(), 5);
         assert!(result[1].markup.starts_with(r#"<table align="center" cellspacing="0" cellpadding="0"><tr><td valign="middle"><table"#));
         assert!(

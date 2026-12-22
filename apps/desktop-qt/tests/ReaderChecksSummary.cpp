@@ -1690,6 +1690,31 @@ Rectangle {
             QTRY_VERIFY(card->height()>1 && card->height()<1000);auto *result=card->property("result").value<QObject *>();QVERIFY(result);
             QTest::qWait(40);const auto image=card->grabToImage(QSize(width*2,qCeil(card->height()*2)));QVERIFY(image);QSignalSpy ready(image.data(),&QQuickItemGrabResult::ready);QTRY_VERIFY(!image->image().isNull());
             const auto name=QString("%1-%2-%3-%4.png").arg(id).arg(width).arg(theme,role);QVERIFY(image->saveToFile(directory+"/MAC-04/"+name));
+            if (id == "roots") {
+                // The recorded 2x image must contain two separate horizontal
+                // rules. The enclosing rule must clear the raised cube index.
+                const auto capture = image->image();
+                const int paper = qGray(capture.pixel(0, 0));
+                QList<int> lengths;
+                int outer = -1;
+                for (int y = 0; y < capture.height(); ++y) {
+                    int length = 0, longest = 0;
+                    for (int x = 0; x < capture.width(); ++x) {
+                        if (qAbs(qGray(capture.pixel(x, y)) - paper) > 60) ++length;
+                        else length = 0;
+                        longest = qMax(longest, length);
+                    }
+                    lengths.append(longest);
+                    if (longest >= 70) outer = y;
+                }
+                QVERIFY(outer > 0 && outer + 14 < lengths.size());
+                int inner = -1;
+                for (int y = outer + 1; y <= outer + 14; ++y) {
+                    if (lengths[y] >= 14) { inner = y; break; }
+                }
+                QVERIFY(inner >= outer + 6);
+                for (int y = outer + 1; y < inner; ++y) QVERIFY(lengths[y] < 6);
+            }
             QJsonArray controls;QQuickItem *longArea=nullptr;int longStart=0;
             const auto gather=[&](auto &&self,QQuickItem *root)->void {
                 if(auto *quick=root->property("textDocument").value<QQuickTextDocument *>();quick && quick->textDocument()) {
@@ -1733,6 +1758,10 @@ Rectangle {
                         QTextDocument pasted;
                         pasted.setHtml(mime->html());
                         QCOMPARE(pasted.find("3").charFormat().verticalAlignment(), QTextCharFormat::AlignSuperScript);
+                        QCOMPARE(pasted.toPlainText().trimmed(), before.trimmed());
+                        const auto hook = pasted.find(QStringLiteral("√"));
+                        QVERIFY(!hook.isNull());
+                        QVERIFY(hook.charFormat().foreground().color().alpha() != 0);
                         const auto x = document->find("x");
                         QVERIFY(!x.isNull());
                         QVERIFY(QMetaObject::invokeMethod(root, "select", Q_ARG(int, x.selectionStart()), Q_ARG(int, x.selectionEnd())));

@@ -664,15 +664,28 @@ Page {
     }
     property bool overviewVisible: false
     property bool textViewVisible: false
+    property var textViewOrigin: null
     readonly property real textViewZoom: accessibleTextView.textSize / 16
     onOverviewVisibleChanged: {if(overviewVisible) {aiRegionCard.close();textViewVisible=false;}trackReaderLayer("overview",overviewVisible);}
-    onTextViewVisibleChanged:if(textViewVisible)aiRegionCard.close()
+    onTextViewVisibleChanged: {
+        textViewOrigin = textViewVisible && currentReader ? {reader: currentReader, page: currentPage,
+            generation: currentReader.documentGeneration, epoch: positionRestoreEpoch} : null;
+        if (textViewVisible) aiRegionCard.close();
+    }
+    function textOriginMatches(origin) {
+        return origin && currentReader && origin.reader === currentReader && origin.page === currentPage
+            && origin.generation === currentReader.documentGeneration && origin.epoch === positionRestoreEpoch;
+    }
     function setTextViewEnabled(show) {
         if(placedTextController.deferAction(function(){root.setTextViewEnabled(show);}))return;
         if(show && placedTextController.waitingForCreation)placedTextController.suppressPendingEditor();
         if (show && secondaryRow==="edit" && contentController.deferAction({kind:"textView",value:show})) return;
         const returningToPage = textViewVisible && !show;
+        const origin = textViewOrigin;
+        const owner = currentReader;
         const page = currentPage;
+        const generation = owner ? owner.documentGeneration : -1;
+        const epoch = positionRestoreEpoch;
         textViewVisible = show;
         if (show) {
             overviewVisible = false;
@@ -682,7 +695,11 @@ Page {
         }
         if (returningToPage)
             Qt.callLater(function () {
-                root.navigate(page);
+                if (!owner || root.textViewVisible || root.currentReader !== owner || root.currentPage !== page
+                        || owner.documentGeneration !== generation || root.positionRestoreEpoch !== epoch) return;
+                // Keep the canvas at its exact scroll offset unless the text reader moved.
+                if (!root.textOriginMatches(origin)) root.navigate(page);
+                root.focusReadingView();
             });
     }
     property bool formToolActive: false
@@ -1057,7 +1074,7 @@ Page {
                 layout: layoutMode,
                 gap: pageGap
             };
-            if (!textViewVisible) {
+            if (!textViewVisible || textOriginMatches(textViewOrigin)) {
                 state.viewportAnchor = canvas.viewportAnchor(0);
                 state.offset = canvas.documentOffset(state.viewportAnchor);
                 state.documentX = normalView ? normalView.x : canvas.documentX();
@@ -3581,12 +3598,21 @@ Page {
                     id: canvas
                     anchors.fill: parent
                     app: root
-                    visible: !root.effectiveOverviewVisible && !root.textViewVisible
+                    visible: !root.effectiveOverviewVisible
+                    enabled: !root.textViewVisible
+                }
+                Rectangle {
+                    anchors.fill: parent
+                    visible: accessibleTextView.visible
+                    color: theme.canvasBg
+                    opacity: 0.72
                 }
                 PageTextView {
                     id: accessibleTextView
                     objectName: "pageTextView"
-                    anchors.fill: parent
+                    anchors.centerIn: parent
+                    width: Math.max(0, Math.min(500, parent.width - 16))
+                    height: Math.max(0, Math.min(460, parent.height - 16))
                     app: root
                     visible: root.textViewVisible && currentReader.pageCount > 0
                 }
