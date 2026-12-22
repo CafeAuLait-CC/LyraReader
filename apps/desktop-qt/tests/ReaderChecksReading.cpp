@@ -1144,6 +1144,8 @@ void ReaderChecks::pageMenusTargetTheirOwnRevisionAndResetRotation() {
     QTRY_VERIFY(!reader->pendingCommands() && !pane->property("pageEditBusy").toBool()
                 && landscape(0) && landscape(1) && landscape(2));
     QTRY_COMPARE(pane->property("selectedPages").toList(),QVariantList({0,1,2}));
+    // Rotation also queues viewport restoration and an overview row reflow.
+    QVERIFY(settleReaderViewport(window));
     auto *operations=window->findChild<QObject *>("overviewOperations");
     QVERIFY(operations);
     clickTool("overviewMore");
@@ -1155,6 +1157,8 @@ void ReaderChecks::pageMenusTargetTheirOwnRevisionAndResetRotation() {
         QTest::qWait(80);
         QVERIFY(window->grabWindow().save(qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE")+"/overview-menu.png"));
     }
+    // The highlighted menu index alone does not establish keyboard focus.
+    QTRY_VERIFY(item("overviewResetRotation") && item("overviewResetRotation")->hasActiveFocus());
     QTest::keyClick(window,Qt::Key_Return);
     QTRY_VERIFY(!operations->property("visible").toBool());
     QTRY_VERIFY(!reader->pendingCommands() && !landscape(0) && !landscape(1) && !landscape(2));
@@ -1201,6 +1205,105 @@ void ReaderChecks::pageMenusTargetTheirOwnRevisionAndResetRotation() {
     QTest::keyClick(window,Qt::Key_Escape);
     QTRY_VERIFY(!menu->property("visible").toBool());
     QTRY_VERIFY(item("overviewPage0")->hasActiveFocus());
+}
+
+void ReaderChecks::overviewReflowsMixedPagesAndTargetsInsertionGaps() {
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|ReferenceError:|Binding loop|Required property|Unable to assign).*"));
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const QString path = scratch.filePath("mixed-overview.pdf");
+    {
+        QPdfWriter pdf(path);
+        pdf.setResolution(72);
+        QVERIFY(pdf.setPageSize(QPageSize(QSizeF(240,1200), QPageSize::Point)));
+        pdf.setPageMargins(QMarginsF());
+        QPainter painter(&pdf);
+        QVERIFY(painter.isActive());
+        painter.fillRect(0, 0, 240, 1200, Qt::darkCyan);
+        for (int index = 1; index < 7; ++index) {
+            QVERIFY(pdf.setPageSize(QPageSize(QSizeF(480,240), QPageSize::Point)));
+            QVERIFY(pdf.newPage());
+            painter.drawText(40, 40, QString::number(index + 1));
+        }
+        QVERIFY(painter.end());
+    }
+    NativeCorpus::Viewer view;
+    auto *window = view.window;
+    QVERIFY(window);
+    auto *pane = readerSurfaceForTest(window);
+    window->resize(768, 680);
+    view.workspace.openFile(QUrl::fromLocalFile(path));
+    auto *reader = view.workspace.activeReader();
+    QTRY_VERIFY(reader->pageCount() == 7 && !reader->pendingCommands());
+    QVERIFY(settleReaderViewport(window));
+    window->requestActivate();
+    QTRY_VERIFY(window->isActive());
+    pane->setProperty("overviewVisible", true);
+    auto *grid = visualItem(window->contentItem(), "pageOverview");
+    QVERIFY(grid);
+    const auto cell = [&](int page) { return visualItem(grid, "overviewPage" + QString::number(page)); };
+    QTRY_COMPARE(grid->property("columns").toInt(), 3);
+    QTRY_VERIFY(cell(0) && cell(1));
+    const auto paper = [&](int page) { return cell(page)->findChild<PageItem *>(); };
+    QVERIFY(paper(0) && paper(1));
+    QTRY_COMPARE(paper(0)->width(), 178.);
+    QCOMPARE(paper(0)->height(), 898.);
+    QCOMPARE(paper(1)->height(), 88.);
+    QTRY_VERIFY(paper(0)->texturesReady());
+    const auto center = [&](int page) {
+        auto *item = cell(page);
+        return item->mapToItem(grid, item->boundingRect().center());
+    };
+    QTRY_VERIFY(qAbs(center(1).y() - center(0).y()) < 1.);
+    const auto gap = [&](QPointF point) {
+        QVariant result;
+        if (!QMetaObject::invokeMethod(grid, "insertionGap", Q_RETURN_ARG(QVariant, result),
+                                       Q_ARG(QVariant, point))) return -2;
+        return result.toInt();
+    };
+    QTRY_VERIFY(center(1).y() > 0 && center(1).y() < grid->height());
+    QCOMPARE(gap(center(1) - QPointF(10, 0)), 1);
+    QCOMPARE(gap(center(1) + QPointF(10, 0)), 2);
+    QCOMPARE(gap(QPointF(-1, 10)), -1);
+    if (qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE"))
+        QVERIFY(window->grabWindow().save(qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE") + "/overview-long.png"));
+    const auto dragFrom = grid->mapToScene(center(0)).toPoint();
+    const auto dragTo = grid->mapToScene(center(1) + QPointF(36, 0)).toPoint();
+    const auto drag = [&](QPoint release) {
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, dragFrom);
+        for (int step = 1; step <= 8; ++step)
+            QTest::mouseMove(window, dragFrom + (dragTo - dragFrom) * step / 8, 12);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, release);
+    };
+    drag(QPoint(dragTo.x(), 5));
+    QVERIFY(!pane->property("pageEditBusy").toBool());
+    QVERIFY(!pane->property("pageEditsPending").toBool());
+    drag(dragTo);
+    const auto isTall = [&](int page) {
+        const auto size = reader->pages().at(page).toMap();
+        return size.value("height").toDouble() > size.value("width").toDouble();
+    };
+    QTRY_VERIFY(!reader->pendingCommands() && isTall(1) && !isTall(0));
+    reader->submit("page_undo");
+    QTRY_VERIFY(!reader->pendingCommands() && isTall(0) && !isTall(1));
+    QTRY_VERIFY(cell(0) && cell(1) && paper(0) && paper(0)->height() == 898.);
+    cell(1)->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Down);
+    QTRY_VERIFY(cell(4) && cell(4)->hasActiveFocus());
+    QTRY_VERIFY(center(4).y() >= 0 && center(4).y() < grid->height());
+    QTest::keyClick(window, Qt::Key_Space);
+    QTRY_COMPARE(pane->property("selectedPages").toList(), QVariantList{4});
+    window->resize(660, 680);
+    QTRY_COMPARE(grid->property("columns").toInt(), 2);
+    QTRY_VERIFY(cell(4) && cell(4)->hasActiveFocus() && cell(6));
+    QTRY_VERIFY(center(6).y() < grid->height() && center(6).y() > center(4).y());
+    QCOMPARE(gap(center(6) - QPointF(0, 10)), 6);
+    QCOMPARE(gap(center(6) + QPointF(0, 10)), 7);
+    QTest::keyClick(window, Qt::Key_Up);
+    QTRY_VERIFY(cell(2) && cell(2)->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_VERIFY(!pane->property("overviewVisible").toBool());
+    QTRY_COMPARE(pane->property("currentPage").toInt(), 2);
 }
 
 void ReaderChecks::pageOverviewSupportsAccessibleSelectionAndKeyboardReading() {

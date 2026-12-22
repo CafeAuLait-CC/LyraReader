@@ -27,6 +27,8 @@ private slots:
     void splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheirPane();
     void tabMenuMovesAnExistingReaderAfterSplitConfirmation();
     void linkedTabsUnsplitWithoutClosingReaders();
+    void nativeTabDropTargetsTheHoveredSplitPane_data();
+    void nativeTabDropTargetsTheHoveredSplitPane();
     void documentSplitQuitCollectsBothRealPanes();
     void documentSplitFrozenPreviewsAndTransfersKeepTheirOwners();
     void lyraSplitKeepsTheOriginalAssistantAndNeverSendsDuringRelocation_data();
@@ -251,6 +253,7 @@ private slots:
     void latePageZoomPreservesTheVisiblePointAndReadingPosition_data();
     void latePageZoomPreservesTheVisiblePointAndReadingPosition();
     void viewportPolishKeepsAnExplicitFacingPage();
+    void overviewReflowsMixedPagesAndTargetsInsertionGaps();
     void pageOverviewSupportsAccessibleSelectionAndKeyboardReading();
     void pageMenusTargetTheirOwnRevisionAndResetRotation();
     void homeUsesCachedCoversAndMacLayout_data();
