@@ -72,6 +72,7 @@ Basic.Popup {
     component PaperTile: Tile {
         id: tile
         required property string preset
+        objectName: "paperPreset_" + preset
         selected: options.app.paperAppearance === preset
         onClicked: options.app.applyReadingPreset(preset)
         contentItem: Column {

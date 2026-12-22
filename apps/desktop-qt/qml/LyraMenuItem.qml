@@ -17,7 +17,7 @@ Basic.MenuItem {
     bottomPadding: 0
     // A 14px symbol is centered in the Mac's 18px leading slot.
     leftPadding: icon.source.toString().length || icon.name.length ? 10 : 34
-    rightPadding: 8 + (checkColumn ? 20 : 0) + (hint.visible ? hint.implicitWidth + 16 : 0)
+    rightPadding: 8 + (checkColumn ? 20 : 0) + (shortcutLabel.length > 0 ? hint.implicitWidth + 16 : 0)
     spacing: 10
     font.pixelSize: 12
     font.weight: Font.Normal

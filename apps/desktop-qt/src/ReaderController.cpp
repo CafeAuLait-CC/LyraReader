@@ -174,6 +174,12 @@ void ReaderController::setError(const QString &error) {
 
 void ReaderController::dismissError() { setError({}); }
 
+void ReaderController::setExternalChangePending(bool pending) {
+    if (m_externalChangePending == pending) return;
+    m_externalChangePending = pending;
+    emit externalChangePendingChanged();
+}
+
 bool ReaderController::checkExternalDocument(bool force) {
     if(m_externalChecking || m_snapshotMode || !m_document || m_loading || m_pendingCommands)return false;
     const auto document=m_document;const auto generation=m_generation,mutation=m_mutationSequence;
@@ -187,7 +193,16 @@ bool ReaderController::checkExternalDocument(bool force) {
             // The next timer tick may check again once the edit has settled.
             emit externalDocumentChecked({},QString(),false);return;
         }
-        emit externalDocumentChecked(result.result.toMap(),result.error,force);
+        const auto observation = result.result.toMap();
+        const auto identity = observation.value(QStringLiteral("identity")).toString();
+        // Acknowledgement suppresses repeated prompts, even when the update was
+        // cancelled. Keep the review command until the two versions agree.
+        if (!identity.isEmpty()) {
+            QPointer<ReaderController> alive(this);
+            setExternalChangePending(identity != m_data.value(QStringLiteral("document_id")).toString());
+            if (!alive || document != m_document || generation != m_generation) return;
+        }
+        emit externalDocumentChecked(observation,result.error,force);
     });
     watcher->setFuture(QtConcurrent::run([document,force]{
         CommandResult result;LyraReaderBuffer output{},error{};
@@ -232,6 +247,8 @@ void ReaderController::openFile(const QUrl &url, const QString &password) {
     m_documentHeight = 0;
     m_data.clear();
     QPointer<ReaderController> metadataOwner(this);
+    setExternalChangePending(false);
+    if (!metadataOwner || m_generation != generation) return;
     setMetadataDraft({});
     if(!metadataOwner || m_generation!=generation)return;
     setDocumentPropertiesDraft({});
@@ -543,6 +560,8 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
             const auto currentIdentity=m_data.value(QStringLiteral("document_identity")).toMap();
             if(!previousIdentity.value(QStringLiteral("document_id")).toString().isEmpty()
                     && previousIdentity.value(QStringLiteral("document_id")).toString()!=currentIdentity.value(QStringLiteral("document_id")).toString()) {
+                setExternalChangePending(false);
+                if (!current()) return;
                 emit documentIdentityReplaced(previousIdentity);
                 if(!current())return;
             }

@@ -112,7 +112,7 @@ private slots:
     void tabMovesRevalidateReentrantChangesAndDestruction();
     void tabMoveFactoryRechecksTheRequestedTabBeforeClosingTheSource();
     void aTabMoveDoesNotCloseANewBlankTabCreatedByACompletionListener();
-    void tabMovesKeepUnlistedPopupInputButAllowTheInvokingFileMenu();
+    void tabMovesKeepUnlistedPopupInputButAllowTheInvokingTabMenu();
     void tabMovesRefuseDuplicatePhysicalFilesAndAnActiveQuit();
     void nativeTabsReorderAfterHalfTheirWidthAndKeepReaderOwnership();
     void nativeTabDropInsertsAnInactiveReaderAndRejectsUnclaimedOrCancelledOffers();

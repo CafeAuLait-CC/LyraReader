@@ -9,6 +9,10 @@ ColumnLayout {
     readonly property bool menuOpen: tabMenu.visible || viewMenu.visible || zoomMenu.visible || moreMenu.visible
     readonly property bool ownsStrip: !sharedDocument || app === app.splitHost.readerPane
     readonly property bool linkOpen: linkMenu.visible
+    function isTransferPanel(panel) {
+        return (tabMenu.visible && panel === tabMenu.contentItem.parent)
+            || (moveWindowMenu.visible && panel === moveWindowMenu.contentItem.parent);
+    }
     function showTabMenu(reader, item, position) {
         if (sharedDocument) app.splitHost.activatePane(app);
         const p = item.mapToItem(tabMenu.parent, position.x, position.y);
@@ -141,6 +145,50 @@ ColumnLayout {
                 visible: tabMore.showForms
                 height: visible ? implicitHeight : 0
             }
+        }
+        TabCommand {
+            objectName: "reviewExternalChange"
+            command: chrome.app.reviewExternalAction
+            icon.source: "qrc:/icons/history.svg"
+            visible: tabMenu.current && tabMenu.owner.externalChangePending
+            height: visible ? implicitHeight : 0
+        }
+        LyraMenuSeparator {}
+        TabCommand { command: chrome.app.tabDetachAction; icon.source: "qrc:/icons/window.svg" }
+        LyraMenu {
+            id: moveWindowMenu
+            objectName: "moveTabToWindowMenu"
+            title: qsTr("Move Tab to Window")
+            icon.source: "qrc:/icons/window.svg"
+            icon.width: 14; icon.height: 14
+            enabled: tabMenu.current && !app.session.tabTransferInProgress
+            width: Math.min(420,Math.max(220,app.width-32))
+            property var destinations: []
+            onAboutToShow: destinations = app.session.tabTransferTargets()
+            Instantiator {
+                model: moveWindowMenu.destinations
+                delegate: LyraMenuItem {
+                    id: destinationItem
+                    required property var modelData
+                    objectName: "moveTabDestination"
+                    text: modelData.title
+                    readonly property string destinationDescription: text+"\n"+modelData.detail
+                    Accessible.description: destinationDescription
+                    contentItem: Text {text:destinationItem.text;textFormat:Text.PlainText;font:destinationItem.font;color:destinationItem.highlighted ? destinationItem.palette.highlightedText : destinationItem.palette.windowText;elide:Text.ElideMiddle;verticalAlignment:Text.AlignVCenter}
+                    ToolTip.text: destinationDescription
+                    ToolTip.visible: hovered
+                    onTriggered: {
+                        const reader = tabMenu.owner;
+                        const generation = tabMenu.generation;
+                        if (!tabMenu.current) return;
+                        if (reader !== app.currentReader) app.selectReaderTab(tabMenu.index);
+                        app.session.moveActiveTabToWindow(modelData.windowId, reader, generation);
+                    }
+                }
+                onObjectAdded: function(index,object) {moveWindowMenu.insertItem(index,object);}
+                onObjectRemoved: function(index,object) {moveWindowMenu.removeItem(object);}
+            }
+            LyraMenuItem {text:qsTr("No other reader windows");enabled:false;visible:moveWindowMenu.destinations.length===0;height:visible ? implicitHeight : 0}
         }
         LyraMenuSeparator {}
         LyraMenuItem {
@@ -925,6 +973,17 @@ ColumnLayout {
                         onTriggered: app.printDocument()
                     }
                     LyraMenuSeparator {}
+                    LyraMenuItem {
+                        action: app.performanceCommand
+                        shortcutLabel: "Ctrl+Alt+P"
+                        icon.source: "qrc:/icons/speedometer.svg"
+                    }
+                    LyraMenuItem {
+                        text: qsTr("Last Message")
+                        icon.source: "qrc:/icons/info.svg"
+                        enabled: app.currentReader.pageCount > 0 && !!app.lastMessage
+                        onTriggered: app.replayLastMessage()
+                    }
                     LyraMenuItem {
                         text: qsTr("Settings…")
                         icon.source: "qrc:/icons/settings.svg"

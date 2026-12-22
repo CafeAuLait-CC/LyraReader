@@ -649,11 +649,40 @@ void ReaderChecks::externalPdfDirtyReloadCancelsAndPreservesFailedParsingBeforeD
         QTest::failOnWarning(QRegularExpression(QStringLiteral(".*(TypeError:|Binding loop|ReferenceError:).*")));
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("dirty.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));NativeCorpus::Viewer view;QVERIFY(view.window);view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());
         reader->submit("bookmark_create",{{"page",0},{"title","Opened version draft"},{"yPt",20}});QTRY_COMPARE(reader->pendingCommands(),0);QVERIFY(reader->hasUnsavedChanges());const auto id=reader->data().value("document_id");auto *flow=view.window->findChild<QObject *>("externalDocumentReload"),*dialog=view.window->findChild<QObject *>("externalDocumentChangeDialog");QVERIFY(flow && dialog);
+        auto *tab = visualItem(view.window->contentItem(), "readerTab0");
+        auto *menu = view.window->findChild<QObject *>("tabContextMenu");
+        auto *review = view.window->findChild<QQuickItem *>("reviewExternalChange");
+        QVERIFY(tab && menu && review);
+        const auto openMenu = [&] {
+            return QMetaObject::invokeMethod(tab, "openContext", Q_ARG(QVariant,tab->boundingRect().center()));
+        };
+        QVERIFY(openMenu());
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QVERIFY(!review->isVisible());
+        QTest::keyClick(view.window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
         {QFile update(path);QVERIFY(update.open(QIODevice::WriteOnly|QIODevice::Truncate));QVERIFY(update.write("incomplete PDF")>0);}
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("opened").toBool(),10000);QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));QTest::qWait(1100);QVERIFY(!dialog->property("opened").toBool());QCOMPARE(reader->data().value("document_id"),id);QVERIFY(reader->hasUnsavedChanges());
-        QVERIFY(QMetaObject::invokeMethod(flow,"check",Q_ARG(QVariant,true)));QTRY_VERIFY(dialog->property("opened").toBool());QVERIFY(clickDialogButton(view.window,dialog,"Discard Changes and Reload"));QTRY_VERIFY_WITH_TIMEOUT(!flow->property("busy").toBool() && !reader->pendingCommands(),10000);QCOMPARE(reader->data().value("document_id"),id);QVERIFY(reader->hasUnsavedChanges());QVERIFY(readerSurfaceForTest(view.window)->property("operationStatus").toString().contains("kept"));
+        QVERIFY(openMenu());
+        QTRY_VERIFY(menu->property("opened").toBool() && review->isVisible() && review->isEnabled());
+        // The command occupies no height until an external change is pending.
+        // Lay out the expanded row before calculating its hit point.
+        auto *list = menu->property("contentItem").value<QQuickItem *>();
+        QVERIFY(list && QMetaObject::invokeMethod(list, "forceLayout"));
+        QTRY_VERIFY(review->height() > 0 && review->y() > 0);
+        QSignalSpy triggered(review, SIGNAL(triggered()));
+        QVERIFY(triggered.isValid());
+        if (qEnvironmentVariableIsSet("LYRA_READER_TOOLBAR_EVIDENCE"))
+            QVERIFY(view.window->grabWindow().save(qEnvironmentVariable("LYRA_READER_TOOLBAR_EVIDENCE") + "-external-review.png"));
+        QTest::mouseClick(view.window, Qt::LeftButton, Qt::NoModifier,
+                          review->mapToScene(review->boundingRect().center()).toPoint());
+        QCOMPARE(triggered.count(), 1);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(clickDialogButton(view.window,dialog,"Discard Changes and Reload"));QTRY_VERIFY_WITH_TIMEOUT(!flow->property("busy").toBool() && !reader->pendingCommands(),10000);QCOMPARE(reader->data().value("document_id"),id);QVERIFY(reader->hasUnsavedChanges());QVERIFY(readerSurfaceForTest(view.window)->property("operationStatus").toString().contains("kept"));
+        QVERIFY(reader->externalChangePending());
         QFile replacement(root+"/tests/fixtures/multipage.pdf");QVERIFY(replacement.open(QIODevice::ReadOnly));const auto bytes=replacement.readAll();{QFile update(path);QVERIFY(update.open(QIODevice::WriteOnly|QIODevice::Truncate));QCOMPARE(update.write(bytes),qint64(bytes.size()));}
         QTRY_VERIFY_WITH_TIMEOUT(dialog->property("opened").toBool(),10000);QVERIFY(clickDialogButton(view.window,dialog,"Discard Changes and Reload"));QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==3 && !reader->pendingCommands() && !flow->property("busy").toBool(),15000);QVERIFY(!reader->hasUnsavedChanges());QVERIFY(reader->data().value("marks").toMap().value("bookmarks").toList().isEmpty());
+        QVERIFY(!reader->externalChangePending());
     }
 
 void ReaderChecks::externalPdfSaveCurrentVersionCombinesFormsMarksAndPageRevisions_data() {QTest::addColumn<bool>("pages");QTest::newRow("forms-and-marks")<<false;QTest::newRow("pages-forms-and-marks")<<true;}
