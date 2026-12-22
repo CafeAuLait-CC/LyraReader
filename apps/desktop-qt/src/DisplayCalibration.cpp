@@ -1,6 +1,7 @@
 #include "DisplayCalibration.h"
 #include <QDebug>
 #include <QSignalBlocker>
+#include <algorithm>
 #include <cmath>
 
 DisplayCalibration::Result DisplayCalibration::resolve(double width, double mm) {
@@ -13,6 +14,21 @@ DisplayCalibration::Result DisplayCalibration::resolve(double width, double mm) 
         return {1, QStringLiteral("Display density is outside the supported calibration range")};
     return {factor, {}};
 }
+int DisplayCalibration::focusPercent(double paperWidth, double paperHeight, double paneWidth) const {
+    if (!m_screen || !std::isfinite(paperWidth) || !std::isfinite(paperHeight) ||
+            !std::isfinite(paneWidth) || paperWidth <= 0 || paperHeight <= 0 || paneWidth <= 0)
+        return 0;
+    const auto display = m_screen->availableGeometry();
+    if (display.isEmpty()) return 0;
+    // Match FocusWindowLayout in logical units. The compositor may keep our window
+    // tiled, so also respect the actual space assigned to this reading pane.
+    const auto width = std::min(display.width() * .90, paneWidth);
+    const auto limit = std::min(width / paperWidth, display.height() * 1.20 / paperHeight);
+    for (int percent : {200, 175, 150, 125, 110, 100, 90, 80, 75, 67, 60, 50, 40, 33, 25})
+        if (percent * factor() <= limit * 100) return percent;
+    return 25;
+}
+
 void DisplayCalibration::setWindow(QWindow *window) {
     if (m_window == window) return;
     if (m_window) disconnect(m_window, nullptr, this, nullptr);

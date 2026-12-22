@@ -10,6 +10,19 @@
 #include <QThread>
 #include <cmath>
 
+void ReadingTextGeometry::setParagraphIndent(QObject *document, double indent) const {
+    auto *quick = qobject_cast<QQuickTextDocument *>(document);
+    if (!quick || quick->thread() != QThread::currentThread() || !quick->textDocument()
+            || !std::isfinite(indent) || indent < 0) return;
+    auto *text = quick->textDocument();
+    if (text->begin().blockFormat().textIndent() == indent) return;
+    QTextBlockFormat format;
+    format.setTextIndent(indent);
+    QTextCursor cursor(text);
+    cursor.select(QTextCursor::Document);
+    cursor.mergeBlockFormat(format);
+}
+
 QString ReadingTextGeometry::toolTip(QObject *document,int position) const {
     auto *quick=qobject_cast<QQuickTextDocument *>(document);
     if(!quick || quick->thread()!=QThread::currentThread() || !quick->textDocument())return {};

@@ -36,7 +36,7 @@ class ReadingPreferenceGuard final {
 public:
     ReadingPreferenceGuard() {
         QSettings settings;
-        for(const auto &key:{"appearance","paper","ai","aiOutputLanguage","aiReviewBeforeSending","aiPrereadingPolicy","reduceMotion","auxiliarySettingsGeometry","lyra.regionConversationStyle"}) {
+        for(const auto &key:{"appearance","paper","ai","aiOutputLanguage","aiReviewBeforeSending","aiPrereadingPolicy","reduceMotion","auxiliarySettingsGeometry","lyra.regionConversationStyle","focusZoomPercent","splitFocusZoomPercent"}) {
             const auto full=QStringLiteral("reader/preferences/")+QLatin1String(key);
             m_values.insert(full,{settings.contains(full),settings.value(full)});
         }

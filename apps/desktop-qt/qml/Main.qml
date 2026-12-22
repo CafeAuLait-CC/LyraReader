@@ -62,7 +62,7 @@ ApplicationWindow {
         if(!splitOpen)return;
         for(const item of [{key:"primary",pane:primary},{key:"secondary",pane:secondaryPane}]) {
             const pane=item.pane;
-            if(!pane || !pane.currentReader.pageCount || pane.currentReader.loading || pane.positionRestoring)continue;
+            if(!pane || pane.focusReadingMode || !pane.currentReader.pageCount || pane.currentReader.loading || pane.positionRestoring)continue;
             const reader=pane.currentReader;
             let column=splitColumnZooms[item.key];
             if(!column || column.reader!==reader || column.generation!==reader.documentGeneration) {

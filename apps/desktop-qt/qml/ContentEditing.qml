@@ -26,6 +26,14 @@ Item {
         app.canModifyPdf && owner.pendingCommands === 0 && Object.keys(owner.noteDrafts).length===0 && !pending
     readonly property bool textDraft: draftKind === "ReplaceText" || draftKind === "InsertText"
 
+    // Resolve by the frozen edit target, even after returning to a retained tab.
+    readonly property real paragraphIndent: {
+        if (draftKind !== "ReplaceText" || payload.alignment !== 0 || payload.revision !== model.revision
+                || draft.page !== model.page || !model.items) return 0;
+        const item = model.items.find(entry => entry.id === payload.target);
+        return item && item.first_line_indent > 0 ? item.first_line_indent : 0;
+    }
+
     function reload() {
         if (app.secondaryRow === "edit" && owner.pageCount > 0)
             owner.submit("content_objects",{page:app.currentPage});
@@ -48,15 +56,19 @@ Item {
         }
         selected=item;inlineEditing=false;app.currentPage=page;
     }
-    function store(command,page,originalText) {
-        owner.setEditDraft("content",{page:page,command:command,originalText:originalText || ""});
+    function store(command,page,originalText,initialSize) {
+        const state = {page:page,command:command,originalText:originalText || ""};
+        if (initialSize !== undefined) state.initialSize = initialSize;
+        owner.setEditDraft("content",state);
     }
     function editText(item,page) {
         if (!item.can_edit_text) {app.operationStatus=item.reason || qsTr("This text cannot be edited.");return;}
         if (hasDraft) {inlineEditing=textDraft;return;}
         selected=item;
-        store({ReplaceText:{revision:model.revision,target:item.id,text:item.text,bounds:item.bounds,
-            font:"Original",size:item.size,colour:item.colour,alignment:0}},page,item.text);
+        // Inspection line breaks are physical rows. Preserve user-entered breaks afterwards.
+        const initialText = item.text.replace(/\n/g," ");
+        store({ReplaceText:{revision:model.revision,target:item.id,text:initialText,bounds:item.bounds,
+            font:"Original",size:item.size,colour:item.colour,alignment:0}},page,initialText,item.size);
         inlineEditing=true;
     }
     function insertText(rect,page) {
@@ -69,13 +81,13 @@ Item {
     function changeText(value) {
         if (!textDraft || payload.text===value) return;
         const next=Object.assign({},payload,{text:value});
-        const command={};command[draftKind]=next;store(command,draft.page,draft.originalText);
+        const command={};command[draftKind]=next;store(command,draft.page,draft.originalText,draft.initialSize);
     }
     function changeStyle(patch) {
         if (!hasDraft && selected && selected.kind==="text") editText(selected,model.page);
         if (!textDraft) return;
         const command={};command[draftKind]=Object.assign({},payload,patch);
-        store(command,draft.page,draft.originalText);
+        store(command,draft.page,draft.originalText,draft.initialSize);
     }
     function discard() {
         if(pending)return;
@@ -94,6 +106,16 @@ Item {
     }
     function commitDraft() {
         if (!canCommit) return;
+        // Geometry commands and recovery drafts have no initialSize. Only a pristine
+        // inline editor can finish without rewriting the original glyphs.
+        if (draftKind === "ReplaceText" && draft.initialSize !== undefined && !draft.error
+                && payload.text === draft.originalText && payload.size === draft.initialSize
+                && payload.font === "Original" && payload.alignment === 0) {
+            inlineEditing = false;
+            owner.setEditDraft("content", {});
+            performTransition();
+            return;
+        }
         submit(draft.command,draft.page,false);
     }
     function applyGeometry(item,bounds) {

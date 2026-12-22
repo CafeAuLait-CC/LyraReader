@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import LyraReader 1.0
 
 Item {
     id: layer
@@ -8,6 +9,7 @@ Item {
     property var paperMap: null
     readonly property var editor: app.contentEditor
     readonly property bool editing: app.secondaryRow==="edit" && editor.inlineEditing && editor.textDraft && editor.draft.page===layer.page
+    ReadingTextGeometry { id: geometry }
     PaperRegion {
         id: display
         app: layer.app
@@ -44,7 +46,14 @@ Item {
             color: app.colors.textPrimary
             selectByMouse: true
             background: null
+            readonly property real firstIndent: Math.min(editor.paragraphIndent * app.zoom,
+                Math.max(0, width - leftPadding - rightPadding - font.pixelSize))
+            function applyIndent() {
+                if (visible) geometry.setParagraphIndent(textDocument, firstIndent);
+            }
+            onFirstIndentChanged: Qt.callLater(applyIndent)
             onVisibleChanged: {
+                if (visible) Qt.callLater(applyIndent);
                 if(visible)Qt.callLater(function(){if(textEditor.visible)textEditor.forceActiveFocus();});
                 else if(activeFocus){focus=false;app.pageList.forceActiveFocus();}
             }

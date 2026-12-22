@@ -380,11 +380,18 @@ void PageItem::request() {
         const bool changedDensity=!m_tiles.isEmpty() && !next.isEmpty()
             && (m_tiles.first().scale!=next.first().scale || m_tiles.first().screenText!=next.first().screenText);
         if(level!=m_level || changedDensity) {
-            m_previousTiles.clear();m_previousImages.clear();qsizetype retained=0;
-            for(const auto &tile:m_tiles)if(tile.target.intersects(m_visibleRegion) && m_tileImages.contains(tile.key)) {
-                const auto image=m_tileImages.value(tile.key);
-                if(retained+image.pixels.sizeInBytes()>m_targetBytes/3)continue;
-                m_previousTiles.append(tile);m_previousImages.insert(tile.key,image);retained+=image.pixels.sizeInBytes();
+            // A second zoom can arrive before the first replacement has any
+            // pixels. Carry one retained level across the entire burst.
+            if (m_previousTiles.isEmpty()) {
+                qsizetype retained = 0;
+                for (const auto &tile : m_tiles) {
+                    if (!tile.target.intersects(m_visibleRegion) || !m_tileImages.contains(tile.key)) continue;
+                    const auto image = m_tileImages.value(tile.key);
+                    if (retained + image.pixels.sizeInBytes() > m_targetBytes / 3) continue;
+                    m_previousTiles.append(tile);
+                    m_previousImages.insert(tile.key, image);
+                    retained += image.pixels.sizeInBytes();
+                }
             }
             m_tileImages.clear();m_level=level;
         }
@@ -454,8 +461,22 @@ QSGNode *PageItem::paintFrame(QSGNode *old,bool previous,bool &blocked) {
             collect(tile.key,image,tile.target,texture,role);
         }
     };
-    if(!previous)tiles(m_previousTiles,m_previousImages,QStringLiteral("previous-tile"));
-    tiles(currentTiles,currentImages,previous || !m_demandCurrent?QStringLiteral("previous-tile"):m_refined?QStringLiteral("tile"):QStringLiteral("partial-tile"));
+    if (!previous && !m_previousTiles.isEmpty()) {
+        // Targets in one level are disjoint, in page points. An enclosing
+        // rectangle alone would miss holes left by the retention cap.
+        const auto visible = paper.intersected(m_visibleRegion);
+        double uncovered = visible.width() * visible.height();
+        for (const auto &tile : m_previousTiles) {
+            const auto part = visible.intersected(tile.target);
+            uncovered -= part.width() * part.height();
+        }
+        // Use one density across the visible page until refresh() has the
+        // replacement set. Prefer the base alone over a cropped strip of tiles.
+        if (std::abs(uncovered) < .001 || image.isNull())
+            tiles(m_previousTiles, m_previousImages, QStringLiteral("previous-tile"));
+    } else {
+        tiles(currentTiles,currentImages,previous || !m_demandCurrent?QStringLiteral("previous-tile"):m_refined?QStringLiteral("tile"):QStringLiteral("partial-tile"));
+    }
     QVector<LyraReaderPaperQuadPair> mapped;
     if(m_paperLayout) {
         QVector<LyraReaderPaperQuad> requests;requests.reserve(draws.size());

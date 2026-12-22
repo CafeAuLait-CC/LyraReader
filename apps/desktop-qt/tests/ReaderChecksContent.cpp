@@ -2,6 +2,17 @@
 #include "ReaderChecksSupport.h"
 #include "BudgetedTexture.h"
 
+static QByteArray contentFixture(const QList<QByteArray> &objects) {
+    QByteArray pdf="%PDF-1.7\n", xref="xref\n0 "+QByteArray::number(objects.size()+1)+"\n0000000000 65535 f \n";
+    int number=0;
+    for(const auto &object:objects) {
+        xref+=QByteArray::number(pdf.size()).rightJustified(10,'0')+" 00000 n \n";
+        pdf+=QByteArray::number(++number)+" 0 obj\n"+object+"\nendobj\n";
+    }
+    pdf+=xref+"trailer\n<< /Size "+QByteArray::number(objects.size()+1)+" /Root 1 0 R >>\nstartxref\n"+QByteArray::number(pdf.size())+"\n%%EOF\n";
+    return pdf;
+}
+
 void ReaderChecks::revisitBackdropCacheIsBoundedAndKeepsItsResidentLease() {
         QTRY_COMPARE_WITH_TIMEOUT(RenderBudget::statistics().value("residentBytes").toLongLong(),0,10000);
         const auto prefix=QUuid::createUuid().toString()+"/backdrop-test/";
@@ -610,7 +621,16 @@ void ReaderChecks::sameTierExactTilesKeepPreviousPixelsUntilReplacement() {
         readerSurfaceForTest(window)->setProperty("zoom",3.69/window->effectiveDevicePixelRatio());
         QTRY_COMPARE_WITH_TIMEOUT(page->loadedTileCount(),0,5000);QVERIFY(!page->refined());auto mark=capture.mark();window->update();
         const auto previous=[](const QJsonObject &r){if(r.value("kind")!="content")return false;for(const auto &p:r.value("page_sources").toArray())for(const auto &q:p.toObject().value("quads").toArray())if(q.toObject().value("source")=="previous-tile")return !r.value("sharp").toBool();return false;};
-        QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,previous),5000);blocked.clear();mark=capture.mark();
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,previous),5000);
+        // Queue a second scale while the intermediate density has no pixels.
+        // Observe a fresh frame after both the debounce and request retry timers.
+        readerSurfaceForTest(window)->setProperty("zoom",3.82/window->effectiveDevicePixelRatio());
+        QTest::qWait(350);
+        QCOMPARE(page->loadedTileCount(),0);
+        mark=capture.mark();
+        window->update();
+        QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,previous),5000);
+        blocked.clear();mark=capture.mark();
         QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady(),15000);
         QTRY_VERIFY_WITH_TIMEOUT(capture.has(mark,[](const QJsonObject &r){if(r.value("kind")!="content" || !r.value("sharp").toBool())return false;for(const auto &p:r.value("page_sources").toArray())for(const auto &q:p.toObject().value("quads").toArray())if(q.toObject().value("source")=="previous-tile")return false;return true;}),5000);
         QVERIFY(window->close());QTRY_VERIFY(window.isNull());const auto parsed=capture.analyze(root,scratch.path());QVERIFY2(parsed.first==0,parsed.second.constData());
@@ -1224,13 +1244,7 @@ void ReaderChecks::reduceFileSizeSavesOnlyTheMeasuredCopy() {
         "<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 288 108] /Resources << /XObject << /A 5 0 R /B 6 0 R >> >> /Contents 4 0 R >>",
         "<< /Length "+QByteArray::number(commands.size())+" >>\nstream\n"+commands+"\nendstream",image,image};
-    QByteArray pdf="%PDF-1.7\n", xref="xref\n0 7\n0000000000 65535 f \n";
-    int number=0;
-    for(const auto &object:objects) {
-        xref+=QByteArray::number(pdf.size()).rightJustified(10,'0')+" 00000 n \n";
-        pdf+=QByteArray::number(++number)+" 0 obj\n"+object+"\nendobj\n";
-    }
-    pdf+=xref+"trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n"+QByteArray::number(pdf.size())+"\n%%EOF\n";
+    const auto pdf=contentFixture(objects);
     QTemporaryDir scratch;
     QVERIFY(scratch.isValid());
     QFile input(scratch.filePath("source.pdf"));
@@ -1360,6 +1374,71 @@ void ReaderChecks::formReplacementConfirmationRejectsAReopenedReader() {
         QVERIFY(readerSurfaceForTest(view.window)->property("operationStatus").toString().contains("Review the replacement again"));
         QVERIFY(source.open(QIODevice::ReadOnly));QCOMPARE(source.readAll(),original);QVERIFY(next.open(QIODevice::ReadOnly));QCOMPARE(next.readAll(),otherBytes);
     }
+
+void ReaderChecks::contentEditorReflowsIndentedParagraphs() {
+    const QByteArray commands="BT /F1 12 Tf 72 720 Td (Previous paragraph ends here.) Tj "
+        "18 -15 Td (First line has a normal paragraph indent.) Tj "
+        "-18 -15 Td (Second line continues the same paragraph.) Tj "
+        "0 -15 Td (Last line.) Tj 18 -15 Td (Another paragraph starts on this line.) Tj "
+        "-18 -15 Td (Another continuation.) Tj ET";
+    const auto pdf=contentFixture({
+        "<< /Type /Catalog /Pages 2 0 R >>","<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        "<< /Length "+QByteArray::number(commands.size())+" >>\nstream\n"+commands+"\nendstream",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"});
+    QTemporaryDir scratch;
+    QFile input(scratch.filePath("paragraph.pdf"));
+    QVERIFY(input.open(QIODevice::WriteOnly));
+    QCOMPARE(input.write(pdf),pdf.size());
+    input.close();
+    NativeCorpus::Viewer view;
+    QVERIFY(view.window);
+    view.workspace.openFile(QUrl::fromLocalFile(input.fileName()));
+    auto *reader=view.workspace.activeReader();
+    QTRY_COMPARE(reader->pageCount(),1);
+    QTRY_COMPARE(reader->pendingCommands(),0);
+    QVERIFY(settleReaderViewport(view.window));
+    auto *pane=readerSurfaceForTest(view.window);
+    QVERIFY(QMetaObject::invokeMethod(pane,"setSecondaryRow",Q_ARG(QVariant,"edit"),Q_ARG(QVariant,false)));
+    QTRY_COMPARE(reader->pendingCommands(),0);
+    auto *editor=view.window->findChild<QObject *>("contentEditing");
+    QVERIFY(editor);
+    QVariantMap item;
+    for(const auto &entry:reader->data().value("content_objects").toMap().value("items").toList())
+        if(entry.toMap().value("text").toString().startsWith("First line"))item=entry.toMap();
+    const auto indent=item.value("first_line_indent").toDouble();
+    QVERIFY(qAbs(indent-18)<1);
+    const auto original=item.value("text").toString();
+    QCOMPARE(original.count('\n'),2);
+    QVERIFY(original.endsWith("Last line."));
+    QVERIFY(QMetaObject::invokeMethod(editor,"editText",Q_ARG(QVariant,item),Q_ARG(QVariant,0)));
+    auto *text=visualItem(view.window->contentItem(),"contentInlineText0");
+    QVERIFY(text);
+    QTRY_VERIFY(text->isVisible() && text->hasActiveFocus());
+    QCOMPARE(text->property("text").toString(),QString(original).replace('\n',' '));
+    auto *quick=text->property("textDocument").value<QQuickTextDocument *>();
+    QVERIFY(quick);
+    auto *doc=quick->textDocument();
+    QTRY_COMPARE(doc->blockCount(),1);
+    QTRY_COMPARE(doc->begin().blockFormat().textIndent(),indent*pane->property("zoom").toDouble());
+    QTRY_VERIFY(doc->begin().layout()->lineCount()>=2);
+    QVERIFY(doc->begin().layout()->lineAt(0).x()>doc->begin().layout()->lineAt(1).x());
+    const auto revision=reader->data().value("document_revision");
+    QTest::keyClick(view.window,Qt::Key_Return,Qt::ControlModifier);
+    QTRY_COMPARE(reader->pendingCommands(),0);
+    QTRY_VERIFY(!reader->hasEditDrafts());
+    QCOMPARE(reader->data().value("document_revision"),revision);
+    QVERIFY(!reader->hasUnsavedChanges());
+    QVERIFY(QMetaObject::invokeMethod(editor,"editText",Q_ARG(QVariant,item),Q_ARG(QVariant,0)));
+    QTRY_VERIFY(text->isVisible() && text->hasActiveFocus());
+    QTest::keyClick(view.window,Qt::Key_End,Qt::ControlModifier);
+    QTest::keyClick(view.window,Qt::Key_Return);
+    QTest::keyClick(view.window,Qt::Key_A);
+    QTRY_VERIFY(text->property("text").toString().endsWith("\na"));
+    QTest::keyClick(view.window,Qt::Key_Escape);
+    QTRY_VERIFY(!reader->hasEditDrafts());
+    QVERIFY(!reader->hasUnsavedChanges());
+}
 
 void ReaderChecks::longContentDraftsStayScrollableAndGeometryFieldsKeepTheirIdentity() {
         QTemporaryDir scratch;

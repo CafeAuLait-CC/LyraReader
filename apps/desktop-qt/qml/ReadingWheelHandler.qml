@@ -6,6 +6,29 @@ WheelHandler {
     property bool scrollEnabled: true
     property bool zoomEnabled: true
     property bool horizontalOnly: false
+    property bool paged: false
+    signal turnRequested(bool forward)
+    property real distance: 0
+    property bool turned: false
+    readonly property Timer pause: Timer { interval: 180; onTriggered: handler.resetGesture() }
+    function resetGesture() { distance=0; turned=false; }
+    onPagedChanged: { pause.stop(); resetGesture(); }
+    function pageStep(dy, precise, phase) {
+        if (phase === Qt.ScrollMomentum) return;
+        if (!precise) {
+            if (dy) turnRequested(dy > 0);
+            return;
+        }
+        if (phase === Qt.ScrollBegin) resetGesture();
+        if (phase === Qt.NoScrollPhase) pause.restart();
+        else pause.stop();
+        if (turned) return;
+        distance += dy;
+        if (Math.abs(distance) >= 12) {
+            turned = true;
+            turnRequested(distance > 0);
+        }
+    }
     orientation: horizontalOnly ? Qt.Horizontal : Qt.Vertical
     // The shared scroll offset delta: add it to contentX/contentY. The wheel policy owns the
     // sign, the precise-device identity and the 25 points per line; this component only maps
@@ -37,7 +60,8 @@ WheelHandler {
                 if (dx === 0) { event.accepted = false; return; }
                 dy = 0;
             }
-            handler.scrollRequested(dx, dy);
+            if (handler.paged && dy !== 0) handler.pageStep(dy, precise, event.phase);
+            else handler.scrollRequested(dx, dy);
         } else {
             event.accepted = false;
             return;

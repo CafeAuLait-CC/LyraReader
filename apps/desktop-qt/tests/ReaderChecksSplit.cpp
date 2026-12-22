@@ -130,10 +130,14 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
             QCOMPARE(button->property("theme").value<QObject *>(),owner->property("colors").value<QObject *>());
         }
     }
+    first->setPreference("splitFocusZoomPercent",87.5);
     const auto focusZoom=secondary->property("zoom").toDouble();
     QVERIFY(QMetaObject::invokeMethod(secondary,"setFocusReadingMode",Q_ARG(QVariant,true)));QTRY_VERIFY(!sharedHeader->isVisible());
-    QCOMPARE(visibleToolbars(),0);QCOMPARE(secondary->property("zoom").toDouble(),focusZoom);
+    QCOMPARE(visibleToolbars(),0);
+    QCOMPARE(secondary->property("zoomPercent").toDouble(),87.5);
+    QCOMPARE(primary->property("zoom").toDouble(),aZoom);
     QVERIFY(QMetaObject::invokeMethod(secondary,"setFocusReadingMode",Q_ARG(QVariant,false)));QTRY_VERIFY(sharedHeader->isVisible());
+    QCOMPARE(secondary->property("zoom").toDouble(),focusZoom);
     primary->setProperty("zoom",1.1);QVERIFY(QMetaObject::invokeMethod(window,"resizeSplitPrimary",Q_ARG(QVariant,370.0)));QTest::qWait(200);
     QCOMPARE(primary->property("zoom").toDouble(),1.1);QVERIFY(QMetaObject::invokeMethod(window,"resetSplitRatio"));
     if(window->rendererInterface()->graphicsApi()!=QSGRendererInterface::Software) {

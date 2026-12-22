@@ -17,6 +17,7 @@ public:
     void setWindow(QWindow *window);
     double factor() const { return m_result.factor; }
     QString fallbackReason() const { return m_result.fallbackReason; }
+    Q_INVOKABLE int focusPercent(double paperWidth, double paperHeight, double paneWidth) const;
     static Result resolve(double logicalWidth, double physicalWidthMm);
 signals:
     void windowChanged();

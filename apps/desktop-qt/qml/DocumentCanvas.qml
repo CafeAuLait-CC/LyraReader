@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Controls.Basic as Basic
 import LyraReader 1.0
 
 Item {
@@ -34,11 +35,57 @@ Item {
     // Edge and fit spacing are presentation-only and owned by this retained Reader. Canonical
     // Rust page/row coordinates, cached reading locations and PDF geometry stay unchanged.
     readonly property var fitState:app.currentReader.fitPresentation
-    readonly property bool fitActive:fitState.zoom!==undefined && Math.abs(fitState.zoom-app.zoom)<1e-9
+    readonly property bool fitActive:!app.focusReadingMode && fitState.zoom!==undefined && Math.abs(fitState.zoom-app.zoom)<1e-9
     readonly property real fitInset:fitActive ? fitState.inset : 0
     readonly property real fitExtraGap:fitActive ? fitState.gap-fitState.preferredGap : 0
-    readonly property real documentInset:Math.max(fitInset,app.currentReader.zoomPresetInset/app.zoom)
-    function rowLeading(index){return index===0 ? documentInset*app.zoom : 0;}
+    readonly property real documentInset:app.focusReadingMode ? 0 : Math.max(fitInset,app.currentReader.zoomPresetInset/app.zoom)
+    function rowLeading(index){return index===0 || !app.continuousScrolling ? documentInset*app.zoom : 0;}
+    function setContinuousScrolling(enabled) {
+        const page = app.currentPage;
+        const anchor = viewportAnchor(0);
+        pageList.cancelFlick();
+        ++interactionEpoch;
+        stopPaperZoomSettlement();
+        pendingPaperZoom = null;
+        positioning = true;
+        app.continuousScrolling = enabled;
+        pageList.forceLayout();
+        if (anchor && pageRows[anchor.page] === pageRows[page]) restoreViewportAnchor(anchor, 0);
+        if (!enabled) alignPagedRow(page);
+        positioning = false;
+        app.currentPage = page;
+        app.schedulePositionSave();
+    }
+    function alignPagedRow(page) {
+        const item = pageList.itemAtIndex(pageRows[page]);
+        if (item) pageList.contentY = clampY(Math.max(item.y, Math.min(item.y + item.height - pageList.height, pageList.contentY)));
+    }
+    // ListView owns row origins. Use the live delegate, including an open Interleaf,
+    // rather than deriving a page index from the Y offset or the PDF page count.
+    function turnScreen(forward, wholePage) {
+        if (app.continuousScrolling || !rows.length || app.positionRestoring) return;
+        pageList.cancelFlick();
+        ++interactionEpoch;
+        pendingPaperZoom = null;
+        stopPaperZoomSettlement();
+        pageList.forceLayout();
+        let index = pageRows[app.currentPage];
+        const item = pageList.itemAtIndex(index);
+        if (!item) return;
+        const edge = forward ? item.y + item.height - pageList.height : item.y;
+        const remaining = (forward ? 1 : -1) * (edge - pageList.contentY);
+        if (!wholePage && remaining > .5) {
+            pageList.contentY = clampY(pageList.contentY + (forward ? 1 : -1) * Math.min(remaining, pageList.height * .9));
+            return;
+        }
+        index += forward ? 1 : -1;
+        if (index < 0 || index >= rows.length) return;
+        const page = rows[index].pages[0].index;
+        app.navigate(page, 0);
+        const target = pageList.itemAtIndex(index);
+        if (target) pageList.contentY = clampY(target.y + (forward || wholePage ? 0 : target.height - pageList.height));
+        app.currentPage = page;
+    }
     function configureFit(page) {
         const row=rows[pageRows[page]];
         if(!row)return false;
@@ -274,8 +321,11 @@ Item {
             pageList.forceLayout();
             if(focusOnly && transition.reader===app.currentReader && transition.epoch===app.positionRestoreEpoch
                     && transition.revision===app.currentReader.data.document_revision && transition.interaction===interactionEpoch
-                    && transition.anchor) restoreViewportAnchor(transition.anchor,0);
-            if(changed) {
+                    && transition.anchor) {
+                restoreViewportAnchor(transition.anchor,0);
+                if (transition.x!==undefined) restoreDocumentX(transition.x);
+            }
+            if(changed && !app.focusReadingMode && app.continuousScrolling) {
                 const row=rows[pageRows[resizePage]];
                 if(!row || !row.pages.length)return;
                 const left=Math.min.apply(null,row.pages.map(p=>p.left));
@@ -295,7 +345,8 @@ Item {
                     restoreViewportAnchor(anchor,0);
                 }
             }
-            pageList.contentY=clampY(pageList.contentY);
+            if (!app.continuousScrolling) alignPagedRow(chosenPage);
+            else pageList.contentY=clampY(pageList.contentY);
             const x=app.currentReader.clampScroll(pageList.contentX,pageList.contentWidth,pageList.width);
             if(Number.isFinite(x))pageList.contentX=x;
         } finally {positioning=prior;}
@@ -360,7 +411,8 @@ Item {
         const display=paperActive ? app.currentReader.shiftedPaperScroll(source,paperProgress) : source;
         if(!Number.isFinite(display))return;
         const prior=positioning;positioning=true;
-        positionAnchor({page:anchor.page,y:display-displayRowTop(row)},viewY || (anchor.y===0 && (fitActive || row===0) ? documentInset*app.zoom : 0));
+        positionAnchor({page:anchor.page,y:display-displayRowTop(row)},viewY || (anchor.y===0 && (fitActive || row===0 || !app.continuousScrolling) ? documentInset*app.zoom : 0));
+        if (!app.continuousScrolling) alignPagedRow(anchor.page);
         positioning=prior;
     }
     function navigate(page, y) {
@@ -376,7 +428,8 @@ Item {
             if(mapped.error || !mapped.hit){positioning=false;return;}
             target=mapped.y;
         }
-        positionAnchor({page:page,y:target},target===0 && (fitActive || row===0) ? documentInset*app.zoom : 0);
+        positionAnchor({page:page,y:target},target===0 && (fitActive || row===0 || !app.continuousScrolling) ? documentInset*app.zoom : 0);
+        if (!app.continuousScrolling) alignPagedRow(page);
         positioning=false;
     }
     function restoreDocumentOffset(offset) {
@@ -428,7 +481,7 @@ Item {
         if (left < pageList.contentX || right > pageList.contentX + pageList.width)
             pageList.contentX = Math.max(0, Math.min(pageList.contentWidth - pageList.width, left - 24));
     }
-    function changeZoom(value, anchorX, anchorY) {
+    function changeZoom(value, anchorX, anchorY, preserveFit) {
         if(contentDrag.active)contentDrag.cancel();
         const previous=pendingPaperZoom;
         stopPaperZoomSettlement();++interactionEpoch;
@@ -450,7 +503,7 @@ Item {
         if(pendingPaperZoom && fitActive && paperState.card_row===rows.length-1 && paperState.card.split_pt===null) {
             paperTailPixels=Math.min(pageList.height,fitInset*old);paperTailId=paperState.id;
         } else if(!pendingPaperZoom){paperTailPixels=0;paperTailId="";}
-        app.currentReader.clearFitPageSpacing();
+        if (!app.focusReadingMode && !preserveFit) app.currentReader.clearFitPageSpacing();
         const oldLeft = (pageList.contentWidth - app.currentReader.documentWidth * old) / 2;
         const pointX = (pageList.contentX + anchorX - oldLeft) / old;
         positioning = true;
@@ -458,6 +511,7 @@ Item {
         pageList.forceLayout();
         if (!restorePaperViewAnchor(pendingPaperZoom) && anchor)
             restoreViewportAnchor(anchor, anchorY);
+        if (!app.continuousScrolling) alignPagedRow(app.currentPage);
         if(app.zoom===old)pendingPaperZoom=null;
         const newLeft = (pageList.contentWidth - app.currentReader.documentWidth * app.zoom) / 2;
         pageList.contentX = Math.max(0, Math.min(pageList.contentWidth - pageList.width, pointX * app.zoom + newLeft - anchorX));
@@ -486,7 +540,7 @@ Item {
         visible: app.currentReader.pageCount > 0
         model: canvas.rows
         clip: true
-        contentWidth: Math.max(width, app.currentReader.documentWidth * app.zoom + 64)
+        contentWidth: Math.max(width, app.currentReader.documentWidth * app.zoom + (app.focusReadingMode ? 0 : 64))
         // The document starts at the viewport top and ends at its bottom scroll limit.
         topMargin: 0
         bottomMargin: 0
@@ -495,13 +549,81 @@ Item {
         // Canvas selection and page anchors are explicit; the unused ListView
         // highlight must not animate across distant virtual row origins.
         highlightFollowsCurrentItem: false
+        Keys.onPressed: function(event) {
+            if (!app.continuousScrolling && app.readerPageNavigationEnabled && !event.modifiers
+                    && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+                canvas.turnScreen(event.key === Qt.Key_Down);
+                event.accepted = true;
+            }
+        }
         boundsBehavior: Flickable.StopAtBounds
         interactive: !canvas.contentPointerOwner
         flickableDirection: Flickable.AutoFlickIfNeeded
-        ScrollBar.vertical: ScrollBar {
+        // Qt owns the thumb geometry and pointer grab. Only the painted capsule
+        // moves with easing so the hit target remains exact during a scroll.
+        ScrollBar.vertical: Basic.ScrollBar {
+            id: lane
             objectName: "documentVerticalScrollBar"
-            minimumSize: 0.04
+            padding: 0
+            implicitWidth: 13
+            minimumSize: Math.min(1, 44 / Math.max(1, height))
             policy: app.focusReadingMode ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded
+            visible: policy !== ScrollBar.AlwaysOff && size > 0 && size < 1 && height > 44
+            hoverEnabled: true
+            wheelEnabled: false
+            readonly property bool inUse: idle.running || pressed || pageList.moving
+            onPositionChanged: if (visible) idle.restart()
+            onPressedChanged: if (pressed) {
+                pageList.cancelFlick();
+                ++canvas.interactionEpoch;
+                canvas.pendingPaperZoom = null;
+                canvas.stopPaperZoomSettlement();
+            }
+            Timer { id: idle; interval: 1200 }
+            contentItem: Item {}
+            background: Item {
+                Rectangle {
+                    objectName: "readerScrollCapsule"
+                    anchors.right: parent.right
+                    anchors.rightMargin: 2
+                    width: lane.hovered || lane.pressed ? 9 : 6
+                    radius: width / 2
+                    height: lane.contentItem.height
+                    y: lane.contentItem.y
+                    color: lane.inUse ? app.colors.scrollThumbHover : app.colors.scrollThumb
+                    opacity: lane.inUse || lane.hovered ? 1 : 0
+                    Behavior on y {
+                        enabled: !lane.pressed && !app.reduceMotion
+                        NumberAnimation { duration: 150; easing.type: Easing.BezierSpline; easing.bezierCurve: [0,0,.58,1,1,1] }
+                    }
+                    Behavior on width {
+                        enabled: !app.reduceMotion
+                        NumberAnimation { duration: 250; easing.type: Easing.BezierSpline; easing.bezierCurve: [0,0,.58,1,1,1] }
+                    }
+                    Behavior on opacity {
+                        enabled: !app.reduceMotion
+                        NumberAnimation { duration: 250; easing.type: Easing.BezierSpline; easing.bezierCurve: [0,0,.58,1,1,1] }
+                    }
+                }
+            }
+            // Leave the native drag alone. A track click advances one screen
+            // with overlap instead of jumping to an arbitrary distant page.
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton
+                onPressed: function(mouse) {
+                    const thumb = lane.contentItem;
+                    if (mouse.y >= thumb.y && mouse.y <= thumb.y + thumb.height) {
+                        mouse.accepted = false;
+                        return;
+                    }
+                    const forward = mouse.y > thumb.y;
+                    if (app.continuousScrolling)
+                        readingWheel.scrollRequested(0, (forward ? 1 : -1) * pageList.height * .9);
+                    else
+                        canvas.turnScreen(forward);
+                }
+            }
         }
         ScrollBar.horizontal: ScrollBar { policy: app.focusReadingMode ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded }
         onMovementStarted:++canvas.interactionEpoch
@@ -525,8 +647,14 @@ Item {
             Component.onCompleted:Qt.callLater(canvas.refreshPlacement)
             readonly property var displayGeometry:canvas.paperActive ? canvas.paperState.rows[index] : modelData
             width: pageList.contentWidth
-            height: (canvas.paperActive ? canvas.paperMetric(modelData.height,displayGeometry.height) : modelData.height) * app.zoom
-                +canvas.rowLeading(index)+(index===canvas.rows.length-1 ? canvas.documentInset*app.zoom+canvas.paperTail : canvas.fitExtraGap*app.zoom)
+            readonly property real displayHeight: (canvas.paperActive ? canvas.paperMetric(modelData.height,displayGeometry.height) : modelData.height) * app.zoom
+            // A short spread gets an entire screen. Consecutive rows already include
+            // their trailing gap in the engine's display height; omit it when paging.
+            readonly property real trailingGap: (modelData.height - (modelData.bottom - modelData.top)) * app.zoom
+            height: app.continuousScrolling
+                ? displayHeight + canvas.rowLeading(index) + (index===canvas.rows.length-1 ? canvas.documentInset*app.zoom+canvas.paperTail : canvas.fitExtraGap*app.zoom)
+                : Math.max(pageList.height, displayHeight - trailingGap + 2*canvas.documentInset*app.zoom)
+            visible: app.continuousScrolling || canvas.pageRows[app.currentPage] === index
             Repeater {
                 id: sheetRepeater
                 onItemAdded: function(index,item){++canvas.placementEpoch;}
@@ -652,6 +780,8 @@ Item {
         }
         ReadingWheelHandler {
             id: readingWheel
+            paged: !app.continuousScrolling
+            onTurnRequested: function(forward) { canvas.turnScreen(forward); }
             scrollEnabled: pageList.interactive
             onZoomRequested: function (factor, x, y) {
                 // Flickable reparents handlers into its scrolling contentItem.
