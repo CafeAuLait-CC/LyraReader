@@ -1,6 +1,93 @@
 #include "ReaderChecks.h"
 #include "ReaderChecksSupport.h"
 
+void ReaderChecks::sidebarMenuTargetsOneMarkAndNeverAReply() {
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path = scratch.filePath("sidebar-menu.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/annotated-replies.pdf", path));
+    NativeCorpus::Viewer view;
+    auto *window = view.window;
+    QVERIFY(window);
+    window->resize(1100, 920);
+    view.workspace.openFile(QUrl::fromLocalFile(path));
+    auto *reader = view.workspace.activeReader();
+    QTRY_VERIFY(reader->pageCount()==2 && !reader->loading());
+    QVERIFY(settleReaderViewport(window));
+    auto *surface = readerSurfaceForTest(window);
+    QVERIFY(QMetaObject::invokeMethod(surface, "showSidebar", Q_ARG(QVariant,"annotations")));
+    auto *menu = window->findChild<QObject *>("sidebarAnnotationMenu");
+    QVERIFY(menu);
+    const auto visible = [&]{return menu->property("visible").toBool();};
+    const auto row = [&](const QString &id) {
+        return visualItem(window->contentItem(), "annotationThreadRow_"+id);
+    };
+    const QString parent = "nm:parent-highlight";
+    const auto annotations = [&] {
+        return reader->data().value("marks").toMap().value("annotations").toList();
+    };
+    QTRY_VERIFY(row(parent) && row("nm:reply-cross-page"));
+    QTRY_VERIFY(!reader->pendingCommands());
+    row("nm:reply-cross-page")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window,Qt::Key_Menu);
+    QVERIFY(!visible());
+    const auto open = [&] {
+        QTRY_VERIFY(row(parent) && !reader->pendingCommands());
+        auto *item = row(parent);
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,
+                          item->mapToScene(QPointF(item->width()/2,10)).toPoint());
+        QTRY_VERIFY(visible());
+        QTRY_COMPARE(menu->property("count").toInt(),9);
+        QTRY_COMPARE(menu->property("currentIndex").toInt(),0);
+    };
+    open();
+    if (qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
+        QTest::qWait(100);
+        QVERIFY(window->grabWindow().save(qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE")+"/annotation-menu.png"));
+    }
+    QTest::keyClick(window,Qt::Key_Down);
+    QTest::keyClick(window,Qt::Key_Down);
+    QTRY_COMPARE(menu->property("currentIndex").toInt(),2);
+    QTest::keyClick(window,Qt::Key_Return);
+    QTRY_VERIFY(!visible() && annotations().size()==1 && !reader->pendingCommands());
+    const auto mark = annotations().first().toMap();
+    QCOMPARE(mark.value("fileIdentity").toString(),parent);
+    QCOMPARE(mark.value("color").toString().toUpper(),QString("#70D06066"));
+    const auto id = mark.value("id").toString();
+    // Adopting the PDF mark replaces the model row. Wait for its visible
+    // delegate, including any grouping changes from the passage query.
+    QTRY_VERIFY(row(id) && row(id)->isVisible() && row(id)->property("hasMenu").toBool());
+    QSignalSpy frames(window,&QQuickWindow::frameSwapped);
+    window->update();
+    QTRY_VERIFY(!frames.isEmpty());
+    QTRY_VERIFY(row(id) && row(id)->isVisible() && row(id)->property("hasMenu").toBool() && !reader->pendingCommands());
+    row(id)->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(row(id) && row(id)->hasActiveFocus());
+    QTest::keyClick(window,Qt::Key_F10,Qt::ShiftModifier);
+    QTRY_VERIFY(visible());
+    QTRY_COMPARE(menu->property("currentIndex").toInt(),1);
+    QTest::keyClick(window,Qt::Key_Up);
+    QTRY_COMPARE(menu->property("currentIndex").toInt(),8);
+    QTest::keyClick(window,Qt::Key_Return);
+    QTRY_COMPARE(annotations().value(0).toMap().value("color").toString().toUpper(),QString("#9098A066"));
+    reader->submit("marks_undo");
+    QTRY_COMPARE(annotations().value(0).toMap().value("color").toString().toUpper(),QString("#70D06066"));
+    reader->submit("marks_undo");
+    QTRY_VERIFY(annotations().isEmpty());
+    open();
+    QTest::keyClick(window,Qt::Key_Escape);
+    QTRY_VERIFY(!visible());
+    QTRY_VERIFY(row(parent) && row(parent)->hasActiveFocus());
+    open();
+    QTest::keyClick(window,Qt::Key_Return);
+    QTRY_VERIFY(!row(parent) && !reader->pendingCommands());
+    reader->submit("marks_undo");
+    open();
+    QVERIFY(QMetaObject::invokeMethod(surface, "showSidebar", Q_ARG(QVariant,"bookmarks")));
+    QTRY_VERIFY(!visible());
+    QVERIFY(annotations().isEmpty());
+}
+
 void ReaderChecks::replySidebarRowsJumpToTheirRootAndRetainReplyIdentity() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.path()+"/reply-roots.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/annotated-replies.pdf",path));
         NativeCorpus::Viewer view;QVERIFY(view.window);auto *window=view.window;view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();
@@ -782,6 +869,45 @@ void ReaderChecks::regionNotesEmptyActionAndSavedAnswerPreviewsStayLocal() {
         auto *editor=visualItem(window->contentItem(),"regionKnowledgeNote");
         QVERIFY(editor);
         QTRY_COMPARE(editor->property("text").toString(),note);
+        QCOMPARE(sentinel.requests.size(),0);
+
+        // Open a saved conversation, then exercise its own actions while the
+        // history panel is hidden. Neither operation should contact a provider.
+        auto *pane=readerSurfaceForTest(window);
+        QVERIFY(QMetaObject::invokeMethod(pane,"showAiPanel",Q_ARG(QVariant,false)));
+        QTRY_VERIFY(!pane->property("aiPanelVisible").toBool());
+        QTRY_VERIFY(!reader->pendingCommands());
+        QVERIFY(reader->reopenAiRegion(id,reader->regionHistory().value("revision").toString()));
+        QTRY_VERIFY(!reader->pendingCommands() && reader->aiRegion().value("saved").toBool());
+        auto *card=pane->property("regionPaper").value<QObject *>();
+        QVERIFY(card);
+        QVERIFY(QMetaObject::invokeMethod(card,"open"));
+        auto *actions=card->findChild<QObject *>("aiRegionActions");
+        auto *menu=card->findChild<QObject *>("aiRegionActionMenu");
+        auto *exportItem=card->findChild<QObject *>("exportConversationNotes");
+        auto *removeItem=card->findChild<QObject *>("deleteConversation");
+        auto *confirm=window->findChild<QObject *>("deleteRegionNoteConfirmation");
+        auto *file=window->findChild<QObject *>("readingNotesExportDialog");
+        QVERIFY(actions && menu && exportItem && removeItem && confirm && file);
+        const auto trigger=[&](QObject *item){
+            QVERIFY(QMetaObject::invokeMethod(actions,"clicked"));
+            QTRY_VERIFY(menu->property("opened").toBool() && item->property("enabled").toBool());
+            QVERIFY(QMetaObject::invokeMethod(item,"click"));
+        };
+        trigger(exportItem);
+        QTRY_VERIFY(file->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(file,"reject"));
+        QTRY_VERIFY(!file->property("visible").toBool());
+        trigger(removeItem);
+        QTRY_VERIFY(confirm->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(confirm,"reject"));
+        QCOMPARE(reader->regionHistory().value("entries").toList().size(),1);
+        trigger(removeItem);
+        QTRY_VERIFY(confirm->property("visible").toBool());
+        QVERIFY(QMetaObject::invokeMethod(confirm,"accept"));
+        QTRY_VERIFY(!reader->pendingCommands() && reader->regionHistory().value("entries").toList().isEmpty());
+        QTRY_VERIFY(reader->aiRegion().value("history_id").toString().isEmpty());
+        QTRY_VERIFY(!card->property("opened").toBool());
         QCOMPARE(sentinel.requests.size(),0);
     }
 

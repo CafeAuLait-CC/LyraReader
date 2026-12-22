@@ -297,6 +297,16 @@ bool WorkspaceController::releasePaneWorkspace(WorkspaceController *workspace) {
     workspace->m_readerSurface.clear();workspace->m_readerWindow.clear();
     workspace->deleteLater();return true;
 }
+QString WorkspaceController::moveTabToNewPane(WorkspaceController *pane, ReaderController *reader,
+                                              qulonglong generation, qulonglong revision) {
+    if(!pane || pane->parent()!=this || !readerWindow() || pane->readerWindow()!=readerWindow()
+       || m_tabs.size()<2 || !reader || !m_tabs.contains(reader) || reader->documentGeneration()!=generation
+       || reader->editRevision()!=revision || pane->m_tabs.size()!=1 || !pane->activeReader()
+       || pane->activeReader()->pageCount() || !pane->activeReader()->fileUrl().isEmpty()
+       || pane->activeReader()->hasAiUserState() || nativeTabDragInProgress())
+        return tr("The tab or destination changed. Nothing was moved.");
+    return transferTabTo(pane,reader,nullptr);
+}
 // A split is one window. Keep the live readers, including their dirty working
 // revisions and drafts. Cross-window transfer has a different, clean-only contract.
 QString WorkspaceController::reunitePane(WorkspaceController *other, const QVariantList &visibleOrder,

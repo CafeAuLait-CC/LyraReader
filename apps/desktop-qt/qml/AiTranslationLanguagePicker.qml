@@ -1,10 +1,10 @@
 import QtQuick
 import QtQuick.Controls
 
-ComboBox {
+LyraChoiceBox {
     id: control
     objectName: "aiTranslationLanguage"
-    required property var app
+    symbol: "translation"
     required property var owner
     property string language: "English"
     readonly property double generation: owner.documentGeneration
@@ -39,39 +39,11 @@ ComboBox {
     onLanguageChanged: synchronize()
     onChoicesChanged: synchronize()
     Component.onCompleted: synchronize()
-    implicitWidth: 80; implicitHeight: 28
-    font.pixelSize: 13; font.weight: Font.Medium
     model: choices
     textRole: "title"
     displayText: codeFor(language)
     Accessible.name: qsTr("Translate to")
     Accessible.description: language
-    palette.buttonText: enabled ? app.colors.textPrimary : app.colors.textDisabled
-    background: Rectangle {
-        radius: 6; color: control.app.colors.fieldBg
-        border.width: control.visualFocus ? 2 : 1
-        border.color: control.visualFocus ? control.app.colors.focusRing : control.app.colors.controlBorder
-    }
-    popup.width: Math.max(control.width, Math.min(240, control.app.width - 32))
-    popup.x: control.mirrored ? 0 : control.width - popup.width
-    popup.margins: 8
-    popup.background: Rectangle { radius: 6; color: control.app.colors.menuBg; border.color: control.app.colors.separator }
-    delegate: ItemDelegate {
-        id: choiceItem
-        required property int index
-        required property var modelData
-        objectName: "aiTranslationLanguageChoice" + index
-        width: control.popup.width
-        text: modelData.title
-        highlighted: control.highlightedIndex === index
-        contentItem: Label {
-            text: choiceItem.text; textFormat: Text.PlainText
-            font.pixelSize: 13
-            color: choiceItem.highlighted ? control.app.colors.selectedFg : control.app.colors.textPrimary
-            verticalAlignment: Text.AlignVCenter
-        }
-        background: Rectangle { radius: 4; color: choiceItem.highlighted ? control.app.colors.selectedBg : "transparent" }
-    }
     onActivated: function(index) {
         const choice = choices[index];
         if (choice.custom) { synchronize(); editCustom(); }

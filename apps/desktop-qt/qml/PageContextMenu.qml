@@ -29,6 +29,7 @@ LyraMenu {
         revision = owner.data.document_revision;
         page = index;
         if (!current) return;
+        focusReturnItem = item;
         item.forceActiveFocus(Qt.PopupFocusReason);
         const at = item.mapToItem(parent, point.x, point.y);
         popup(at.x, at.y);

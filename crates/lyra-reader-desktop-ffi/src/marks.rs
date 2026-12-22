@@ -2053,11 +2053,30 @@ impl Marks {
                     }
                     _ => None,
                 });
+                // A sidebar colour command targets the original, never a newer
+                // replacement. Save adoption and colour in the same undo step.
+                let recolor = r
+                    .get("color")
+                    .map(|value| {
+                        value
+                            .as_str()
+                            .and_then(records::PaletteColor::from_hex)
+                            .ok_or("Invalid annotation colour")
+                    })
+                    .transpose()?;
+                if self.deletions.iter().any(|d| d.target == id)
+                    || (existing.is_some() && recolor.is_some())
+                {
+                    return Err("The file annotation changed. Select it again.".into());
+                }
                 let selected = if let Some(existing) = existing {
                     existing
                 } else {
                     let identity = uuid()?;
-                    let entry = shared_file_adoption(a, &identity, now())?;
+                    let mut entry = shared_file_adoption(a, &identity, now())?;
+                    if let Some(color) = recolor {
+                        entry["color"] = json!(color.hex());
+                    }
                     self.change(|s| {
                         s.entries.push(Entry::Known(entry));
                         Ok(())
@@ -2066,6 +2085,9 @@ impl Marks {
                 };
                 let mut state = self.state(document)?;
                 state["selected_id"] = json!(selected);
+                if recolor.is_some() {
+                    state["recolored"] = json!(true);
+                }
                 return Ok(state);
             }
             _ => return Err("Unknown mark operation".into()),

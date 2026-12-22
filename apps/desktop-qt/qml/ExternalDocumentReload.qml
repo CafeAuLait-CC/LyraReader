@@ -57,12 +57,12 @@ Item {
         if(dirty(owner))choice.open(); else reload();
     }
     function chooseSave() {
-        if(!valid()) { cancel(qsTr("The document changed. Choose Reload from Disk again.")); return; }
+        if(!valid()) { cancel(qsTr("The document changed. Review the external change from the tab menu.")); return; }
         phase="editing";
         app.saveExternalDocumentVersion();
     }
     function prepareCopy() {
-        if(!valid()) { cancel(qsTr("The document changed. Choose Reload from Disk again.")); return; }
+        if(!valid()) { cancel(qsTr("The document changed. Review the external change from the tab menu.")); return; }
         if(Object.keys(ticket.reader.metadataDraft).length || Object.keys(ticket.reader.documentPropertiesDraft).length) {
             cancel(qsTr("Review or apply the document information draft before saving the current version."));return;
         }
@@ -139,7 +139,7 @@ Item {
                     || flow.ticket.notes!==JSON.stringify(flow.ticket.reader.noteDrafts)
                     || flow.ticket.metadata!==JSON.stringify(flow.ticket.reader.metadataDraft)
                     || flow.ticket.properties!==JSON.stringify(flow.ticket.reader.documentPropertiesDraft)) {
-                    flow.cancel(qsTr("The copy was saved, but newer edits were kept. Reload from Disk again to review them."));return;
+                    flow.cancel(qsTr("The copy was saved, but newer edits were kept. Review the external change from the tab menu."));return;
                 }
                 flow.reload();
             } else if(flow.phase==="reload") {

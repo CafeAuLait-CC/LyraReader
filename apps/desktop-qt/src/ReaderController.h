@@ -84,6 +84,7 @@ class ReaderController : public QObject {
     Q_PROPERTY(QString title READ title NOTIFY documentChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+    Q_PROPERTY(bool externalChangePending READ externalChangePending NOTIFY externalChangePendingChanged)
     Q_PROPERTY(bool snapshotReadOnly READ snapshotReadOnly NOTIFY documentChanged)
     Q_PROPERTY(bool passwordRequired READ passwordRequired NOTIFY passwordRequiredChanged)
     Q_PROPERTY(bool wrongPassword READ wrongPassword NOTIFY passwordRequiredChanged)
@@ -227,6 +228,7 @@ public:
     QString title() const { return m_title; }
     QString error() const { return m_error; }
     bool loading() const { return m_loading; }
+    bool externalChangePending() const { return m_externalChangePending; }
     bool snapshotReadOnly()const{return m_snapshotMode;}
     bool openSnapshot(const std::shared_ptr<NativeRasterSource> &source,const QUrl &identity,const QString &title);
     Q_INVOKABLE void closeSnapshot();
@@ -286,6 +288,7 @@ public:
     static int cpuCacheKiB();
     static QString rasterKey(int page, double scale,bool embedded=false,bool screenText=false);
 signals:
+    void externalChangePendingChanged();
     void externalDocumentChecked(const QVariantMap &result,const QString &error,bool manual);
     void annotationPassagesChanged();
     void translationsChanged();
@@ -340,6 +343,8 @@ private:
     quint64 m_selectionSequence=0;
     bool m_selectionRunning=false;
     std::shared_ptr<std::atomic_bool> m_selectionCancellation;
+    void setExternalChangePending(bool pending);
+    bool m_externalChangePending = false;
     bool m_externalChecking=false;
     void initPassages();
     void cachePassageFrame(int page,QVariantMap frame);

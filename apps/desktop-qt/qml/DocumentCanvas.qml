@@ -533,6 +533,13 @@ Item {
                 return page.index;
         return row.pages[row.pages.length - 1].index;
     }
+    // Behind the page delegates: paper, annotations and controls get first refusal.
+    MouseArea {
+        anchors.fill: pageList
+        acceptedButtons: Qt.RightButton
+        enabled: pageList.visible && app.currentReader.pageCount > 0
+        onPressed: function(mouse) { app.showCanvasMarginMenu(this, mouse.x, mouse.y); }
+    }
     ListView {
         id: pageList
         objectName: "pageList"

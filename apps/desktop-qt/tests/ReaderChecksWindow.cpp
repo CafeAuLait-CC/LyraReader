@@ -1376,16 +1376,15 @@ void ReaderChecks::incomingTabsKeepExplicitBlankTabsAndRejectStaleMenuIntent() {
         QCOMPARE(origin->transferActiveTabTo(destination),QString{});QCOMPARE(destination->tabs().size(),3);QCOMPARE(destination->tabs()[0].toMap().value("reader").value<ReaderController *>(),old);QCOMPARE(destination->tabs()[1].toMap().value("reader").value<ReaderController *>(),blank);QCOMPARE(destination->activeReader(),reader);QCOMPARE(blank->parent(),destination);
     }
 
-// Submenus need their parent menu for placement and keyboard ownership.
-static bool openFileMenu(QQuickWindow *window, QObject *menu) {
-    return QMetaObject::invokeMethod(readerSurfaceForTest(window), "showApplicationMenu",
-                                     Q_ARG(QVariant, QVariant::fromValue(menu)));
+static bool openTransferTabMenu(QQuickWindow *window) {
+    auto *tab=visualItem(window->contentItem(),"readerTab0");
+    return tab && QMetaObject::invokeMethod(tab,"openContext",Q_ARG(QVariant,tab->boundingRect().center()));
 }
 
 void ReaderChecks::windowTransferMenuListsLiveOwnersAndUsesPlainTextLabels() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());ReaderWindowFactory windows;auto *source=windows.createWindow();QPointer<QQuickWindow> target(windows.createWindow());QVERIFY(source && target);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>();auto *destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         const auto path=scratch.filePath("source.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));const auto list=origin->tabTransferTargets();QCOMPARE(list.size(),1);QCOMPARE(list.first().toMap().value("windowId").toString(),destination->windowTransferId());
-        auto *fileMenu=source->findChild<QObject *>("fileMenu");QVERIFY(fileMenu);QVERIFY(openFileMenu(source, fileMenu));QTRY_VERIFY(fileMenu->property("visible").toBool());auto *menu=source->findChild<QObject *>("moveTabToWindowMenu");QVERIFY(menu);QVERIFY(QMetaObject::invokeMethod(menu,"open"));QTRY_VERIFY(menu->property("visible").toBool());QTRY_VERIFY(!source->findChildren<QObject *>("moveTabDestination").isEmpty());auto items=source->findChildren<QObject *>("moveTabDestination");auto *entry=items.first();auto *label=entry->property("contentItem").value<QQuickItem *>();QVERIFY(label);QCOMPARE(label->property("textFormat").toInt(),int(Qt::PlainText));
+        auto *tabMenu=source->findChild<QObject *>("tabContextMenu");QVERIFY(tabMenu);QVERIFY(openTransferTabMenu(source));QTRY_VERIFY(tabMenu->property("visible").toBool());auto *menu=source->findChild<QObject *>("moveTabToWindowMenu");QVERIFY(menu);QVERIFY(QMetaObject::invokeMethod(menu,"open"));QTRY_VERIFY(menu->property("visible").toBool());QTRY_VERIFY(!source->findChildren<QObject *>("moveTabDestination").isEmpty());auto items=source->findChildren<QObject *>("moveTabDestination");auto *entry=items.first();auto *label=entry->property("contentItem").value<QQuickItem *>();QVERIFY(label);QCOMPARE(label->property("textFormat").toInt(),int(Qt::PlainText));
         QVERIFY(target->close());QTRY_VERIFY(target.isNull());QSignalSpy failure(origin,&WorkspaceController::tabTransferFailed);QVERIFY(QMetaObject::invokeMethod(entry,"triggered"));QCOMPARE(failure.count(),1);QCOMPARE(origin->activeReader(),reader);QCOMPARE(reader->parent(),origin);QVERIFY(source->isVisible());QCOMPARE(origin->tabTransferTargets().size(),0);
     }
 
@@ -1410,8 +1409,8 @@ void ReaderChecks::existingWindowMenuCommitsTheSelectedOwnerWithoutCreatingAThir
         auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         for(const auto &name:{"incoming","retained"}){const auto path=scratch.filePath(QString(name)+".pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));(QByteArray(name)=="incoming"?origin:destination)->openFile(QUrl::fromLocalFile(path));}
         auto *reader=origin->activeReader(),*old=destination->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && old->pageCount()==1 && !reader->pendingCommands() && !old->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));QVERIFY(settleReaderViewport(target));
-        auto *fileMenu=source->findChild<QObject *>("fileMenu"),*menu=source->findChild<QObject *>("moveTabToWindowMenu");QVERIFY(fileMenu && menu);
-        QVERIFY(openFileMenu(source, fileMenu));QTRY_VERIFY(fileMenu->property("visible").toBool());QVERIFY(QMetaObject::invokeMethod(menu,"open"));QTRY_VERIFY(menu->property("visible").toBool());QTRY_VERIFY(!source->findChildren<QObject *>("moveTabDestination").isEmpty());
+        auto *tabMenu=source->findChild<QObject *>("tabContextMenu"),*menu=source->findChild<QObject *>("moveTabToWindowMenu");QVERIFY(tabMenu && menu);
+        QVERIFY(openTransferTabMenu(source));QTRY_VERIFY(tabMenu->property("visible").toBool());QVERIFY(QMetaObject::invokeMethod(menu,"open"));QTRY_VERIFY(menu->property("visible").toBool());QTRY_VERIFY(!source->findChildren<QObject *>("moveTabDestination").isEmpty());
         auto *entry=source->findChildren<QObject *>("moveTabDestination").first();QVERIFY(QMetaObject::invokeMethod(entry,"triggered"));QTRY_VERIFY_WITH_TIMEOUT(source.isNull(),10000);
         QCOMPARE(created.size(),2);QVERIFY(target->isVisible());QCOMPARE(destination->tabs().size(),2);QCOMPARE(destination->activeReader(),reader);QCOMPARE(reader->parent(),destination);QCOMPARE(destination->tabs()[0].toMap().value("reader").value<ReaderController *>(),old);
     }
@@ -1434,7 +1433,7 @@ void ReaderChecks::longDestinationLabelsKeepTheirWindowNumberAndCompleteDescript
         // A visible, focused window can keep the native menus open while inspected.
         if(native)qInfo()<<"Native compositor focus preflight";
         source->requestActivate();QTRY_VERIFY_WITH_TIMEOUT(QGuiApplication::focusWindow()==source,native ? 30000 : 5000);
-        auto *fileMenu=source->findChild<QObject *>("fileMenu"),*menu=source->findChild<QObject *>("moveTabToWindowMenu");QVERIFY(fileMenu && menu);QVERIFY(openFileMenu(source, fileMenu));QTRY_VERIFY(fileMenu->property("visible").toBool());QVERIFY(QMetaObject::invokeMethod(menu,"open"));QTRY_VERIFY(menu->property("visible").toBool());QTRY_COMPARE(source->findChildren<QObject *>("moveTabDestination").size(),2);
+        auto *tabMenu=source->findChild<QObject *>("tabContextMenu"),*menu=source->findChild<QObject *>("moveTabToWindowMenu");QVERIFY(tabMenu && menu);QVERIFY(openTransferTabMenu(source));QTRY_VERIFY(tabMenu->property("visible").toBool());QVERIFY(QMetaObject::invokeMethod(menu,"open"));QTRY_VERIFY(menu->property("visible").toBool());QTRY_COMPARE(source->findChildren<QObject *>("moveTabDestination").size(),2);
         for(auto *entry:source->findChildren<QObject *>("moveTabDestination")){auto *label=entry->property("contentItem").value<QQuickItem *>();QVERIFY(label);QCOMPARE(label->property("textFormat").toInt(),int(Qt::PlainText));QCOMPARE(label->property("elide").toInt(),int(Qt::ElideMiddle));QTRY_VERIFY(label->property("truncated").toBool());QCOMPARE(entry->property("destinationDescription").toString(),entry->property("text").toString()+"\n1 tab");}
         QVERIFY(menu->property("width").toDouble()<=source->width()-20);QTest::qWait(30);const auto shot=qEnvironmentVariable("LYRA_READER_DESTINATION_MENU_SNAPSHOT");if(!shot.isEmpty())QVERIFY(source->grabWindow().save(shot+"-"+theme+".png"));
     }
@@ -1804,7 +1803,7 @@ void ReaderChecks::aTabMoveDoesNotCloseANewBlankTabCreatedByACompletionListener(
         auto *target=created.last().data();QVERIFY(target && target->isVisible());auto *destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();QCOMPARE(destination->activeReader(),reader);QCOMPARE(reader->parent(),destination);
     }
 
-void ReaderChecks::tabMovesKeepUnlistedPopupInputButAllowTheInvokingFileMenu() {
+void ReaderChecks::tabMovesKeepUnlistedPopupInputButAllowTheInvokingTabMenu() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto path=scratch.filePath("popup-move.pdf");QVERIFY(QFile::copy(root+"/tests/fixtures/text-page.pdf",path));
         ReaderWindowFactory windows;auto *source=windows.createWindow();auto *target=windows.createWindow({},-1,0,false);QVERIFY(source && target);auto *origin=readerSurfaceForTest(source)->property("session").value<WorkspaceController *>(),*destination=readerSurfaceForTest(target)->property("session").value<WorkspaceController *>();
         origin->openFile(QUrl::fromLocalFile(path));auto *reader=origin->activeReader();QTRY_VERIFY_WITH_TIMEOUT(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands(),10000);QVERIFY(settleReaderViewport(source));
@@ -1813,7 +1812,7 @@ void ReaderChecks::tabMovesKeepUnlistedPopupInputButAllowTheInvokingFileMenu() {
         QVERIFY(QMetaObject::invokeMethod(popup.data(),"open"));QTRY_VERIFY(popup->property("visible").toBool());QVERIFY(!origin->transferActiveTabTo(destination).isEmpty());QCOMPARE(reader->parent(),origin);
         auto *input=popup->property("contentItem").value<QQuickItem *>();QVERIFY(input);QCOMPARE(input->property("text").toString(),QString("Unconfirmed popup input"));
         QVERIFY(QMetaObject::invokeMethod(popup.data(),"close"));QTRY_VERIFY(!popup->property("visible").toBool());popup.reset();
-        auto *menu=source->findChild<QObject *>("fileMenu");QVERIFY(menu);QVERIFY(openFileMenu(source, menu));QTRY_VERIFY(menu->property("visible").toBool());
+        auto *menu=source->findChild<QObject *>("tabContextMenu");QVERIFY(menu);QVERIFY(openTransferTabMenu(source));QTRY_VERIFY(menu->property("visible").toBool());
         const auto error=origin->transferActiveTabTo(destination);QVERIFY2(error.isEmpty(),qPrintable(error));QCOMPARE(destination->activeReader(),reader);
     }
 
@@ -2076,12 +2075,12 @@ void ReaderChecks::readingPresetActionsUpdateDocumentsAndEmptyWindows() {
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->pendingCommands());QVERIFY(settleReaderViewport(view.window));QVERIFY(settleRasterWork(reader));
         readerSurfaceForTest(view.window)->setProperty("aiSettings",QVariantMap{{"baseUrl",server.baseUrl()},{"model","synthetic-reading-presets"}});
         const auto readConfig=[&]{const auto value=readerSurfaceForTest(view.window)->property("aiSettings");return value.metaType()==QMetaType::fromType<QJSValue>() ? value.value<QJSValue>().toVariant().toMap() : value.toMap();};const auto config=readConfig();const auto generation=reader->documentGeneration();const auto rasters=reader->completedRasters();
-        auto *entry=view.window->findChild<QObject *>("paperPreset_"+preset);QVERIFY(entry);auto *action=entry->property("action").value<QObject *>();QVERIFY(action);
-        QVERIFY(QMetaObject::invokeMethod(action,"trigger"));
+        auto *entry=view.window->findChild<QQuickItem *>("paperPreset_"+preset);QVERIFY(entry);
+        QVERIFY(QMetaObject::invokeMethod(entry,"clicked"));
         for(auto *window:{view.window,empty.window}) {
             QTRY_COMPARE(readerSurfaceForTest(window)->property("paperAppearance").toString(),preset);QTRY_COMPARE(readerSurfaceForTest(window)->property("appearance").toString(),appearance);
         }
-        QTRY_VERIFY(action->property("checked").toBool());QCOMPARE(PaperAppearance::mode(preset),mode);
+        QTRY_VERIFY(entry->property("selected").toBool());QCOMPARE(PaperAppearance::mode(preset),mode);
         if(mode==0) {
             const QColor source=QColor::fromRgbF(.2,.7,.4,.3);QCOMPARE(PaperAppearance::displayColor(source,mode),source);
             QCOMPARE(reader->paperBackground(preset),QColor(Qt::white));

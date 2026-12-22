@@ -25,6 +25,7 @@ private slots:
     void readerMenuAndPagePillFollowTheActiveDocument();
     void documentSplitKeepsReadersNavigationAndCommandsIndependent();
     void splitDocumentSelectionsKeepCopyMarkupAndCancellationWithTheirPane();
+    void tabMenuMovesAnExistingReaderAfterSplitConfirmation();
     void linkedTabsUnsplitWithoutClosingReaders();
     void documentSplitQuitCollectsBothRealPanes();
     void documentSplitFrozenPreviewsAndTransfersKeepTheirOwners();
@@ -111,7 +112,7 @@ private slots:
     void tabMovesRevalidateReentrantChangesAndDestruction();
     void tabMoveFactoryRechecksTheRequestedTabBeforeClosingTheSource();
     void aTabMoveDoesNotCloseANewBlankTabCreatedByACompletionListener();
-    void tabMovesKeepUnlistedPopupInputButAllowTheInvokingFileMenu();
+    void tabMovesKeepUnlistedPopupInputButAllowTheInvokingTabMenu();
     void tabMovesRefuseDuplicatePhysicalFilesAndAnActiveQuit();
     void nativeTabsReorderAfterHalfTheirWidthAndKeepReaderOwnership();
     void nativeTabDropInsertsAnInactiveReaderAndRejectsUnclaimedOrCancelledOffers();
@@ -622,6 +623,7 @@ private slots:
     void offscreenNoteBadgesReleaseTheirPaintObjects();
     void readingANoteAndEnteringEditPreserveRawTextUntilInput();
     void inlineNoteLookupsWarmEvictedVisibleTextAndDropOldSources();
+    void sidebarMenuTargetsOneMarkAndNeverAReply();
     void replySidebarRowsJumpToTheirRootAndRetainReplyIdentity();
     void sameLayoutContentRevisionsKeepAWholePageUntilReplacementIsReady_data();
     void sameLayoutContentRevisionsKeepAWholePageUntilReplacementIsReady();

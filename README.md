@@ -52,13 +52,18 @@ development notes. In-place body-text editing and full content editing have sepa
   reachable in the drawer when only the split layout closes. Focus Reading (⇧⌘F on macOS, Ctrl+Shift+F on Qt) hides the chrome
   without moving the page or changing zoom. On macOS it fills the reader with an optional 6 pt frame.
   A brief reminder shows how to exit with Esc. Hover at the top left to reveal the exit button beside
-  the window controls, or choose View > Exit Focus Mode.
+  the window controls. On macOS, you can also choose View > Exit Focus Mode.
 - **Navigate** — original-title outline with live highlighting, annotated thumbnails, document search,
   per-window Back/Forward across preview jumps.
   On Qt, Ctrl+1 now selects Continuous Pages and Ctrl+3 selects Facing Pages. Fit Width
   moves from Ctrl+1 to Ctrl+9. Ctrl+Shift+9 fits the page. Ctrl+G and Ctrl+Shift+G
-  cycle through search results. The View menu lists shortcuts for opening, swapping
-  and closing split panes.
+  cycle through search results. On Qt, the glasses button (F10) opens the application menu
+  for files, recents, settings, app information and quitting. Right-click a tab to save,
+  move or split its document. External changes are detected automatically. If you cancel
+  an update or it fails, use **Review External Change…** on the affected tab to try again.
+  The book button controls layout and paper appearance.
+  Use `Ctrl+\` to open a second document, `Ctrl+Alt+\` for Lyra, `Ctrl+Alt+Shift+\` to swap
+  document panes and `Ctrl+Shift+\` to end the split.
 - **Annotate** — four sliding tool rows (Annotate, Edit, Fill & Sign, Export) with a contextual
   inspector; markup, ink, shapes, sticky notes, text boxes, stamps and image signatures, undo,
   crash recovery and verified writes into the original PDF.
@@ -151,7 +156,7 @@ The command line accepts multiple paths too. Use `--` before a path starting wit
 over the optional Qt D-Bus FileManager1 interface. When that interface is unavailable,
 or the PDF has moved, the reader opens its containing folder if it still exists.
 
-Open **View → Show Performance Panel** (Ctrl+Alt+P) in a reader to see frame queue
+Choose **More commands → Show Performance Panel** (Ctrl+Alt+P) in a reader to see frame queue
 intervals for its window, raster activity and shared cache budgets. The last 120
 intervals include idle gaps and panel updates. They do not measure display refresh
 or GPU time. The overlapping cache budgets do not represent total memory use.

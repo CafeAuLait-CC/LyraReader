@@ -642,6 +642,22 @@ Pane {
                             color: app.colors.warningFg
                         }
                     }
+                    // A merged passage has no unique edit target. Never apply
+                    // its menu to the first mark or to a reply by accident.
+                    readonly property bool hasMenu: current && !annotation.is_reply
+                        && modelData.sourceIDs.length === 1 && app.canModifyPdf
+                    TapHandler {
+                        enabled: annotationRow.hasMenu
+                        acceptedButtons: Qt.RightButton
+                        onTapped: function(point) { annotationMenu.present(annotationRow, point.position); }
+                    }
+                    Keys.onPressed: function(event) {
+                        if (hasMenu && (event.key === Qt.Key_Menu
+                                || (event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier))) {
+                            annotationMenu.present(annotationRow, Qt.point(width / 2, height / 2));
+                            event.accepted = true;
+                        }
+                    }
                     onClicked: if(group)app.activateAnnotationPassage(modelData,modelData.owner,modelData.generation);else app.activateAnnotationThreadRow(modelData)
                 }
                 Label {
@@ -655,6 +671,79 @@ Pane {
                     color: app.colors.textSecondary
                 }
             }
+        }
+    }
+    LyraMenu {
+        id: annotationMenu
+        objectName: "sidebarAnnotationMenu"
+        parent: Overlay.overlay
+        theme: app.colors
+        rowSpacing: 0
+        property var target: null
+        readonly property var mark: target ? target.annotation : null
+        readonly property var swatches: (app.currentReader.data.annotation_rules || {}).highlight_palette || []
+        readonly property var names: [qsTr("Yellow"), qsTr("Green"), qsTr("Blue"), qsTr("Pink"),
+            qsTr("Orange"), qsTr("Purple"), qsTr("Teal"), qsTr("Grey")]
+        readonly property bool current: !!target && target.owner === app.currentReader
+            && target.generation === app.currentReader.documentGeneration
+            && app.commandActive && app.canModifyPdf && !app.currentReader.loading
+            && !app.currentReader.pendingCommands && !app.pendingDocumentSave
+            && app.sidebarVisible && app.sidebarTab === "annotations"
+            && sidebarPanel.annotationRows.some(function(row) {
+                return row.sourceIDs.length === 1 && row.annotation.id === mark.id
+                    && row.annotation.foreign === mark.foreign && !row.annotation.is_reply
+                    && !sidebarPanel.collapsedAnnotationPages[row.sectionKey];
+            })
+        onCurrentChanged: if (!current && visible) close()
+        function present(row, point) {
+            target = row.modelData;
+            if (!current || !parent) return;
+            row.forceActiveFocus(Qt.PopupFocusReason);
+            focusReturnItem = row;
+            const at = row.mapToItem(parent, point.x, point.y);
+            popup(at.x, at.y);
+        }
+        function recolor(index) {
+            if (!current || !swatches[index]) return;
+            const color = swatches[index];
+            if (mark.foreign) {
+                target.owner.submit("file_adopt", {id:mark.id, color:color});
+            } else if (mark.color !== color) {
+                app.selectedAnnotation = mark;
+                app.selectedSidebarAnnotationID = mark.id;
+                target.owner.submit("mark_update", {id:mark.id, patch:{color:color}});
+            }
+        }
+        LyraMenuItem {
+            objectName: "sidebarDeleteAnnotation"
+            text: qsTr("Delete Annotation")
+            icon.source: "qrc:/icons/delete.svg"
+            visible: !!annotationMenu.mark && annotationMenu.mark.foreign
+            height: visible ? implicitHeight + 2 : 0
+            onTriggered: if (annotationMenu.current && annotationMenu.mark.foreign)
+                annotationMenu.target.owner.submit("file_delete", {id: annotationMenu.mark.id})
+        }
+        Instantiator {
+            model: Math.min(annotationMenu.names.length, annotationMenu.swatches.length)
+            delegate: LyraMenuItem {
+                id: swatch
+                required property int index
+                objectName: "sidebarAnnotationColor" + index
+                text: annotationMenu.names[index]
+                icon.source: ""
+                height: implicitHeight + 2
+                checked: !!annotationMenu.mark && annotationMenu.mark.color === annotationMenu.swatches[index]
+                onTriggered: annotationMenu.recolor(index)
+                Rectangle {
+                    x: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 14; height: 14; radius: 7
+                    color: Qt.alpha(Logic.color({color:annotationMenu.swatches[swatch.index]}), 1)
+                    border.color: app.colors.border
+                }
+            }
+            onObjectAdded: (index, item) => annotationMenu.insertItem(index + 1, item)
+            onObjectRemoved: (index, item) => annotationMenu.removeItem(item)
         }
     }
     DropArea {

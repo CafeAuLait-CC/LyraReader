@@ -5,6 +5,7 @@ import "ReaderLogic.js" as Logic
 
 Item {
     id: annotationLayer
+    readonly property alias menuFocusItem: pointer
     required property var app
     required property int page
     property var paperMap: null
@@ -156,6 +157,18 @@ Item {
         Keys.onTabPressed: function(event) {event.accepted=app.focusReadingMode && app.focusModeExitControl();}
         Keys.onBacktabPressed: function(event) {event.accepted=app.focusReadingMode && app.focusModeExitControl();}
         Keys.onPressed: function (event) {
+            if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
+                const area = annotationLayer.visibleRegion;
+                const rect = annotationLayer.selectedRects[0] || area;
+                const p = {x:rect.x + rect.width/2, y:rect.y + rect.height/2};
+                const mapped = annotationLayer.paperActive
+                    ? paperMap.paperAxisY(p.y, true, paperMap.paperGeometryRevision) : {hit:true,y:p.y};
+                if (mapped.hit && app.commandActive) {
+                    app.showSelectionMenu(annotationLayer, page, p.x*app.zoom, mapped.y*app.zoom, p);
+                    event.accepted = true;
+                }
+                return;
+            }
             // These actions belong to the focused page, so text editors keep Control+A.
             if((event.modifiers & Qt.ControlModifier) && !(event.modifiers & (Qt.AltModifier|Qt.MetaModifier))) {
                 if(event.key===Qt.Key_A && !(event.modifiers & Qt.ShiftModifier) && app.annotationTool==="select" && app.secondaryRow!=="edit" && !(app.secondaryRow==="fill" && app.fillTool.length) && annotationLayer.textPage.chars.length) {

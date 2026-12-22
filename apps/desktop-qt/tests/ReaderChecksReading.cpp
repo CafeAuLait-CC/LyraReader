@@ -821,6 +821,28 @@ void ReaderChecks::tabMenuKeepsItsOwnerAndStopsWhenCloseIsCancelled() {
     auto *other=window->findChild<QQuickItem *>("closeOtherTabsAction");
     auto *prompt=window->findChild<QObject *>("closeChangesConfirmation");
     QVERIFY(menu && other && prompt);
+    auto *firstTab=visualItem(window->contentItem(),"tabSurface0");
+    auto *moreMenu=window->findChild<QObject *>("tabMoreMenu");
+    QVERIFY(firstTab && moreMenu);
+    firstTab->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(window,Qt::Key_F10,Qt::ShiftModifier);
+    QTRY_VERIFY(menu->property("opened").toBool());
+    for(int i=0;i<3;++i) QTest::keyClick(window,Qt::Key_Down);
+    QTRY_COMPARE(menu->property("currentIndex").toInt(),4);
+    QTest::keyClick(window,Qt::Key_Right);
+    QTRY_VERIFY(moreMenu->property("opened").toBool());
+    QTRY_COMPARE(moreMenu->property("currentIndex").toInt(),0);
+    if (qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
+        QTest::qWait(80);
+        QVERIFY(window->grabWindow().save(qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE")+"/tab-submenu.png"));
+    }
+    QTest::keyClick(window,Qt::Key_Escape);
+    QTRY_VERIFY(!moreMenu->property("visible").toBool());
+    QVERIFY(menu->property("visible").toBool());
+    QTest::keyClick(window,Qt::Key_Escape);
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QTRY_VERIFY(firstTab->hasActiveFocus());
+    QCOMPARE(view.workspace.activeReader(),readers[2]);
     readers[2]->submit("bookmark_create",{{"page",0},{"yPt",10}});
     QTRY_VERIFY(readers[2]->hasUnsavedChanges() && !readers[2]->pendingCommands());
     for(int attempt=0;attempt<2;++attempt) {
@@ -1113,6 +1135,36 @@ void ReaderChecks::pageMenusTargetTheirOwnRevisionAndResetRotation() {
     QCOMPARE(pane->property("selectedPages").toList(),QVariantList{0});
     trigger("selectContextRange");
     QCOMPARE(pane->property("selectedPages").toList(),QVariantList({0,1,2}));
+    const auto clickTool=[&](const QString &name) {
+        QTRY_VERIFY(item(name) && item(name)->isVisible() && item(name)->isEnabled());
+        auto *button=item(name);
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,button->mapToScene(button->boundingRect().center()).toPoint());
+    };
+    clickTool("overviewRotateRight");
+    QTRY_VERIFY(!reader->pendingCommands() && !pane->property("pageEditBusy").toBool()
+                && landscape(0) && landscape(1) && landscape(2));
+    QTRY_COMPARE(pane->property("selectedPages").toList(),QVariantList({0,1,2}));
+    auto *operations=window->findChild<QObject *>("overviewOperations");
+    QVERIFY(operations);
+    clickTool("overviewMore");
+    QTRY_VERIFY(operations->property("opened").toBool());
+    QTRY_VERIFY(item("overviewResetRotation") && item("overviewResetRotation")->isVisible()
+                && item("overviewResetRotation")->isEnabled());
+    QTRY_COMPARE(operations->property("currentIndex").toInt(),0);
+    if(qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
+        QTest::qWait(80);
+        QVERIFY(window->grabWindow().save(qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE")+"/overview-menu.png"));
+    }
+    QTest::keyClick(window,Qt::Key_Return);
+    QTRY_VERIFY(!operations->property("visible").toBool());
+    QTRY_VERIFY(!reader->pendingCommands() && !landscape(0) && !landscape(1) && !landscape(2));
+    QCOMPARE(pane->property("selectedPages").toList(),QVariantList({0,1,2}));
+    reader->submit("page_undo");
+    QTRY_VERIFY(!reader->pendingCommands() && landscape(0) && landscape(1) && landscape(2));
+    reader->submit("page_redo");
+    QTRY_VERIFY(!reader->pendingCommands() && !landscape(0) && !landscape(1) && !landscape(2));
+    reader->submit("page_discard");
+    QTRY_VERIFY(!reader->pendingCommands() && !pane->property("pageEditsPending").toBool());
     for(int i=0;i<3;++i) {
         auto *cell=item("overviewPage"+QString::number(i));QVERIFY(cell);
         auto *paper=cell->findChild<PageItem *>();QVERIFY(paper);
@@ -1148,6 +1200,7 @@ void ReaderChecks::pageMenusTargetTheirOwnRevisionAndResetRotation() {
     QVERIFY(item("openPageSeparate") && item("openPageSeparate")->isEnabled());
     QTest::keyClick(window,Qt::Key_Escape);
     QTRY_VERIFY(!menu->property("visible").toBool());
+    QTRY_VERIFY(item("overviewPage0")->hasActiveFocus());
 }
 
 void ReaderChecks::pageOverviewSupportsAccessibleSelectionAndKeyboardReading() {
@@ -1263,6 +1316,16 @@ void ReaderChecks::homeUsesCachedCoversAndMacLayout() {
         };
         QTRY_VERIFY2(foregroundReady(),qPrintable(QString("Action ink %1, viewport offset %2, current card %3, button y %4")
             .arg(foregroundPixels).arg(grid->property("contentY").toDouble()).arg(grid->property("currentIndex").toInt()).arg(open->mapToScene(QPointF()).y())));
+        auto *recentMenu=window->findChild<QObject *>("recentContextMenu");
+        auto *firstCard=visualItem(window->contentItem(),"recentDocument0");
+        QVERIFY(firstCard && recentMenu);
+        firstCard->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window,Qt::Key_F10,Qt::ShiftModifier);
+        QTRY_VERIFY(recentMenu->property("opened").toBool());
+        QTest::keyClick(window,Qt::Key_Down);
+        QTRY_COMPARE(recentMenu->property("currentIndex").toInt(),2);
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTRY_VERIFY(firstCard->hasActiveFocus());
         const auto evidence=qEnvironmentVariable("LYRA_READER_HOME_EVIDENCE");
         if(!evidence.isEmpty()){QTest::qWait(50);QVERIFY(window->grabWindow().save(evidence+"-"+QString::fromLatin1(QTest::currentDataTag())+".png"));}
         auto *all=visualItem(window->contentItem(),"viewAllRecentDocuments");QVERIFY(all);QVERIFY(QMetaObject::invokeMethod(all,"clicked"));
