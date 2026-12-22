@@ -548,7 +548,7 @@ impl Marks {
         self.cache = Some(cache);
         Ok(())
     }
-    pub fn can_stage(&self, _operation: &PageOperationRecord) -> Result<(), String> {
+    pub fn can_stage(&self) -> Result<(), String> {
         self.validate_source()?;
         if let Some(error) = &self.error {
             return Err(error.clone());

@@ -213,6 +213,17 @@ Pane {
                 delegate: ItemDelegate {
                     ReadingPointingHand {}
                     id: thumbnail
+                    Keys.onMenuPressed: app.pageMenu.present(thumbnail, index, Qt.point(width / 2, height / 2))
+                    Keys.onPressed: function(event) {
+                        if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+                            app.pageMenu.present(thumbnail, index, Qt.point(width / 2, height / 2));
+                            event.accepted = true;
+                        }
+                    }
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: function(point) { app.pageMenu.present(thumbnail, thumbnail.index, point.position); }
+                    }
                     activeFocusOnTab: true
                     Accessible.onPressAction: if (enabled && visible)
                         clicked()

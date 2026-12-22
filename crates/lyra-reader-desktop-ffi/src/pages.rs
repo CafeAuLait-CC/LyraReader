@@ -16,6 +16,54 @@ use std::{
     sync::Arc,
 };
 
+// Resolve a reset against the transaction snapshot, never against the
+// already-rotated working PDF or a caller-supplied original page number.
+enum StagedPageOperation {
+    Direct(PageOperationRecord),
+    ResetRotation(Vec<u32>),
+}
+impl StagedPageOperation {
+    fn parse(value: &Value, count: u32) -> Result<Self, String> {
+        if value.get("ResetRotation").is_some() {
+            #[derive(serde::Deserialize)]
+            #[serde(deny_unknown_fields)]
+            enum Request {
+                ResetRotation { pages: Vec<u32> },
+            }
+            let Request::ResetRotation { pages } =
+                serde_json::from_value(value.clone()).map_err(|e| e.to_string())?;
+            if pages.is_empty() || pages.iter().any(|&page| page >= count) {
+                return Err("Select pages in the current document to reset their rotation.".into());
+            }
+            return Ok(Self::ResetRotation(pages));
+        }
+        serde_json::from_value(value.clone())
+            .map(Self::Direct)
+            .map_err(|e| e.to_string())
+    }
+
+    fn resolve(
+        self,
+        state: &DocumentTransactionStateRecord,
+    ) -> Result<PageOperationRecord, String> {
+        match self {
+            Self::Direct(operation) => Ok(operation),
+            Self::ResetRotation(pages) => {
+                let quarter_turns = lyra_reader_edit::transaction::original_page_rotations(
+                    &pages,
+                    &state.current_to_original,
+                    &state.original_rotations,
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(PageOperationRecord::SetRotation {
+                    pages,
+                    quarter_turns,
+                })
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct PageEdits {
     pub(super) directory: Option<Arc<SessionDirectory>>,
@@ -422,10 +470,9 @@ impl DesktopDocument {
                 (staged.document, staged.marks)
             }
             "page_stage" => {
-                let operation: PageOperationRecord =
-                    serde_json::from_value(r["operation"].clone()).map_err(|e| e.to_string())?;
+                let request = StagedPageOperation::parse(&r["operation"], current.page_count())?;
                 if edits.control.is_none() {
-                    marks.can_stage(&operation)?;
+                    marks.can_stage()?;
                     let input = edits.input(&marks, r, current.page_count())?;
                     let state = edits.begin(&current, &marks, input)?;
                     *marks = marks.restored_transaction(
@@ -438,10 +485,11 @@ impl DesktopDocument {
                             .ok_or("Missing original annotation state")?,
                     )?;
                 }
-                marks.can_stage(&operation)?;
+                marks.can_stage()?;
                 let control = edits.control()?;
                 let input = edits.input(&marks, r, current.page_count())?;
                 let before = control.handle.snapshot().map_err(|e| e.to_string())?;
+                let operation = request.resolve(&before)?;
                 let rollback_input =
                     marks.transaction_input(input.current_page, &input.selection)?;
                 control.mutate(|h| h.begin_apply("Page change".into(), input))?;

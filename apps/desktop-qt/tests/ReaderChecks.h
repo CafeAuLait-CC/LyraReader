@@ -249,6 +249,7 @@ private slots:
     void latePageZoomPreservesTheVisiblePointAndReadingPosition();
     void viewportPolishKeepsAnExplicitFacingPage();
     void pageOverviewSupportsAccessibleSelectionAndKeyboardReading();
+    void pageMenusTargetTheirOwnRevisionAndResetRotation();
     void homeUsesCachedCoversAndMacLayout_data();
     void homeUsesCachedCoversAndMacLayout();
     void recentCoversReuseCompletedRastersWithoutReopeningSources();

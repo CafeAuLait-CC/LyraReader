@@ -745,7 +745,7 @@ ColumnLayout {
                         onTriggered: app.addBookmark()
                     }
                     LyraMenuItem {
-                        text: qsTr("Merge PDFs…")
+                        text: qsTr("Append Pages from PDFs…")
                         icon.source: "qrc:/icons/pages.svg"
                         enabled: app.canModifyPdf && !app.currentReader.hasEditDrafts
                         onTriggered: app.showMergeDialog()

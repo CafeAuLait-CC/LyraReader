@@ -6083,6 +6083,51 @@ mod tests {
     }
 
     #[test]
+    fn reset_rotation_tracks_the_file_across_move_insert_and_undo() {
+        let fixture = Fixture::new("rotated.pdf");
+        let original = fs::read(&fixture.path).unwrap();
+        let doc = fixture.open();
+        let rotations = || doc.active().unwrap().page_rotations().unwrap();
+        let initial = rotations();
+        assert_eq!(initial, [1, 2]);
+        let stage =
+            |operation: Value| doc.command(json!({"op":"page_stage","operation":operation}));
+        assert!(stage(json!({"ResetRotation":{"pages":[2]}})).is_err());
+        assert!(stage(json!({"ResetRotation":{"pages":[0],"quarter_turns":[0]}})).is_err());
+        stage(json!({"Move":{"pages":[0],"destination":1}})).unwrap();
+        stage(json!({"InsertBlank":{"index":1}})).unwrap();
+        stage(json!({"Rotate":{"pages":[0,1,2],"quarter_turns":1}})).unwrap();
+        assert_eq!(rotations(), [3, 1, 2]);
+        stage(json!({"ResetRotation":{"pages":[2,0,1]}})).unwrap();
+        assert_eq!(rotations(), [2, 0, 1]);
+        doc.command(json!({"op":"page_undo"})).unwrap();
+        assert_eq!(rotations(), [3, 1, 2]);
+        doc.command(json!({"op":"page_redo"})).unwrap();
+        assert_eq!(rotations(), [2, 0, 1]);
+        assert_eq!(fs::read(&fixture.path).unwrap(), original);
+        doc.command(json!({"op":"page_discard"})).unwrap();
+        assert_eq!(rotations(), initial);
+        stage(json!({"Rotate":{"pages":[0],"quarter_turns":1}})).unwrap();
+        doc.command(
+            json!({"op":"mark_create","entry":{"kind":"highlight","page":0,"start":0,"end":3,
+            "color":"#E8BC5552","note":"Retain me"}}),
+        )
+        .unwrap();
+        stage(json!({"ResetRotation":{"pages":[0]}})).unwrap();
+        assert_eq!(rotations(), initial);
+        let undo = doc.command(json!({"op":"page_undo"})).unwrap();
+        assert_eq!(undo["marks"]["annotations"][0]["note"], "Retain me");
+        doc.command(json!({"op":"page_redo"})).unwrap();
+        doc.command(json!({"op":"document_save"})).unwrap();
+        drop(doc);
+        let reopened = fixture.open();
+        assert_eq!(
+            reopened.active().unwrap().page_rotations().unwrap(),
+            initial
+        );
+    }
+
+    #[test]
     fn rotation_materializes_marks_atomically_and_undo_restores_the_cached_selection() {
         let fixture = Fixture::new("multipage.pdf");
         let original = fs::read(&fixture.path).unwrap();

@@ -192,6 +192,7 @@ Page {
     // compositor keeps focus on the fullscreen reader after opening Settings.
     readonly property bool readerKeyboardEnabled: commandActive && !windowInputBlocked
         && (!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus
+        && !pageContext.visible
     // Action equivalents keep their menu hints; direct reader keys yield to popup navigation.
     readonly property bool documentKeysEnabled: readerKeyboardEnabled && !readerChrome.menuOpen && !appMenuOpen && !aiContent.taskMenuOpen
     // Only search navigation may run in a text field, and only in the search field itself.
@@ -2246,6 +2247,8 @@ Page {
         pageSelectionAnchor=result.anchor;
         return true;
     }
+    readonly property alias pageMenu: pageContext
+    PageContextMenu { id: pageContext; app: root }
     function activateThumbnail(index,modifiers) {
         if(selectPage(index,modifiers) && !(modifiers & (Qt.ShiftModifier | Qt.ControlModifier)))navigate(index);
     }
@@ -2263,14 +2266,13 @@ Page {
             selected_pages: selectedPages
         });
     }
-    function movePages(destination) {
-        if (selectedPages.length)
-            pageOperation({
-                Move: {
-                    pages: selectedPages,
-                    destination: destination
-                }
-            });
+    function movePages(gap) {
+        if (!selectedPages.length) return;
+        // A grid drop identifies a gap in the displayed list. The writer
+        // inserts into the shorter list after lifting the selected pages.
+        const destination = gap - selectedPages.filter(page => page < gap).length;
+        if (selectedPages.every((page, offset) => page === destination + offset)) return;
+        pageOperation({Move:{pages:selectedPages, destination:destination}});
     }
     function confirmPageDeletion() {
         dialogs.confirmPageDeletion();

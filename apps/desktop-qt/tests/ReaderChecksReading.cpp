@@ -1062,6 +1062,94 @@ void ReaderChecks::viewportPolishKeepsAnExplicitFacingPage() {
         QCOMPARE(readerSurfaceForTest(window)->property("currentPage").toInt(),0);
     }
 
+void ReaderChecks::pageMenusTargetTheirOwnRevisionAndResetRotation() {
+    QTest::failOnWarning(QRegularExpression(".*(TypeError:|ReferenceError:|Binding loop|Required property|Unable to assign).*"));
+    QTemporaryDir scratch;
+    QVERIFY(scratch.isValid());
+    const auto path=scratch.filePath("pages.pdf");
+    QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+    NativeCorpus::Viewer view;
+    auto *window=view.window;
+    QVERIFY(window);
+    auto *pane=readerSurfaceForTest(window);
+    pane->setProperty("reduceMotion",true);
+    view.workspace.openFile(QUrl::fromLocalFile(path));
+    auto *reader=view.workspace.activeReader();
+    QTRY_VERIFY(reader->pageCount()==3 && !reader->pendingCommands());
+    QVERIFY(settleReaderViewport(window));
+    window->requestActivate();
+    QTRY_COMPARE(QGuiApplication::focusWindow(),window);
+    const auto item=[&](const QString &name){return visualItem(window->contentItem(),name);};
+    auto *menu=window->findChild<QObject *>("pageContextMenu");
+    QVERIFY(menu);
+    const auto showMenu=[&](const QString &name, bool keyboard) {
+        QTRY_VERIFY(item(name) && item(name)->isVisible());
+        auto *target=item(name);
+        if (keyboard) {
+            target->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(window,Qt::Key_Menu);
+        } else {
+            const auto at=target->mapToScene(target->boundingRect().center()).toPoint();
+            QVERIFY(QRect(QPoint(),window->size()).contains(at));
+            QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,at);
+        }
+        QTRY_VERIFY(menu->property("opened").toBool());
+    };
+    const auto trigger=[&](const QString &name) {
+        QTRY_VERIFY(item(name) && item(name)->isVisible() && item(name)->isEnabled());
+        QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,item(name)->mapToScene(item(name)->boundingRect().center()).toPoint());
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QTRY_VERIFY(!reader->pendingCommands() && !pane->property("pageEditBusy").toBool());
+    };
+    const auto landscape=[&](int page) {
+        const auto size=reader->pages().at(page).toMap();
+        return size.value("width").toDouble()>size.value("height").toDouble();
+    };
+    pane->setProperty("overviewVisible",true);
+    showMenu("overviewPage0",false);
+    QCOMPARE(menu->property("page").toInt(),0);
+    trigger("selectContextPage");
+    showMenu("overviewPage2",true);
+    QCOMPARE(pane->property("selectedPages").toList(),QVariantList{0});
+    trigger("selectContextRange");
+    QCOMPARE(pane->property("selectedPages").toList(),QVariantList({0,1,2}));
+    for(int i=0;i<3;++i) {
+        auto *cell=item("overviewPage"+QString::number(i));QVERIFY(cell);
+        auto *paper=cell->findChild<PageItem *>();QVERIFY(paper);
+        QTRY_VERIFY(paper->texturesReady());
+    }
+    showMenu("overviewPage0",false);
+    if(qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
+        QTest::qWait(80);
+        QVERIFY(window->grabWindow().save(qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE")+"/context.png"));
+    }
+    trigger("rotateContextPage");
+    QTRY_VERIFY(landscape(0) && !landscape(1));
+    QCOMPARE(pane->property("selectedPages").toList(),QVariantList{0});
+    QVERIFY(QMetaObject::invokeMethod(pane,"movePages",Q_ARG(QVariant,2)));
+    QTRY_VERIFY(!reader->pendingCommands() && !landscape(0) && landscape(1) && !landscape(2));
+    QVERIFY(QMetaObject::invokeMethod(pane,"showSidebar",Q_ARG(QVariant,"thumbnails")));
+    showMenu("thumbnailPaper1",false);
+    QCOMPARE(menu->property("page").toInt(),1);
+    QVERIFY(item("openPageSeparate") && !item("openPageSeparate")->isEnabled());
+    trigger("resetContextRotation");
+    QTRY_VERIFY(!landscape(1));
+    reader->submit("page_undo");
+    QTRY_VERIFY(!reader->pendingCommands() && landscape(1));
+    reader->submit("page_discard");
+    QTRY_VERIFY(!reader->pendingCommands() && !landscape(1) && !pane->property("pageEditsPending").toBool());
+    showMenu("thumbnailPaper0",false);
+    view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QTRY_COMPARE(view.workspace.activeReader()->pageCount(),1);
+    pane->setProperty("overviewVisible",true);
+    showMenu("overviewPage0",true);
+    QVERIFY(item("deleteContextPage") && !item("deleteContextPage")->isEnabled());
+    QVERIFY(item("openPageSeparate") && item("openPageSeparate")->isEnabled());
+    QTest::keyClick(window,Qt::Key_Escape);
+    QTRY_VERIFY(!menu->property("visible").toBool());
+}
+
 void ReaderChecks::pageOverviewSupportsAccessibleSelectionAndKeyboardReading() {
         QTemporaryDir scratch;QVERIFY(scratch.isValid());const auto file=scratch.path()+"/overview.pdf";QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",file));
         WorkspaceController workspace;QQmlApplicationEngine engine;engine.addImageProvider("lyrapreview",new NativeImageProvider);

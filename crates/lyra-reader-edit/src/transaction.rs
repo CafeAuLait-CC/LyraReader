@@ -1214,6 +1214,38 @@ pub struct PageOperationReport {
     pub inserted_page: Option<u32>,
 }
 
+/// Resolve an absolute rotation for each selected page in its current order.
+/// Inserted blank pages start upright. A missing original is not a blank page.
+pub fn original_page_rotations(
+    pages: &[u32],
+    current_to_original: &[i32],
+    original_rotations: &[u32],
+) -> Result<Vec<u32>, TransactionError> {
+    if pages.is_empty() || pages.len() > current_to_original.len() {
+        return Err(error(
+            "Select pages in the current document to reset their rotation.",
+        ));
+    }
+    pages
+        .iter()
+        .map(|&page| {
+            let original = usize::try_from(page)
+                .ok()
+                .and_then(|index| current_to_original.get(index))
+                .ok_or_else(|| error("The selected page is no longer in this document."))?;
+            if *original == -1 {
+                return Ok(0);
+            }
+            usize::try_from(*original)
+                .ok()
+                .and_then(|index| original_rotations.get(index))
+                .copied()
+                .filter(|turns| *turns <= 3)
+                .ok_or_else(|| error("The original rotation of this page is unavailable."))
+        })
+        .collect()
+}
+
 /// Remaps the current page and the thumbnail selection through an operation's page map.
 ///
 /// This reproduces the shell's historical rule exactly: the page the reader is looking at stays
@@ -1838,6 +1870,21 @@ mod tests {
             2,
             "the removed mark's slot is dropped, opaque kept"
         );
+    }
+
+    #[test]
+    fn reset_rotation_resolves_the_original_after_reorder_and_insertion() {
+        let map = [2, -1, 0];
+        assert_eq!(
+            original_page_rotations(&[1, 2, 0], &map, &[1, 3, 2]).unwrap(),
+            [0, 1, 2]
+        );
+        for invalid in [-2, 1, i32::MAX] {
+            assert!(original_page_rotations(&[0], &[invalid], &[1]).is_err());
+        }
+        assert!(original_page_rotations(&[0], &[0], &[4]).is_err());
+        assert!(original_page_rotations(&[u32::MAX], &map, &[1]).is_err());
+        assert!(original_page_rotations(&[], &map, &[1]).is_err());
     }
 
     #[test]
