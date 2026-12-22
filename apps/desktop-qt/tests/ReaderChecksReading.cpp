@@ -1144,6 +1144,8 @@ void ReaderChecks::pageMenusTargetTheirOwnRevisionAndResetRotation() {
     QTRY_VERIFY(!reader->pendingCommands() && !pane->property("pageEditBusy").toBool()
                 && landscape(0) && landscape(1) && landscape(2));
     QTRY_COMPARE(pane->property("selectedPages").toList(),QVariantList({0,1,2}));
+    // Rotation also queues viewport restoration and an overview row reflow.
+    QVERIFY(settleReaderViewport(window));
     auto *operations=window->findChild<QObject *>("overviewOperations");
     QVERIFY(operations);
     clickTool("overviewMore");
@@ -1155,6 +1157,8 @@ void ReaderChecks::pageMenusTargetTheirOwnRevisionAndResetRotation() {
         QTest::qWait(80);
         QVERIFY(window->grabWindow().save(qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE")+"/overview-menu.png"));
     }
+    // The highlighted menu index alone does not establish keyboard focus.
+    QTRY_VERIFY(item("overviewResetRotation") && item("overviewResetRotation")->hasActiveFocus());
     QTest::keyClick(window,Qt::Key_Return);
     QTRY_VERIFY(!operations->property("visible").toBool());
     QTRY_VERIFY(!reader->pendingCommands() && !landscape(0) && !landscape(1) && !landscape(2));

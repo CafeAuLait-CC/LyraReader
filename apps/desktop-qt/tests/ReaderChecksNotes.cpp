@@ -152,14 +152,20 @@ void ReaderChecks::sameLayoutContentRevisionsKeepAWholePageUntilReplacementIsRea
             blocked.clear();QTRY_VERIFY_WITH_TIMEOUT(heldPartial,10000);QVERIFY(!page->refined());QCOMPARE(capture(),before);QVERIFY(saveImage(capture(),"partial"));
             disconnect(tile);disconnect(base);blocked.clear();
         }else blocked.clear();
-        QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady(),15000);const auto after=capture();QVERIFY(!after.isNull());QVERIFY(after!=before);QTRY_VERIFY(!page->revisionFallbackActive());QVERIFY(saveImage(after,"after"));
-        // Exercise the actual row policy and shared transaction undo/redo, not a parallel history.
+        QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady() && !page->revisionFallbackActive(),15000);
+        // Exercise the actual row policy and shared transaction undo/redo.
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setSecondaryRow",Q_ARG(QVariant,"edit"),Q_ARG(QVariant,false)));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
-        QVERIFY(settleRasterWork(reader));QVERIFY(hold());const auto editedGeneration=reader->documentGeneration();
+        // Refined tiles can precede a late whole-page raster. Compare the fallback
+        // against the last committed frame immediately before each transition.
+        QVERIFY(settleRasterWork(reader));QVERIFY(hold());
+        const auto after=capture();QVERIFY(!after.isNull());QVERIFY(after!=before);QVERIFY(saveImage(after,"after"));
+        const auto editedGeneration=reader->documentGeneration();
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"undo"));QTRY_VERIFY_WITH_TIMEOUT(reader->documentGeneration()!=editedGeneration && !reader->pendingCommands(),15000);
         QVERIFY(page->revisionFallbackActive());QCOMPARE(capture(),after);blocked.clear();
-        QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady() && !page->revisionFallbackActive(),15000);const auto undone=capture();QVERIFY(undone!=after);
-        QVERIFY(settleRasterWork(reader));QVERIFY(hold());const auto undoneGeneration=reader->documentGeneration();
+        QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady() && !page->revisionFallbackActive(),15000);
+        QVERIFY(settleRasterWork(reader));QVERIFY(hold());
+        const auto undone=capture();QVERIFY(!undone.isNull());QVERIFY(undone!=after);
+        const auto undoneGeneration=reader->documentGeneration();
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"redo"));QTRY_VERIFY_WITH_TIMEOUT(reader->documentGeneration()!=undoneGeneration && !reader->pendingCommands(),15000);
         QVERIFY(page->revisionFallbackActive());QCOMPARE(capture(),undone);blocked.clear();
         QTRY_VERIFY_WITH_TIMEOUT(page->refined() && page->texturesReady() && !page->revisionFallbackActive(),15000);QVERIFY(capture()!=undone);
