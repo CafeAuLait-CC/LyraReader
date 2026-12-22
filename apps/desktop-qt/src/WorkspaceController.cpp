@@ -297,6 +297,82 @@ bool WorkspaceController::releasePaneWorkspace(WorkspaceController *workspace) {
     workspace->m_readerSurface.clear();workspace->m_readerWindow.clear();
     workspace->deleteLater();return true;
 }
+// A split is one window. Keep the live readers, including their dirty working
+// revisions and drafts. Cross-window transfer has a different, clean-only contract.
+QString WorkspaceController::reunitePane(WorkspaceController *other, const QVariantList &visibleOrder,
+                                         ReaderController *focused) {
+    const auto changed=tr("The split changed. Both panes are still open. Try again.");
+    if(!other || other->parent()!=this || !readerWindow() || other->readerWindow()!=readerWindow()
+        || m_tabTransfer || other->m_tabTransfer || !focused
+        || (focused!=activeReader() && focused!=other->activeReader()))return changed;
+    const QPointer<WorkspaceController> destination(this),source(other);
+    const auto left=m_tabs,right=other->m_tabs;
+    const auto first=activeReader(),second=other->activeReader();
+    QList<ReaderController *> order;
+    QSet<ReaderController *> remaining(left.cbegin(),left.cend());
+    remaining.unite(QSet<ReaderController *>(right.cbegin(),right.cend()));
+    for(const auto &entry:visibleOrder) {
+        auto *reader=entry.value<ReaderController *>();
+        if(!reader || !remaining.remove(reader))return changed;
+        order.append(reader);
+    }
+    const bool home=focused==m_homeReader && m_activeIndex<0 && other->m_activeIndex<0;
+    if(!remaining.isEmpty() || order.size()!=left.size()+right.size() || (!home && !order.contains(focused)))return changed;
+    const auto ready=[&] {
+        if(!destination || !source || m_tabs!=left || other->m_tabs!=right ||
+           first!=activeReader() || second!=other->activeReader() || quitCoordinator()->busy()
+           || nativeTabDragInProgress() || m_printJobs || other->m_printJobs
+           || m_credentials->busy() || other->m_credentials->busy())return false;
+        for(auto *reader:order) {
+            if(reader->loading() || reader->pendingCommands() || reader->regionPersistencePending()
+               || reader->chatDraftSaving())return false;
+        }
+        return true;
+    };
+    const auto pending=tr("Finish the current operation before unsplitting. Both panes are still open.");
+    if(!ready())return pending;
+    m_tabTransfer=other->m_tabTransfer=true;
+    const auto unlock=qScopeGuard([source,destination] {
+        if(source)source->m_tabTransfer=false;
+        if(destination)destination->m_tabTransfer=false;
+        if(destination)emit destination->tabTransferStateChanged();
+        if(source)emit source->tabTransferStateChanged();
+    });
+    emit tabTransferStateChanged();
+    if(!ready())return pending;
+    emit other->tabTransferStateChanged();
+    if(!ready())return pending;
+    emit other->activeReaderAboutToChange();
+    if(!ready())return pending;
+    if(first!=focused) {
+        emit activeReaderAboutToChange();
+        if(!ready())return pending;
+        m_preview->close();
+        if(!ready())return pending;
+    }
+    other->m_preview->close();
+    if(!ready())return pending;
+
+    // No model signals until all readers have a single new owner. The second
+    // surface retires synchronously in the host, before deferred deletion.
+    for(auto *reader:right) {
+        for(const auto &connection:other->m_readerConnections.take(reader))QObject::disconnect(connection);
+        m_views.insert(reader,other->m_views.take(reader));
+        reader->setParent(this);
+        connectReader(reader);
+    }
+    other->m_tabs.clear();
+    other->m_activeIndex=-1;
+    other->m_readerSurface.clear();
+    other->m_readerWindow.clear();
+    other->deleteLater();
+    m_tabs=order;
+    m_activeIndex=int(order.indexOf(focused));
+    emit tabsChanged();
+    if(destination)emit activeReaderChanged();
+    return {};
+}
+
 QVariantMap WorkspaceController::splitWindowPlan(const QString &mode)const {
     auto *window=readerWindow();
     if(!window || !window->screen() || (mode!=QStringLiteral("document") && mode!=QStringLiteral("lyra")))

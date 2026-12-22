@@ -7,6 +7,15 @@ ColumnLayout {
     objectName: "readerChrome"
     required property var app
     readonly property bool menuOpen: tabMenu.visible || viewMenu.visible || zoomMenu.visible || moreMenu.visible
+    readonly property bool ownsStrip: !sharedDocument || app === app.splitHost.readerPane
+    readonly property bool linkOpen: linkMenu.visible
+    function showTabMenu(reader, item, position) {
+        if (sharedDocument) app.splitHost.activatePane(app);
+        const p = item.mapToItem(tabMenu.parent, position.x, position.y);
+        tabMenu.owner = reader;
+        tabMenu.generation = reader.documentGeneration;
+        tabMenu.popup(p.x,p.y);
+    }
     readonly property bool tabDragActive: !!tabStrip.tabDrag
     readonly property string nativeTabMime: "application/x-lyrareader-tab"
     property string nativeTabToken: ""
@@ -191,15 +200,14 @@ ColumnLayout {
         anchors.fill:parent
         id:tabRow
         objectName: "readerTabRow"
-        readonly property var readerOwner: app
+        readonly property var readerOwner: chrome.sharedDocument ? null : app
         readonly property var colors: app.colors
-        parent:chrome.sharedDocument ? app.splitHost.tabHostFor(app) : normalTabs
-        TapHandler {acceptedButtons:Qt.AllButtons;onPressedChanged:if(pressed && app.splitHost)app.splitHost.activatePane(app)}
-        visible: !app.focusReadingMode
+        parent:chrome.sharedDocument && chrome.ownsStrip ? app.splitHost.sharedTabHost : normalTabs
+        visible: chrome.ownsStrip && !app.focusReadingMode
         color: app.colors.tabbarBg
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: !chrome.sharedDocument || tabRow.parent.x === 0 ? 46 : 8
+            anchors.leftMargin: 46
             anchors.rightMargin: 8
             spacing: 4
             ListView {
@@ -215,7 +223,7 @@ ColumnLayout {
                         symbol: "plus"
                         text: qsTr("New Tab")
                         onActiveFocusChanged: if (activeFocus) tabStrip.positionViewAtEnd()
-                        onClicked: app.showHome(false)
+                        onClicked: (chrome.sharedDocument ? app.splitHost.activePane : app).showHome(false)
                     }
                 }
                 property var tabDrag:null
@@ -225,8 +233,20 @@ ColumnLayout {
                     return Math.max(0, Math.min(count, Math.floor((offset + tabWidth / 2) / (tabWidth + spacing))));
                 }
                 function sameOrder() {
-                    return tabDrag && app.session && tabDrag.readers.length===app.session.tabs.length &&
-                        tabDrag.readers.every(function(reader,index){return reader===app.session.tabs[index].reader;});
+                    return tabDrag && tabDrag.readers.length===model.length &&
+                        tabDrag.readers.every((reader,index) => reader===model[index].reader);
+                }
+                onModelChanged: { tabDrag=null; chrome.tabDragCancelEpoch++; }
+                function reorder(owner, from, gap) {
+                    if (gap === from || gap === from + 1 || from < 0 || from >= model.length) return;
+                    if (chrome.sharedDocument && app.splitHost.tabsLinked && from < 2 && gap <= 2) {
+                        app.splitHost.swapSplitPanes();
+                        return;
+                    }
+                    // A visual gap can be adjacent to a tab belonging to the
+                    // other pane. Only pass a local insertion anchor to the owner.
+                    const next = model.slice(gap).find(t => !t.pane || t.pane === owner);
+                    owner.reorderReaderTab(model[from].reader, next ? next.reader : null);
                 }
                 function updateDrag(x,y) {
                     if(!tabDrag)return;
@@ -253,30 +273,43 @@ ColumnLayout {
                 Connections {
                     target:app
                     function onCancelTabReorder(){tabStrip.tabDrag=null;chrome.tabDragCancelEpoch++;}
-                    function onTabReorderFinished(owner){const index=app.readerIndex(owner);tabStrip.positionViewAtIndex(index,ListView.Contain);
-                        Qt.callLater(function(){const item=tabStrip.itemAtIndex(index);if(item)item.focusTab();});}
+                    function onTabReorderFinished(owner){tabStrip.focusReader(owner);}
+                }
+                Connections {
+                    target: chrome.ownsStrip && chrome.sharedDocument ? app.splitHost.secondaryPane : null
+                    function onCancelTabReorder(){tabStrip.tabDrag=null;chrome.tabDragCancelEpoch++;}
+                    function onTabReorderFinished(owner){tabStrip.focusReader(owner);}
+                }
+                function focusReader(owner) {
+                    if (!chrome.ownsStrip) return;
+                    const index = model.findIndex(t => t.reader === owner);
+                    if (index < 0) return;
+                    positionViewAtIndex(index, ListView.Contain);
+                    Qt.callLater(function() {
+                        const item = tabStrip.itemAtIndex(index);
+                        if (item && item.modelData.reader === owner) item.focusTab();
+                    });
                 }
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 orientation: ListView.Horizontal
                 spacing: 4
                 clip: true
-                model: app.session ? (app.session.tabs.length===1 && !app.session.tabs[0].loading && !String(app.session.tabs[0].url).length ? [] : app.session.tabs) : [
+                model: chrome.sharedDocument ? (chrome.ownsStrip ? app.splitHost.splitTabs : []) : app.session ? (app.session.tabs.length===1 && !app.session.tabs[0].loading && !String(app.session.tabs[0].url).length ? [] : app.session.tabs) : [
                     {
                         title: app.currentReader.title
                     }
                 ]
-                currentIndex: app.session ? app.session.activeIndex : 0
+                currentIndex: chrome.sharedDocument ? (chrome.ownsStrip
+                    ? app.splitHost.splitTabs.findIndex(t => t.reader === app.splitHost.activePane.currentReader) : -1)
+                    : app.session ? app.session.activeIndex : 0
                 onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
                 delegate: Rectangle {
                     id: tab
                     objectName:"readerTab"+index
                     function focusTab(){tabMouse.forceActiveFocus();}
                     function openContext(position) {
-                        const p=mapToItem(tabMenu.parent,position.x,position.y);
-                        tabMenu.owner=modelData.reader;
-                        tabMenu.generation=tabMenu.owner.documentGeneration;
-                        tabMenu.popup(p.x,p.y);
+                        readerOwner.tabCommands.showTabMenu(modelData.reader,tab,position);
                     }
                     TapHandler { acceptedButtons: Qt.RightButton; onTapped:function(point){tab.openContext(point.position);} }
                     opacity:tabStrip.tabDrag && tabStrip.tabDrag.reader===modelData.reader ? .35 : 1
@@ -285,23 +318,46 @@ ColumnLayout {
                     // A QVariantList reset may temporarily reset ListView's
                     // currentIndex while documents finish loading. The workspace
                     // remains the source of truth for the actual active reader.
-                    readonly property bool selected: index === (app.session ? app.session.activeIndex : 0)
-                    readonly property bool emphasized: selected && (!chrome.sharedDocument || app.commandActive)
+                    readonly property var readerOwner: modelData.pane || chrome.app
+                    readonly property int localIndex: readerOwner.session ? readerOwner.readerIndex(modelData.reader) : index
+                    readonly property bool linkedLeft: chrome.sharedDocument && app.splitHost.tabsLinked && index === 0
+                    readonly property bool linkedRight: chrome.sharedDocument && app.splitHost.tabsLinked && index === 1
+                    readonly property bool selected: !readerOwner.session || readerOwner.currentReader === modelData.reader
+                    readonly property bool emphasized: selected && (!chrome.sharedDocument || readerOwner.commandActive)
+                    function choose() {
+                        if (chrome.sharedDocument) {
+                            chrome.app.splitHost.activatePane(readerOwner);
+                            // ListView moves focus to its delegate when the command
+                            // owner changes. Restore the keyboard tab target.
+                            if (selected) tabMouse.forceActiveFocus();
+                        }
+                        readerOwner.selectReaderTab(localIndex);
+                    }
                     width: tabStrip.tabWidth
                     height: 40
                     y: 4
                     // A nonzero base radius keeps the transparent upper corners out of
                     // the Qt 6.8 software renderer's opaque rectangle fast path.
                     radius: 7
+                    Rectangle {
+                        visible: tab.linkedLeft
+                        x: tab.width
+                        width: tabStrip.spacing
+                        height: tab.height
+                        color: tab.color
+                    }
+                    topRightRadius: linkedLeft ? 0 : 7
+                    topLeftRadius: linkedRight ? 0 : 7
                     bottomLeftRadius: 0
                     bottomRightRadius: 0
                     color: selected ? Qt.rgba(app.colors.raisedBg.r,app.colors.raisedBg.g,app.colors.raisedBg.b,emphasized ? 1 : .55) : tabMouse.containsMouse ? app.colors.hoverBg : "transparent"
                     RowLayout {
                         anchors.fill: parent
-                        anchors.leftMargin: 12
-                        anchors.rightMargin: 4
+                        anchors.leftMargin: tab.linkedRight ? 20 : 12
+                        anchors.rightMargin: tab.linkedLeft ? 20 : 4
                         spacing: 8
                         Label {
+                            objectName: "linkedTabTitle" + tab.index
                             textFormat: Text.PlainText
                             text: modelData.title
                             elide: Text.ElideRight
@@ -317,17 +373,19 @@ ColumnLayout {
                         }
                         LyraToolButton {
                             symbol: "close"
+                            objectName: "linkedTabClose" + tab.index
                             text: qsTr("Close %1").arg(modelData.title)
                             implicitWidth: 24
                             implicitHeight: 24
                             padding: 5
                             visible: !!app.session
-                            onClicked: app.requestCloseTab(tab.index)
+                            onClicked: tab.readerOwner.requestCloseTab(tab.localIndex)
                         }
                     }
                     MouseArea {
                         id: tabMouse
                         objectName:"tabSurface"+tab.index
+                        readonly property var tabReader: tab.modelData.reader
                         Keys.onMenuPressed:tab.openContext(Qt.point(width/2,height/2))
                         enabled:!!app.session
                         preventStealing:true
@@ -338,11 +396,11 @@ ColumnLayout {
                         property int pressCancelEpoch:0
                         cursorShape:hadDrag ? (tabStrip.tabDrag && tabStrip.tabDrag.inside ? Qt.ClosedHandCursor : Qt.ForbiddenCursor) : Qt.ArrowCursor
                         anchors.fill: parent
-                        anchors.rightMargin: app.session ? 30 : 0
+                        anchors.rightMargin: app.session ? (tab.linkedLeft ? 46 : 30) : 0
                         hoverEnabled: true
                         activeFocusOnTab: true
                         onPressed:function(mouse){forceActiveFocus();pressPoint=mapToItem(tabStrip,mouse.x,mouse.y);pressPoint.x+=tabStrip.contentX;
-                            pressCancelEpoch=chrome.tabDragCancelEpoch;pressReaders=app.session.tabs.map(function(t){return t.reader;});hadDrag=false;canceled=false;}
+                            pressCancelEpoch=chrome.tabDragCancelEpoch;pressReaders=tabStrip.model.map(t => t.reader);hadDrag=false;canceled=false;}
                         onPositionChanged:function(mouse){if(!pressed || canceled || pressCancelEpoch!==chrome.tabDragCancelEpoch)return;
                             const p=mapToItem(tabStrip,mouse.x,mouse.y);
                             if(!hadDrag && Math.hypot(p.x+tabStrip.contentX-pressPoint.x,p.y-pressPoint.y)<3)return;
@@ -353,39 +411,91 @@ ColumnLayout {
                                 tabStrip.tabDrag = null;
                                 canceled = true;
                                 hadDrag = false;
-                                chrome.startNativeTabDrag(reader);
+                                tab.readerOwner.tabCommands.startNativeTabDrag(reader);
                                 return;
                             }
                             tabStrip.updateDrag(p.x,p.y);}
                         onReleased:function(mouse){if(canceled || pressCancelEpoch!==chrome.tabDragCancelEpoch){hadDrag=false;tabStrip.tabDrag=null;return;}
-                            if(!hadDrag){app.selectReaderTab(tab.index);return;}
+                            if(!hadDrag){tab.choose();return;}
                             const p=mapToItem(tabStrip,mouse.x,mouse.y);tabStrip.updateDrag(p.x,p.y);
                             const d=tabStrip.tabDrag,valid=tabStrip.sameOrder();tabStrip.tabDrag=null;hadDrag=false;
-                            if(valid && d.inside)app.reorderReaderTab(d.reader,d.readers[d.gap] || null);}
+                            if(valid && d.inside)tabStrip.reorder(tab.readerOwner,tab.index,d.gap);}
                         onCanceled:{canceled=true;hadDrag=false;tabStrip.tabDrag=null;}
                         Keys.onEscapePressed:{canceled=true;hadDrag=false;tabStrip.tabDrag=null;}
                         Keys.onPressed:function(event){if((event.modifiers & (Qt.AltModifier|Qt.ShiftModifier))!==(Qt.AltModifier|Qt.ShiftModifier))return;
                             const gap=event.key===Qt.Key_Left ? tab.index-1 : event.key===Qt.Key_Right ? tab.index+2 : -1;
-                            if(gap>=0 && gap<=app.session.tabs.length){event.accepted=true;app.reorderReaderTab(modelData.reader,app.session.tabs[gap] ? app.session.tabs[gap].reader : null);}}
+                            if(gap>=0 && gap<=tabStrip.count){event.accepted=true;tabStrip.reorder(tab.readerOwner,tab.index,gap);}}
                         Keys.onReturnPressed: if (app.session)
-                            app.selectReaderTab(tab.index)
+                            tab.choose()
                         Keys.onSpacePressed: if (app.session)
-                            app.selectReaderTab(tab.index)
+                            tab.choose()
                         Accessible.description:qsTr("Drag to reorder or move to another window. Alt+Shift+Left or Right reorders. Escape cancels.")
                         Accessible.role: Accessible.PageTab
                         Accessible.name: modelData.title
                         Accessible.selectable: true
                         Accessible.selected: tab.selected
                         Accessible.onPressAction: if (app.session)
-                            app.selectReaderTab(tab.index)
+                            tab.choose()
                     }
                     Rectangle {
                         anchors.bottom: parent.bottom
                         width: parent.width
                         height: 2
-                        visible: tab.emphasized || (tabMouse.activeFocus && app.commandActive)
+                        visible: tab.emphasized || (tabMouse.activeFocus && tab.readerOwner.commandActive)
                         color: tabMouse.activeFocus ? app.colors.focusRing : app.colors.accent
                     }
+                }
+            }
+            LyraToolButton {
+                id: linkButton
+                objectName: "splitLink"
+                parent: tabStrip
+                z: 9
+                visible: chrome.sharedDocument && chrome.ownsStrip && app.splitHost.tabsLinked
+                x: tabStrip.tabWidth + tabStrip.spacing / 2 - width / 2 + tabStrip.originX - tabStrip.contentX
+                y: Math.round((tabStrip.height - height) / 2)
+                width: 26; height: 19; padding: 2
+                theme: app.colors
+                symbol: "link"
+                icon.width: 14; icon.height: 14
+                icon.color: app.colors.accent
+                text: qsTr("Split View")
+                selected: linkMenu.visible
+                onClicked: linkMenu.popup(0, height + 5)
+                onVisibleChanged: if (!visible && linkMenu) linkMenu.close()
+                background: Rectangle {
+                    radius: 6
+                    color: linkButton.down ? app.colors.pressedBg : linkButton.selected ? app.colors.selectedBg
+                         : linkButton.hovered ? app.colors.hoverBg : app.colors.toolbarBg
+                    border.width: linkButton.visualFocus ? 2 : 1
+                    border.color: linkButton.visualFocus ? app.colors.focusRing : app.colors.accentBorder
+                }
+            }
+            LyraMenu {
+                id: linkMenu
+                objectName: "splitLinkMenu"
+                parent: linkButton
+                theme: app.colors
+                LyraMenuItem {
+                    objectName: "swapSplitPanes"
+                    text: qsTr("Swap")
+                    implicitWidth: 222
+                    Label {
+                        anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                        text: "Ctrl+Alt+Shift+\\"; font.pixelSize: 11; color: app.colors.textSecondary
+                    }
+                    icon.source: "qrc:/icons/swap-panes.svg"
+                    onTriggered: app.splitHost.swapSplitPanes()
+                }
+                LyraMenuItem {
+                    objectName: "unsplitTabs"
+                    text: qsTr("Unsplit")
+                    Label {
+                        anchors.right: parent.right; anchors.rightMargin: 10; anchors.verticalCenter: parent.verticalCenter
+                        text: "Ctrl+Shift+\\"; font.pixelSize: 11; color: app.colors.textSecondary
+                    }
+                    icon.source: "qrc:/icons/square.svg"
+                    onTriggered: { linkMenu.close(); app.splitHost.unsplit(); }
                 }
             }
             DropArea {
@@ -398,8 +508,9 @@ ColumnLayout {
                 onEntered: function(drag) { drag.accepted = chrome.acceptsTabDrop(drag, false); }
                 onDropped: function(drop) {
                     const gap = tabStrip.dropGap(drop.x);
-                    chrome.tabDropped(drop, app.session && gap < app.session.tabs.length ?
-                                         app.session.tabs[gap].reader : null, false);
+                    const target = tabStrip.model[gap];
+                    const owner = target ? target.pane || app : chrome.sharedDocument ? app.splitHost.activePane : app;
+                    owner.tabCommands.tabDropped(drop, target ? target.reader : null, false);
                 }
                 Rectangle {
                     visible: tabDrop.containsDrag

@@ -261,6 +261,7 @@ Page {
     // Only the actual keyboard owner should get shortcuts, including F11 when a
     // compositor keeps focus on the fullscreen reader after opening Settings.
     readonly property bool readerKeyboardEnabled: commandActive && !windowInputBlocked
+        && !(splitHost && splitHost.sharedDocumentChrome && splitHost.readerPane.tabCommands.linkOpen)
         && (!passwordDialog || !passwordDialog.visible) && navigationController.keyboardFocus
         && !pageContext.visible
     // Action equivalents keep their menu hints; direct reader keys yield to popup navigation.
@@ -987,6 +988,7 @@ Page {
     property bool closeApproved: false
     property int closingTab: -2
     property var pendingCloseReader: null
+    readonly property alias tabCommands: readerChrome
     function tabTransferUiBlockReason() {return paneOperationUiBlockReason(false);}
     function splitUiBlockReason() {return paneOperationUiBlockReason(true);}
     function paneOperationUiBlockReason(allowViewMenu) {
@@ -3183,7 +3185,7 @@ Page {
         sequences: [StandardKey.Copy]
         // A pane tab keeps keyboard focus for tab navigation without losing Copy.
         enabled: root.documentKeysEnabled && ((!!root.selection || root.movableObject(root.selectedAnnotation)) && root.activeFocusItem
-            && ["pdfPointer","documentSelectionPointer","tabSurface"+(root.session ? root.session.activeIndex : 0)].indexOf(root.activeFocusItem.objectName)>=0)
+            && (["pdfPointer","documentSelectionPointer"].indexOf(root.activeFocusItem.objectName)>=0 || root.activeFocusItem.tabReader === root.currentReader))
         onActivated: {
             if (root.selection) root.copySelection();
             else root.copyObject(root.selectedAnnotation);
@@ -3215,7 +3217,8 @@ Page {
         enabled: root.documentKeysEnabled
         sequence: "Ctrl+Tab"
         onActivated: if (root.session && root.session.tabs.length)
-            root.selectReaderTab((root.session.activeIndex + 1) % root.session.tabs.length)
+            if (root.splitHost && root.splitHost.sharedDocumentChrome) root.splitHost.cycleSplitTabs();
+            else root.selectReaderTab((root.session.activeIndex + 1) % root.session.tabs.length)
     }
     function readerHasDocument(owner) {
         return !!owner && (owner.fileUrl.toString().length>0 || owner.pageCount>0 || owner.loading
@@ -3595,10 +3598,10 @@ Page {
                 icon.source: "qrc:/icons/close.svg"
                 action: Action {
                     id: closeSplitAction
-                    text: qsTr("Close Split")
+                    text: root.splitHost && root.splitHost.sharedDocumentChrome ? qsTr("Unsplit") : qsTr("Close Split")
                     shortcut: root.readerAccelerators ? "Ctrl+Shift+\\" : ""
                     enabled: !!root.splitHost && root.splitHost.splitOpen
-                    onTriggered: root.splitHost.closeSplit()
+                    onTriggered: root.splitHost.unsplit()
                 }
             }
             LyraMenuSeparator {}
@@ -3962,6 +3965,14 @@ Page {
                                 onClicked: savedNotes.copyAll()
                             }
                             LyraToolButton { visible:root.aiPanelMode!=="assistant" || aiContent.workspace==="translation"; symbol: "settings"; text: qsTr("Lyra AI settings"); onClicked: root.showSettingsPage("ai") }
+                            LyraToolButton {
+                                objectName: "moveLyraToSplit"
+                                symbol: "split-view"
+                                text: qsTr("Move to Split View")
+                                visible: !!root.splitHost && !root.splitHost.splitOpen && root.currentReader.pageCount > 0
+                                enabled: visible && !root.splitHost.splitIntent && !root.windowInputBlocked
+                                onClicked: root.splitHost.openSplit("lyra")
+                            }
                             LyraToolButton {
                                 objectName: "closeAiPanel"; symbol: "close"
                                 text: qsTr("Close AI panel (Ctrl+Shift+A)")

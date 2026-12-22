@@ -14,6 +14,22 @@ ApplicationWindow {
     property bool initialReduceMotion: false
     property bool initialFocusBorder: true
     property int initialGap: 0
+    property var layoutReader: null
+    property var layoutGeneration: null
+    property string initialLayout: ""
+    property string draftLayout: ""
+    readonly property bool layoutEdited: draftLayout !== initialLayout || gap.value !== initialGap
+    component ReadingHeading: Label {
+        Layout.fillWidth: true
+        font.pixelSize: 15
+        font.weight: Font.DemiBold
+        color: settings.colors.textPrimary
+    }
+    component ReadingDivider: Rectangle {
+        Layout.fillWidth: true
+        implicitHeight: 1
+        color: settings.colors.separator
+    }
     property var initialAiDraft: ({})
     property var initialReasoningMode: "default"
     property var initialReasoningEncoding: "none"
@@ -54,9 +70,9 @@ ApplicationWindow {
     readonly property bool reasoningBlocksSave:providerSettingsVisible && reasoningEdited && (!reasoningInspection.valid || reasoningConflict)
     property string selectedPage:"reading"
     readonly property var settingsPages:[{id:"reading",title:qsTr("Reading"),icon:"view"},
-        {id:"performance",title:qsTr("Performance"),icon:"settings"},
-        {id:"ai",title:qsTr("Connection"),icon:"chat"},
-        {id:"workflow",title:qsTr("Reading workflow"),icon:"note"},
+        {id:"performance",title:qsTr("Performance"),icon:"speedometer"},
+        {id:"ai",title:qsTr("Connection"),icon:"connection"},
+        {id:"workflow",title:qsTr("Reading workflow"),icon:"sliders"},
         {id:"requests",title:qsTr("Request history"),icon:"history"}]
     readonly property string pageTitle:{for(const page of settingsPages)if(page.id===selectedPage)return page.title;return "";}
     readonly property bool compactNavigation:width<680
@@ -103,7 +119,7 @@ ApplicationWindow {
     visible:false
     flags:Qt.Dialog
     transientParent:ownerWindow
-    color:app.colors.windowBg
+    color:app.colors.panelBg
     font.pixelSize: 13
     palette:app.palette
     AuxiliaryWindowPolicy {id:policy}
@@ -124,6 +140,10 @@ ApplicationWindow {
         cacheBudget.value=initialCacheBudgetSupported ? initialCacheBudget : cacheBudgetRules.defaultValue || 0;
         cacheBudgetEdited=false;
         paper.currentIndex=app.readingPresetIndex(app.paperAppearance);
+        layoutReader=app.currentReader;
+        layoutGeneration=layoutReader.documentGeneration;
+        initialLayout=app.layoutMode;
+        draftLayout=initialLayout;
         gap.value=app.pageGap;baseUrl.text=app.aiSettings.baseUrl || "http://localhost:11434/v1";
         modelName.text=app.aiSettings.model || "";
         imageInput.checked=!!app.aiSettings.imageInput;
@@ -205,6 +225,13 @@ ApplicationWindow {
     }
     function save() {
         if(reasoningBlocksSave)return;
+        if (layoutEdited && (!layoutReader || layoutReader !== app.currentReader
+                || layoutGeneration !== layoutReader.documentGeneration
+                || (draftLayout !== initialLayout && initialLayout !== app.layoutMode && draftLayout !== app.layoutMode)
+                || (gap.value !== initialGap && initialGap !== app.pageGap && gap.value !== app.pageGap))) {
+            connectionError=qsTr("The document or layout changed. Cancel and reopen Settings to edit the current layout.");
+            return;
+        }
         const languageChanged=outputLanguageEdited
             && (typeof initialOutputLanguage!=="string" || outputLanguage.text!==initialOutputLanguage);
         const reviewChanged=reviewBeforeSendingEdited
@@ -248,9 +275,9 @@ ApplicationWindow {
         if(focusBorder.checked!==initialFocusBorder && !app.setFocusModeBorder(focusBorder.checked)) {
             connectionError=qsTr("The Focus Mode border setting could not be saved.");return;
         }
-        if(gap.value!==initialGap && gap.value!==app.pageGap) {
-            app.pageGap=gap.value;
-            app.setPageLayout(app.layoutMode);
+        if (layoutEdited) {
+            if (gap.value !== initialGap) app.pageGap=gap.value;
+            app.setPageLayout(draftLayout !== initialLayout ? draftLayout : app.layoutMode);
         }
         const draft=aiDraft(),nextAi=Object.assign({},app.aiSettings || {});
         let aiChanged=false;
@@ -316,6 +343,7 @@ ApplicationWindow {
     onClosing: {
         if(connectionTest)connectionTest.cancel();
         policy.cancelPresentation();
+        layoutReader=null;
         auditOnOpen=false;
         if(app.session)app.session.setPreference("auxiliarySettingsGeometry",policy.geometry());
         auditDialog.cancelAll();inlineClear.close();apiKey.clear();policy.returnFocus();
@@ -326,18 +354,55 @@ ApplicationWindow {
     AuditClearConfirmation {id:inlineClear;objectName:"inlineClearAuditConfirmation";host:settings;colors:settings.colors;controller:auditDialog.store}
     ColumnLayout {
         anchors.fill:parent
-        anchors.margins:16
+        spacing:0
         RowLayout {
             Layout.fillWidth:true;Layout.fillHeight:true;spacing:0
             Rectangle {
-                Layout.fillHeight:true;Layout.preferredWidth:settings.compactNavigation?52:188
-                color:settings.colors.sidebarBg
+                id: navigation
+                objectName: "settingsNavigation"
+                Layout.fillHeight: true
+                Layout.preferredWidth: settings.compactNavigation ? 52 : 210
+                color: settings.colors.sidebarBg
+                readonly property bool shortWindow: height < 370
                 ColumnLayout {
-                    anchors.fill:parent;anchors.margins:8;spacing:4
-                    RowLayout {
-                        Layout.fillWidth:true;Layout.preferredHeight:52
-                        LyraToolButton {objectName:"settingsClose";theme:settings.colors;symbol:"close";text:qsTr("Close settings");onClicked:settings.close()}
-                        Label {visible:!settings.compactNavigation;text:qsTr("Settings");font.pixelSize:18;font.weight:Font.DemiBold;color:settings.colors.textPrimary}
+                    anchors.fill: parent
+                    anchors.leftMargin: settings.compactNavigation ? 6 : 12
+                    anchors.rightMargin: anchors.leftMargin
+                    spacing: 4
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: navigation.shortWindow ? 44 : 68
+                        MouseArea { anchors.fill: parent; onPressed: settings.startSystemMove() }
+                        Row {
+                            x: 5
+                            anchors.verticalCenter: parent.verticalCenter
+                            spacing: 10
+                            LyraToolButton {
+                                id: closeSettings
+                                objectName: "settingsClose"
+                                theme: settings.colors
+                                symbol: "close"
+                                text: qsTr("Close settings")
+                                width: 30; height: 30
+                                icon.width: 16; icon.height: 16
+                                icon.color: hovered ? theme.accentHover : theme.iconPrimary
+                                onClicked: settings.close()
+                                background: Rectangle {
+                                    radius: 15
+                                    color: closeSettings.down ? settings.colors.pressedBg
+                                         : closeSettings.hovered ? settings.colors.accentSoft : "transparent"
+                                    border.color: settings.colors.focusRing
+                                    border.width: closeSettings.visualFocus ? 2 : 0
+                                }
+                            }
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                visible: !settings.compactNavigation
+                                text: qsTr("Settings")
+                                font.pixelSize: 18; font.weight: Font.DemiBold
+                                color: settings.colors.textPrimary
+                            }
+                        }
                     }
                     Repeater {
                         id:pageButtons
@@ -347,10 +412,46 @@ ApplicationWindow {
                             required property int index
                             objectName:"settingsNav"+modelData.id
                             theme:settings.colors;symbol:modelData.icon;text:modelData.title
-                            Layout.fillWidth:true;Layout.preferredHeight:38
-                            display:settings.compactNavigation?AbstractButton.IconOnly:AbstractButton.TextBesideIcon
-                            selected:settings.selectedPage===modelData.id
-                            font.pixelSize:13;focusPolicy:Qt.StrongFocus
+                            id: navButton
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: navigation.shortWindow ? 36 : 44
+                            Layout.topMargin: groupLabel.visible ? 46 : 0
+                            selected: settings.selectedPage === modelData.id
+                            font.pixelSize: 15
+                            font.weight: selected ? Font.DemiBold : Font.Normal
+                            focusPolicy: Qt.StrongFocus
+                            padding: 0
+                            Label {
+                                id: groupLabel
+                                objectName: "settingsGroup" + navButton.modelData.id
+                                visible: navButton.modelData.id === "ai" && !settings.compactNavigation && !navigation.shortWindow
+                                x: 12; y: -height - 8
+                                text: qsTr("Lyra AI")
+                                font.pixelSize: 13; font.weight: Font.DemiBold
+                                color: settings.colors.textSecondary
+                            }
+                            display: settings.compactNavigation ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                            leftPadding: settings.compactNavigation ? 0 : 12
+                            rightPadding: settings.compactNavigation ? 0 : 4
+                            spacing: 10
+                            Layout.minimumWidth: 0
+                            Layout.preferredWidth: 0
+                            // Some native styles provide their own label without alignment.
+                            function alignLabel() {
+                                if (contentItem && "alignment" in contentItem)
+                                    contentItem.alignment = display === AbstractButton.IconOnly
+                                        ? Qt.AlignCenter : Qt.AlignLeft | Qt.AlignVCenter;
+                            }
+                            onDisplayChanged: alignLabel()
+                            onContentItemChanged: alignLabel()
+                            Component.onCompleted: alignLabel()
+                            background: Rectangle {
+                                radius: 8
+                                color: navButton.down ? settings.colors.pressedBg : navButton.selected ? settings.colors.selectedBg
+                                     : navButton.hovered ? settings.colors.hoverBg : "transparent"
+                                border.color: settings.colors.focusRing
+                                border.width: navButton.visualFocus ? 2 : 0
+                            }
                             Accessible.role:Accessible.PageTab;Accessible.selected:selected
                             onClicked:settings.selectPage(modelData.id)
                             Keys.onUpPressed:if(index>0){settings.selectPage(settings.settingsPages[index-1].id);pageButtons.itemAt(index-1).forceActiveFocus(Qt.TabFocusReason);}
@@ -364,8 +465,8 @@ ApplicationWindow {
             ColumnLayout {
                 Layout.fillWidth:true;Layout.fillHeight:true;spacing:0
                 Item {
-                    Layout.fillWidth:true;Layout.preferredHeight:60
-                    Label {anchors.left:parent.left;anchors.leftMargin:24;anchors.verticalCenter:parent.verticalCenter
+                    Layout.fillWidth:true;Layout.preferredHeight:navigation.shortWindow ? 44 : 68
+                    Label {objectName:"settingsPageTitle";anchors.left:parent.left;anchors.leftMargin:settings.compactNavigation ? 8 : 30;anchors.verticalCenter:parent.verticalCenter
                         text:settings.pageTitle;font.pixelSize:22;font.weight:Font.DemiBold;color:settings.colors.textPrimary}
                     MouseArea {anchors.fill:parent;onPressed:settings.startSystemMove()}
                 }
@@ -383,12 +484,13 @@ ApplicationWindow {
                 width: settingsScroll.availableWidth
                 spacing: 12
                 ColumnLayout {
-                    Layout.leftMargin:settings.compactNavigation?8:24
+                    Layout.leftMargin:settings.compactNavigation?8:30
                     Layout.rightMargin:settings.compactNavigation?8:24
                     property string settingsSection:"reading"
                     Layout.fillWidth:true
                     visible:settings.selectedPage==="reading"
                     spacing:12
+                ReadingHeading { text: qsTr("Appearance") }
                 ComboBox {
                     id: appearance
                     objectName:"settingsAppearance"
@@ -404,22 +506,6 @@ ApplicationWindow {
                     colors:settings.colors
                     id:reduceMotion;objectName:"settingsReduceMotion"
                     text:qsTr("Reduce motion");Layout.fillWidth:true
-                }
-                LyraCheckBox {
-                    id: focusBorder; objectName: "settingsFocusModeBorder"
-                    visible:settings.width<720
-                    colors:settings.colors; Layout.fillWidth:true
-                    text:qsTr("Show Focus Mode Border")
-                    Accessible.description:qsTr("Keep a small frame around the document in Focus Mode.")
-                }
-                LyraReadingSegmentedPicker {
-                    objectName:"settingsFocusBorderPicker"
-                    app:settings.app;visible:settings.width>=720
-                    Layout.fillWidth:true
-                    choices:[{title:qsTr("Narrow Border")},{title:qsTr("Borderless")}]
-                    currentIndex:focusBorder.checked?0:1
-                    onActivated:function(index){focusBorder.checked=index===0;}
-                    Accessible.name:qsTr("Focus Mode border")
                 }
                 ComboBox {
                     id: paper
@@ -444,7 +530,71 @@ ApplicationWindow {
                     color:settings.colors.textSecondary
                     font.pixelSize:11
                 }
-                Label {text:qsTr("Region conversations")}
+                ReadingDivider {}
+                ReadingHeading { text: qsTr("Page layout") }
+                LyraReadingSegmentedPicker {
+                    objectName: "settingsPageLayout"
+                    app: settings.app
+                    Layout.fillWidth: true
+                    enabled: !!settings.layoutReader && settings.layoutReader.pageCount > 0
+                    choices: [{title:qsTr("Continuous"), icon:settings.compactNavigation ? "" : "document"},
+                              {title:qsTr("Facing Pages"), icon:settings.compactNavigation ? "" : "view"}]
+                    currentIndex: settings.draftLayout === "Facing" ? 1 : 0
+                    onActivated: function(index) { settings.draftLayout=index === 1 ? "Facing" : "Continuous"; }
+                    Accessible.name: qsTr("Page layout")
+                }
+                RowLayout {
+                    Label {
+                        textFormat: Text.PlainText
+                        text: qsTr("Page gap (pt)")
+                        Layout.fillWidth: true
+                    }
+                    Slider {
+                        visible: !settings.compactNavigation
+                        Layout.fillWidth: true
+                        from: gap.from; to: gap.to; stepSize: 1
+                        value: gap.value
+                        onMoved: gap.value=Math.round(value)
+                        Accessible.name: qsTr("Page gap in points")
+                    }
+                    SpinBox {
+                        id: gap
+                        objectName:"settingsPageGap"
+                        Accessible.name:qsTr("Page gap in points")
+                        from: 0
+                        to: 100
+                        value: app.pageGap
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Facing pages show the first page alone, then pages 2 and 3 together.")
+                    font.pixelSize: 11; color: settings.colors.textSecondary
+                }
+                LyraCheckBox {
+                    id: focusBorder; objectName: "settingsFocusModeBorder"
+                    visible:settings.width<720
+                    colors:settings.colors; Layout.fillWidth:true
+                    text:qsTr("Show Focus Mode Border")
+                    Accessible.description:qsTr("Keep a small frame around the document in Focus Mode.")
+                }
+                RowLayout {
+                    visible: settings.width >= 720
+                    Layout.fillWidth: true
+                    Label { text: qsTr("Focus Mode"); Layout.fillWidth: true }
+                    LyraReadingSegmentedPicker {
+                        objectName: "settingsFocusBorderPicker"
+                        app: settings.app
+                        Layout.preferredWidth: 280
+                        choices: [{title:qsTr("Narrow Border")},{title:qsTr("Borderless")}]
+                        currentIndex: focusBorder.checked ? 0 : 1
+                        onActivated: function(index) { focusBorder.checked=index === 0; }
+                        Accessible.name: qsTr("Focus Mode border")
+                    }
+                }
+                ReadingDivider {}
+                ReadingHeading { text:qsTr("Region conversations") }
                 ComboBox {
                     id:regionStyle;objectName:"settingsRegionConversationStyle"
                     visible:settings.width<720
@@ -473,25 +623,11 @@ ApplicationWindow {
                     Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:settings.colors.textSecondary
                     text:qsTr("Choose the look of conversations within the page. Your conversation stays the same.")
                 }
-                RowLayout {
-                    Label {
-                        textFormat: Text.PlainText
-                        text: qsTr("Page gap (pt)")
-                        Layout.fillWidth: true
-                    }
-                    SpinBox {
-                        id: gap
-                        objectName:"settingsPageGap"
-                        Accessible.name:qsTr("Page gap in points")
-                        from: 0
-                        to: 100
-                        value: app.pageGap
-                    }
-                }
+
 
                 }
                 ColumnLayout {
-                    Layout.leftMargin:settings.compactNavigation?8:24
+                    Layout.leftMargin:settings.compactNavigation?8:30
                     Layout.rightMargin:settings.compactNavigation?8:24
                     property string settingsSection:"performance"
                     Layout.fillWidth:true
@@ -524,7 +660,7 @@ ApplicationWindow {
 
                 }
                 ColumnLayout {
-                    Layout.leftMargin:settings.compactNavigation?8:24
+                    Layout.leftMargin:settings.compactNavigation?8:30
                     Layout.rightMargin:settings.compactNavigation?8:24
                     property string settingsSection:"ai"
                     Layout.fillWidth:true
@@ -847,7 +983,7 @@ ApplicationWindow {
                 }
                 }
                 ColumnLayout {
-                    Layout.leftMargin:settings.compactNavigation?8:24
+                    Layout.leftMargin:settings.compactNavigation?8:30
                     Layout.rightMargin:settings.compactNavigation?8:24
                     property string settingsSection:"workflow"
                     Layout.fillWidth:true
@@ -916,7 +1052,7 @@ ApplicationWindow {
 
                 }
                 ColumnLayout {
-                    Layout.leftMargin:settings.compactNavigation?8:24
+                    Layout.leftMargin:settings.compactNavigation?8:30
                     Layout.rightMargin:settings.compactNavigation?8:24
                     property string settingsSection:"requests"
                     Layout.fillWidth:true
@@ -935,11 +1071,9 @@ ApplicationWindow {
             }
         }
 
-            }
-        }
-
         Label {
             objectName:"settingsWorkflowSaveIssue"
+            Layout.leftMargin: 8; Layout.rightMargin: 8
             Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText
             visible:settings.outputLanguageSaveError.length>0 || settings.connectionError.length>0
             text:settings.outputLanguageSaveError || settings.connectionError
@@ -948,6 +1082,9 @@ ApplicationWindow {
         }
         DialogButtonBox {
             id:settingsButtons
+            Layout.leftMargin: 8; Layout.rightMargin: 8
+            Layout.topMargin: 6; Layout.bottomMargin: 8
+            background: null
             Layout.fillWidth:true
             standardButtons:DialogButtonBox.Save | DialogButtonBox.Cancel
             Component.onCompleted: {
@@ -959,6 +1096,8 @@ ApplicationWindow {
             }
             onAccepted:settings.save()
             onRejected:settings.close()
+        }
+            }
         }
     }
 }

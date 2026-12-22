@@ -4318,7 +4318,29 @@ void ReaderChecks::settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls() {
     const auto route=[&](const char *name){return QMetaObject::invokeMethod(settings,"selectPage",Q_ARG(QVariant,name));};
     const QStringList pages{"reading","performance","ai","workflow","requests"};
     QCOMPARE(settings->property("selectedPage").toString(),QString("reading"));
-    auto *first=item("settingsNavreading");QVERIFY(first);first->forceActiveFocus(Qt::TabFocusReason);
+    auto *first=item("settingsNavreading");QVERIFY(first);
+    auto *rail=item("settingsNavigation"),*group=item("settingsGroupai"),*title=item("settingsPageTitle"),*close=item("settingsClose");
+    QVERIFY(rail && group && title && close);
+    QTRY_COMPARE(rail->width(),210);
+    QCOMPARE(rail->height(),settings->height());
+    QCOMPARE(first->height(),44);
+    QCOMPARE(first->mapToScene(QPointF()).x(),12);
+    QCOMPARE(close->width(),30);
+    QCOMPARE(title->mapToScene(QPointF()).x(),241);
+    QVERIFY(group->isVisible());
+    QVERIFY(group->mapToScene(QPointF(0,group->height())).y()<item("settingsNavai")->mapToScene(QPointF()).y());
+    if(qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
+        QTest::qWait(100);
+        QVERIFY(settings->grabWindow().save(qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE")+(dark?"/settings-dark.png":"/settings-light.png")));
+    }
+    settings->resize(360,280);
+    QTRY_COMPARE(rail->width(),52);
+    QTRY_VERIFY(!group->isVisible());
+    auto *last=item("settingsNavrequests");QVERIFY(last);
+    QVERIFY(last->mapToScene(QPointF(0,last->height())).y()<=settings->height());
+    settings->resize(816,650);
+    QTRY_COMPARE(rail->width(),210);
+    first->forceActiveFocus(Qt::TabFocusReason);
     for(int i=1;i<pages.size();++i){QTest::keyClick(settings,Qt::Key_Down);QCOMPARE(settings->property("selectedPage").toString(),pages[i]);auto *button=item(qPrintable("settingsNav"+pages[i]));QVERIFY(button && button->hasActiveFocus());}
     for(int i=pages.size()-2;i>=0;--i){QTest::keyClick(settings,Qt::Key_Up);QCOMPARE(settings->property("selectedPage").toString(),pages[i]);}
     auto *preview=item("settingsRegionWindowPreview"),*parchment=item("settingsRegionParchmentPreview"),*border=item("settingsFocusBorderPickerSegment1");QVERIFY(preview && parchment && border);
@@ -4352,4 +4374,31 @@ void ReaderChecks::settingsPagesKeepDraftsAndUseNativeCacheAndRegionControls() {
     auto *label=mode->property("contentItem").value<QQuickItem *>();QVERIFY(label);const QFontMetricsF metrics(mode->property("font").value<QFont>());
     QTRY_VERIFY2(metrics.horizontalAdvance(mode->property("text").toString())<=label->width()+1,"Connection choices must fit the compact sidebar layout");
     QTest::keyClick(settings,Qt::Key_Escape);QTRY_VERIFY(!settings->isVisible());
+
+    view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/multipage.pdf"));
+    auto *document=view.workspace.activeReader();
+    QTRY_COMPARE(document->pageCount(),3);
+    QVERIFY(settleReaderViewport(view.window));
+    QVERIFY(QMetaObject::invokeMethod(surface,"showSettings"));
+    QTRY_VERIFY(settings->isVisible());
+    QVERIFY(route("reading"));
+    auto *facing=item("settingsPageLayoutSegment1");QVERIFY(facing && facing->isEnabled());
+    facing->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(settings,Qt::Key_Space);
+    QCOMPARE(settings->property("draftLayout").toString(),QString("Facing"));
+    QCOMPARE(surface->property("layoutMode").toString(),QString("Continuous"));
+    QVERIFY(QMetaObject::invokeMethod(settings,"save"));
+    QTRY_VERIFY(!settings->isVisible());
+    QCOMPARE(surface->property("layoutMode").toString(),QString("Facing"));
+    QVERIFY(settleReaderViewport(view.window));
+    QVERIFY(QMetaObject::invokeMethod(surface,"showSettings"));
+    QTRY_VERIFY(settings->isVisible());
+    settings->setProperty("draftLayout","Continuous");
+    view.workspace.openFile(QUrl::fromLocalFile(root+"/tests/fixtures/text-page.pdf"));
+    QTRY_COMPARE(view.workspace.activeReader()->pageCount(),1);
+    QVERIFY(settleReaderViewport(view.window));
+    QVERIFY(QMetaObject::invokeMethod(settings,"save"));
+    QVERIFY(settings->isVisible());
+    QVERIFY(settings->property("connectionError").toString().contains("layout changed"));
+    QVERIFY(settings->close());
 }
