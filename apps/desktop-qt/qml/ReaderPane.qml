@@ -217,6 +217,7 @@ Page {
     readonly property var documentCanvas:canvas
     readonly property var annotationNotePaper:canvas.annotationNotePaper
     readonly property var regionPaper:aiRegionCard
+    readonly property alias regionCommands: regionNotes
     property string appearance: session ? session.preference("appearance", "light") : "light"
     property bool reduceMotion: session ? session.reduceMotion : false
     WindowGeometryActivity { id: geometryActivity; window: root.nativeWindow }
@@ -1909,7 +1910,15 @@ Page {
         selectedAnnotation = null;
         setSecondaryRow("annotate");
         annotationTool = tool;
-        if (tool !== "ink") pageClicked(point.page,point.x,point.y);
+        if (tool !== "ink" && point.page >= 0) pageClicked(point.page,point.x,point.y);
+    }
+    function showCanvasMarginMenu(item, x, y) {
+        if (!commandActive || !currentReader.pageCount || currentReader.loading) return;
+        const point = item.mapToItem(Overlay.overlay, x, y);
+        dialogs.selectionMenu.context = {reader:currentReader, epoch:currentReader.documentGeneration,
+            revision:currentReader.data.document_revision, page:-1, selected:false, mark:null, paste:false, link:null};
+        dialogs.selectionMenu.focusReturnItem = null;
+        dialogs.selectionMenu.popup(point.x, point.y);
     }
     function showSelectionMenu(item, page, x, y, paperPoint) {
         const hit=annotationAt(page,paperPoint ? paperPoint.x : x/zoom,paperPoint ? paperPoint.y : y/zoom,false);
@@ -1917,11 +1926,12 @@ Page {
         const point = item.mapToItem(Overlay.overlay, x, y);
         const place=paperPoint || {x:x/zoom,y:y/zoom};
         dialogs.selectionMenu.context={reader:currentReader,epoch:currentReader.documentGeneration,
-            page:page,x:place.x,y:place.y,mark:hit,
+            revision:currentReader.data.document_revision, page:page,x:place.x,y:place.y,mark:hit,
             scene:item.mapToItem(null,x,y),link:item.linkAt(place.x,place.y),
             selected:!!selection && item.selectedRects.some(r=>place.x>=r.x && place.x<=r.x+r.width
                                                          && place.y>=r.y && place.y<=r.y+r.height),
             paste:canPasteObject && !!session.annotationObject().rect};
+        dialogs.selectionMenu.focusReturnItem = item.menuFocusItem;
         dialogs.selectionMenu.x = point.x;
         dialogs.selectionMenu.y = point.y;
         dialogs.selectionMenu.open();
@@ -3374,6 +3384,8 @@ Page {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
         LyraMenuItem {
             action: openAction
+            text: qsTr("Open File…")
+            shortcutLabel: "Ctrl+O"
             icon.source: "qrc:/icons/folder.svg"
         }
         LyraMenu {
@@ -3427,8 +3439,8 @@ Page {
             title: qsTr("File")
             icon.source: "qrc:/icons/document.svg"
             icon.width: 14; icon.height: 14
-            LyraMenuItem { action: saveDocumentAction; icon.source: "qrc:/icons/arrow-down.svg" }
-            LyraMenuItem { action: saveDocumentAsAction; icon.source: "qrc:/icons/copy.svg" }
+            LyraMenuItem { action: saveDocumentAction; shortcutLabel: "Ctrl+S"; icon.source: "qrc:/icons/arrow-down.svg" }
+            LyraMenuItem { action: saveDocumentAsAction; shortcutLabel: "Ctrl+Shift+S"; icon.source: "qrc:/icons/copy.svg" }
             LyraMenuItem {
                 icon.source: "qrc:/icons/export.svg"
                 action: Action {
@@ -3734,6 +3746,7 @@ Page {
         LyraMenuItem {
             objectName: "settingsMenuItem"
             action: settingsAction
+            shortcutLabel: "Ctrl+,"
             icon.source: "qrc:/icons/settings.svg"
         }
         LyraMenuItem {
@@ -3744,6 +3757,8 @@ Page {
         LyraMenuSeparator {}
         LyraMenuItem {
             action: quitAction
+            text: qsTr("Quit LyraReader")
+            shortcutLabel: "Ctrl+Q"
             icon.source: "qrc:/icons/power.svg"
         }
     }
@@ -4282,7 +4297,8 @@ Page {
                     // A first click adopts/selects FreeText. Opening the legacy property
                     // dialog here would intercept the second click of a real double-click.
                     const selectedFreeText=op==="file_adopt" && root.selectedAnnotation && root.selectedAnnotation.kind==="textBox";
-                    if (!root.annotationNotePaper.handlesAdoption(root.currentReader,id) && !selectedFreeText && !inlineText && !artworkPlacement && root.secondaryRow!=="fill" && root.selectedAnnotation && (root.selectedAnnotation.kind === "stickyNote" || root.selectedAnnotation.kind === "textBox"))
+                    if (result.recolored && created) root.selectedSidebarAnnotationID = created.id;
+                    if (!result.recolored && !root.annotationNotePaper.handlesAdoption(root.currentReader,id) && !selectedFreeText && !inlineText && !artworkPlacement && root.secondaryRow!=="fill" && root.selectedAnnotation && (root.selectedAnnotation.kind === "stickyNote" || root.selectedAnnotation.kind === "textBox"))
                         dialogs.showAnnotation();
                 }
             } else if (op.indexOf("mark_") === 0 || op.indexOf("marks_") === 0) {

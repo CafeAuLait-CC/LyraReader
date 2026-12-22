@@ -14,6 +14,7 @@ ColumnLayout {
         const p = item.mapToItem(tabMenu.parent, position.x, position.y);
         tabMenu.owner = reader;
         tabMenu.generation = reader.documentGeneration;
+        tabMenu.moveToPane = !!app.session && app.session.tabs.length > 1;
         tabMenu.popup(p.x,p.y);
     }
     readonly property bool tabDragActive: !!tabStrip.tabDrag
@@ -41,6 +42,9 @@ ColumnLayout {
         property var command: null
         property string exportKind: ""
         text: command ? command.text : ""
+        shortcutLabel: command === chrome.app.tabSaveAction ? "Ctrl+S"
+            : command === chrome.app.tabCopyAction ? "Ctrl+Shift+S"
+            : exportKind === "annotations" ? "Ctrl+E" : ""
         enabled: tabMenu.current && (tabMenu.owner !== chrome.app.currentReader ||
             (command ? command.enabled : !chrome.app.exportActionReason(exportKind).length))
         onTriggered: {
@@ -63,9 +67,14 @@ ColumnLayout {
     LyraMenu {
         id: tabMenu
         objectName: "tabContextMenu"
+        onAboutToShow: {
+            const source = ownerWindow ? ownerWindow.activeFocusItem : null;
+            focusReturnItem = source && source.tabReader === owner ? source : null;
+        }
         parent: Overlay.overlay
         property var owner: null
         property var generation: null
+        property bool moveToPane: false
         readonly property bool current: index >= 0 && owner && owner.documentGeneration === generation && owner.pageCount > 0
         readonly property int index: owner ? app.readerIndex(owner) : -1
         onIndexChanged: if (visible && index < 0) close()
@@ -82,11 +91,26 @@ ColumnLayout {
             onTriggered: app.session.showInFileManager(tabMenu.owner.fileUrl)
         }
         LyraMenuSeparator {}
-        TabCommand {
-            command: chrome.app.tabSplitAction
-            visible: !chrome.app.splitHost || !chrome.app.splitHost.splitOpen
-            height: !chrome.app.splitHost || !chrome.app.splitHost.splitOpen ? implicitHeight : 0
-            icon.source: "qrc:/icons/pages.svg"
+        LyraMenuItem {
+            objectName: "tabSplitCommand"
+            text: tabMenu.moveToPane ? qsTr("Move to New Split View") : qsTr("Split View…")
+            shortcutLabel: tabMenu.moveToPane ? "" : "Ctrl+\\"
+            visible: !!app.splitHost && !app.splitHost.splitOpen
+            height: visible ? implicitHeight : 0
+            enabled: visible && tabMenu.current && app.tabSplitAction.enabled
+                && tabMenu.moveToPane === (app.session.tabs.length > 1)
+            icon.source: "qrc:/icons/split-view.svg"
+            onTriggered: {
+                const tab = {reader:tabMenu.owner, generation:tabMenu.generation, revision:tabMenu.owner.editRevision};
+                const moving = tabMenu.moveToPane;
+                Qt.callLater(function() {
+                    if (!app.commandActive || !tab.reader || app.readerIndex(tab.reader) < 0
+                            || tab.reader.documentGeneration !== tab.generation || !app.tabSplitAction.enabled
+                            || moving !== (app.session.tabs.length > 1)) return;
+                    if (moving) app.splitHost.requestSplit("document", tab);
+                    else if (app.currentReader === tab.reader) app.tabSplitAction.trigger();
+                });
+            }
         }
         LyraMenu {
             title: qsTr("More")
@@ -94,6 +118,7 @@ ColumnLayout {
             icon.width: 14; icon.height: 14
             enabled: tabMenu.current
             id: tabMore
+            objectName: "tabMoreMenu"
             readonly property bool showForms: visible && (tabMenu.owner !== chrome.app.currentReader || chrome.app.formPayload().length > 0)
             TabCommand { command: chrome.app.tabSaveAction; icon.source: "qrc:/icons/arrow-down.svg" }
             TabCommand { command: chrome.app.tabCopyAction; icon.source: "qrc:/icons/copy.svg" }
@@ -101,6 +126,7 @@ ColumnLayout {
             TabCommand { command: chrome.app.tabReduceAction; icon.source: "qrc:/icons/actual-size.svg" }
             LyraMenuSeparator {}
             TabCommand { text: qsTr("Export Annotations…"); exportKind: "annotations"; icon.source: "qrc:/icons/export.svg" }
+            LyraMenuSeparator { visible: tabMore.showForms; height: visible ? implicitHeight : 0 }
             TabCommand {
                 text: qsTr("Save Filled Form Copy…")
                 exportKind: "filledForm"
@@ -125,6 +151,7 @@ ColumnLayout {
         }
         LyraMenuItem {
             objectName: "closeOtherTabsAction"
+            icon.source: "qrc:/icons/pages.svg"
             text: qsTr("Close Other Tabs")
             enabled: tabMenu.index>=0 && app.session.tabs.length>1
             onTriggered: app.closeOtherTabs(tabMenu.owner)
@@ -422,7 +449,11 @@ ColumnLayout {
                             if(valid && d.inside)tabStrip.reorder(tab.readerOwner,tab.index,d.gap);}
                         onCanceled:{canceled=true;hadDrag=false;tabStrip.tabDrag=null;}
                         Keys.onEscapePressed:{canceled=true;hadDrag=false;tabStrip.tabDrag=null;}
-                        Keys.onPressed:function(event){if((event.modifiers & (Qt.AltModifier|Qt.ShiftModifier))!==(Qt.AltModifier|Qt.ShiftModifier))return;
+                        Keys.onPressed:function(event){
+                            if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+                                event.accepted=true; tab.openContext(Qt.point(width/2,height/2)); return;
+                            }
+                            if((event.modifiers & (Qt.AltModifier|Qt.ShiftModifier))!==(Qt.AltModifier|Qt.ShiftModifier))return;
                             const gap=event.key===Qt.Key_Left ? tab.index-1 : event.key===Qt.Key_Right ? tab.index+2 : -1;
                             if(gap>=0 && gap<=tabStrip.count){event.accepted=true;tabStrip.reorder(tab.readerOwner,tab.index,gap);}}
                         Keys.onReturnPressed: if (app.session)

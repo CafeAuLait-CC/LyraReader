@@ -41,7 +41,7 @@ AiReadingScrollView {
     }
     readonly property string resultId: result.summaryNoteSource || ""
     readonly property bool hasResult: !!result.output
-    readonly property bool popupVisible: more.visible
+    readonly property bool popupVisible: more.visible || detailPicker.popup.visible
     readonly property bool configured: {
         if(!app.aiConnectionReady)return false;
         const account = app.session ? app.session.chatGptAccounts : null;
@@ -62,8 +62,8 @@ AiReadingScrollView {
         store.reload("summary", range);
     }
     onRangeChanged: scopeRefresh.restart()
-    onOwnerChanged: { more.close(); previous.checked = false; scopeRefresh.restart(); }
-    onGenerationChanged: { more.close(); previous.checked = false; scopeRefresh.restart(); }
+    onOwnerChanged: { detailPicker.popup.close(); more.close(); previous.checked = false; scopeRefresh.restart(); }
+    onGenerationChanged: { detailPicker.popup.close(); more.close(); previous.checked = false; scopeRefresh.restart(); }
     function openMore(anchor) { more.openBelow(anchor); }
     onLiveResultIdChanged: if (visible && liveResultId) refreshMetadata()
     Connections {
@@ -78,18 +78,18 @@ AiReadingScrollView {
     }
     onVisibleChanged: {
         if (visible) scopeRefresh.restart();
-        else { more.close(); scopeRefresh.stop(); }
+        else { detailPicker.popup.close(); more.close(); scopeRefresh.stop(); }
     }
     Component.onCompleted: scopeRefresh.restart()
     LyraMenu {
         id: more
         focus: true
 
-        LyraMenuItem { text: qsTr("Layers and coverage…"); enabled: panel.owner.pageCount > 0 && !panel.owner.loading && !panel.owner.snapshotReadOnly; onTriggered: panel.openSummaryCatalog() }
-        LyraMenuItem { text: qsTr("Document Reading…"); enabled: !panel.owner.snapshotReadOnly; onTriggered: app.openDocumentReading() }
-        LyraMenuItem { text: qsTr("Request payload…"); enabled: !!panel.plan; onTriggered: panel.inspectPayload() }
-        LyraMenuItem { text: qsTr("Local audit trail…"); onTriggered: app.showAuditTrail() }
-        LyraMenuItem { text: qsTr("Reading notes…"); onTriggered: app.openReadingNotes() }
+        LyraMenuItem { text: qsTr("Layers and coverage…"); icon.source: "qrc:/icons/outline.svg"; enabled: panel.owner.pageCount > 0 && !panel.owner.loading && !panel.owner.snapshotReadOnly; onTriggered: panel.openSummaryCatalog() }
+        LyraMenuItem { text: qsTr("Document Reading…"); icon.source: "qrc:/icons/glasses.svg"; enabled: !panel.owner.snapshotReadOnly; onTriggered: app.openDocumentReading() }
+        LyraMenuItem { text: qsTr("Request payload…"); icon.source: "qrc:/icons/info.svg"; enabled: !!panel.plan; onTriggered: panel.inspectPayload() }
+        LyraMenuItem { text: qsTr("Local audit trail…"); icon.source: "qrc:/icons/history.svg"; onTriggered: app.showAuditTrail() }
+        LyraMenuItem { text: qsTr("Reading notes…"); icon.source: "qrc:/icons/note.svg"; onTriggered: app.openReadingNotes() }
     }
     ColumnLayout {
         id: taskBody
@@ -139,8 +139,12 @@ AiReadingScrollView {
             Layout.fillWidth: true
             Label { text: qsTr("Detail"); font.pixelSize: 12; color: app.colors.textPrimary }
             Item { Layout.fillWidth: true }
-            ComboBox {
+            LyraChoiceBox {
+                id: detailPicker
                 objectName: "aiSelectedSummaryDetail"
+                app: task.app
+                symbol: "summary"
+                menuWidth: 160
                 Layout.preferredWidth: 98; implicitHeight: 28
                 font.pixelSize: 13
                 model: [qsTr("Brief"), qsTr("Standard"), qsTr("Detailed")]

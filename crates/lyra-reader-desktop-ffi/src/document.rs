@@ -406,6 +406,15 @@ fn desktop_annotation_rules() -> Result<Value, String> {
         .as_object_mut()
         .ok_or("Invalid annotation rule snapshot")?;
     object.insert(
+        "highlight_palette".into(),
+        json!(
+            lyra_reader_edit::records::legacy_highlight_palette()
+                .into_iter()
+                .map(|color| color.hex())
+                .collect::<Vec<_>>()
+        ),
+    );
+    object.insert(
         "kind_flags".into(),
         json!(annotation_kind_flags().into_iter().map(|kind| { let editable=lyra_reader_edit::kind::AnnotationKind::from_record_kind(&kind.kind).is_some_and(|k|lyra_reader_edit::text_edit::TextEditMode::Note.supports_kind(&k)); json!({"kind":kind.kind,"is_note":kind.is_note,"is_markup":kind.is_markup,"is_text_markup":kind.is_text_markup,"note_editable":editable}) }).collect::<Vec<_>>()),
     );
@@ -2951,6 +2960,12 @@ mod tests {
             .unwrap();
         let raw = fs::read(region_path(&fixture.path)).unwrap();
         assert!(
+            doc.command(json!({"op":"region_delete","id":id,"expected_history_revision":"stale"}))
+                .unwrap_err()
+                .contains("before deleting")
+        );
+        assert_eq!(fs::read(region_path(&fixture.path)).unwrap(), raw);
+        assert!(
             other
                 .command(json!({"op":"region_note","id":id,"text":"Stale window"}))
                 .unwrap_err()
@@ -4603,6 +4618,38 @@ mod tests {
         drop(source);
         assert!(!directory.exists());
     }
+    #[test]
+    fn file_colour_is_adopted_and_undone_atomically() {
+        let fixture = Fixture::new("annotated-replies.pdf");
+        let doc = fixture.open();
+        let id = "nm:parent-highlight";
+        let colour = desktop_annotation_rules().unwrap()["highlight_palette"][1].clone();
+        assert!(
+            doc.command(json!({"op":"file_adopt","id":id,"color":"broken"}))
+                .is_err()
+        );
+        let adopted = doc
+            .command(json!({"op":"file_adopt","id":id,"color":colour}))
+            .unwrap();
+        assert_eq!(adopted["annotations"][0]["color"], colour);
+        assert_eq!(adopted["annotations"][0]["fileIdentity"], id);
+        assert!(
+            doc.command(json!({"op":"file_adopt","id":id,"color":colour}))
+                .is_err()
+        );
+        let undone = doc.command(json!({"op":"marks_undo"})).unwrap();
+        assert_eq!(undone["annotations"], json!([]));
+        assert_eq!(undone["can_undo"], false);
+        let restored = doc.command(json!({"op":"marks_redo"})).unwrap();
+        assert_eq!(restored["annotations"], adopted["annotations"]);
+        doc.command(json!({"op":"marks_undo"})).unwrap();
+        doc.command(json!({"op":"file_delete","id":id})).unwrap();
+        assert!(
+            doc.command(json!({"op":"file_adopt","id":id,"color":colour}))
+                .is_err()
+        );
+    }
+
     #[test]
     fn reply_threads_keep_identity_and_staged_deletion_cascades_to_every_depth() {
         let fixture = Fixture::new("annotated-replies.pdf");

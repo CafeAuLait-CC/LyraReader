@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic as Basic
 Basic.Menu {
     id: commands
     property int rowSpacing: 2
+    property Item focusReturnItem: parent instanceof LyraToolButton ? parent : null
     property var theme: parent && parent.Window.window ? parent.Window.window.colors : null
     readonly property var ownerWindow: parent ? parent.Window.window : null
     readonly property bool hasCheckmarks: {
@@ -76,10 +77,10 @@ Basic.Menu {
         keyNavigationWraps: true
         interactive: contentHeight > height
         Keys.onPressed: function(event) {
-            if (event.key === Qt.Key_Escape && commands.parent instanceof LyraToolButton) {
+            if (event.key === Qt.Key_Escape && commands.focusReturnItem) {
                 // Only keyboard dismissal returns to the opener. Outside clicks and
                 // triggered commands may already have a new focus destination.
-                const opener = commands.parent;
+                const opener = commands.focusReturnItem;
                 event.accepted = true;
                 commands.close();
                 if (opener && opener.visible && opener.enabled && opener.Window.active)

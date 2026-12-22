@@ -416,22 +416,41 @@ Item {
                 LyraMenu {
                     id: actions
                     objectName:"aiRegionActionMenu"
-                    LyraMenuItem {text:card.showingNote ? qsTr("Show Conversation") : qsTr("Show Reading Note");enabled:card.hasNote;onTriggered:card.showingNote=!card.showingNote}
+                    theme: card.app.colors
+                    LyraMenuItem {icon.source: "qrc:/icons/note.svg"; text:card.showingNote ? qsTr("Show Conversation") : qsTr("Show Reading Note");enabled:card.hasNote;onTriggered:card.showingNote=!card.showingNote}
                     LyraMenuItem {
-                        objectName:"prepareAiRegionKnowledge"
+                        icon.source: "qrc:/icons/ai.svg"; objectName:"prepareAiRegionKnowledge"
                         text:qsTr("Finish & Make Note…")
                         enabled:!!card.attachment.completed_turn_count && !card.candidate && !!card.owner && !!card.attachment.saved && !card.running && !card.owner.pendingCommands && !card.owner.hasUnsavedReadingNotes
                         onTriggered:card.prepareFromUi(true)
                     }
-                    LyraMenuItem {objectName:"saveAiRegionNote";text:qsTr("Save to Reading Notes");enabled:!!card.attachment.image_png && !card.running && card.owner && !card.owner.pendingCommands;onTriggered:card.owner.saveAiRegionNote()}
-                    LyraMenuItem {text:qsTr("Request Details");enabled:card.previewReady;onTriggered:payload.open()}
-                    LyraMenuItem {objectName:"prepareAiRegionWithChatGpt";text:qsTr("Preview with ChatGPT plan");visible:card.chatGptAvailable && card.chatGptAccounts.connectionMode==="legacy";height:visible ? implicitHeight : 0;enabled:card.canPrepare && !card.chatGptAccounts.busy;onTriggered:card.prepareWithChatGpt()}
-                    LyraMenuItem {text:qsTr("All Reading Notes");onTriggered:card.app.openReadingNotes()}
-                    LyraMenuItem {text:qsTr("Open in AI Panel");enabled:!!card.attachment.saved && !!card.attachment.history_id;onTriggered:card.app.openSavedReadingNote(card.attachment.history_id)}
-                    LyraMenuItem {text:qsTr("Read document (optional)…");enabled:!!card.owner && !!card.owner.documentReading.choice_pending;onTriggered:card.app.openDocumentReading()}
+                    LyraMenuItem {
+                        objectName: "exportConversationNotes"
+                        text: qsTr("Export Reading Notes…")
+                        icon.source: "qrc:/icons/export.svg"
+                        enabled: card.app.regionCommands.canExportFor(card.owner)
+                        onTriggered: card.app.regionCommands.beginExportFor(card.owner)
+                    }
+                    LyraMenuItem {icon.source: "qrc:/icons/note-add.svg"; objectName:"saveAiRegionNote";text:qsTr("Save to Reading Notes");enabled:!!card.attachment.image_png && !card.running && card.owner && !card.owner.pendingCommands;onTriggered:card.owner.saveAiRegionNote()}
                     LyraMenuSeparator {}
-                    LyraMenuItem {text:qsTr("New area");enabled:!card.running && !card.attachment.loading;onTriggered:card.app.armRegion()}
-                    LyraMenuItem {text:qsTr("Clear area");enabled:!card.running && !!card.owner;onTriggered:card.owner.clearAiRegion()}
+                    LyraMenuItem {icon.source: "qrc:/icons/info.svg"; text:qsTr("Request Details");enabled:card.previewReady;onTriggered:payload.open()}
+                    LyraMenuItem {icon.source: "qrc:/icons/chat.svg"; objectName:"prepareAiRegionWithChatGpt";text:qsTr("Preview with ChatGPT plan");visible:card.chatGptAvailable && card.chatGptAccounts.connectionMode==="legacy";height:visible ? implicitHeight : 0;enabled:card.canPrepare && !card.chatGptAccounts.busy;onTriggered:card.prepareWithChatGpt()}
+                    LyraMenuItem {icon.source: "qrc:/icons/note.svg"; text:qsTr("All Reading Notes");onTriggered:card.app.openReadingNotes()}
+                    LyraMenuItem {icon.source: "qrc:/icons/sidebar.svg"; text:qsTr("Open in AI Panel");enabled:!!card.attachment.saved && !!card.attachment.history_id;onTriggered:card.app.openSavedReadingNote(card.attachment.history_id)}
+                    LyraMenuItem {icon.source: "qrc:/icons/document.svg"; text:qsTr("Read document (optional)…");enabled:!!card.owner && !!card.owner.documentReading.choice_pending;onTriggered:card.app.openDocumentReading()}
+                    LyraMenuSeparator {}
+                    LyraMenuItem {icon.source: "qrc:/icons/selection.svg"; text:qsTr("New area");enabled:!card.running && !card.attachment.loading;onTriggered:card.app.armRegion()}
+                    LyraMenuItem {icon.source: "qrc:/icons/close.svg"; text:qsTr("Clear area");enabled:!card.running && !!card.owner;onTriggered:card.owner.clearAiRegion()}
+                    LyraMenuSeparator {}
+                    LyraMenuItem {
+                        objectName: "deleteConversation"
+                        destructive: true
+                        text: qsTr("Delete Conversation…")
+                        icon.source: "qrc:/icons/delete.svg"
+                        enabled: !card.candidate && !!card.attachment.saved &&
+                            card.app.regionCommands.canRemove(card.owner, card.attachment.history_id)
+                        onTriggered: card.app.regionCommands.confirmRemoval(card.owner, card.attachment.history_id, true)
+                    }
                 }
             }
             LyraToolButton {

@@ -101,7 +101,7 @@ file(GLOB LYRA_READER_ICONS CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/icons
 list(APPEND LYRA_READER_QML_FILES qml/AiTermPopup.qml qml/AiMathBlock.qml qml/ReadingTextToolTip.qml qml/ReadingContextMenu.qml)
 list(APPEND LYRA_READER_QML_FILES qml/ExternalDocumentReload.qml qml/PDFPasswordScreen.qml qml/PageContextMenu.qml)
 list(APPEND LYRA_READER_QML_FILES qml/RealSpinBox.qml)
-list(APPEND LYRA_READER_QML_FILES qml/LyraMenu.qml qml/LyraMenuItem.qml qml/LyraMenuSeparator.qml)
+list(APPEND LYRA_READER_QML_FILES qml/LyraChoiceBox.qml qml/LyraMenu.qml qml/LyraMenuItem.qml qml/LyraMenuSeparator.qml)
 list(APPEND LYRA_READER_QML_FILES qml/PageBookmarkFlag.qml qml/TranslationChip.qml qml/TranslationTextRegion.qml qml/TranslationPlacement.js)
 list(APPEND LYRA_READER_QML_FILES qml/ReadingPointingHand.qml qml/PerformancePanel.qml)
 list(APPEND LYRA_READER_QML_FILES qml/ReadingWheelHandler.qml qml/PanelWheelHandler.qml qml/SlidingPanel.qml qml/HomeDocumentGlyph.qml qml/LyraReadingSegmentedPicker.qml qml/ReadingPrimaryButton.qml qml/ReadingTextField.qml qml/ReadingNotice.qml)

@@ -440,11 +440,16 @@ Item {
         rowSpacing: 0
         property var translationContext: null
         property var context: null
-        readonly property bool current: !!context && context.reader === app.currentReader
-                                         && context.epoch === app.currentReader.documentGeneration
+        readonly property bool current: !!context && app.commandActive && context.reader === app.currentReader
+                                         && context.epoch === app.currentReader.documentGeneration && context.revision === app.currentReader.data.document_revision
         readonly property bool onSelection: !!app.selection && (!context || (current && context.selected))
-        readonly property bool onPage: current && !onSelection
-        readonly property bool placement: onPage && app.canPasteObject
+        readonly property bool reading: current && !onSelection
+        readonly property bool onPage: reading && context.page >= 0
+        readonly property bool placement: reading && app.canPasteObject
+        readonly property bool linked: current && !!context.link && context.link.uri !== undefined
+        readonly property bool objects: !!mark || (current && app.canPasteObject && context.paste)
+        readonly property bool pageActions: onPage && app.canModifyPdf && !app.pageEditBusy
+            && !app.pendingDocumentSave && !app.currentReader.pendingCommands
         readonly property var mark: current ? context.mark : null
         parent: Overlay.overlay
         onAboutToShow: translationContext=app.translationSelectionContext
@@ -457,6 +462,9 @@ Item {
                     selection.translationContext=null;
                 }
             });
+        }
+        component Division: LyraMenuSeparator {
+            height: visible ? implicitHeight : 0
         }
         component Entry: LyraMenuItem {
             required property string symbol
@@ -492,6 +500,7 @@ Item {
             visible:!!selection.mark
             onTriggered:app.showAnnotationProperties()
         }
+        Division { visible: selection.objects }
         Entry {
             symbol: "copy"
             objectName:"copySelectionAction"
@@ -526,6 +535,7 @@ Item {
             visible: selection.onSelection
             onTriggered: { app.currentReader.setAiInput("action",2); app.showAiPanel(true); }
         }
+        Division { visible: selection.onSelection && app.canModifyPdf }
         Entry { symbol: "annotations"; text:qsTr("Highlight Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("highlight") }
         Entry { symbol: "underline"; text:qsTr("Underline Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("underline") }
         Entry { symbol: "strikeout"; text:qsTr("Strikethrough Selection"); visible:app.canModifyPdf && selection.onSelection; onTriggered:app.markSelection("strikeout") }
@@ -537,10 +547,11 @@ Item {
             enabled:visible && !app.selectionPointerPending && !app.pendingTextMarkup
             onTriggered:app.addSelectionNote()
         }
+        Division { visible: selection.onSelection && selection.linked }
         Entry {
             symbol: "link"
             text:qsTr("Open Link")
-            visible:selection.current && !!selection.context.link && selection.context.link.uri!==undefined
+            visible:selection.linked
             onTriggered:{
                 const c=selection.context;
                 app.previewController.openAt(app.currentReader,c.page,c.x,c.y,c.scene.x,c.scene.y,app.zoom);
@@ -552,12 +563,14 @@ Item {
             visible:selection.current && !!selection.context.link && !!selection.context.link.uri
             onTriggered:{app.copyingObject=null;app.session.copyText(selection.context.link.uri);}
         }
-        Entry { symbol: "note"; text:qsTr("Add Sticky Note"); visible:selection.placement; onTriggered:app.contextPlacement("stickyNote",selection.context) }
-        Entry { symbol: "free-text"; text:qsTr("Text Box"); visible:selection.placement; onTriggered:app.contextPlacement("textBox",selection.context) }
+        Division { visible: selection.reading && selection.linked }
+        Entry { symbol: "note"; text:selection.onPage ? qsTr("Add Sticky Note") : qsTr("Sticky Note Tool"); visible:selection.placement; onTriggered:app.contextPlacement("stickyNote",selection.context) }
+        Entry { symbol: "free-text"; text:selection.onPage ? qsTr("Add Text Box") : qsTr("Text Box Tool"); visible:selection.placement; onTriggered:app.contextPlacement("textBox",selection.context) }
         Entry { symbol: "pen"; text:qsTr("Pen Tool"); visible:selection.placement; onTriggered:app.contextPlacement("ink",selection.context) }
-        Entry { symbol: "back"; text:qsTr("Back"); visible:selection.onPage && app.canGoBack; onTriggered:app.goBack() }
-        Entry { symbol: "forward"; text:qsTr("Forward"); visible:selection.onPage && app.canGoForward; onTriggered:app.goForward() }
-        Entry { symbol: "search"; text:qsTr("Find…"); visible:selection.onPage; onTriggered:app.focusSearch() }
+        Division { visible: selection.placement }
+        Entry { symbol: "back"; text:qsTr("Back"); visible:selection.reading && app.canGoBack; onTriggered:app.goBack() }
+        Entry { symbol: "forward"; text:qsTr("Forward"); visible:selection.reading && app.canGoForward; onTriggered:app.goForward() }
+        Entry { symbol: "search"; text:qsTr("Find…"); visible:selection.reading; onTriggered:app.focusSearch() }
         Entry {
             symbol: "bookmark"
             objectName:"bookmarkHereAction"
@@ -565,18 +578,31 @@ Item {
             visible:selection.onPage
             onTriggered:app.currentReader.submit("bookmark_create",{page:selection.context.page,yPt:selection.context.y})
         }
-        Entry { symbol: "fit-width"; text:qsTr("Fit Width"); visible:selection.onPage; onTriggered:app.fitWidth() }
-        Entry { symbol: "fit-page"; text:qsTr("Fit Page"); visible:selection.onPage; onTriggered:app.fitPage() }
-        Entry { symbol: app.focusReadingMode ? "focus-exit" : "focus-enter"; text:app.focusReadingMode ? qsTr("Exit Focus Mode") : qsTr("Focus Mode"); visible:selection.onPage; onTriggered:app.toggleFocusReadingMode() }
+        Division { visible: selection.reading }
+        Entry { symbol: "fit-width"; text:qsTr("Fit Width"); visible:selection.reading; onTriggered:app.fitWidth() }
+        Entry { symbol: "fit-page"; text:qsTr("Fit Page"); visible:selection.reading; onTriggered:app.fitPage() }
+        Entry { symbol: app.focusReadingMode ? "focus-exit" : "focus-enter"; text:app.focusReadingMode ? qsTr("Exit Focus Mode") : qsTr("Focus Mode"); visible:selection.reading; onTriggered:app.toggleFocusReadingMode() }
+        Division { visible: selection.pageActions }
+        Entry {
+            symbol: "rotate-right"
+            objectName: "rotatePageHereClockwise"
+            text: qsTr("Rotate Page 90° Clockwise")
+            visible: selection.pageActions
+            onTriggered: app.pageOperation({Rotate:{pages:[selection.context.page],quarter_turns:1}})
+        }
+        Entry {
+            symbol: "rotate"
+            text: qsTr("Rotate Page 90° Anticlockwise")
+            visible: selection.pageActions
+            onTriggered: app.pageOperation({Rotate:{pages:[selection.context.page],quarter_turns:3}})
+        }
         Entry {
             symbol: "export"
             objectName:"extractPageHereAction"
             text:qsTr("Extract Page…")
-            visible:selection.placement
+            visible:selection.pageActions
             onTriggered:app.chooseExportAt("extract",selection.context.page)
         }
-        Entry { symbol: "rotate-right"; text:qsTr("Rotate Clockwise"); visible:selection.placement; onTriggered:app.pageOperation({Rotate:{pages:[selection.context.page],quarter_turns:1}}) }
-        Entry { symbol: "rotate"; text:qsTr("Rotate Counterclockwise"); visible:selection.placement; onTriggered:app.pageOperation({Rotate:{pages:[selection.context.page],quarter_turns:3}}) }
     }
     LyraMenu {
         id: exports

@@ -258,10 +258,11 @@ ApplicationWindow {
         onRejected:host.splitPickerOwner=null
     }
     FileDialogNavigation {id:splitFileNavigation}
-    function openSplit(mode) {
+    function openSplit(mode) { return requestSplit(mode, null); }
+    function requestSplit(mode, transfer) {
         if((mode!=="document" && mode!=="lyra") || !splitAllowed())return false;
         const plan=session.splitWindowPlan(mode);
-        const intent={mode:mode,reader:primary.currentReader,generation:primary.currentReader.documentGeneration,
+        const intent={mode:mode,transfer:transfer,reader:primary.currentReader,generation:primary.currentReader.documentGeneration,
                       originalWidth:width,plan:plan};
         splitIntent=intent;
         if(!plan.ok){splitFitDialog.open();return false;}
@@ -269,6 +270,11 @@ ApplicationWindow {
         // A Wayland compositor may reject a top-level resize. Inspect its actual
         // configure result once; never force floating or repeatedly resize it.
         splitConfigure.restart();return true;
+    }
+    function splitTransferChanged(tab) {
+        return splitOpen || passwordBlocking || !tab.reader || primary.readerIndex(tab.reader) < 0
+            || session.tabs.length < 2 || tab.reader.documentGeneration !== tab.generation
+            || tab.reader.editRevision !== tab.revision;
     }
     function finishSplitOpen(within) {
         const intent=splitIntent;
@@ -281,6 +287,25 @@ ApplicationWindow {
         const plannedFraction=intent.plan.ok ? intent.plan.primaryWidth/(intent.plan.totalWidth-splitDividerWidth) : intent.mode==="document"?.5:.65;
         const first=Math.max(minimumPrimary,Math.min(usable-360,Math.round(usable*plannedFraction)));
         if(width<minimumWindow){cancelSplitOpen(qsTr("This window is too narrow for two usable panes. Resize it and try again."));return false;}
+        if (intent.transfer) {
+            // Hold off on changing ownership until the user accepts the final geometry.
+            const tab = intent.transfer;
+            if (intent.mode !== "document" || splitTransferChanged(tab)) {
+                cancelSplitOpen(qsTr("The tab or window changed. Nothing was moved."));
+                return false;
+            }
+            const emptyPane = session.createPaneWorkspace();
+            if (!emptyPane) {
+                cancelSplitOpen(qsTr("The second reader could not be opened. Your document stays here."));
+                return false;
+            }
+            intent.provisional = true;
+            intent.phase = "moving";
+            secondarySession = emptyPane;
+            const failure = session.moveTabToNewPane(emptyPane, tab.reader, tab.generation, tab.revision);
+            if (failure) { cancelSplitOpen(failure); return false; }
+            intent.provisional = false;
+        }
         const layout=beginSplitLayout();
         splitRestoreSidebar=primary.sidebarVisible;primary.sidebarVisible=false;
         splitColumnZooms=({});splitFraction=first/usable;splitInitialFraction=splitFraction;
@@ -336,7 +361,13 @@ ApplicationWindow {
             text: qsTr("The screen or window manager cannot add space beside this document. Splitting here will fit oversized pages to their columns until you choose another zoom. You can also cancel and resize the window first.")
             wrapMode: Text.WordWrap;color:host.colors.textPrimary
         }
-        onAccepted: host.finishSplitOpen(true)
+        onAccepted: {
+            const intent = host.splitIntent;
+            if (intent && intent.transfer) {
+                // Transfer guards reject a visible modal dialog, including this one.
+                Qt.callLater(function() { if (host.splitIntent === intent) host.finishSplitOpen(true); });
+            } else host.finishSplitOpen(true);
+        }
         onRejected: host.cancelSplitOpen("")
     }
     function swapSplitPanes() {if(splitMode==="document")splitSwapped=!splitSwapped;}

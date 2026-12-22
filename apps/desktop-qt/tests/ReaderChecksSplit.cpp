@@ -212,6 +212,104 @@ void ReaderChecks::documentSplitKeepsReadersNavigationAndCommandsIndependent() {
     QVERIFY(report.second.contains("secondary_epochs"));
 }
 
+void ReaderChecks::tabMenuMovesAnExistingReaderAfterSplitConfirmation() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const auto open=[&](WorkspaceController *session, const QString &name) {
+        const auto path=dir.filePath(name+".pdf");
+        QVERIFY(QFile::copy(root+"/tests/fixtures/multipage.pdf",path));
+        QFile fixture(path);
+        QVERIFY(fixture.open(QIODevice::Append));
+        QVERIFY(fixture.write("%"+name.toUtf8()+"\n")>0);
+        fixture.close();
+        session->openFile(QUrl::fromLocalFile(path));
+        QTRY_VERIFY(session->activeReader()->pageCount()==3 && !session->activeReader()->pendingCommands());
+    };
+    ReaderWindowFactory factory;
+    QPointer<QQuickWindow> window(factory.createWindow());
+    QVERIFY(window);
+    window->resize(1210,800);
+    auto *primary=readerSurfaceForTest(window);
+    auto *first=paneSession(primary);
+    open(first,"Parked A");
+    auto *parkedA=first->activeReader();
+    open(first,"Left");
+    auto *a=first->activeReader();
+    QVERIFY(settleReaderViewport(window));
+    const auto parkedDocument=parkedA->documentHandle();
+    auto *menu=window->findChild<QObject *>("tabContextMenu");
+    auto *split=window->findChild<QQuickItem *>("tabSplitCommand");
+    QVERIFY(menu && split);
+    const auto request=[&](bool keyboard) {
+        window->requestActivate();
+        QTRY_COMPARE(QGuiApplication::focusWindow(),window);
+        QTest::mouseMove(window,QPoint(window->width()-8,window->height()-8),20);
+        const auto *active=first->activeReader();
+        const int index=first->tabs().first().toMap().value("reader").value<ReaderController *>()==parkedA ? 0 : 1;
+        auto *tab=visualItem(window->contentItem(),QString("tabSurface%1").arg(index));QVERIFY(tab);
+        tab->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window,Qt::Key_Menu);
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(split->property("text").toString(),QString("Move to New Split View"));
+        QCOMPARE(first->activeReader(),active);
+        QTRY_VERIFY(split->isVisible() && split->isEnabled() && split->width()>0);
+        if(keyboard) {
+            QTest::keyClick(window,Qt::Key_Down);
+            QTest::keyClick(window,Qt::Key_Down);
+            QTRY_VERIFY(split->property("highlighted").toBool());
+            QTest::keyClick(window,Qt::Key_Return);
+        } else {
+            // Popup.opened can precede the first layout of the item view.
+            QSignalSpy frames(window,&QQuickWindow::frameSwapped);
+            window->update();
+            QTRY_VERIFY(!frames.isEmpty());
+            const auto point=split->mapToScene(split->boundingRect().center()).toPoint();
+            QVERIFY(QRect(QPoint(),window->size()).contains(point));
+            QTest::mouseMove(window,point-QPoint(18,0),20);
+            QTest::mouseMove(window,point,20);
+            QTRY_VERIFY(split->property("hovered").toBool());
+            QTRY_VERIFY(split->property("highlighted").toBool());
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,point);
+        }
+        QTRY_VERIFY(!menu->property("visible").toBool());
+    };
+    request(false);
+    if(QTest::currentTestFailed())return;
+    QTRY_VERIFY(window->property("splitIntent").value<QJSValue>().isObject());
+    QVERIFY(QMetaObject::invokeMethod(window,"cancelSplitOpen",Q_ARG(QVariant,QString())));
+    auto *dialog=window->findChild<QObject *>("splitCurrentWindowDialog");
+    if(dialog && dialog->property("visible").toBool())QVERIFY(QMetaObject::invokeMethod(dialog,"reject"));
+    QCOMPARE(first->activeReader(),a);
+    QCOMPARE(first->tabs().size(),2);
+    QVERIFY(!secondarySurface(window));
+    QVERIFY(settleReaderViewport(window));
+    request(true);
+    if(QTest::currentTestFailed())return;
+    QVERIFY2(currentWindowSplit(window,"document",true),qPrintable(primary->property("operationStatus").toString()));
+    auto *second=paneSession(secondarySurface(window));QVERIFY(second);
+    QCOMPARE(first->tabs().size(),1);
+    QCOMPARE(second->tabs().size(),1);
+    QCOMPARE(first->activeReader(),a);
+    QCOMPARE(second->activeReader(),parkedA);
+    QCOMPARE(parkedA->documentHandle(),parkedDocument);
+    QTRY_VERIFY(!parkedA->pendingCommands() && !a->pendingCommands());
+    QVERIFY(settleReaderViewport(window));
+    QVERIFY(QMetaObject::invokeMethod(window,"unsplit"));
+    QTRY_COMPARE(first->tabs().size(),2);
+    QVERIFY(!secondarySurface(window));
+    first->selectTab(first->tabs().first().toMap().value("reader").value<ReaderController *>()==parkedA ? 0 : 1);
+    QTRY_COMPARE(first->activeReader(),parkedA);
+    QVERIFY(settleReaderViewport(window));
+    request(false);
+    if(QTest::currentTestFailed())return;
+    QVERIFY2(currentWindowSplit(window,"document",true),qPrintable(primary->property("operationStatus").toString()));
+    QCOMPARE(first->activeReader(),a);
+    auto *moved=paneSession(secondarySurface(window));QVERIFY(moved);
+    QCOMPARE(moved->activeReader(),parkedA);
+    QCOMPARE(parkedA->documentHandle(),parkedDocument);
+    QVERIFY(window->close());
+}
+
 void ReaderChecks::linkedTabsUnsplitWithoutClosingReaders() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());

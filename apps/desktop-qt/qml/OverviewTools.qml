@@ -8,12 +8,14 @@ Item {
     required property var app
     readonly property bool menuOpen: more.visible
     readonly property int count: app.selectedPages.length
-    readonly property bool editable: app.canModifyPdf && !app.pageEditBusy && !app.currentReader.pendingCommands
+    readonly property bool editable: app.canModifyPdf && !app.pendingDocumentSave && !app.pageEditBusy && !app.currentReader.pendingCommands
     readonly property bool targeted: editable && count > 0
     onVisibleChanged: if (!visible) more.close()
     Connections {
         target: tools.app
         function onCurrentReaderChanged() { more.close(); }
+        function onSelectedPagesChanged() { if (more.visible) more.close(); }
+        function onCommandActiveChanged() { if (!tools.app.commandActive) more.close(); }
     }
     component Tool: LyraToolButton { theme: tools.app.colors }
     RowLayout {
@@ -87,6 +89,14 @@ Item {
         theme: tools.app.colors
         parent: moreButton
         LyraMenuItem {
+            objectName: "overviewResetRotation"
+            text: qsTr("Reset Rotation")
+            icon.source: "qrc:/icons/undo.svg"
+            enabled: tools.targeted
+            onTriggered: tools.app.pageOperation({ResetRotation:{pages:tools.app.selectedPages}})
+        }
+        LyraMenuSeparator {}
+        LyraMenuItem {
             text: qsTr("Insert Blank Page Before")
             icon.source: "qrc:/icons/plus.svg"
             enabled: tools.targeted
@@ -99,7 +109,7 @@ Item {
             onTriggered: tools.app.pageOperation({InsertBlank:{index:Math.max.apply(null, tools.app.selectedPages) + 1}})
         }
         LyraMenuItem {
-            text: qsTr("Merge PDFs…")
+            text: qsTr("Append Pages from PDFs…")
             icon.source: "qrc:/icons/pages.svg"
             enabled: tools.editable && !tools.app.currentReader.hasEditDrafts
             onTriggered: tools.app.showMergeDialog()
@@ -109,6 +119,25 @@ Item {
             icon.source: "qrc:/icons/pages.svg"
             enabled: tools.editable && !tools.app.currentReader.hasEditDrafts
             onTriggered: tools.app.showSplitDialog()
+        }
+        LyraMenuSeparator {}
+        LyraMenuItem {
+            text: qsTr("Undo Page Change")
+            icon.source: "qrc:/icons/undo.svg"
+            enabled: tools.editable && !tools.app.markState.can_undo && !!tools.app.markState.can_page_undo
+            onTriggered: tools.app.undo()
+        }
+        LyraMenuItem {
+            text: qsTr("Redo Page Change")
+            icon.source: "qrc:/icons/redo.svg"
+            enabled: tools.editable && !tools.app.markState.can_redo && !!tools.app.markState.can_page_redo
+            onTriggered: tools.app.redo()
+        }
+        LyraMenuItem {
+            text: qsTr("Discard Page Changes…")
+            icon.source: "qrc:/icons/delete.svg"
+            enabled: tools.editable && tools.app.pageEditsPending
+            onTriggered: tools.app.confirmDiscardPages()
         }
         LyraMenuSeparator {}
         LyraMenuItem {
@@ -125,28 +154,10 @@ Item {
         }
         LyraMenuSeparator {}
         LyraMenuItem {
-            text: qsTr("Undo Page Change")
-            icon.source: "qrc:/icons/undo.svg"
-            enabled: tools.editable && !tools.app.markState.can_undo && !!tools.app.markState.can_page_undo
-            onTriggered: tools.app.undo()
-        }
-        LyraMenuItem {
-            text: qsTr("Redo Page Change")
-            icon.source: "qrc:/icons/redo.svg"
-            enabled: tools.editable && !tools.app.markState.can_redo && !!tools.app.markState.can_page_redo
-            onTriggered: tools.app.redo()
-        }
-        LyraMenuItem {
             text: qsTr("Apply to Original…")
             icon.source: "qrc:/icons/export.svg"
             enabled: tools.editable && !tools.app.originalReadOnly && tools.app.pageEditsPending
             onTriggered: tools.app.confirmReplace("pages")
-        }
-        LyraMenuItem {
-            text: qsTr("Discard Page Changes…")
-            icon.source: "qrc:/icons/delete.svg"
-            enabled: tools.editable && tools.app.pageEditsPending
-            onTriggered: tools.app.confirmDiscardPages()
         }
     }
 }

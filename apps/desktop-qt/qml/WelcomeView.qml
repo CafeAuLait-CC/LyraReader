@@ -59,6 +59,7 @@ Item {
         property string identity
         LyraMenuItem {
             objectName: "recentFileLocation"
+            icon.source: "qrc:/icons/folder.svg"
             text: qsTr("Show in File Manager")
             onTriggered: {
                 welcome.fileNotice = "";
@@ -68,6 +69,7 @@ Item {
         LyraMenuSeparator {}
         LyraMenuItem {
             objectName: "removeRecentAction"
+            icon.source: "qrc:/icons/minus.svg"
             text: qsTr("Remove from Recents")
             onTriggered: if (!app.session.removeRecentDocument(recentMenu.file,recentMenu.identity))
                 welcome.fileNotice = qsTr("The recent document changed or could not be removed.")
@@ -238,6 +240,7 @@ Item {
             required property string coverKey
             required property string documentId
             function openContext(position) {
+                recentMenu.focusReturnItem=card;
                 recentMenu.file=fileUrl;
                 recentMenu.identity=documentId;
                 const p=mapToItem(recentMenu.parent,position.x,position.y);
@@ -261,7 +264,10 @@ Item {
             Keys.onUpPressed: welcome.focusCard(index-cards.columns)
             Keys.onDownPressed: welcome.focusCard(index+cards.columns)
             Keys.onPressed: function(event) {
-                if(event.key===Qt.Key_Home) { welcome.focusCard(0); event.accepted=true; }
+                if (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier)) {
+                    openContext(Qt.point(width/2,height/2)); event.accepted=true;
+                }
+                else if(event.key===Qt.Key_Home) { welcome.focusCard(0); event.accepted=true; }
                 else if(event.key===Qt.Key_End) { welcome.focusCard(history.count-1); event.accepted=true; }
                 else event.accepted=false;
             }

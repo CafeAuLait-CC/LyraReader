@@ -29,7 +29,24 @@ Pane {
     property var exportContext:null
     property var exportReader:null
     property var exportId:0
-    readonly property bool canExport:owner && !owner.pendingCommands && !owner.hasUnsavedReadingNotes && !exportId && !history.error && (history.entries || []).some(e=>e.has_answer)
+    readonly property bool canExport: canExportFor(owner)
+    function canExportFor(reader) {
+        return !!reader && reader === app.currentReader && !reader.loading && !reader.pendingCommands
+            && !reader.hasUnsavedReadingNotes && !exportId && !reader.regionHistory.error
+            && (reader.regionHistory.entries || []).some(e => e.has_answer);
+    }
+    function canRemove(reader, id) {
+        return !!reader && reader === app.currentReader && !!id && !reader.loading
+            && !reader.pendingCommands && !reader.hasUnsavedReadingNotes && !reader.aiState.running
+            && !reader.regionHistory.error && !reader.regionHistory.writes_blocked
+            && (reader.regionHistory.entries || []).some(e => e.id === id);
+    }
+    function confirmRemoval(reader, id, fromCard) {
+        if (!canRemove(reader, id)) return;
+        remove.target = {reader:reader, id:id, fromCard:fromCard,
+            generation:reader.documentGeneration, revision:reader.regionHistory.revision};
+        remove.open();
+    }
     readonly property bool canSelectArea: !!owner && !owner.loading && !owner.hasUnsavedReadingNotes &&
         !owner.pendingCommands && !owner.aiState.running
     readonly property bool emptyHistory: !detail && !readId && !listLoadId && !list.count &&
@@ -55,7 +72,7 @@ Pane {
     onActiveChanged:if(active)activate();else deactivate()
     Connections {
         target:notes.app
-        function onCurrentReaderChanged(){notes.close();if(notes.exportReader!==notes.app.currentReader)notes.clearExportPresentation();}
+        function onCurrentReaderChanged(){remove.close();exportFile.close();notes.exportContext=null;notes.close();if(notes.exportReader!==notes.app.currentReader)notes.clearExportPresentation();}
     }
     Keys.onShortcutOverride:function(event){if(event.key===Qt.Key_Escape)event.accepted=true;}
     Keys.onEscapePressed:function(event){close();event.accepted=true;}
@@ -116,13 +133,16 @@ Pane {
     }
     function clearExportPresentation(){exportReader=null;exportId=0;}
     function beginExport() {
-        if(!canExport)return;
-        exportContext={reader:owner,generation:owner.documentGeneration,revision:history.revision};
+        beginExportFor(owner);
+    }
+    function beginExportFor(reader) {
+        if (!canExportFor(reader)) return;
+        exportContext={reader:reader,generation:reader.documentGeneration,revision:reader.regionHistory.revision};
         exportFile.open();
     }
     function exportTo(url) {
         const context=exportContext;exportContext=null;
-        if(!context || !context.reader || context.reader!==owner || owner!==app.currentReader || context.generation!==owner.documentGeneration || owner.hasUnsavedReadingNotes) {
+        if(!context || !context.reader || context.reader!==app.currentReader || context.generation!==context.reader.documentGeneration || context.reader.hasUnsavedReadingNotes) {
             app.operationStatus=qsTr("The document or reading-note draft changed. Choose the export again.");return;
         }
         exportReader=context.reader;app.operationStatus=qsTr("Exporting saved reading notes…");
@@ -364,7 +384,7 @@ Pane {
                 Button {objectName:"saveRegionKnowledgeNote";text:qsTr("Save knowledge note");enabled:notes.owner && !!notes.owner.regionNoteDraft.id && !notes.owner.pendingCommands && !notes.history.writes_blocked;onClicked:notes.owner.saveRegionNoteDraft()}
                 Label {visible:notes.owner && notes.owner.regionNoteDraft.id===notes.selectedId;text:qsTr("Unsaved reading note. Save or discard it before closing this document.");Layout.fillWidth:true;wrapMode:Text.Wrap;color:notes.app.colors.warningFg}
                 Button {objectName:"discardRegionNoteDraft";text:qsTr("Discard note draft");visible:notes.owner && notes.owner.regionNoteDraft.id===notes.selectedId;enabled:notes.owner && !notes.owner.pendingCommands;onClicked:{notes.owner.discardRegionNoteDraft();noteText.text=notes.detail.knowledgeNote || "";}}
-                Button {objectName:"deleteRegionKnowledgeNote";text:qsTr("Delete saved region…");enabled:notes.owner && !notes.owner.hasUnsavedReadingNotes && !notes.owner.pendingCommands && !notes.history.writes_blocked && !notes.history.error;onClicked:remove.open()}
+                Button {objectName:"deleteRegionKnowledgeNote";text:qsTr("Delete saved region…");enabled:notes.canRemove(notes.owner,notes.selectedId);onClicked:notes.confirmRemoval(notes.owner,notes.selectedId,false)}
             }
         }
         Button {objectName:"continueRegionConversation";visible:!!notes.detail;Layout.fillWidth:true;text:qsTr("Continue conversation");enabled:notes.detail && !!notes.detail.can_reopen && notes.owner && !notes.owner.pendingCommands && !notes.owner.hasUnsavedReadingNotes && !notes.history.writes_blocked;onClicked:notes.continueConversation()}
@@ -377,14 +397,26 @@ Pane {
         onRejected:notes.exportContext=null
     }
     Dialog {
-        id:remove;objectName:"deleteRegionNoteConfirmation";title:qsTr("Delete saved region?");modal:true
+        id:remove;objectName:"deleteRegionNoteConfirmation";title:target && target.fromCard ? qsTr("Delete this conversation?") : qsTr("Delete saved region?");modal:true
         parent:Overlay.overlay;x:(notes.app.width-width)/2;y:(notes.app.height-height)/2
         standardButtons:Dialog.Cancel|Dialog.Ok
+        onOpened: {
+            standardButton(Dialog.Ok).text = target && target.fromCard ? qsTr("Delete Conversation") : qsTr("Delete");
+            standardButton(Dialog.Cancel).forceActiveFocus(Qt.PopupFocusReason);
+        }
         Label {text:qsTr("This removes the local capture, conversation and knowledge note. The PDF is unchanged.");width:Math.min(320,notes.app.width-64);wrapMode:Text.Wrap}
-        property var targetOwner:null
-        property string targetId:""
-        onAboutToShow:{targetOwner=notes.owner;targetId=notes.selectedId;}
-        onAccepted:if(targetOwner && targetOwner===notes.owner && targetOwner===notes.app.currentReader && targetId===notes.selectedId && !targetOwner.pendingCommands)targetOwner.submit("region_delete",{id:targetId})
-        onClosed:{targetOwner=null;targetId="";}
+        property var target: null
+        onAccepted: {
+            const t = target;
+            if (!t || !notes.canRemove(t.reader, t.id) || t.generation !== t.reader.documentGeneration
+                    || t.revision !== t.reader.regionHistory.revision
+                    || (t.fromCard ? !notes.app.regionPaper.opened || t.reader.aiRegion.history_id !== t.id
+                                   : t.reader !== notes.owner || t.id !== notes.selectedId)) {
+                notes.app.operationStatus = qsTr("The conversation changed. Review it again before deleting.");
+                return;
+            }
+            t.reader.submit("region_delete", {id:t.id, expected_history_revision:t.revision});
+        }
+        onClosed: target = null
     }
 }

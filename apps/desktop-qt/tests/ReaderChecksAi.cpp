@@ -1078,6 +1078,22 @@ void ReaderChecks::summaryTaskMatchesReferenceOrderAndScopeCaches() {
         QTRY_VERIFY((scope=visualItem(task,"aiSummaryScope")));QTRY_VERIFY((detail=visualItem(task,"aiSelectedSummaryDetail")));QTRY_VERIFY((allPages=visualItem(task,"aiSummaryAllPages")));
         QVERIFY(scope->mapRectToScene(scope->boundingRect()).top()<allPages->mapRectToScene(allPages->boundingRect()).top());
         QVERIFY(allPages->mapRectToScene(allPages->boundingRect()).top()<detail->mapRectToScene(detail->boundingRect()).top());QCOMPARE(detail->width(),qreal(98));
+        const int savedDetail=detail->property("currentIndex").toInt();
+        QVERIFY(savedDetail>=0);
+        window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);
+        detail->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window,Qt::Key_Space);
+        QTRY_VERIFY(task->property("popupVisible").toBool());
+        QQuickItem *choice=nullptr;
+        QTRY_VERIFY((choice=visualItem(window->contentItem(),QString("aiSelectedSummaryDetailChoice%1").arg(savedDetail))));
+        QTRY_VERIFY(choice->property("checked").toBool());
+        QTest::keyClick(window,savedDetail ? Qt::Key_Up : Qt::Key_Down);
+        QTRY_VERIFY(detail->property("highlightedIndex").toInt()!=savedDetail);
+        QVERIFY(choice->property("checked").toBool());
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTRY_VERIFY(!task->property("popupVisible").toBool());
+        QCOMPARE(detail->property("currentIndex").toInt(),savedDetail);
+        QCOMPARE(server.requests.size(),0);
         const auto sendReviewed=[&](int count) {
             QQuickItem *primary=nullptr;QTRY_VERIFY((primary=visualItem(window->contentItem(),"prepareAiRequest")) && primary->property("enabled").toBool());
             window->requestActivate();QTRY_COMPARE(QGuiApplication::focusWindow(),window);primary->forceActiveFocus(Qt::TabFocusReason);QTRY_VERIFY(primary->hasActiveFocus());QTest::keyClick(window,Qt::Key_Space);

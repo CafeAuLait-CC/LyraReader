@@ -75,7 +75,32 @@ void ReaderChecks::wordSelectionAndCursorRespectMargins() {
     QTRY_VERIFY(menu->property("visible").toBool());
     QTRY_VERIFY(bookmark->isVisible());
     QVERIFY(!copy->isVisible());
+    auto *rotate = window->findChild<QQuickItem *>("rotatePageHereClockwise");
+    auto *extract = window->findChild<QQuickItem *>("extractPageHereAction");
+    QVERIFY(rotate && extract);
+    QTRY_VERIFY(rotate->isVisible() && extract->isVisible() && rotate->y() < extract->y());
+    if (qEnvironmentVariableIsSet("LYRA_READER_QT_UI_CAPTURE")) {
+        QTest::qWait(80);
+        QVERIFY(window->grabWindow().save(qEnvironmentVariable("LYRA_READER_QT_UI_CAPTURE")+"/paper-menu.png"));
+    }
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    QTRY_VERIFY(pointer->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_F10, Qt::ShiftModifier);
+    QTRY_VERIFY(menu->property("visible").toBool());
+    QTRY_VERIFY(copy->isVisible());
+    QVERIFY(!rotate->isVisible());
     QVERIFY(QMetaObject::invokeMethod(menu,"close"));
+    QTRY_VERIFY(!menu->property("visible").toBool());
+    auto *canvas=visualItem(window->contentItem(),"documentCanvas");
+    QVERIFY(canvas);
+    const auto gutter=canvas->mapToScene(QPointF(2,canvas->height()/2)).toPoint();
+    QVERIFY(gutter.x()<sheet->mapToScene(QPointF()).x());
+    QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,gutter);
+    QTRY_VERIFY(menu->property("visible").toBool());
+    QVERIFY(!bookmark->isVisible() && !rotate->isVisible() && !extract->isVisible());
+    QTRY_COMPARE(menu->property("currentIndex").toInt() >= 0, true);
+    QTest::keyClick(window,Qt::Key_Escape);
     QTRY_VERIFY(!menu->property("visible").toBool());
     QCOMPARE(selection(),expected);
     const auto range=selection();

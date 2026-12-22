@@ -533,6 +533,13 @@ impl DesktopDocument {
         let mut next = store.history.clone();
         let id = field(r, "id")?.to_owned();
         if op == "region_delete" {
+            if r.get("expected_history_revision").is_some()
+                && field(r, "expected_history_revision")? != store.revision()
+            {
+                return Err(
+                    "Saved regions changed. Review the conversation before deleting it.".into(),
+                );
+            }
             next.remove(&id)?;
         } else {
             let mut entry = if op == "region_create" {

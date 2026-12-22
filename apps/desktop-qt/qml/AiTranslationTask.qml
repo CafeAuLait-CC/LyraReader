@@ -356,12 +356,12 @@ Item {
         id: more
         focus: true
 
-        LyraMenuItem { objectName: "openAiTranslationHistory"; text: qsTr("Translation history…"); enabled: !translationTask.panel.running && !translationTask.owner.pendingCommands; onTriggered: translationTask.panel.openTranslationHistory() }
-        LyraMenuItem { text: qsTr("Translate in place…"); enabled: !translationTask.panel.running; onTriggered: { const reader = translationTask.owner; reader.setAiInput("translationScope", "selection"); reader.setAiInput("inplace", true); } }
-        LyraMenuItem { text: qsTr("Copy latest translation"); enabled: !!translationTask.panel.result.output; onTriggered: if (app.session) app.session.copyText(translationTask.panel.pairedTranslation.length ? translationTask.panel.pairedTranslation.map(block => block.translation).join("\n\n") : translationTask.panel.result.output) }
-        LyraMenuItem { text: qsTr("Request payload…"); enabled: !!translationTask.panel.plan; onTriggered: translationTask.panel.inspectPayload() }
-        LyraMenuItem { text: qsTr("Document Reading…"); enabled: !translationTask.owner.snapshotReadOnly; onTriggered: app.openDocumentReading() }
-        LyraMenuItem { text: qsTr("Local audit trail…"); onTriggered: app.showAuditTrail() }
+        LyraMenuItem { objectName: "openAiTranslationHistory"; text: qsTr("Translation history…"); icon.source: "qrc:/icons/history.svg"; enabled: !translationTask.panel.running && !translationTask.owner.pendingCommands; onTriggered: translationTask.panel.openTranslationHistory() }
+        LyraMenuItem { text: qsTr("Translate in place…"); icon.source: "qrc:/icons/translation.svg"; enabled: !translationTask.panel.running; onTriggered: { const reader = translationTask.owner; reader.setAiInput("translationScope", "selection"); reader.setAiInput("inplace", true); } }
+        LyraMenuItem { text: qsTr("Copy latest translation"); icon.source: "qrc:/icons/copy.svg"; enabled: !!translationTask.panel.result.output; onTriggered: if (app.session) app.session.copyText(translationTask.panel.pairedTranslation.length ? translationTask.panel.pairedTranslation.map(block => block.translation).join("\n\n") : translationTask.panel.result.output) }
+        LyraMenuItem { text: qsTr("Request payload…"); icon.source: "qrc:/icons/info.svg"; enabled: !!translationTask.panel.plan; onTriggered: translationTask.panel.inspectPayload() }
+        LyraMenuItem { text: qsTr("Document Reading…"); icon.source: "qrc:/icons/glasses.svg"; enabled: !translationTask.owner.snapshotReadOnly; onTriggered: app.openDocumentReading() }
+        LyraMenuItem { text: qsTr("Local audit trail…"); icon.source: "qrc:/icons/history.svg"; onTriggered: app.showAuditTrail() }
     }
     AiTermPopup {id: termPopup; app: translationTask.app; task: translationTask}
 }
