@@ -39,6 +39,7 @@ runs:
         version: ${{ inputs.version }}
         arch: linux_gcc_64
         modules: qtshadertools
+        install-deps: 'false'
         cache: 'true'
     - name: Verify SDK version
       shell: bash

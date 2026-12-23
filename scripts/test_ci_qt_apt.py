@@ -25,7 +25,7 @@ class QtAptChecks(unittest.TestCase):
         self.calls = []
         self.name = "fonts_1%3a2+test_all.deb"
         self.payload = b"font"
-        self.fail = set()
+        self.failures = set()
         self.downloads = []
 
     def run_command(self, command, **kwargs):
@@ -40,7 +40,7 @@ class QtAptChecks(unittest.TestCase):
             self.assertIn("timeout", command)
         else:
             self.assertNotIn("timeout", command)
-        if (mirror, step) in self.fail:
+        if (mirror, step) in self.failures:
             raise subprocess.CalledProcessError(124, command)
         if step == "--print-uris":
             digest = hashlib.sha256(self.payload).hexdigest()
@@ -54,6 +54,14 @@ class QtAptChecks(unittest.TestCase):
                 archive.write_bytes(self.payload)
             self.assertEqual(archive.read_bytes(), self.payload)
         return subprocess.CompletedProcess(command, 0)
+
+    def test_sdk_installer_cannot_bypass_the_shared_download_policy(self):
+        root = Path(__file__).resolve().parents[1]
+        action = (root / ".github/actions/setup-linux-qt/action.yml").read_text()
+        sdk = action.split("uses: jurplel/install-qt-action@", 1)[1].split("\n    - ", 1)[0]
+        self.assertIn("install-deps: 'false'", sdk)
+        self.assertIn("fonts-noto-cjk", ci.RUNTIME)
+        self.assertIn("libxcb-cursor0", ci.RUNTIME)
 
     def test_cold_builder_seeds_runtime_and_bad_cache_is_refetched(self):
         ci.prepare(self.root)
@@ -74,21 +82,21 @@ class QtAptChecks(unittest.TestCase):
         self.assertEqual(len(set(self.output.read_text().splitlines())), 2)
 
     def test_failed_index_selects_the_other_mirror(self):
-        self.fail.add((0, "update"))
+        self.failures.add((0, "update"))
         ci.prepare(self.root)
         ci.install(self.root, False)
         self.assertEqual(self.calls[:2], [(0, "update"), (1, "update")])
         self.assertEqual(self.calls[-1], (1, "--no-download"))
 
     def test_slow_download_refreshes_index_before_retry(self):
-        self.fail.add((0, "--download-only"))
+        self.failures.add((0, "--download-only"))
         ci.prepare(self.root)
         ci.install(self.root, False)
         self.assertEqual(self.calls[-4:], [(1, "update"), (1, "--print-uris"),
                                           (1, "--download-only"), (1, "--no-download")])
 
     def test_both_downloads_failed_never_runs_installer(self):
-        self.fail.update({(0, "--download-only"), (1, "--download-only")})
+        self.failures.update({(0, "--download-only"), (1, "--download-only")})
         ci.prepare(self.root)
         with self.assertRaises(subprocess.CalledProcessError):
             ci.install(self.root, True)
@@ -96,7 +104,7 @@ class QtAptChecks(unittest.TestCase):
         self.assertFalse((self.root / "packages").exists())
 
     def test_install_failure_propagates_without_retrying_dpkg(self):
-        self.fail.add((0, "--no-download"))
+        self.failures.add((0, "--no-download"))
         ci.prepare(self.root)
         with self.assertRaises(subprocess.CalledProcessError):
             ci.install(self.root, False)
