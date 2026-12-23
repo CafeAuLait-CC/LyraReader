@@ -4,15 +4,28 @@
 #include <cmath>
 
 namespace {
-QCache<QString,QImage> &images() {static QCache<QString,QImage> cache(RasterCache::maximumKiB);return cache;}
+QCache<QString,RasterCache::CachedRaster> &images() {static QCache<QString,RasterCache::CachedRaster> cache(RasterCache::maximumKiB);return cache;}
 QCache<QString,ResidentImage> &backdrops() {static QCache<QString,ResidentImage> cache(RasterCache::maximumBackdropKiB);return cache;}
 }
-QImage RasterCache::get(const QString &key) {auto *image=images().object(key);return image ? *image : QImage{};}
+QImage RasterCache::get(const QString &key) {auto *image=images().object(key);return image ? image->image : QImage{};}
 bool RasterCache::contains(const QString &key) {return images().contains(key);}
-void RasterCache::put(const QString &key,const QImage &image) {images().insert(key,new QImage(image),int((image.sizeInBytes()+1023)/1024));}
-void RasterCache::clearPrefix(const QString &prefix) {
-    for(const auto &key:images().keys())if(key.startsWith(prefix))images().remove(key);
+void RasterCache::put(const QString &key,const QImage &image,int thumbnailPage,double scale) {
+    images().insert(key,new CachedRaster{image,thumbnailPage,scale},int((image.sizeInBytes()+1023)/1024));
+}
+void RasterCache::remove(const QString &key) { images().remove(key); }
+QList<RasterCache::CachedRaster> RasterCache::clearPrefix(const QString &prefix,bool collectThumbnails) {
+    // Detach all old keys before re-insertion: a permutation can contain cycles.
+    QList<CachedRaster> retained;
+    for(const auto &key:images().keys()) {
+        if(!key.startsWith(prefix))continue;
+        if(collectThumbnails) {
+            const auto *entry=images().object(key);
+            if(entry && entry->thumbnailPage>=0)retained.append(*entry);
+        }
+        images().remove(key);
+    }
     for(const auto &key:backdrops().keys())if(key.startsWith(prefix))backdrops().remove(key);
+    return retained;
 }
 int RasterCache::costKiB() {return images().totalCost();}
 int RasterCache::budgetMiB() {return images().maxCost()/1024;}

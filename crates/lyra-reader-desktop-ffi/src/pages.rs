@@ -66,6 +66,7 @@ impl StagedPageOperation {
 
 #[derive(Default)]
 pub struct PageEdits {
+    thumbnails: lyra_reader_render::thumbnail::ThumbnailHistory,
     pub(super) directory: Option<Arc<SessionDirectory>>,
     control: Option<Arc<SessionControl>>,
     pub(super) original: Option<Marks>,
@@ -79,7 +80,46 @@ struct PageView {
     selection: Vec<u32>,
     warning: Option<String>,
 }
+struct ThumbnailStage<'a> {
+    destinations: &'a [Option<u32>],
+    rotated: &'a [u32],
+    changed: &'a [u32],
+}
+
 impl PageEdits {
+    fn thumbnail_transfer(
+        &mut self,
+        current: &LyraReaderDocument,
+        next: &LyraReaderDocument,
+        stage: Option<ThumbnailStage<'_>>,
+    ) -> Option<Value> {
+        let from = current.content_sha256();
+        let to = next.content_sha256();
+        let map = match stage {
+            Some(ThumbnailStage {
+                destinations,
+                rotated,
+                changed,
+            }) => {
+                if destinations.len() != current.page_count() as usize {
+                    return None;
+                }
+                self.thumbnails.remember(
+                    &from,
+                    &to,
+                    destinations,
+                    next.page_count(),
+                    rotated,
+                    changed,
+                )?
+            }
+            None => self.thumbnails.between(&from, &to)?,
+        };
+        Some(
+            json!({"from":from, "to":to, "destinations":map.destinations, "preview_only":map.preview_only}),
+        )
+    }
+
     pub(super) fn quit_state(&self) -> Result<Option<DocumentTransactionStateRecord>, String> {
         self.control
             .as_ref()
@@ -288,6 +328,7 @@ impl PageEdits {
         self.directory = None;
         self.original = None;
         self.view = None;
+        self.thumbnails = Default::default();
         Ok(())
     }
     pub(super) fn control(&self) -> Result<Arc<SessionControl>, String> {
@@ -429,6 +470,7 @@ impl DesktopDocument {
             .lock()
             .map_err(|_| "Annotation state is unavailable")?;
         let mut report = Value::Null;
+        let mut thumbnails = None;
         // Capture completed translation bytes before a successful save retires the session.
         // Cache failures are reported after PDF publication, never disguised as PDF failure.
         let translation_directory = edits.directory.clone();
@@ -466,7 +508,20 @@ impl DesktopDocument {
             }
             "content_stage" => {
                 let staged = self.stage_content(r, &mut edits, &current, &mut marks)?;
+                let destinations: Vec<_> = (0..current.page_count()).map(Some).collect();
+                if let Some(changed) = &staged.thumbnail_changes {
+                    thumbnails = edits.thumbnail_transfer(
+                        &current,
+                        &staged.document,
+                        Some(ThumbnailStage {
+                            destinations: &destinations,
+                            rotated: &[],
+                            changed,
+                        }),
+                    );
+                }
                 report = staged.report;
+                report["page_map"] = json!(destinations);
                 (staged.document, staged.marks)
             }
             "page_stage" => {
@@ -490,12 +545,21 @@ impl DesktopDocument {
                 let input = edits.input(&marks, r, current.page_count())?;
                 let before = control.handle.snapshot().map_err(|e| e.to_string())?;
                 let operation = request.resolve(&before)?;
+                let rotations = match &operation {
+                    PageOperationRecord::Rotate { pages, .. }
+                    | PageOperationRecord::SetRotation { pages, .. } => pages.clone(),
+                    PageOperationRecord::Move { .. }
+                    | PageOperationRecord::Delete { .. }
+                    | PageOperationRecord::InsertBlank { .. } => Vec::new(),
+                };
+                let mut changed = Some(Vec::new());
                 let rollback_input =
                     marks.transaction_input(input.current_page, &input.selection)?;
                 control.mutate(|h| h.begin_apply("Page change".into(), input))?;
                 let staged = (|| -> Result<_, String> {
                     if marks.needs_materialization(&operation) {
                         let payload = marks.payload(&current)?;
+                        changed = payload.thumbnail_changes();
                         let directory = edits
                             .directory
                             .as_ref()
@@ -597,6 +661,17 @@ impl DesktopDocument {
                         .as_ref()
                         .ok_or("Missing original annotation state")?,
                 )?;
+                if let Some(changed) = changed {
+                    thumbnails = edits.thumbnail_transfer(
+                        &current,
+                        &next,
+                        Some(ThumbnailStage {
+                            destinations: &outcome.page_map,
+                            rotated: &rotations,
+                            changed: &changed,
+                        }),
+                    );
+                }
                 report = json!({"page_count":outcome.page_count,"page_map":outcome.page_map,"inserted_page":outcome.inserted_page,
                     "location":{"page":outcome.state.current_page-1,"selection":outcome.state.selection},"recovery_warning":outcome.state.recovery_error});
                 edits.adopt(&outcome.state);
@@ -622,6 +697,7 @@ impl DesktopDocument {
                         .as_ref()
                         .ok_or("Missing original annotation state")?,
                 )?;
+                thumbnails = edits.thumbnail_transfer(&current, &next, None);
                 report = json!({"location":{"page":state.current_page-1,"selection":state.selection},"recovery_warning":state.recovery_error});
                 edits.adopt(&state);
                 (next, next_marks)
@@ -847,7 +923,7 @@ impl DesktopDocument {
             .map_err(|_| "Annotation state is unavailable")?
             .state(&document)?;
         Ok(
-            json!({"info":self.info()?,"marks":edits.annotate_state(state,&document,&self.original_path),"report":report}),
+            json!({"info":self.info()?,"marks":edits.annotate_state(state,&document,&self.original_path),"report":report,"thumbnail_transfer":thumbnails}),
         )
     }
 }

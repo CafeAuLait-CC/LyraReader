@@ -750,7 +750,8 @@ impl DesktopDocument {
         let rows = layout_rows(&layout)?;
         let mut value = json!({
             "pages":layout.placements().iter().map(|p|json!({"index":p.index,"width":p.width_pt,"height":p.height_pt,"top":p.top_pt,"left":p.left_pt})).collect::<Vec<_>>(),
-            "width":layout.content_width_pt(),"height":layout.content_height_pt(),"gap":layout.gap_pt(),"path":self.original_path,"revision":self.active()?.path(),"signature_status":self.source_signature(&current),"xfa_status":self.source_xfa(&current),"annotation_rules":desktop_annotation_rules()?,"ai_history_limit":ai_chat_history_limit(),"recovery":self.recovery_status.lock().map_err(|_|"Recovery state is unavailable")?.clone(),
+            "raster_sha256":current.content_sha256(),
+            "width":layout.content_width_pt(),"height":layout.content_height_pt(),"gap":layout.gap_pt(),"path":self.original_path,"revision":current.path(),"signature_status":self.source_signature(&current),"xfa_status":self.source_xfa(&current),"annotation_rules":desktop_annotation_rules()?,"ai_history_limit":ai_chat_history_limit(),"recovery":self.recovery_status.lock().map_err(|_|"Recovery state is unavailable")?.clone(),
         });
         // Private revisions keep the source cache's identity. An unavailable cache leaves
         // this optional decoration unknown rather than blocking document reading.
@@ -4885,6 +4886,7 @@ mod tests {
         )
         .unwrap();
         let staged = stage_replacement(&doc, "Staged native text");
+        assert_eq!(staged["thumbnail_transfer"]["destinations"], json!([null]));
         assert_eq!(staged["marks"]["page_pending"], true);
         assert_eq!(staged["marks"]["annotations"].as_array().unwrap().len(), 0);
         assert_eq!(staged["marks"]["preserved"], 1);
@@ -5494,6 +5496,12 @@ mod tests {
             .command(json!({"op":"content_stage","page":0,"command":command,"allow_raster":true}))
             .unwrap();
         assert_eq!(staged["report"]["rasterized_pages"], json!([0]));
+        let projected = staged["thumbnail_transfer"]["destinations"]
+            .as_array()
+            .unwrap();
+        assert!(projected[0].is_null());
+        assert_eq!(projected[1], 1);
+        assert_eq!(staged["thumbnail_transfer"]["preview_only"], json!([]));
         assert!(
             doc.command(json!({"op":"text","page":0})).unwrap()["text"]
                 .as_str()
@@ -6172,6 +6180,47 @@ mod tests {
             reopened.active().unwrap().page_rotations().unwrap(),
             initial
         );
+    }
+
+    #[test]
+    fn thumbnail_reuse_respects_materialization_and_the_actual_undo_branch() {
+        let fixture = Fixture::new("multipage.pdf");
+        let doc = fixture.open();
+        let opened = doc.active().unwrap().content_sha256();
+        for page in [0, 1] {
+            doc.command(json!({"op":"mark_create","entry":{"kind":"square","page":page,"version":1,
+                "rect":{"x":20,"y":20,"width":30,"height":30},"strokeWidth":2,"color":"#1B7F3BFF","note":"Embedded"}})).unwrap();
+        }
+        let rotate = doc
+            .command(
+                json!({"op":"page_stage","operation":{"Rotate":{"pages":[0],"quarter_turns":1}}}),
+            )
+            .unwrap();
+        let transfer = &rotate["thumbnail_transfer"];
+        assert_eq!(transfer["from"], opened);
+        assert_eq!(transfer["to"], rotate["info"]["raster_sha256"]);
+        assert_eq!(transfer["destinations"], json!([null, null, 2]));
+        assert_eq!(transfer["preview_only"], json!([]));
+        let undo = doc.command(json!({"op":"page_undo"})).unwrap();
+        assert_eq!(
+            undo["thumbnail_transfer"]["destinations"],
+            json!([null, null, 2])
+        );
+        assert_eq!(undo["thumbnail_transfer"]["to"], opened);
+        let moved = doc
+            .command(json!({"op":"page_stage","operation":{"Move":{"pages":[2],"destination":0}}}))
+            .unwrap();
+        assert_ne!(moved["thumbnail_transfer"]["to"], transfer["to"]);
+        assert_eq!(
+            moved["thumbnail_transfer"]["destinations"],
+            json!([1, 2, 0])
+        );
+        let undo = doc.command(json!({"op":"page_undo"})).unwrap();
+        assert_eq!(undo["thumbnail_transfer"]["destinations"], json!([2, 0, 1]));
+        let redo = doc.command(json!({"op":"page_redo"})).unwrap();
+        assert_eq!(redo["thumbnail_transfer"], moved["thumbnail_transfer"]);
+        let discarded = doc.command(json!({"op":"page_discard"})).unwrap();
+        assert!(discarded["thumbnail_transfer"].is_null());
     }
 
     #[test]

@@ -9,6 +9,7 @@ pub(super) struct ContentStage {
     pub document: Arc<LyraReaderDocument>,
     pub marks: Marks,
     pub report: Value,
+    pub thumbnail_changes: Option<Vec<u32>>,
 }
 
 fn snapshot_revision(document: &LyraReaderDocument, page: u32) -> Result<String, String> {
@@ -48,6 +49,7 @@ impl DesktopDocument {
             );
         }
         let payload = marks.payload(current)?;
+        let mut thumbnail_changes = payload.thumbnail_changes();
         if !edits.has_session() {
             let input = edits.input(marks, request, current.page_count())?;
             let state = edits.begin(current, marks, input)?;
@@ -223,11 +225,15 @@ impl DesktopDocument {
                 .ok_or("Missing original annotation state")?,
         )?;
         edits.adopt(&state);
+        if let Some(pages) = &mut thumbnail_changes {
+            pages.push(page);
+            pages.extend_from_slice(&rasterized);
+        }
         Ok(ContentStage {
+            thumbnail_changes,
             document: next,
             marks: next_marks,
             report: json!({"page_count":current.page_count(),
-                "page_map":(0..current.page_count()).map(Some).collect::<Vec<_>>(),
                 "location":{"page":state.current_page-1,"selection":state.selection},
                 "edited_page":page,"rasterized_pages":rasterized,
                 "recovery_warning":state.recovery_error}),

@@ -691,6 +691,8 @@ private slots:
     void performanceFramesRequireSceneSyncAfterReadiness();
     void renderingPerformanceRecordsRealQueueLatencyFramesAndRss();
     void scrollbarDragTracksQtInputTextureReadinessAndResidualWork();
+    void revisionThumbnailsReuseOnlyMappedPages();
+    void redactionNeverReusesAnEditedThumbnailOrItsPreview();
     void revisitBackdropCacheIsBoundedAndKeepsItsResidentLease();
     void distantRevisitsUseCachedContentAndUnloadedPaperFollowsAppearance();
     void completedBackgroundPixelsStayChargedWhileTheGuiIsBusy();

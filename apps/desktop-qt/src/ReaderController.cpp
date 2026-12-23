@@ -88,6 +88,7 @@ struct OpenResult {
     QVariant historyLimit;
     QVariantMap identity;
     QString revision;
+    QString rasterRevision;
     QString documentId;
     QString error;
     LyraReaderOpenOutcome outcome=LyraReaderOpenOutcome::Unreadable;
@@ -154,7 +155,46 @@ void ReaderController::abandonSummaryBatch(){
             qWarning()<<"lyra-reader-summary: cleanup cancellation failed:"<<QString::fromUtf8(reinterpret_cast<const char *>(error.data),qsizetype(error.len));
     });
 }
-void ReaderController::clearRasterCache(){for(const auto &active:m_activeRasters)RasterJobs::cancel(active.ticket);RasterCache::clearPrefix(m_cachePrefix);m_tileDemand.clear();m_pageDemand.clear();m_manualDemand.clear();}
+QString ReaderController::thumbnailPreviewKey(int page) const {
+    return m_cachePrefix+QStringLiteral("thumbnail-preview:")+QString::number(page);
+}
+void ReaderController::clearRasterCache(const QVariantMap &transfer,const QVariantMap &next) {
+    for(const auto &active:m_activeRasters)RasterJobs::cancel(active.ticket);
+    m_tileDemand.clear();m_pageDemand.clear();m_manualDemand.clear();
+    const auto previous=m_rasterRevision;
+    m_rasterRevision=next.value(QStringLiteral("raster_sha256")).toString();
+    const bool matches=!previous.isEmpty() && !m_rasterRevision.isEmpty() && !m_snapshotMode
+        && previous==transfer.value(QStringLiteral("from")).toString()
+        && m_rasterRevision==transfer.value(QStringLiteral("to")).toString();
+    const auto entries=RasterCache::clearPrefix(m_cachePrefix,matches);
+    if(entries.isEmpty())return;
+
+    const auto pages=next.value(QStringLiteral("pages")).toList();
+    const auto destinations=transfer.value(QStringLiteral("destinations")).toList();
+    const auto rotations=transfer.value(QStringLiteral("preview_only"));
+    if(destinations.size()!=m_pages.size() || rotations.metaType().id()!=QMetaType::QVariantList)return;
+    QSet<int> previews;
+    for(const auto &value:rotations.toList()) {
+        const int old=QJsonValue::fromVariant(value).toInt(-1);
+        if(old<0 || old>=destinations.size())return;
+        previews.insert(old);
+    }
+    // Rust validates the permutation and excludes edits, including materialized
+    // marks. Keep the original density and never promote a preview on another edit.
+    for(const auto &entry:entries) {
+        const int old=entry.thumbnailPage;
+        if(old<0 || old>=destinations.size())continue;
+        const int page=QJsonValue::fromVariant(destinations.at(old)).toInt(-1);
+        if(page<0 || page>=pages.size())continue;
+        if(previews.contains(old) || entry.scale==0) {
+            const auto key=thumbnailPreviewKey(page);
+            if(RasterCache::get(key).sizeInBytes()<entry.image.sizeInBytes())
+                RasterCache::put(key,entry.image,page);
+        } else if(samePageSizes({m_pages.at(old)},{pages.at(page)})) {
+            RasterCache::put(m_cachePrefix+rasterKey(page,entry.scale,true),entry.image,page,entry.scale);
+        }
+    }
+}
 int ReaderController::cpuCacheKiB(){return RasterCache::costKiB();}
 
 void ReaderController::setEditDraft(const QString &key,const QVariant &value) {
@@ -279,6 +319,7 @@ void ReaderController::openFile(const QUrl &url, const QString &password) {
             emit openFinished(false);
             return;
         }
+        m_rasterRevision = result.rasterRevision;
         m_document = std::move(result.document);setRasterSource(std::move(result.source));
         m_pages = std::move(result.pages);m_layoutRows=std::move(result.rows);m_layoutConfiguration=std::move(result.layoutConfiguration);
         m_data.insert(QStringLiteral("signature_status"),result.signature);emit dataChanged();
@@ -330,6 +371,7 @@ void ReaderController::openFile(const QUrl &url, const QString &password) {
         result.rules = object.value(QStringLiteral("annotation_rules")).toObject().toVariantMap();
         result.historyLimit = object.value(QStringLiteral("ai_history_limit")).toVariant();
         result.revision = object.value(QStringLiteral("revision")).toString();
+        result.rasterRevision = object.value(QStringLiteral("raster_sha256")).toString();
         result.documentId = object.value(QStringLiteral("document_id")).toString();
         result.identity = object.value(QStringLiteral("document_identity")).toObject().toVariantMap();
         result.source=NativeRasterSource::prepare(result.document,false,&result.error);
@@ -544,7 +586,9 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
             setRasterSource(outcome.source);
             const bool reloadForms=m_data.contains(QStringLiteral("forms"));
             rememberTranslationView(operation,revision.value(QStringLiteral("report")).toMap());
-            ++m_generation;deliveryGeneration=m_generation;resetAi(true);if(!current())return;clearRasterCache();m_pending.clear();m_failed.clear();m_requests.clear();m_textPages.clear();m_textPending.clear();
+            ++m_generation;deliveryGeneration=m_generation;resetAi(true);if(!current())return;
+            clearRasterCache(revision.value(QStringLiteral("thumbnail_transfer")).toMap(),info);
+            m_pending.clear();m_failed.clear();m_requests.clear();m_textPages.clear();m_textPending.clear();
             if(!samePageSizes(m_pages,info.value(QStringLiteral("pages")).toList()))clearFitPageSpacing();
             if(!keepLayout){m_pages=info.value(QStringLiteral("pages")).toList();m_layoutRows=info.value(QStringLiteral("rows")).toList();m_layoutConfiguration={{QStringLiteral("mode"),info.value(QStringLiteral("mode"))},{QStringLiteral("gap"),info.value(QStringLiteral("gap"))}};m_documentWidth=info.value(QStringLiteral("width")).toDouble();m_documentHeight=info.value(QStringLiteral("height")).toDouble();}
             m_data.clear();m_data.insert(QStringLiteral("marks"),revision.value(QStringLiteral("marks")));m_data.insert(QStringLiteral("signature_status"),info.value(QStringLiteral("signature_status")));
@@ -834,7 +878,7 @@ QImage ReaderController::cachedPage(int page,double scale,bool embedded,bool scr
 }
 QImage ReaderController::cachedTile(const QString &key)const{return RasterCache::get(m_cachePrefix+key);}
 QString ReaderController::backdropKey(int page)const{return m_cachePrefix+QStringLiteral("backdrop:")+QString::number(page);}
-QImage ReaderController::cachedBackdrop(int page,bool embedded)const{return embedded ? QImage{} : RasterCache::backdrop(backdropKey(page));}
+QImage ReaderController::cachedBackdrop(int page,bool embedded)const{return embedded ? RasterCache::get(thumbnailPreviewKey(page)) : RasterCache::backdrop(backdropKey(page));}
 void ReaderController::enqueue(const Request &request) {
     if(RasterCache::contains(m_cachePrefix+request.key) || m_pending.contains(request.key) || m_failed.contains(request.key))return;
     while(m_requests.size()>=128){m_pending.remove(m_requests.last().key);m_manualDemand.remove(m_requests.last().key);m_requests.removeLast();}
@@ -956,7 +1000,13 @@ void ReaderController::startNextRaster() {
                 m_manualDemand.remove(request.key);
                 if(result.image.isNull()){m_failed.insert(request.key);setError(result.error);emit rasterFailed(request.page);}
                 else {
-                    RasterCache::put(m_cachePrefix+request.key,result.image.pixels);++m_completed;
+                    if(request.embedded && !request.tile && !request.screenText && !m_snapshotMode) {
+                        RasterCache::remove(thumbnailPreviewKey(request.page));
+                        RasterCache::put(m_cachePrefix+request.key,result.image.pixels,request.page,request.scale);
+                    } else {
+                        RasterCache::put(m_cachePrefix+request.key,result.image.pixels);
+                    }
+                    ++m_completed;
                     if(!result.backdrop.isNull())RasterCache::putBackdrop(backdropKey(request.page),result.backdrop);
                     if(request.tile)readyPages.insert(request.page);
                     else {qInfo().nospace()<<"lyra-reader-qt-raster: page="<<request.page<<" requested="<<request.scale<<" actual="<<result.actualScale<<" bytes="<<result.image.pixels.sizeInBytes()<<" ms="<<result.elapsedMs<<" global-cache-kib="<<RasterCache::costKiB();emit pageReady(request.page,request.scale);}

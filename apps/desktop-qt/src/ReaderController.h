@@ -510,7 +510,8 @@ private:
     void enqueue(const Request &request);
     void requestPageInternal(int page,double scale,bool embedded,bool manual,bool screenText=false);
     void pruneTileRequests();
-    void clearRasterCache();
+    void clearRasterCache(const QVariantMap &transfer={},const QVariantMap &next={});
+    QString thumbnailPreviewKey(int page) const;
     void startNextRaster();
     void setError(const QString &error);
     std::shared_ptr<LyraReaderDesktopDocument> m_document;
@@ -518,6 +519,7 @@ private:
     std::shared_ptr<NativeRasterSource> m_source;
     std::shared_ptr<std::atomic_bool> m_indexCancellation=std::make_shared<std::atomic_bool>(false);
     QString m_cachePrefix;
+    QString m_rasterRevision;
     QHash<quintptr,QSet<QString>> m_tileDemand;
     QHash<quintptr,QString> m_pageDemand;
     QSet<QString> m_manualDemand;

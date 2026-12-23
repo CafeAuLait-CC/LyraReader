@@ -69,6 +69,17 @@ pub struct Payload {
     pub has_bookmark_subtree: bool,
 }
 impl Payload {
+    /// Updates and removals can affect linked PDF objects outside their owner's
+    /// page. Without a complete affected set, discard every cached thumbnail.
+    pub(super) fn thumbnail_changes(&self) -> Option<Vec<u32>> {
+        (self.updates.is_empty() && self.deletions.is_empty()).then(|| {
+            self.annotations
+                .iter()
+                .map(|annotation| annotation.page)
+                .collect()
+        })
+    }
+
     pub fn is_empty(&self) -> bool {
         self.annotations.is_empty()
             && self.bookmarks.is_empty()
