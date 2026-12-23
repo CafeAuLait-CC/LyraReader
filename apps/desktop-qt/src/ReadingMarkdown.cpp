@@ -5,6 +5,7 @@
 #include <QMimeData>
 #include <QQuickTextDocument>
 #include <QTextCursor>
+#include <QTextBlock>
 #include <QTextDocumentFragment>
 #include <QSet>
 #include <QScopeGuard>
@@ -20,7 +21,58 @@ constexpr qsizetype maximumOutput = 8 * 1024 * 1024;
 constexpr qsizetype maximumLines = 16384;
 constexpr qsizetype maximumCells = 4096;
 constexpr int maximumDepth = 16;
-struct MathRun { QString marker, source, wrapped, rendered; bool typeset = false; };
+struct MathRun {
+    QString marker, source, wrapped, rendered;
+    bool typeset = false;
+    QString radicalLayout = {};
+};
+
+// Resolve the writer's transparent delimiters in Qt document coordinates.
+// Use the readable variant if this text engine cannot retain the markers.
+void layoutRadicals(QVariantMap &block, const MathRun &run) {
+    if (run.radicalLayout.isEmpty()) return;
+    auto html = block.value("text").toString();
+    const auto at = html.indexOf(run.rendered);
+    if (at < 0) return;
+    html.replace(at, run.rendered.size(), run.radicalLayout);
+    QTextDocument document;
+    document.setHtml(html);
+    const auto text = document.toPlainText();
+    if (std::any_of(text.cbegin(), text.cend(), [](QChar c) {
+            return c.direction() == QChar::DirR || c.direction() == QChar::DirAL
+                || c.category() == QChar::Other_Format;
+        })) return;
+    struct Root { int start, tier; };
+    QList<Root> stack;
+    QVariantList bars;
+    int tiers = 0;
+    for (auto b = document.begin(); b.isValid(); b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            const auto brush = fragment.charFormat().foreground();
+            if (brush.style() == Qt::NoBrush || brush.color().alpha() != 0) continue;
+            const int end = fragment.position() + fragment.length();
+            for (int i = fragment.position(); i < end; ++i) {
+                if (text.at(i) == QChar(0x221a) && i + 1 < end && text.at(i + 1) == '(') {
+                    stack.append(Root{i, 1});
+                    ++i;
+                } else if (text.at(i) == ')' && !stack.isEmpty()) {
+                    const auto root = stack.takeLast();
+                    if (i <= root.start + 2 || root.tier > 8) return;
+                    bars.append(QVariantMap{{"start", root.start}, {"end", i}, {"tier", root.tier}});
+                    tiers = qMax(tiers, root.tier);
+                    if (!stack.isEmpty()) stack.last().tier = qMax(stack.last().tier, root.tier + 1);
+                } else {
+                    return;
+                }
+            }
+        }
+    }
+    if (!stack.isEmpty() || bars.isEmpty()) return;
+    block["radicalLayout"] = html;
+    block["radicals"] = bars;
+    block["radicalTiers"] = tiers;
+}
 struct InlineRun { QString text, rendered; };
 struct InlineMath { qsizetype end; QString markup, source; };
 struct ListItem { int indent; QString number, text; };
@@ -83,6 +135,7 @@ private:
                 block["source"] = value.mathSource;
                 if (value.mathIndex < 0 || value.mathIndex >= m_math.size()) { m_limited = true; return {}; }
                 block["rendered"] = m_math[value.mathIndex].typeset;
+                layoutRadicals(block, m_math[value.mathIndex]);
             }
             else if (value.kind == "quote") block["children"] = expandBlocks(value.children, bodySize);
             else if (value.kind == "table" && value.table) {
@@ -197,7 +250,11 @@ private:
                         || span.value("display").metaType().id() != QMetaType::Bool || markup.isEmpty()) {
                         m_limited = true; return;
                     }
-                    if (span.value("rendered").toBool()) { run.rendered = markup; run.typeset = true; }
+                    if (span.value("rendered").toBool()) {
+                        run.rendered = markup;
+                        run.typeset = true;
+                        run.radicalLayout = span.value("radical_layout").toString();
+                    }
                 }
             }
             first = next;
@@ -525,12 +582,26 @@ bool ReadingMarkdown::copyMathSelection(QObject *quick, int start, int end, cons
     const auto plain = document->toPlainText();
     if (end > plain.size()) return false;
     QString source;
+    std::optional<QTextDocument> readable;
+    const auto original = block.value("readableMarkup").toString();
+    if (!original.isEmpty()) {
+        // Copy visible delimiters and superscript formatting, never the transparent
+        // slots reserved for the drawn hooks. Offsets must still be identical.
+        readable.emplace();
+        readable->setHtml(original);
+        if (readable->toPlainText() != plain) return false;
+        document = &*readable;
+    }
     if (block.value("kind") == "math") {
         // Ignore the display wrapper's soft breaks, not a partial selection.
         if (!block.value("rendered").toBool() || QStringView(plain).trimmed().isEmpty()
             || !QStringView(plain).left(start).trimmed().isEmpty()
-            || !QStringView(plain).mid(end).trimmed().isEmpty()) return false;
-        source = block.value("source").toString();
+            || !QStringView(plain).mid(end).trimmed().isEmpty()) {
+            if (original.isEmpty()) return false;
+            source = plain.mid(start, end - start);
+        } else {
+            source = block.value("source").toString();
+        }
     } else {
         source = inlineCopy(plain, start, end, block);
     }

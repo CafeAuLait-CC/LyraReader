@@ -13,9 +13,19 @@ Pane {
     function zoomBy(factor) {
         textSize = Math.max(12, Math.min(40, Math.round(textSize * factor)));
     }
-    padding: 12
+    readonly property bool compact: width < 360
+    padding: compact ? 10 : 18
     background: Rectangle {
-        color: app.colors.panelBg
+        color: app.colors.raisedBg
+        radius: 10
+        border.color: app.colors.border
+    }
+    Keys.onShortcutOverride: function(event) {
+        if (event.key === Qt.Key_Escape && !event.modifiers) event.accepted = true;
+    }
+    Keys.onEscapePressed: function(event) {
+        app.setTextViewEnabled(false);
+        event.accepted = true;
     }
     function refresh(focus) {
         if (!visible || page < 0 || page >= owner.pageCount)
@@ -32,12 +42,12 @@ Pane {
     onOwnerChanged: refresh(false)
     Shortcut {
         sequence: "Alt+PageDown"
-        enabled: view.visible && view.page + 1 < view.owner.pageCount
+        enabled: view.visible && view.app.commandActive && view.page + 1 < view.owner.pageCount
         onActivated: app.navigate(view.page + 1)
     }
     Shortcut {
         sequence: "Alt+PageUp"
-        enabled: view.visible && view.page > 0
+        enabled: view.visible && view.app.commandActive && view.page > 0
         onActivated: app.navigate(view.page - 1)
     }
     Connections {
@@ -48,20 +58,24 @@ Pane {
     }
     ColumnLayout {
         anchors.fill: parent
+        spacing: 10
         RowLayout {
             Layout.fillWidth: true
+            spacing: 2
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: qsTr("Page %1").arg(view.page + 1)
+                elide: Text.ElideRight
+                color: app.colors.textPrimary
+                font.pixelSize: 15
+                font.weight: Font.DemiBold
+            }
             LyraToolButton {
                 symbol: "back"
                 text: qsTr("Previous page")
                 enabled: view.page > 0
                 onClicked: app.navigate(view.page - 1)
-            }
-            Label {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                text: qsTr("Page %1 of %2 · Text").arg(view.page + 1).arg(view.owner.pageCount)
-                elide: Text.ElideRight
-                font.weight: Font.DemiBold
             }
             LyraToolButton {
                 symbol: "next"
@@ -70,31 +84,28 @@ Pane {
                 onClicked: app.navigate(view.page + 1)
             }
             LyraToolButton {
+                visible: !view.compact
                 symbol: "minus"
                 text: qsTr("Decrease text size")
                 enabled: view.textSize > 12
                 onClicked: view.textSize -= 2
             }
             LyraToolButton {
+                visible: !view.compact
                 symbol: "plus"
                 text: qsTr("Increase text size")
                 enabled: view.textSize < 40
                 onClicked: view.textSize += 2
             }
             LyraToolButton {
-                symbol: "close"
-                text: qsTr("Return to page view (Ctrl+Shift+R)")
+                objectName: "pageTextDone"
+                display: AbstractButton.TextOnly
+                text: qsTr("Done")
+                Accessible.name: qsTr("Return to page view (Ctrl+Shift+R)")
                 onClicked: app.setTextViewEnabled(false)
             }
         }
-        Label {
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            text: qsTr("Extracted text. Use page view for the original layout, figures and annotations. Alt+PageUp / Alt+PageDown changes pages.")
-            wrapMode: Text.Wrap
-            color: app.colors.textSecondary
-            font.pixelSize: 12
-        }
+        Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: app.colors.separator }
         BusyIndicator {
             Layout.alignment: Qt.AlignHCenter
             visible: !view.extracted && !view.owner.error.length
@@ -103,7 +114,9 @@ Pane {
         Label {
             textFormat: Text.PlainText
             visible: !!view.extracted && !view.extracted.text.length
-            text: qsTr("No text was found on this page.")
+            text: qsTr("No readable text on this page.")
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
             color: app.colors.textSecondary
         }
         ScrollView {
@@ -122,10 +135,10 @@ Pane {
                 wrapMode: TextEdit.Wrap
                 color: app.colors.textPrimary
                 font.pixelSize: view.textSize
-                padding: 12
+                padding: 6
                 background: Rectangle {
                     color: app.colors.raisedBg
-                    border.width: pageText.activeFocus ? 2 : 1
+                    border.width: pageText.activeFocus ? 2 : 0
                     border.color: pageText.activeFocus ? app.colors.focusRing : app.colors.border
                     radius: 4
                 }

@@ -335,7 +335,11 @@ ColumnLayout {
                     }
                     tabDrag=Object.assign({},d);
                 }
-                onWidthChanged:tabDrag=null
+                onWidthChanged: {
+                    tabDrag = null
+                    Qt.callLater(revealActiveTab)
+                }
+                onCountChanged: Qt.callLater(revealActiveTab)
                 Timer {
                     interval:16;repeat:true;running:!!tabStrip.tabDrag && tabStrip.tabDrag.inside
                     onTriggered:{const d=tabStrip.tabDrag,step=d.x<24 ? -8 : d.x>tabStrip.width-24 ? 8 : 0;
@@ -375,10 +379,27 @@ ColumnLayout {
                         title: app.currentReader.title
                     }
                 ]
-                currentIndex: chrome.sharedDocument ? (chrome.ownsStrip
-                    ? app.splitHost.splitTabs.findIndex(t => t.reader === app.splitHost.activePane.currentReader) : -1)
+                readonly property var activeTabReader: chrome.sharedDocument && chrome.ownsStrip
+                    ? app.splitHost.activePane.currentReader : app.currentReader
+                readonly property int activeTabIndex: chrome.sharedDocument ? (chrome.ownsStrip
+                    ? app.splitHost.splitTabs.findIndex(t => t.reader === activeTabReader) : -1)
                     : app.session ? app.session.activeIndex : 0
-                onCurrentIndexChanged: positionViewAtIndex(currentIndex, ListView.Contain)
+                currentIndex: activeTabIndex
+                onActiveTabIndexChanged: Qt.callLater(revealActiveTab)
+                onActiveTabReaderChanged: Qt.callLater(revealActiveTab)
+                function revealActiveTab() {
+                    // Resizing can hide the active tab without changing its index.
+                    // Resolve the current row after the new delegate widths settle.
+                    if (!visible || !chrome.ownsStrip || !width || tabDrag || tabDrop.containsDrag
+                            || activeTabIndex < 0 || activeTabIndex >= count) return
+                    forceLayout()
+                    if (chrome.sharedDocument && app.splitHost.tabsLinked)
+                        positionViewAtBeginning()
+                    else if (activeTabIndex === count - 1)
+                        positionViewAtEnd()
+                    else
+                        positionViewAtIndex(activeTabIndex, ListView.Contain)
+                }
                 delegate: Rectangle {
                     id: tab
                     objectName:"readerTab"+index

@@ -350,6 +350,35 @@ ApplicationWindow {
     }
     Shortcut {sequence:"Escape";onActivated:{if(inlineClear.visible)inlineClear.reject();else if(auditDialog.blocking)auditDialog.cancelTop();else settings.close();}}
     AuditDialog {id:auditDialog;host:settings;colors:settings.colors;session:settings.app.session}
+    // A Wayland compositor can omit decorations on transient dialogs. Offer
+    // narrow edge targets and let the compositor handle the actual resize.
+    Item {
+        id: resizeFrame
+        objectName: "settingsResizeFrame"
+        anchors.fill: parent
+        z: 2
+        visible: Qt.platform.pluginName.startsWith("wayland") && settings.visibility === Window.Windowed
+        Repeater {
+            model: [Qt.LeftEdge, Qt.RightEdge, Qt.TopEdge, Qt.BottomEdge,
+                    Qt.TopEdge | Qt.LeftEdge, Qt.TopEdge | Qt.RightEdge,
+                    Qt.BottomEdge | Qt.LeftEdge, Qt.BottomEdge | Qt.RightEdge]
+            delegate: MouseArea {
+                required property int modelData
+                readonly property int horizontalEdge: modelData & (Qt.LeftEdge | Qt.RightEdge)
+                readonly property int verticalEdge: modelData & (Qt.TopEdge | Qt.BottomEdge)
+                readonly property bool corner: horizontalEdge !== 0 && verticalEdge !== 0
+                width: corner ? 10 : horizontalEdge ? 4 : resizeFrame.width - 20
+                height: corner ? 10 : verticalEdge ? 4 : resizeFrame.height - 20
+                x: horizontalEdge === Qt.RightEdge ? resizeFrame.width - width : horizontalEdge ? 0 : 10
+                y: verticalEdge === Qt.BottomEdge ? resizeFrame.height - height : verticalEdge ? 0 : 10
+                hoverEnabled: true
+                cursorShape: !corner ? (horizontalEdge ? Qt.SizeHorCursor : Qt.SizeVerCursor)
+                    : (horizontalEdge === Qt.LeftEdge) === (verticalEdge === Qt.TopEdge)
+                        ? Qt.SizeFDiagCursor : Qt.SizeBDiagCursor
+                onPressed: mouse => { mouse.accepted = settings.startSystemResize(modelData); }
+            }
+        }
+    }
     function confirmAuditClear(){inlineClear.open();}
     AuditClearConfirmation {id:inlineClear;objectName:"inlineClearAuditConfirmation";host:settings;colors:settings.colors;controller:auditDialog.store}
     ColumnLayout {

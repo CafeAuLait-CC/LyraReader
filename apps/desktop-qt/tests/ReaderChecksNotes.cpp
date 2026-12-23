@@ -792,7 +792,27 @@ void ReaderChecks::regionContinuationReopensFrozenSnapshotsAndProtectsPendingPre
         auto *continueNote=visualItem(window->contentItem(),"continueRegionConversation");QVERIFY(continueNote);QTRY_VERIFY(continueNote->isEnabled());continueNote->forceActiveFocus(Qt::TabFocusReason);QTest::keyClick(window,Qt::Key_Space);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(reader->aiRegion().value("history_id").toString(),id);QCOMPARE(reader->aiRegion().value("image_png"),png);QCOMPARE(reader->aiRegion().value("completed_turn_count").toInt(),1);QVERIFY(reader->aiState().value("results").toMap().value("region").toMap().value("output").toString().contains("COMPLETED_CONTEXT_ANSWER"));QCOMPARE(server.requests.size(),1);
         reader->setAiRegionQuestion("AFTER_REOPEN_FOLLOWUP");reader->prepareAiRegion(settings);QTRY_VERIFY_WITH_TIMEOUT(!reader->aiState().value("plan").toMap().isEmpty(),10000);QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);body=reader->aiState().value("plan").toMap().value("parts").toList().first().toMap().value("wire_body").toString();QVERIFY(body.contains("COMPLETED_CONTEXT_ANSWER"));QVERIFY(body.contains("AFTER_REOPEN_FOLLOWUP"));QCOMPARE(server.requests.size(),1);
         reader->setAiRegionQuestion("LOCAL_TYPING_WINS");QVERIFY(reader->reopenAiRegion(id,reader->regionHistory().value("revision").toString()));QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QCOMPARE(reader->aiRegion().value("question").toString(),QString("LOCAL_TYPING_WINS"));
-        QVERIFY(reader->reopenAiRegion(id,reader->regionHistory().value("revision").toString()));reader->clearAiRegion();QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);QVERIFY(!reader->aiRegion().contains("image_png"));QTRY_VERIFY(!window->findChild<QObject *>("aiRegionCard")->property("opened").toBool());
+        QVERIFY(reader->reopenAiRegion(id,reader->regionHistory().value("revision").toString()));
+        reader->clearAiRegion();
+        // Flushing the last draft can drain the command queue one event before
+        // finishDeferredRegionAction clears the card. Wait for both outcomes.
+        QTRY_VERIFY_WITH_TIMEOUT(!reader->pendingCommands() && !reader->aiRegion().contains("image_png"),10000);
+        auto *card=window->findChild<QObject *>("aiRegionCard");
+        QVERIFY(card);
+        QTRY_VERIFY(!card->property("opened").toBool());
+
+        QSignalSpy readback(reader,&ReaderController::commandFinished);
+        const auto request=reader->submit("region_get",{{"id",id}});
+        QTRY_COMPARE_WITH_TIMEOUT(reader->pendingCommands(),0,10000);
+        QVariantMap persisted;
+        for(const auto &row:readback)if(row[0].toULongLong()==request) {
+            QVERIFY2(row[3].toString().isEmpty(),qPrintable(row[3].toString()));
+            persisted=row[2].toMap();
+        }
+        QCOMPARE(persisted.value("draftQuestion").toString(),QString("LOCAL_TYPING_WINS"));
+        QVERIFY(!reader->aiRegion().contains("image_png"));
+        QVERIFY(!card->property("opened").toBool());
+        QCOMPARE(server.requests.size(),1);
         QVERIFY(originalFile.open(QIODevice::ReadOnly));QCOMPARE(originalFile.readAll(),original);
     }
 
@@ -2077,6 +2097,45 @@ void ReaderChecks::pageTextViewExposesReadOnlyAccessibleTextAndKeyboardSelection
         else QVERIFY(QMetaObject::invokeMethod(readAction,"trigger",Q_ARG(QObject *,nullptr)));
         QTRY_VERIFY(!view->isVisible());
         QTRY_VERIFY_WITH_TIMEOUT(visualItem(window->contentItem(),"pdfPage0") && visualItem(window->contentItem(),"pdfPage0")->property("texturesReady").toBool(),10000);
+
+        auto *canvas=visualItem(window->contentItem(),"documentCanvas");
+        auto *list=visualItem(window->contentItem(),"pageList");
+        auto *done=window->findChild<QQuickItem *>("pageTextDone");
+        QVERIFY(canvas && list && done);
+        auto *surface=readerSurfaceForTest(window);
+        for(bool escape:{true,false}) {
+            if(!escape) {
+                window->resize(680,480);
+                QTRY_VERIFY(canvas->height()<460);
+            }
+            QTRY_VERIFY(!surface->property("positionRestoring").toBool());
+            QTRY_VERIFY(!surface->property("windowGeometryChanging").toBool());
+            QTRY_VERIFY(!canvas->property("pendingHeightChange").toBool());
+            QTRY_VERIFY(window->activeFocusItem() && canvas->isAncestorOf(window->activeFocusItem()));
+            const double origin=list->property("originY").toDouble();
+            QVERIFY(list->setProperty("contentY",origin+86));
+            QTRY_COMPARE(list->property("contentY").toDouble(),origin+86);
+            QVERIFY(QMetaObject::invokeMethod(surface,"saveReadingPosition"));
+            const auto offset=workspace.viewState(&reader).value("offset");
+            QVERIFY(offset.isValid());
+            QVERIFY(QMetaObject::invokeMethod(readAction,"trigger",Q_ARG(QObject *,nullptr)));
+            QTRY_VERIFY(view->isVisible() && text->hasActiveFocus());
+            QVERIFY(canvas->isVisible() && !canvas->isEnabled());
+            QVERIFY(view->width()<=500 && view->height()<=460);
+            QCOMPARE(view->width(),qMin(500.,canvas->width()-16));
+            QCOMPARE(view->height(),qMin(460.,canvas->height()-16));
+            QVERIFY(qAbs(view->x()+view->width()/2-canvas->width()/2)<=1);
+            QVERIFY(qAbs(view->y()+view->height()/2-canvas->height()/2)<=1);
+            QCOMPARE(list->property("contentY").toDouble(),origin+86);
+            QVERIFY(QMetaObject::invokeMethod(surface,"saveReadingPosition"));
+            QCOMPARE(workspace.viewState(&reader).value("offset"),offset);
+            if(escape) QTest::keyClick(window,Qt::Key_Escape);
+            else QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,done->mapToScene(done->boundingRect().center()).toPoint());
+            QTRY_VERIFY(!view->isVisible());
+            QVERIFY(canvas->isEnabled());
+            QTRY_VERIFY(window->activeFocusItem() && canvas->isAncestorOf(window->activeFocusItem()));
+            QCOMPARE(list->property("contentY").toDouble(),origin+86);
+        }
     }
 
 void ReaderChecks::performanceFramesRequireSceneSyncAfterReadiness() {

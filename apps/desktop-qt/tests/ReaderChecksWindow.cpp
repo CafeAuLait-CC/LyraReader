@@ -3679,6 +3679,30 @@ void ReaderChecks::settingsAreIndependentTransientWindowsWithSafeReopenAndOwnerL
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"showSettings"));QTRY_VERIFY(settings->isVisible());QVERIFY(preparedAtFirstShow);QVERIFY(settings->minimumWidth()<settings->maximumWidth());QVERIFY(settings->minimumHeight()<settings->maximumHeight());
         QVERIFY(frameBeforeFirstShow);
         const auto available=settings->screen()->availableGeometry();QVERIFY(settings->width()<=available.width());QVERIFY(settings->height()<=available.height());QVERIFY(!(settings->flags() & Qt::WindowStaysOnTopHint));
+        auto *edges=settings->findChild<QQuickItem *>("settingsResizeFrame");
+        QVERIFY(edges);
+        QTRY_COMPARE(edges->isVisible(),wayland);
+        // Hit test the same delegates offscreen without starting a native drag.
+        // A compositor retains the right to refuse resizing.
+        if(!wayland) edges->setVisible(true);
+        QTRY_COMPARE(edges->width(),qreal(settings->width()));
+        QTRY_COMPARE(edges->height(),qreal(settings->height()));
+        for(const int h:{0,int(Qt::LeftEdge),int(Qt::RightEdge)}) {
+            for(const int v:{0,int(Qt::TopEdge),int(Qt::BottomEdge)}) {
+                const qreal x=!h ? edges->width()/2 : h==Qt::LeftEdge ? 1 : edges->width()-1;
+                const qreal y=!v ? edges->height()/2 : v==Qt::TopEdge ? 1 : edges->height()-1;
+                auto *hit=edges->childAt(x,y);
+                if(!h && !v) { QVERIFY(!hit); continue; }
+                QVERIFY(hit);
+                QCOMPARE(hit->property("modelData").toInt(),h|v);
+            }
+        }
+        if(QGuiApplication::platformName()=="offscreen") {
+            QSignalSpy warnings(&engine,&QQmlEngine::warnings);
+            QTest::mouseClick(settings,Qt::LeftButton,Qt::NoModifier,QPoint(settings->width()-2,settings->height()/2));
+            QCOMPARE(warnings.count(),0);
+        }
+        if(!wayland) edges->setVisible(false);
         const bool observe=qEnvironmentVariableIsSet("LYRA_READER_CHECK_AUX_OBSERVE");
         if(observe) {
             QTRY_COMPARE(QGuiApplication::focusWindow(),settings);
