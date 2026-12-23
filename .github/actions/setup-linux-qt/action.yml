@@ -10,29 +10,29 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install native runtime dependencies
+    - name: Resolve runtime packages from signed Ubuntu indexes
+      id: apt
       shell: bash
-      run: |
-        set -euo pipefail
-        # GitHub's Ubuntu image can ship a Microsoft package source that now returns
-        # 403; apt-get update then fails the whole job even though every package we
-        # need comes from Ubuntu. Drop only sources that point at microsoft.com.
-        for source in /etc/apt/sources.list /etc/apt/sources.list.d/*; do
-          if [ -f "$source" ] && grep -q "packages.microsoft.com" "$source"; then
-            echo "Removing unavailable Microsoft apt source: $source"
-            sudo rm -f "$source"
-          fi
-        done
-        sudo apt-get update -o Acquire::Retries=3
-        sudo apt-get install -y --no-install-recommends \
-          python3 cmake libicu74 libqt6keychain1 libgl1 libxcb-cursor0 \
-          fonts-dejavu-core fonts-noto-core fonts-noto-cjk
-    - name: Install native build dependencies
-      if: inputs.build-tools == 'true'
+      run: python3 scripts/ci_qt_apt.py plan
+    - name: Restore shared Ubuntu archives
+      id: packages
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ runner.temp }}/lyra-qt-apt/packages
+        key: ${{ steps.apt.outputs.key }}
+        restore-keys: linux-qt-noble-v1-
+    - name: Install verified native dependencies
       shell: bash
-      run: |
-        sudo apt-get install -y --no-install-recommends \
-          ninja-build g++ pkg-config libicu-dev qtkeychain-qt6-dev libgl1-mesa-dev ccache
+      env:
+        BUILD_TOOLS: ${{ inputs.build-tools }}
+      run: python3 scripts/ci_qt_apt.py install "$BUILD_TOOLS"
+    # Publish before the dependent test matrix starts, even on a cold run.
+    - name: Cache Ubuntu archives for both Qt versions
+      if: inputs.build-tools == 'true' && steps.packages.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ runner.temp }}/lyra-qt-apt/packages
+        key: ${{ steps.apt.outputs.key }}
     - name: Install and cache the matching Qt SDK
       uses: jurplel/install-qt-action@v4
       with:

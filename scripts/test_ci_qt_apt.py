@@ -1,0 +1,104 @@
+"""Check the Linux CI download path without running sudo or touching host APT."""
+
+from contextlib import redirect_stdout
+import hashlib
+import io
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import ci_qt_apt as ci
+
+
+class QtAptChecks(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.output = self.root / "out"
+        self.enterContext(patch.dict(os.environ, GITHUB_OUTPUT=str(self.output)))
+        self.run_apt = self.enterContext(patch.object(ci.subprocess, "run", side_effect=self.run_command))
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.calls = []
+        self.name = "fonts_1%3a2+test_all.deb"
+        self.payload = b"font"
+        self.fail = set()
+        self.downloads = []
+
+    def run_command(self, command, **kwargs):
+        self.assertTrue(kwargs["check"])
+        source = (self.root / "ubuntu.list").read_text()
+        self.assertIn("signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg", source)
+        mirror = next(i for i, url in enumerate(ci.MIRRORS) if url in source)
+        step = next(arg for arg in ("update", "--print-uris", "--download-only", "--no-download")
+                    if arg in command)
+        self.calls.append((mirror, step))
+        if step in ("update", "--download-only"):
+            self.assertIn("timeout", command)
+        else:
+            self.assertNotIn("timeout", command)
+        if (mirror, step) in self.fail:
+            raise subprocess.CalledProcessError(124, command)
+        if step == "--print-uris":
+            digest = hashlib.sha256(self.payload).hexdigest()
+            line = f"'https://example.invalid/font.deb' {self.name} 4 SHA256:{digest}"
+            return subprocess.CompletedProcess(command, 0, stdout="Reading package lists...\n" + line)
+        if step in ("--download-only", "--no-download"):
+            folder = Path(next(x.split("=", 1)[1] for x in command if x.startswith("Dir::Cache::archives=")))
+            archive = folder / self.name
+            if step == "--download-only" and not archive.exists():
+                self.downloads.append(self.name)
+                archive.write_bytes(self.payload)
+            self.assertEqual(archive.read_bytes(), self.payload)
+        return subprocess.CompletedProcess(command, 0)
+
+    def test_cold_builder_seeds_runtime_and_bad_cache_is_refetched(self):
+        ci.prepare(self.root)
+        ci.install(self.root, True)
+        self.assertIn("ninja-build", self.run_apt.call_args.args[0])
+        self.assertEqual(self.downloads, [self.name])
+        ci.install(self.root, False)
+        self.assertNotIn("ninja-build", self.run_apt.call_args.args[0])
+        self.assertEqual(self.downloads, [self.name])
+        (self.root / "packages" / self.name).write_bytes(b"junk")
+        ci.install(self.root, False)
+        self.assertEqual(len(self.downloads), 2)
+
+    def test_changed_digest_changes_key_even_with_same_filename(self):
+        ci.prepare(self.root)
+        self.payload = b"next"
+        ci.prepare(self.root)
+        self.assertEqual(len(set(self.output.read_text().splitlines())), 2)
+
+    def test_failed_index_selects_the_other_mirror(self):
+        self.fail.add((0, "update"))
+        ci.prepare(self.root)
+        ci.install(self.root, False)
+        self.assertEqual(self.calls[:2], [(0, "update"), (1, "update")])
+        self.assertEqual(self.calls[-1], (1, "--no-download"))
+
+    def test_slow_download_refreshes_index_before_retry(self):
+        self.fail.add((0, "--download-only"))
+        ci.prepare(self.root)
+        ci.install(self.root, False)
+        self.assertEqual(self.calls[-4:], [(1, "update"), (1, "--print-uris"),
+                                          (1, "--download-only"), (1, "--no-download")])
+
+    def test_both_downloads_failed_never_runs_installer(self):
+        self.fail.update({(0, "--download-only"), (1, "--download-only")})
+        ci.prepare(self.root)
+        with self.assertRaises(subprocess.CalledProcessError):
+            ci.install(self.root, True)
+        self.assertNotIn("--no-download", [step for _, step in self.calls])
+        self.assertFalse((self.root / "packages").exists())
+
+    def test_install_failure_propagates_without_retrying_dpkg(self):
+        self.fail.add((0, "--no-download"))
+        ci.prepare(self.root)
+        with self.assertRaises(subprocess.CalledProcessError):
+            ci.install(self.root, False)
+        self.assertEqual(self.calls[-1], (0, "--no-download"))
+        self.assertTrue(all(mirror == 0 for mirror, _ in self.calls))
