@@ -20,6 +20,7 @@ libxcb-render-util0 libxcb-render0 libxcb-shape0 libxcb-shm0 libxcb-sync1
 libxcb-util1 libxcb-xfixes0 libxcb-xinerama0 libxcb1 libxkbcommon-dev
 libxkbcommon-x11-0 libxcb-xkb-dev
 """.split()
+RENDER = "xvfb xauth libgl1-mesa-dri libglx-mesa0 mesa-vulkan-drivers libvulkan1".split()
 BUILD = "ninja-build g++ pkg-config libicu-dev qtkeychain-qt6-dev ccache".split()
 MIRRORS = ("http://azure.archive.ubuntu.com/ubuntu", "https://archive.ubuntu.com/ubuntu")
 
@@ -39,7 +40,8 @@ def apt(root, mirror, *args, limit=None, capture=False):
         "apt-get", "-o", f"Dir::Etc::sourcelist={source}", "-o", "Dir::Etc::sourceparts=-",
         "-o", "Acquire::Retries=2", "-o", "Acquire::http::Timeout=15",
         "-o", "Acquire::https::Timeout=15", "-o", "Acquire::Languages=none",
-        "-o", "APT::Update::Error-Mode=any", "--no-install-recommends", "--no-remove", "-y",
+        "-o", "APT::Update::Error-Mode=any", "-o", "APT::Get::List-Cleanup=false",
+        "--no-install-recommends", "--no-remove", "-y",
     ]
     return subprocess.run(command + list(args), check=True, text=True,
                           stdout=subprocess.PIPE if capture else None).stdout
@@ -75,7 +77,7 @@ def prepare(root):
     for mirror in MIRRORS:
         try:
             apt(root, mirror, "update", limit=75)
-            files = plan(root, mirror, RUNTIME + BUILD)
+            files = plan(root, mirror, RUNTIME + RENDER + BUILD)
             break
         except subprocess.CalledProcessError:
             if mirror == MIRRORS[-1]:
@@ -87,10 +89,11 @@ def prepare(root):
         print(f"key=linux-qt-noble-v1-{checksum}", file=output)
 
 
-def install(root, build):
+def install(root, profile):
     cache = root / "packages"
     primary = (root / "mirror").read_text()
-    packages = RUNTIME + (BUILD if build else [])
+    # Builders seed the full set. Only focused tests need Mesa at runtime.
+    packages = RUNTIME + {"runtime": [], "render": RENDER, "build": RENDER + BUILD}[profile]
     for mirror in sorted(MIRRORS, key=lambda url: url != primary):
         if mirror != primary:
             apt(root, mirror, "update", limit=75)
@@ -112,14 +115,14 @@ def install(root, build):
                 raise
             print("::warning::Ubuntu download failed or too slow; trying the alternate mirror")
     # Only publish verified archives. Never restore package lists or installed state.
-    if build:
+    if profile == "build":
         if cache.exists():
             cache.rename(root / "restored")
         cache.mkdir()
     for name, digest in files.items():
         if not verified(archives / name, digest):
             raise ValueError(f"Invalid downloaded package: {name}")
-        if build:
+        if profile == "build":
             shutil.copyfile(archives / name, cache / name)
     apt(root, mirror, "--no-download", *options)
 
@@ -129,7 +132,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["plan"]:
         root.mkdir()
         prepare(root)
-    elif sys.argv[1:] in (["install", "true"], ["install", "false"]):
-        install(root, sys.argv[2] == "true")
+    elif len(sys.argv) == 3 and sys.argv[1] == "install":
+        install(root, sys.argv[2])
     else:
-        sys.exit("Expected plan or install <true|false>")
+        sys.exit("Expected plan or install <runtime|render|build>")

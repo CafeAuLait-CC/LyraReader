@@ -4,8 +4,11 @@ inputs:
   version:
     description: Exact Qt SDK version
     required: true
-  build-tools:
-    description: Install native compiler and development headers
+  profile:
+    description: Native dependencies for runtime, render or build jobs
+    default: 'runtime'
+  publish-archives:
+    description: Let one build job publish the shared archive cache
     default: 'false'
 runs:
   using: composite
@@ -24,11 +27,11 @@ runs:
     - name: Install verified native dependencies
       shell: bash
       env:
-        BUILD_TOOLS: ${{ inputs.build-tools }}
-      run: python3 scripts/ci_qt_apt.py install "$BUILD_TOOLS"
+        PROFILE: ${{ inputs.profile }}
+      run: python3 scripts/ci_qt_apt.py install "$PROFILE"
     # Publish before the dependent test matrix starts, even on a cold run.
     - name: Cache Ubuntu archives for both Qt versions
-      if: inputs.build-tools == 'true' && steps.packages.outputs.cache-hit != 'true'
+      if: inputs.publish-archives == 'true' && steps.packages.outputs.cache-hit != 'true'
       uses: actions/cache/save@v4
       with:
         path: ${{ runner.temp }}/lyra-qt-apt/packages

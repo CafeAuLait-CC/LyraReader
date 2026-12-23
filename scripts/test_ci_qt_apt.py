@@ -63,16 +63,31 @@ class QtAptChecks(unittest.TestCase):
         self.assertIn("fonts-noto-cjk", ci.RUNTIME)
         self.assertIn("libxcb-cursor0", ci.RUNTIME)
 
+    def test_focused_rendering_uses_the_same_archives_without_a_second_apt_source(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/ci.yml").read_text()
+        focused = workflow.split("  linux-qt-focused:", 1)[1].split("  linux-qt-tests:", 1)[0]
+        self.assertNotIn("sudo apt-get", focused)
+        self.assertIn("profile: render", focused)
+        ci.prepare(self.root)
+        ci.install(self.root, "render")
+        command = self.run_apt.call_args.args[0]
+        self.assertIn("mesa-vulkan-drivers", command)
+        self.assertIn("xvfb", command)
+        self.assertNotIn("ninja-build", command)
+
     def test_cold_builder_seeds_runtime_and_bad_cache_is_refetched(self):
         ci.prepare(self.root)
-        ci.install(self.root, True)
+        ci.install(self.root, "build")
         self.assertIn("ninja-build", self.run_apt.call_args.args[0])
+        self.assertIn("mesa-vulkan-drivers", self.run_apt.call_args.args[0])
         self.assertEqual(self.downloads, [self.name])
-        ci.install(self.root, False)
+        ci.install(self.root, "runtime")
         self.assertNotIn("ninja-build", self.run_apt.call_args.args[0])
+        self.assertNotIn("mesa-vulkan-drivers", self.run_apt.call_args.args[0])
         self.assertEqual(self.downloads, [self.name])
         (self.root / "packages" / self.name).write_bytes(b"junk")
-        ci.install(self.root, False)
+        ci.install(self.root, "runtime")
         self.assertEqual(len(self.downloads), 2)
 
     def test_changed_digest_changes_key_even_with_same_filename(self):
@@ -84,14 +99,14 @@ class QtAptChecks(unittest.TestCase):
     def test_failed_index_selects_the_other_mirror(self):
         self.failures.add((0, "update"))
         ci.prepare(self.root)
-        ci.install(self.root, False)
+        ci.install(self.root, "runtime")
         self.assertEqual(self.calls[:2], [(0, "update"), (1, "update")])
         self.assertEqual(self.calls[-1], (1, "--no-download"))
 
     def test_slow_download_refreshes_index_before_retry(self):
         self.failures.add((0, "--download-only"))
         ci.prepare(self.root)
-        ci.install(self.root, False)
+        ci.install(self.root, "runtime")
         self.assertEqual(self.calls[-4:], [(1, "update"), (1, "--print-uris"),
                                           (1, "--download-only"), (1, "--no-download")])
 
@@ -99,7 +114,7 @@ class QtAptChecks(unittest.TestCase):
         self.failures.update({(0, "--download-only"), (1, "--download-only")})
         ci.prepare(self.root)
         with self.assertRaises(subprocess.CalledProcessError):
-            ci.install(self.root, True)
+            ci.install(self.root, "build")
         self.assertNotIn("--no-download", [step for _, step in self.calls])
         self.assertFalse((self.root / "packages").exists())
 
@@ -107,6 +122,6 @@ class QtAptChecks(unittest.TestCase):
         self.failures.add((0, "--no-download"))
         ci.prepare(self.root)
         with self.assertRaises(subprocess.CalledProcessError):
-            ci.install(self.root, False)
+            ci.install(self.root, "runtime")
         self.assertEqual(self.calls[-1], (0, "--no-download"))
         self.assertTrue(all(mirror == 0 for mirror, _ in self.calls))
