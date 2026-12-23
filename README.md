@@ -164,7 +164,9 @@ or GPU time. The overlapping cache budgets do not represent total memory use.
 CI builds Qt 6.8.3 and 6.10.2 once each, then runs focused checks, six QtTest function
 shards (including every data row), and disposable-install/icon/parser checks in parallel.
 Checksummed runtime artifacts avoid rebuilding in test jobs; compiler and CMake caches
-accelerate subsequent builds. `LYRA_READER_QT_BUILD_JOBS` controls local build parallelism
+accelerate subsequent builds. Both Qt versions share downloaded Ubuntu packages verified
+against fresh signed indexes. Slow or failed downloads retry on a second Ubuntu mirror
+before installation. `LYRA_READER_QT_BUILD_JOBS` controls local build parallelism
 (default: 2; CI: 4).
 
 PR path selection skips unrelated platform builds; shared Rust, fixtures, CI/scripts,
