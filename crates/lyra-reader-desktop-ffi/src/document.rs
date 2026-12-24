@@ -317,7 +317,8 @@ fn value<T: Serialize>(result: Result<T, LyraReaderFfiError>) -> Result<Value, S
 pub(super) fn reference_preview_value(resolved: Vec<ResolvedReference>) -> Result<Value, String> {
     // Decorate only the disposable preview response, never the index/cache record format.
     let mut rows = Vec::with_capacity(resolved.len());
-    for entry in resolved {
+    for mut entry in resolved {
+        entry.reference.text = lyra_reader_ffi::api::reference_preview_text(entry.reference.text);
         let heading = lyra_reader_ffi::api::reference_citation_title(entry.reference.text.clone())
             .map(lyra_reader_ffi::api::reference_display_title);
         let mut row = serde_json::to_value(&entry).map_err(|error| error.to_string())?;
@@ -2134,6 +2135,11 @@ mod tests {
             .unwrap()
             .remove("heading");
         assert_eq!(preview[0], original);
+        let mut wrapped = resolved.clone();
+        wrapped.reference.text = text.replace("research title", "research\r\ntitle");
+        let card = reference_preview_value(vec![wrapped]).unwrap();
+        assert_eq!(card[0]["reference"]["text"], text);
+        assert_eq!(card[0]["reference"]["heading"], "A Useful Research Title.");
         assert!(
             !serde_json::to_value(&resolved.reference)
                 .unwrap()

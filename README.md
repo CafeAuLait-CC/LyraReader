@@ -66,7 +66,9 @@ development notes. In-place body-text editing and full content editing have sepa
   document panes and `Ctrl+Shift+\` to end the split.
 - **Annotate** — four sliding tool rows (Annotate, Edit, Fill & Sign, Export) with a contextual
   inspector; markup, ink, shapes, sticky notes, text boxes, stamps and image signatures, undo,
-  crash recovery and verified writes into the original PDF.
+  crash recovery and verified writes into the original PDF. Saving in place keeps one verified
+  previous version per PDF path in the application cache. On macOS, choose **Reading → Reveal
+  Latest Backup in Finder** after saving to locate it. Clearing the cache removes it.
 - **Reduce file size on macOS** — choose File → Reduce File Size… to preview a smaller copy.
   Lossless preserves image samples and merges identical images. High, Medium and Low target
   300, 150 and 72 ppi for eligible RGB images. Save As writes the previewed copy.

@@ -262,7 +262,7 @@ public struct ReaderWindow: View {
             if state.canRecoverUnreadableAnnotationRecords {
                 Button("Back Up Recovery Data and Start Fresh") {
                     if let backup = state.recoverUnreadableAnnotationRecords() {
-                        state.revealAnnotationBackupInFinder(backup)
+                        state.revealBackupInFinder(backup)
                     }
                 }
             }

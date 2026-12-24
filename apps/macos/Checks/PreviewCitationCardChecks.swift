@@ -69,6 +69,17 @@ extension ReaderChecks {
                 "the citation card uses the extracted AMASS title instead of Reference")
         require(model.entries.first?.text == amass,
                 "extracting a heading preserves the complete bibliography entry")
+
+        let wrapped = "A. Author and\r\nB. Writer. Learning from 3D\r\nshapes with depth. In\nJournal, 2024."
+        model.update(entries: [.init(label: "8", text: wrapped, page: 2)])
+        require(model.entries.first?.heading == "Learning from 3D Shapes with Depth.",
+                "an unquoted title wraps independently of the PDF column")
+        require(model.entries.first?.citationEntry.text ==
+                "A. Author and B. Writer. Learning from 3D shapes with depth. In Journal, 2024.",
+                "measurement, display and copy use one complete reflowed entry")
+        let narrow = model.fullContentHeight(panelWidthPt: 240)
+        require(narrow > model.fullContentHeight(panelWidthPt: 520),
+                "a wider card can fit the same entry on fewer lines")
     }
 
     // MARK: - Typography

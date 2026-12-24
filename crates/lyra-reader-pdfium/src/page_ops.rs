@@ -84,7 +84,7 @@
 //!   two outputs at the same path.
 //! * Any operation whose verified output does not have the expected page count, rotations,
 //!   page sizes (and, for merge/split, page text and file-owned annotations). The destination
-//!   is then untouched (and a backup, if one was made, still exists).
+//!   and its previous cached backup are then untouched.
 //!
 //! # Threading
 //!

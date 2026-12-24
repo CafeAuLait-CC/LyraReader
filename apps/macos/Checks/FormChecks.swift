@@ -263,9 +263,7 @@ extension ReaderChecks {
             replaceState.formInfo.fields.first { $0.name == "fullName" }?.value
                 == "Replaced on disk"
         })
-        let backups = try FileManager.default.contentsOfDirectory(atPath: scratch.path)
-            .filter { $0.contains(".lyra-reader-backup-") && $0.hasSuffix(".pdf") }
-        require(!backups.isEmpty, "the replace wrote a backup beside the file")
+        try checkCachedBackup(replaceState, of: replaceSource, original: sourceBytes)
         let sourceBytesAfterReplace = try Data(contentsOf: replaceSource)
         require(sourceBytesAfterReplace.count > sourceBytes.count,
                 "the replaced file carries the incremental form revision")
@@ -558,10 +556,7 @@ extension ReaderChecks {
         try await eventually("the reopened document reads the replaced title", {
             replacePropertiesState.documentInfo?.title == "Replaced title"
         })
-        let propertiesBackups = try FileManager.default.contentsOfDirectory(atPath: scratch.path)
-            .filter { $0.contains(".lyra-reader-backup-") && $0.hasSuffix(".pdf") }
-        require(propertiesBackups.count >= backups.count + 1,
-                "the properties replace wrote another verified backup")
+        try checkCachedBackup(replacePropertiesState, of: propertiesReplaceSource, original: sourceBytes)
         try await eventually("the reopened metadata panel shows the replaced title from XMP", {
             replacePropertiesState.metadata?.title.first == "Replaced title"
                 && replacePropertiesState.metadata?.title.source == .xmp

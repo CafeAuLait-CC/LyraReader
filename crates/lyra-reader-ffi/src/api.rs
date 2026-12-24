@@ -102,7 +102,7 @@ use lyra_reader_session::{
     DisplayLayout, DocumentLayout, LayoutAnchor, LayoutMode, PaperGap, Presentation,
 };
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Pages the reference-list locator reads.
@@ -1742,6 +1742,28 @@ struct ReferenceCache {
     /// The same lists as live `lyra_reader_text` values, with the sections/regions a citation
     /// attribution reads.
     bibliography: lyra_reader_text::Bibliography,
+    /// Derived lazily from the same records on a fresh scan and a persistent cache hit.
+    spellings: OnceLock<lyra_reader_text::CitationSpellings>,
+}
+
+impl ReferenceCache {
+    fn resolved_record(&self, record: &ReferenceRecord) -> ReferenceRecord {
+        let mut resolved = record.clone();
+        if record.text.contains(['-', '‐'])
+            && record.text.contains(['\r', '\n', '\u{2028}', '\u{2029}'])
+        {
+            let spellings = self.spellings.get_or_init(|| {
+                lyra_reader_text::CitationSpellings::from_entries(
+                    self.lists
+                        .iter()
+                        .flat_map(|list| &list.records)
+                        .map(|entry| entry.text.as_str()),
+                )
+            });
+            resolved.text = spellings.repair_wraps(&record.text);
+        }
+        resolved
+    }
 }
 
 /// The phase of the cooperative reference/citation scan.
@@ -3156,7 +3178,8 @@ impl LyraReaderDocument {
         &self,
         labels: Vec<String>,
     ) -> Result<Vec<ReferenceRecord>, LyraReaderFfiError> {
-        let references = self.references()?;
+        let cache = self.reference_cache()?;
+        let references = &cache.records;
         let parsed: Vec<lyra_reader_text::ReferenceEntry> = references
             .iter()
             .map(|record| lyra_reader_text::ReferenceEntry {
@@ -3180,7 +3203,7 @@ impl LyraReaderDocument {
                 references
                     .iter()
                     .find(|record| record.label == entry.label && record.page == entry.page)
-                    .cloned()
+                    .map(|record| cache.resolved_record(record))
             })
             .collect())
     }
@@ -3227,7 +3250,7 @@ impl LyraReaderDocument {
                 continue;
             };
             resolved.push(ResolvedReference {
-                reference: reference.clone(),
+                reference: cache.resolved_record(reference),
                 list_index: attribution.list as u32,
                 list_count: bibliography.lists.len() as u32,
                 list_heading: cached_list.heading.clone(),
@@ -4042,10 +4065,8 @@ impl LyraReaderDocument {
 
     /// Replaces the document that is open with a version carrying `annotations`.
     ///
-    /// This is the explicit second choice, never the default. A byte-identical backup is written
-    /// first to `<name>.lyra-reader-backup-<unix>-<n>.<ext>`; if it cannot be written *and verified*,
-    /// the save aborts before the original is touched. The replacement itself is the atomic
-    /// rename of a verified temporary file, so a crash leaves the original readable.
+    /// A byte-identical backup is written and verified in the application cache before the
+    /// original is replaced by atomic rename. A successful save rotates the previous version.
     pub fn replace_with_annotations(
         &self,
         annotations: Vec<WriteAnnotationRecord>,
@@ -7070,6 +7091,7 @@ impl LyraReaderDocument {
                         style,
                         lists: state.lists,
                         bibliography,
+                        spellings: OnceLock::new(),
                     });
                     if let Ok(mut guard) = self.references.lock() {
                         *guard = Some(Arc::clone(&cache));
@@ -7241,6 +7263,7 @@ impl LyraReaderDocument {
                         style: references.style,
                         lists: references.lists,
                         bibliography,
+                        spellings: OnceLock::new(),
                     }));
                 }
                 if let Ok(mut cache) = self.figures.lock() {
@@ -10000,6 +10023,12 @@ pub fn translation_trimmed_range(chars: Vec<TextChar>, start: u32, end: u32) -> 
         start: range.0,
         end: range.1,
     })
+}
+
+/// Full entry for the citation card, without the PDF column's hard wraps.
+#[uniffi::export]
+pub fn reference_preview_text(raw: String) -> String {
+    lyra_reader_text::citation_paragraph(&raw)
 }
 
 /// Title of a bibliography entry, or `None` when the entry has no clear title.

@@ -399,15 +399,15 @@ struct ReaderCommands: Commands {
             // overwritten, and a fresh empty annotation cache takes its place.
             Button("Back Up Unreadable Annotations and Start Fresh…") {
                 if let backup = session?.commandState.recoverUnreadableAnnotationRecords() {
-                    session?.commandState.revealAnnotationBackupInFinder(backup)
+                    session?.commandState.revealBackupInFinder(backup)
                 }
             }
             .disabled(session?.commandState.canRecoverUnreadableAnnotationRecords != true)
 
-            Button("Reveal Annotation Backup in Finder") {
-                session?.commandState.revealAnnotationBackupInFinder()
+            Button(aiReadingLabel("Reveal Latest Backup in Finder")) {
+                session?.commandState.revealBackupInFinder()
             }
-            .disabled(session?.commandState.lastAnnotationBackupURL == nil)
+            .disabled(session?.commandState.lastBackupURL == nil)
         }
 
         // Redaction (T3.12) lives only in the Edit workspace. This entry opens that workspace

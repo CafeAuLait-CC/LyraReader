@@ -1,8 +1,8 @@
 //! Citation title extraction and display-title case for the reference preview card.
 //!
 //! Ported from the Swift reference (`ReferencePreviewLayout.citationTitle` and `displayTitle`)
-//! because the Linux shell needs the same heading and the same full-citation text. The rules are
-//! unchanged, including the malformed cases:
+//! because the Linux shell needs the same heading and the same full-citation text. Both use a
+//! single paragraph independent of the source column width:
 //!
 //! * the leading `[12]`/`12.` label is stripped;
 //! * a sentence boundary is `.`, `!` or `?` followed by whitespace and a non-space character, or
@@ -24,6 +24,7 @@
 //! `NSRegularExpression`'s `\d` for `[7]`, `12.`, `[١٢]` and `[１２]`. The category comes from the
 //! generated `unicode-properties` tables, not a hand-maintained digit range.
 
+use std::collections::HashSet;
 use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -223,11 +224,96 @@ fn quoted_from(rest: &str, quote_start: usize, open: char, close: char) -> Optio
     None
 }
 
+const LINE_BREAKS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+
+/// Spellings observed on a single line in this document's bibliography. An ordinary
+/// hyphen in the PDF has no flag distinguishing a word break from a compound.
+#[derive(Clone)]
+pub struct CitationSpellings {
+    words: HashSet<String>,
+}
+
+fn word_boundary(c: char) -> bool {
+    !c.is_alphanumeric() && !matches!(c, '-' | '‐')
+}
+
+impl CitationSpellings {
+    pub fn from_entries<'a>(entries: impl Iterator<Item = &'a str>) -> Self {
+        let words = entries
+            .flat_map(|entry| entry.split(word_boundary))
+            .filter(|word| (2..=128).contains(&word.len()) && !word.ends_with(['-', '‐']))
+            .map(|word| word.replace('‐', "-").to_lowercase())
+            .collect();
+        Self { words }
+    }
+
+    /// Only remove a printed hyphen and its wrap when the joined word occurs intact
+    /// and the hyphenated form does not. Leave all other text for the normal reflow.
+    pub fn repair_wraps(&self, raw: &str) -> String {
+        let mut result = String::with_capacity(raw.len());
+        let mut start = 0;
+        for (offset, hyphen) in raw.match_indices(['-', '‐']) {
+            let rest = &raw[offset + hyphen.len()..];
+            let after = rest.trim_start();
+            if !rest[..rest.len() - after.len()].contains(LINE_BREAKS)
+                || !after.starts_with(char::is_lowercase)
+            {
+                continue;
+            }
+            let left = raw[..offset].rsplit(word_boundary).next().unwrap_or("");
+            let right = after.split(word_boundary).next().unwrap_or("");
+            if left.is_empty()
+                || left.len() + right.len() > 128
+                || !left.chars().chain(right.chars()).all(char::is_alphabetic)
+            {
+                continue;
+            }
+            if self
+                .words
+                .contains(&format!("{left}{right}").to_lowercase())
+                && !self
+                    .words
+                    .contains(&format!("{left}-{right}").to_lowercase())
+            {
+                result.push_str(&raw[start..offset]);
+                start = raw.len() - after.len();
+            }
+        }
+        result.push_str(&raw[start..]);
+        result
+    }
+}
+
+/// Reflow just the preview, keeping the original indexed text and character offsets intact.
+pub fn citation_paragraph(raw: &str) -> String {
+    let text = crate::normalize_copied_text(raw);
+    let mut paragraph = String::with_capacity(text.len());
+    let mut space = false;
+    let mut line_break = false;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            space = true;
+            line_break |= LINE_BREAKS.contains(&c);
+            continue;
+        }
+        // Keep a printed compound or page range together across a column wrap.
+        if space && !paragraph.is_empty() && !(line_break && paragraph.ends_with(['-', '‐', '–']))
+        {
+            paragraph.push(' ');
+        }
+        paragraph.push(c);
+        space = false;
+        line_break = false;
+    }
+    paragraph
+}
+
 /// Extract the paper title from a complete bibliography entry, or `None` when the entry has no
 /// clear title. The returned string is the title as printed, with whitespace collapsed but case
 /// preserved.
 pub fn citation_title(raw: &str) -> Option<String> {
-    let text = strip_label(raw);
+    let paragraph = citation_paragraph(raw);
+    let text = strip_label(&paragraph);
     if text.is_empty() {
         return None;
     }
@@ -246,13 +332,9 @@ pub fn citation_title(raw: &str) -> Option<String> {
                 .strip_suffix('”')
                 .or_else(|| quoted_part.strip_suffix('"'))
                 .unwrap_or(quoted_part);
-            let title = trim_title_edges(quoted_part)
-                .split(|character: char| character.is_whitespace())
-                .filter(|word| !word.is_empty())
-                .collect::<Vec<_>>()
-                .join(" ");
-            if !title.is_empty() && grapheme_count(&title) <= 400 {
-                return Some(title);
+            let title = trim_title_edges(quoted_part);
+            if !title.is_empty() && grapheme_count(title) <= 400 {
+                return Some(title.to_string());
             }
             return None;
         }
@@ -322,6 +404,60 @@ pub fn display_title(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn printed_hyphens_need_unambiguous_whole_word_evidence() {
+        let spellings = CitationSpellings::from_entries(
+            [
+                "A. Martin. Mapping the open-set problem. International Journal.",
+                "Re-use and reuse. Supercomputing with 3D models.",
+            ]
+            .into_iter(),
+        );
+        let raw = "B. Mar-\r\ntin. Dense map-\n  ping for open-\nset tasks. Inter‐\u{2028}national Journal.";
+        let repaired = spellings.repair_wraps(raw);
+        assert_eq!(
+            citation_paragraph(&repaired),
+            "B. Martin. Dense mapping for open-set tasks. International Journal."
+        );
+        assert_eq!(
+            citation_title(&repaired).as_deref(),
+            Some("Dense mapping for open-set tasks.")
+        );
+        // Conflicting usage, substring matches, unknown words, inline forms and numbers.
+        for unchanged in [
+            "re-\nuse",
+            "com-\nputing",
+            "zero-\nshot",
+            "map-ping",
+            "map- ping",
+            "3-\nD",
+            "125–\n130",
+            "map-\nPing",
+        ] {
+            assert_eq!(spellings.repair_wraps(unchanged), unchanged);
+        }
+    }
+
+    #[test]
+    fn preview_reflows_the_whole_entry_before_extracting_either_title_style() {
+        let raw = "[8] A. Author and\r\nB. Writer. Multi-\nview 3D\r\n   modeling with\u{2028}de\u{2}\n pth. In Example, 12–\n15.";
+        let title = "Multi-view 3D modeling with depth.";
+        assert_eq!(
+            citation_paragraph(raw),
+            format!("[8] A. Author and B. Writer. {title} In Example, 12–15.")
+        );
+        assert_eq!(citation_title(raw).as_deref(), Some(title));
+        assert_eq!(
+            citation_title("A. Author, “Multi-view 3D\nmodeling with de\u{ad}\npth.,” Journal.")
+                .as_deref(),
+            Some(title)
+        );
+        assert_eq!(
+            citation_title("A. Author. In\nExample Conference. 2024."),
+            None
+        );
+    }
 
     #[test]
     fn an_unclosed_curly_quote_does_not_hide_a_later_straight_quote() {

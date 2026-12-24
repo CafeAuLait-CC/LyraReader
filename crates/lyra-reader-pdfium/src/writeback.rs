@@ -21,10 +21,9 @@
 //!    `<name>.lyra-reader-save-*.tmp` file behind, which
 //!    [`cleanup_interrupted_save_temporaries`] removes on the next save and
 //!    [`interrupted_save_note`] reports on the next open.
-//! 4. **A backup before replacement.** [`SaveMode::ReplaceOriginal`] writes
-//!    `<name>.lyra-reader-backup-<unix>-<n>.<ext>` first, verifies it byte-for-byte, and refuses to run
-//!    if any part of that fails. Overwriting the original happens by rename after the backup is
-//!    durable.
+//! 4. **A backup before replacement.** In-place saves stage and verify a byte-identical
+//!    backup in the application cache before replacing the original. Only a successful
+//!    replacement rotates the previous version.
 //! 5. **Verified.** Before the rename, the temporary file is reopened with
 //!    [`AnnotationReader`] and every requested annotation is checked field by field. Every
 //!    annotation the source already had is also read before and after and compared, so an
@@ -169,9 +168,8 @@ pub(crate) struct RewrittenOutput {
 /// crash is recognisable, and so the cleanup can never match an unrelated file.
 const TEMP_MARKER: &str = ".lyra-reader-save-";
 const TEMP_SUFFIX: &str = ".tmp";
-const BACKUP_MARKER: &str = ".lyra-reader-backup-";
 const COPY_BUFFER: usize = 64 * 1024;
-/// Attempts to find a free temporary/backup name beside the destination.
+/// Attempts to find a free temporary name beside the destination.
 ///
 /// A collision means a concurrent save took the name in the last few microseconds. Three tries
 /// cover the realistic race; the previous 100 only delayed the same error by 97 stat calls.
@@ -371,8 +369,8 @@ fn save_annotation_changes_with(
     reject_identities_already_in_the_pdf(&preexisting, annotations)?;
 
     // A backup must exist and be byte-identical before the original can be replaced.
-    let backup_path = match mode {
-        SaveMode::ReplaceOriginal => Some(write_backup(&source)?),
+    let backup = match mode {
+        SaveMode::ReplaceOriginal => Some(CachedBackup::stage(&source)?),
         SaveMode::Copy => None,
     };
 
@@ -555,7 +553,7 @@ fn save_annotation_changes_with(
             } else {
                 written_bytes.saturating_sub(source_len)
             },
-            backup_path: backup_path.clone(),
+            backup_path: backup.map(CachedBackup::finish),
             preexisting_annotation_count,
             written_bookmark_ids: outline.written_ids,
             bookmark_outline_title: outline.title,
@@ -662,8 +660,8 @@ where
         cleaned_temporaries += cleanup_interrupted_save_temporaries(&source)?;
     }
 
-    let backup_path = match mode {
-        SaveMode::ReplaceOriginal => Some(write_backup(&source)?),
+    let backup = match mode {
+        SaveMode::ReplaceOriginal => Some(CachedBackup::stage(&source)?),
         SaveMode::Copy => None,
     };
 
@@ -726,7 +724,7 @@ where
             } else {
                 written_bytes.saturating_sub(source_len)
             },
-            backup_path: backup_path.clone(),
+            backup_path: backup.map(CachedBackup::finish),
             cleaned_temporaries,
             source_bytes_preserved: !stripped,
         })
@@ -821,8 +819,8 @@ where
 
     // The backup comes first: a crash immediately after this point still leaves the reader a
     // byte-identical copy of what was about to be replaced.
-    let backup_path = match mode {
-        OutputMode::ReplaceDestination => Some(write_backup(&destination)?),
+    let backup = match mode {
+        OutputMode::ReplaceDestination => Some(CachedBackup::stage(&destination)?),
         OutputMode::Copy | OutputMode::WorkingRevision => None,
     };
 
@@ -902,7 +900,7 @@ where
 
         Ok(RewrittenOutput {
             destination: destination.clone(),
-            backup_path: backup_path.clone(),
+            backup_path: backup.map(CachedBackup::finish),
             cleaned_temporaries,
             output_bytes,
         })
@@ -2005,101 +2003,88 @@ fn verify_prefix(source: &Path, saved: &Path, source_len: u64) -> Result<()> {
     Ok(())
 }
 
-/// Writes a byte-identical backup next to `source`, or fails without touching the source.
-fn write_backup(source: &Path) -> Result<PathBuf> {
-    let metadata = fs::metadata(source).map_err(|error| {
-        io_error(
-            "could not read the document before backing it up",
-            source,
-            error,
-        )
-    })?;
-    let parent = source
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let stem = source
-        .file_stem()
-        .map(|stem| stem.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "document".to_string());
-    let extension = source
-        .extension()
-        .map(|extension| extension.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "pdf".to_string());
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0);
+/// Keep the previous successful save's recovery copy until the new PDF is in place.
+struct CachedBackup {
+    staged: TempFile,
+    previous: PathBuf,
+}
 
-    let mut last_error = None;
-    for attempt in 0..FILE_NAME_ATTEMPTS {
-        let name = if attempt == 0 {
-            format!("{stem}{BACKUP_MARKER}{seconds}.{extension}")
-        } else {
-            format!("{stem}{BACKUP_MARKER}{seconds}-{attempt}.{extension}")
-        };
-        let path = parent.join(name);
-        let mut destination = match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                last_error = Some(error);
-                continue;
-            }
-            Err(error) => {
-                return Err(LyraReaderError::new(
-                    ErrorCode::Io,
-                    "could not write the backup; the original was left untouched",
-                )
-                .with_detail(format!("{}: {error}", path.display())));
-            }
-        };
-
-        let backup_result = (|| -> std::io::Result<()> {
-            let mut original = File::open(source)?;
-            std::io::copy(&mut original, &mut destination)?;
-            destination.flush()?;
-            destination.sync_all()?;
-            Ok(())
-        })();
-        if let Err(error) = backup_result {
-            let _ = fs::remove_file(&path);
-            return Err(LyraReaderError::new(
-                ErrorCode::Io,
-                "could not write the backup; the original was left untouched",
-            )
-            .with_detail(format!("{}: {error}", path.display())));
-        }
-        drop(destination);
-
-        if let Err(error) = fs::set_permissions(&path, metadata.permissions()) {
-            let _ = fs::remove_file(&path);
-            return Err(LyraReaderError::new(
-                ErrorCode::Io,
-                "could not give the backup the document's permissions; the original was left untouched",
-            )
-            .with_detail(format!("{}: {error}", path.display())));
-        }
-        if let Err(error) = verify_same_bytes(source, &path) {
-            let _ = fs::remove_file(&path);
-            return Err(LyraReaderError::new(
-                ErrorCode::Io,
-                "the backup was not byte-identical to the original, so it was discarded and the original was left untouched",
-            )
-            .with_detail(format!("{}: {error}", path.display())));
-        }
-        sync_directory(Some(parent));
-        return Ok(path);
+impl CachedBackup {
+    // The source is canonical. Its path stays stable across saves, unlike its content ID.
+    // Keep recovery PDFs separate from both draft directories and legacy cache migration.
+    fn directory(source: &Path) -> Result<PathBuf> {
+        use sha2::{Digest, Sha256};
+        let root = lyra_reader_edit::cache::default_root().map_err(|error| {
+            LyraReaderError::new(ErrorCode::Io, "could not locate the backup cache")
+                .with_detail(error)
+        })?;
+        let key: String = Sha256::digest(source.as_os_str().as_encoded_bytes())
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Ok(root.join("PDFBackups").join(key))
     }
 
-    Err(LyraReaderError::new(
-        ErrorCode::Io,
-        "could not choose a new backup name; the original was left untouched",
-    )
-    .with_detail(
-        last_error
-            .map(|error| error.to_string())
-            .unwrap_or_default(),
-    ))
+    fn stage(source: &Path) -> Result<Self> {
+        let directory = Self::directory(source)?;
+        lyra_reader_edit::cache::private_directory(&directory).map_err(|error| {
+            LyraReaderError::new(ErrorCode::Io, "could not create the backup cache")
+                .with_detail(format!("{}: {error}", directory.display()))
+        })?;
+        let previous = directory.join("previous.pdf");
+        match fs::symlink_metadata(&previous) {
+            Ok(metadata) if !metadata.is_file() => {
+                return Err(LyraReaderError::new(
+                    ErrorCode::Io,
+                    "the previous backup must be a regular file",
+                )
+                .with_detail(previous.display().to_string()));
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(io_error(
+                    "could not inspect the previous backup",
+                    &previous,
+                    error,
+                ));
+            }
+        }
+        let (staged, mut file) = TempFile::create(&previous).map_err(|error| {
+            LyraReaderError::new(ErrorCode::Io, "could not create a backup in the cache")
+                .with_detail(error.to_string())
+        })?;
+        let write = || -> std::io::Result<()> {
+            let mut original = File::open(source)?;
+            file.set_permissions(original.metadata()?.permissions())?;
+            std::io::copy(&mut original, &mut file)?;
+            file.flush()?;
+            file.sync_all()?;
+            drop(file);
+            verify_same_bytes(source, staged.path())
+        };
+        write().map_err(|error| {
+            io_error(
+                "could not write and verify the backup; the original was left untouched",
+                staged.path(),
+                error,
+            )
+        })?;
+        sync_directory(Some(&directory));
+        Ok(Self { staged, previous })
+    }
+
+    fn finish(self) -> PathBuf {
+        // The original has already been replaced. If rotation fails, retain and report the
+        // verified staging file so the reader still has a usable recovery path.
+        let path = self.staged.path().to_owned();
+        self.staged.disarm();
+        if fs::rename(&path, &self.previous).is_err() {
+            return path;
+        }
+        sync_directory(self.previous.parent());
+        self.previous
+    }
 }
 
 fn verify_same_bytes(left: &Path, right: &Path) -> std::io::Result<()> {
@@ -2941,6 +2926,51 @@ mod tests {
     }
 
     #[test]
+    fn repeated_annotation_saves_rotate_one_cached_copy_per_canonical_path() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let directory = scratch("backup-rotation");
+        let source = copy_fixture(&directory, "paper.pdf");
+        let legacy = directory.join("paper.lyra-reader-backup-123.pdf");
+        fs::write(&legacy, b"old backup").unwrap();
+        let cache = CachedBackup::directory(&source.canonicalize().unwrap()).unwrap();
+        let other = scratch("same-name");
+        let other_source = copy_fixture(&other, "paper.pdf");
+        assert_ne!(
+            cache,
+            CachedBackup::directory(&other_source.canonicalize().unwrap()).unwrap()
+        );
+        let previous = cache.join("previous.pdf");
+        for i in 1..=4 {
+            let before = fs::read(&source).unwrap();
+            let mut mark = highlight();
+            mark.id = format!("{i:08}-1111-1111-1111-111111111111");
+            let report = save_annotated_pdf(
+                &source,
+                &source,
+                &[mark],
+                &[],
+                None,
+                SaveMode::ReplaceOriginal,
+            )
+            .unwrap();
+            assert_eq!(report.backup_path.as_ref(), Some(&previous));
+            assert_eq!(fs::read(&previous).unwrap(), before);
+            assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+            assert_eq!(fs::read_dir(&directory).unwrap().count(), 2);
+            assert_eq!(fs::read(&legacy).unwrap(), b"old backup");
+        }
+        // A save abandoned after verification leaves the previous successful recovery point.
+        let before = fs::read(&previous).unwrap();
+        drop(CachedBackup::stage(&source.canonicalize().unwrap()).unwrap());
+        assert_eq!(fs::read(&previous).unwrap(), before);
+        assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+        fs::remove_file(previous).unwrap();
+    }
+
+    #[test]
     fn a_failed_backup_aborts_before_touching_the_original() {
         if !crate::is_available() {
             eprintln!("skipping: PDFium unavailable");
@@ -2950,22 +2980,11 @@ mod tests {
         let source = copy_fixture(&directory, "source.pdf");
         let original_bytes = fs::read(&source).expect("read fixture");
 
-        // A read-only directory makes the backup create fail. If the process can still write
-        // (root, or a filesystem that ignores the mode), the premise of the test is unavailable.
-        fs::set_permissions(&directory, fs::Permissions::from_mode(0o500))
-            .expect("make directory read-only");
-        let probe = directory.join("probe");
-        if OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&probe)
-            .is_ok()
-        {
-            let _ = fs::remove_file(probe);
-            let _ = fs::set_permissions(&directory, fs::Permissions::from_mode(0o700));
-            eprintln!("skipping: a read-only directory is still writable here");
-            return;
-        }
+        // Block this document's cache slot while leaving its source folder writable.
+        let cache = CachedBackup::directory(&source.canonicalize().unwrap()).unwrap();
+        fs::create_dir_all(&cache).unwrap();
+        let blocked = cache.join("previous.pdf");
+        fs::create_dir(&blocked).unwrap();
 
         let result = save_annotated_pdf(
             &source,
@@ -2975,7 +2994,7 @@ mod tests {
             None,
             SaveMode::ReplaceOriginal,
         );
-        let _ = fs::set_permissions(&directory, fs::Permissions::from_mode(0o700));
+        fs::remove_dir(&blocked).unwrap();
         let error = result.expect_err("a failed backup must abort the save");
         let detail = format!("{error:?}");
         assert!(
