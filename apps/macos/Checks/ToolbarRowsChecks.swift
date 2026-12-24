@@ -1022,9 +1022,14 @@ extension ReaderChecks {
             state.transitionProgressOverride = ReaderTransitionProgress(
                 row: 1, panel: 0, editingPanel: progress)
             let expectedInspector = ReaderChrome.editingPanelWidthPt * CGFloat(progress)
+            // The width can reach its pinned value one layout before the row's trailing edge
+            // and the inspector marker's leading edge agree after a close. Wait for both, as
+            // the assistant-drawer check below does, so this samples a settled frame.
             try await eventually("the Fill & Sign inspector is pinned at \(progress)", {
-                abs((harness.chromeRect(.fillSignInspectorSlot)?.width ?? -1)
-                    - expectedInspector) <= 1
+                guard let inspector = harness.chromeRect(.fillSignInspectorSlot),
+                      let row = harness.chromeRect(.secondaryToolbar) else { return false }
+                return abs(inspector.width - expectedInspector) <= 1
+                    && abs(row.maxX - inspector.minX) <= 0.5
             })
             harness.host.layoutSubtreeIfNeeded()
             guard let row = harness.chromeRect(.secondaryToolbar),
