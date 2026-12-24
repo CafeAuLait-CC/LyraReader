@@ -90,8 +90,7 @@ public enum SidebarTab: String, CaseIterable, Identifiable, Sendable {
 /// A colour an annotation is drawn in: 8-bit sRGB channels plus opacity.
 ///
 /// The alpha channel exists because a PDF annotation carries its opacity separately from its
-/// colour (`/C` and `/CA`), and because a highlight is *meant* to be translucent: 0x66 is the
-/// alpha every preset below uses, so the text under a highlight stays readable.
+/// colour (`/C` and `/CA`). Each highlight preset carries its own opacity.
 ///
 /// Encoded as a single `#RRGGBBAA` string in the annotation cache: one key, and impossible to misread the
 /// channel order of.
@@ -3231,6 +3230,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         String(format: "%.1f", Double(value))
     }
 
+    /// Preview and cached highlights use the same opacity that we write to PDF as `/CA`.
+    /// Keep thin underline and strikeout bars at their existing strength.
+    private func textMarkupTexture(for kind: Annotation.Kind, color: AnnotationColor) -> PageImage {
+        let opacity = kind == .highlight ? Double(color.alpha) / 255 : 1
+        return annotationTexture(for: color, opacity: opacity, blend: .multiply)
+    }
+
     /// A 1x1 texture in `color`, uploaded straight or with `opacity` baked in for multiply.
     ///
     /// The colour already carries the annotation's opacity in its alpha channel (the engine sets
@@ -4793,8 +4799,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             canvasTiles = []
             visiblePagePlacements = []
         }
-        textPages = [:]
-        textPagesInFlight = []
+        resetTextSelectionForNewDocument()
         linkCache = [:]
         linksInFlight = []
         citationsByPage = [:]
@@ -4858,14 +4863,6 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         currentHitIndex = nil
         isSearching = false
         searchError = nil
-        selection = nil
-        selectionAnchor = nil
-        selectionDragPoint = nil
-        selectionCoveragePending = false
-        stopSelectionAutoScroll()
-        selectionMarginsReady = false
-        selectionMarginsPreparing = false
-        selectionMarginEvidence = "unprepared"
         inPlaceTranslation.reset()
         translationOverlays = []
         translationNotice = nil
@@ -8216,23 +8213,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// has not reached a PDF yet.
     public var hasPendingInkErasure: Bool { !erasedInkStrokeIDs.isEmpty }
 
-    /// The eraser/annotation-deletion banner's second line, in the same language as the
-    /// page-edit and form banners.
+    /// Only ink erasures need the eraser banner. File deletions use the tab's dirty indicator.
     public var eraserPendingSummary: String? {
-        var parts: [String] = []
-        if !erasedInkStrokeIDs.isEmpty {
-            let count = erasedInkStrokeIDs.count
-            parts.append(count == 1 ? "1 ink stroke erased or shortened"
-                                    : "\(count) ink strokes erased or shortened")
-        }
-        if !pendingFileDeletions.isEmpty {
-            let count = pendingFileDeletions.count
-            parts.append(count == 1 ? "1 file annotation deleted"
-                                    : "\(count) file annotations deleted")
-        }
-        guard !parts.isEmpty else { return nil }
-        return parts.joined(separator: " · ")
-            + " · the PDF on disk is unchanged until you save"
+        guard hasPendingInkErasure else { return nil }
+        let count = erasedInkStrokeIDs.count
+        let summary = count == 1 ? "1 ink stroke erased or shortened"
+                                 : "\(count) ink strokes erased or shortened"
+        return summary + " · the PDF on disk is unchanged until you save"
     }
 
     /// The selection refusal banner's Dismiss button.
@@ -11022,6 +11009,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             _ = carryReadingPositionAfterReplacement(
                 at: url, from: oldPosition, reopened: loaded, carry: readingCarry)
             documentEpoch &+= 1
+            resetTextSelectionForNewDocument()
+            // Start with the pages under the pointer before queuing the wider prefetch band.
+            let visibleTextLoads = onScreenThumbnailPages.compactMap { prefetchTextPage($0) }
             documentAnnotations = []
             documentAnnotationsLoading = false
             documentAnnotationsLoadCompleted = false
@@ -11040,6 +11030,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             loadOutline()
             loadDocumentAnnotations()
             reloadVisiblePages()
+            prepareSelectionMarginsIfNeeded()
 
             lastAnnotationWriteReport = report
             // The current annotations (and therefore the erasures) are in the PDF itself now.
@@ -11071,6 +11062,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 "lyra-reader-annotate: replaced \(url.path) with \(written),"
                 + " \(deletedCount) annotation deletion(s), backup \(backup), cache cleaned: \(cleanedRecords)\n"
             ).utf8))
+            // The first drag after Save needs a prepared text layer on the reopened handle.
+            for load in visibleTextLoads { await load.value }
             return true
         } catch {
             lastError = "Could not replace the original: \(error.localizedDescription)"
@@ -17880,7 +17873,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                         // The same tint the committed mark uses: `addAnnotationFromSelection`
                         // stores `annotationColor`, and the own-annotation pass below draws it
                         // through this same call.
-                        image: annotationTexture(for: annotationColor, opacity: 1.0, blend: .multiply),
+                        image: textMarkupTexture(for: kind, color: annotationColor),
                         idBase: PlacementIndex.selection(selectionBox),
                         verticalScale: bar.scale,
                         verticalOffset: bar.offset,
@@ -17906,7 +17899,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             // its own glyph below; neither is a tinted text box.
             guard !annotation.kind.isGeometry, !annotation.kind.isPlacedText else { continue }
             let bar = Self.textMarkupBar(for: annotation.kind)
-            let image = annotationTexture(for: annotation.color, opacity: 1.0, blend: .multiply)
+            let image = textMarkupTexture(for: annotation.kind, color: annotation.color)
             let idBase = PlacementIndex.ownAnnotation(annotationIndex)
             if let fixed = annotation.fileQuads, !fixed.isEmpty {
                 appendHighlight(
@@ -18552,12 +18545,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
     }
 
-    private func prefetchTextPage(_ page: Int) {
-        guard page >= 0, textPages[page] == nil, !textPagesInFlight.contains(page) else { return }
+    @discardableResult
+    private func prefetchTextPage(_ page: Int) -> Task<Void, Never>? {
+        guard page >= 0, textPages[page] == nil, !textPagesInFlight.contains(page) else { return nil }
         textPagesInFlight.insert(page)
         let epoch = documentEpoch
         let perfEnqueued: Double? = PerfTrace.enabled ? PerfTrace.now : nil
-        Task { @MainActor [weak self] in
+        return Task { @MainActor [weak self] in
             guard let self else { return }
             guard epoch == self.documentEpoch else { return }
             defer { if epoch == self.documentEpoch { self.textPagesInFlight.remove(page) } }
@@ -18584,6 +18578,21 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     // MARK: - Selection
+
+    /// TextPage holds a Rust document handle. Even an annotation-only replacement gives
+    /// selection a new handle with an empty page cache and a new margin model.
+    private func resetTextSelectionForNewDocument() {
+        textPages = [:]
+        textPagesInFlight.removeAll()
+        selection = nil
+        selectionAnchor = nil
+        selectionDragPoint = nil
+        selectionCoveragePending = false
+        stopSelectionAutoScroll()
+        selectionMarginsReady = false
+        selectionMarginsPreparing = false
+        selectionMarginEvidence = "unprepared"
+    }
 
     /// Publish a completed single-page selection just as a drag would, so Copy, Look Up
     /// and markup all use the same PDF character range.

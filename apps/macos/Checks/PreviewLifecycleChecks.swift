@@ -13,7 +13,10 @@ extension ReaderChecks {
         let savedMode = appearance.mode
         defer { appearance.mode = savedMode }
         let state = AppState(engine: try RustEngine())
-        let panels = ReferencePreviewPanelController()
+        let suite = "lyra-preview-lifecycle-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let panels = ReferencePreviewPanelController(frameDefaults: defaults)
         let host = NSHostingView(rootView: ReaderWindow(
             state: state, opener: DocumentOpenCoordinator(state: state), previewPanels: panels))
         let window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 1100, height: 750),

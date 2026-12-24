@@ -632,7 +632,7 @@ public struct ReaderWindow: View {
 
             if state.isReadOnlyDocument
                 || state.formHasPendingChanges
-                || state.hasPendingInkErasure || state.hasPendingFileDeletions
+                || state.hasPendingInkErasure
                 || state.markSelectionRefusalNotice != nil
                 || state.eraserRefusalNotice != nil
                 || state.regionRefusalMessage != nil
@@ -660,8 +660,8 @@ public struct ReaderWindow: View {
                     if state.recoverableErrorBanner != nil {
                         recoverableErrorBanner
                     }
-                    if state.hasPendingInkErasure || state.hasPendingFileDeletions {
-                        eraserPendingBanner
+                    if let summary = state.eraserPendingSummary {
+                        eraserPendingBanner(summary: summary)
                     }
                     Spacer()
                 }
@@ -1030,14 +1030,14 @@ public struct ReaderWindow: View {
     /// annotation cache, but the PDF on disk is untouched until an explicit save. Same panel, icon and
     /// sentence as the other pending banners; the only difference is that this one has no
     /// "Apply to Original" pair because it is a deletion, not a value.
-    private var eraserPendingBanner: some View {
+    private func eraserPendingBanner(summary: String) -> some View {
         HStack(spacing: 10) {
             Image(systemName: "eraser")
                 .foregroundStyle(LyraReaderTheme.warningFg)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Annotation changes pending")
                     .font(.callout.weight(.semibold))
-                Text(state.eraserPendingSummary ?? "The PDF on disk is unchanged until you save.")
+                Text(summary)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

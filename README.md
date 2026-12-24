@@ -75,7 +75,9 @@ development notes. In-place body-text editing and full content editing have sepa
 - **Edit pages** — rotate, delete, reorder, insert, extract, merge, split; redaction via
   Edit → Redact → Blackout/Erase; flattened copies; forms; document properties (Info/XMP); printing.
 - **Papers** — author–year, bracketed, superscript and parenthetical citations; figure/table/algorithm
-  previews with transparent crops; metadata recognition and BibTeX.
+  previews with transparent crops; metadata recognition and BibTeX. On macOS, each figure or table
+  remembers its window position and size after you move or resize it. New previews open beside the
+  clicked mention.
 - **AI** — Summary, Translate, Chat and Reading notes in a native sidebar; local request preview and
   history; OpenAI-compatible endpoints or ChatGPT; credentials in the system vault; metadata-only
   request log. In-place translation draws over the source block and writes nothing to the PDF.
