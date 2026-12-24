@@ -3129,8 +3129,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     @Published public private(set) var lastAnnotationWriteReport: AnnotationWriteReport?
     /// True while the note editor holds text that has not reached the annotation cache yet.
     @Published public private(set) var hasPendingAnnotationWrite = false
-    /// The last recovery backup, so the UI can offer to reveal it in Finder.
-    @Published public private(set) var lastAnnotationBackupURL: URL?
+    /// The last verified PDF or annotation recovery backup for this tab.
+    @Published public private(set) var lastBackupURL: URL?
     private var annotationsURL: URL?
     /// A failed read permanently blocks writes for this document, protecting its annotation cache.
     /// The only way out is the explicit recovery action, which backs the file up first.
@@ -3489,7 +3489,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         var annotationCleanSnapshot: AnnotationCleanSnapshot?
         var lastAnnotationWriteReport: AnnotationWriteReport?
         var interruptedAnnotationSaveNotice: String?
-        var lastAnnotationBackupURL: URL?
+        var lastBackupURL: URL?
         var annotationsURL: URL?
         var annotationWritesBlockedReason: String?
         var annotationSourceChangedReason: String?
@@ -4839,6 +4839,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         pageEditIsApplied = false
         interruptedAnnotationSaveNotice = nil
         lastAnnotationWriteReport = nil
+        lastBackupURL = nil
         annotationTextures = [:]
         outline = []
         outlineLoadCompleted = false
@@ -9981,6 +9982,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             _ = carryReadingPositionAfterReplacement(
                 at: url, from: oldPosition, reopened: nil, carry: readingCarry)
             _ = open(url: url)
+            lastBackupURL = report.backupPath
             statusMessage =
                 "Saved \(report.writtenFieldIDs.count) filled field(s) into "
                 + "\(url.lastPathComponent) · backup: \(backup)"
@@ -10309,6 +10311,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             _ = carryReadingPositionAfterReplacement(
                 at: url, from: oldPosition, reopened: nil, carry: readingCarry)
             _ = open(url: url)
+            lastBackupURL = report.backupPath
             loadDocumentInfo(force: true)
             statusMessage =
                 "Saved the document properties into \(url.lastPathComponent)"
@@ -11033,6 +11036,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             prepareSelectionMarginsIfNeeded()
 
             lastAnnotationWriteReport = report
+            lastBackupURL = report.backupPath.map { URL(fileURLWithPath: $0) }
             // The current annotations (and therefore the erasures) are in the PDF itself now.
             erasedInkStrokeIDs.removeAll()
             if !cleanedRecords {
@@ -13353,6 +13357,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             _ = carryReadingPositionAfterReplacement(
                 at: original, from: oldPosition, reopened: nil, carry: readingCarry)
             _ = open(url: original)
+            lastBackupURL = report.backupPath
             pageEditIsApplied = true
             statusMessage = "Saved \(original.lastPathComponent) · backup: \(report.backupPath?.lastPathComponent ?? "none")"
             if let cleanupError { lastError = "The PDF was saved, but its old recovery data was kept: \(cleanupError)" }
@@ -14199,7 +14204,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         preservedAnnotationEntryCount = 0
         undoStack.removeAll()
         redoStack.removeAll()
-        lastAnnotationBackupURL = backupURL
+        lastBackupURL = backupURL
 
         guard saveAnnotations([], trigger: "recovery") else {
             // The rename succeeded but the directory is not writable: keep refusing writes so
@@ -14217,8 +14222,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// Reveals a recovery backup in Finder (called by the UI, never by the checks).
-    public func revealAnnotationBackupInFinder(_ url: URL? = nil) {
-        guard let target = url ?? lastAnnotationBackupURL else { return }
+    public func revealBackupInFinder(_ url: URL? = nil) {
+        guard let target = url ?? lastBackupURL else { return }
         NSWorkspace.shared.activateFileViewerSelecting([target])
     }
 
@@ -16204,7 +16209,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             annotationCleanSnapshot: annotationCleanSnapshot,
             lastAnnotationWriteReport: lastAnnotationWriteReport,
             interruptedAnnotationSaveNotice: interruptedAnnotationSaveNotice,
-            lastAnnotationBackupURL: lastAnnotationBackupURL,
+            lastBackupURL: lastBackupURL,
             annotationsURL: annotationsURL,
             annotationWritesBlockedReason: annotationWritesBlockedReason,
             annotationSourceChangedReason: annotationSourceChangedReason,
@@ -16358,7 +16363,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         annotationCleanSnapshot = state.annotationCleanSnapshot
         lastAnnotationWriteReport = state.lastAnnotationWriteReport
         interruptedAnnotationSaveNotice = state.interruptedAnnotationSaveNotice
-        lastAnnotationBackupURL = state.lastAnnotationBackupURL
+        lastBackupURL = state.lastBackupURL
         annotationsURL = state.annotationsURL
         annotationWritesBlockedReason = state.annotationWritesBlockedReason
         annotationSourceChangedReason = state.annotationSourceChangedReason

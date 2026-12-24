@@ -20,6 +20,7 @@
 //! does not define a save policy.
 
 pub mod adoption;
+pub mod cache;
 pub mod draft;
 pub mod kind;
 pub mod records;

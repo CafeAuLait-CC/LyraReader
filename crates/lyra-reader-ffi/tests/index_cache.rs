@@ -140,6 +140,44 @@ fn open(
 }
 
 #[test]
+fn cached_wraps_are_repaired_only_in_resolved_citations() {
+    if !cache_test::isolated("cached_wraps_are_repaired_only_in_resolved_citations")
+        || !lyra_reader_pdfium::is_available()
+    {
+        return;
+    }
+    let (_directory, path) = copy_named_fixture("wraps", "numeric-citations.pdf");
+    let (engine, first) = open(&path);
+    let _ = snapshot(&first);
+    drop(first);
+
+    // An existing index stores the physical PDF lines. The spelling evidence comes
+    // from a different entry, which is not part of the clicked group.
+    let file = cache_path(&path);
+    let mut index: serde_json::Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let raw = "A. Writer. Learn-\r\ning from real-\ntime data. Journal.";
+    let records = &mut index["references"]["lists"][0]["records"];
+    records[0]["text"] = raw.into();
+    records[1]["text"] = "B. Author. Real-time learning algorithms. Journal.".into();
+    let label = records[0]["label"].as_str().unwrap().to_owned();
+    index["references"]["records"] = records.clone();
+    fs::write(&file, serde_json::to_vec(&index).unwrap()).unwrap();
+
+    let warm = engine
+        .open_document(path.display().to_string(), None)
+        .unwrap();
+    assert_eq!(warm.index_cache_report().outcome, IndexCacheOutcome::Hit);
+    let clicked = warm.resolve_citations_on(0, vec![label.clone()]).unwrap();
+    let resolved = warm.resolve_citations(vec![label]).unwrap();
+    assert_eq!(clicked[0].reference, resolved[0]);
+    assert_eq!(
+        lyra_reader_ffi::api::reference_preview_text(resolved[0].text.clone()),
+        "A. Writer. Learning from real-time data. Journal."
+    );
+    assert_eq!(warm.references().unwrap()[0].text, raw);
+}
+
+#[test]
 fn stale_preview_indexes_are_rebuilt_and_the_new_results_survive_a_warm_open() {
     if !cache_test::isolated(
         "stale_preview_indexes_are_rebuilt_and_the_new_results_survive_a_warm_open",

@@ -248,11 +248,7 @@ extension ReaderChecks {
         require(replacedState.document?.url?.standardizedFileURL.path == replaced.standardizedFileURL.path,
                 "the replaced original is reopened")
         require(replacedState.document?.pageCount == 1, "the replaced PDF has the new page count")
-        let backups = try fileManager.contentsOfDirectory(
-            at: replaced.deletingLastPathComponent(),
-            includingPropertiesForKeys: nil
-        ).filter { $0.lastPathComponent.contains(".lyra-reader-backup-") }
-        require(backups.count == 1, "a verified backup of the original is left beside it")
+        try checkCachedBackup(replacedState, of: replaced, original: originalBytes)
         let reopened = AppState(engine: try RustEngine())
         require(reopened.open(url: replaced), "the replaced PDF reopens in a fresh reader")
         require(reopened.document?.pageCount == 1, "the replaced PDF keeps exactly one page")

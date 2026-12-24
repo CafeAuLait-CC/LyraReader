@@ -3186,6 +3186,22 @@
         }
       }
     },
+    "Reveal Latest Backup in Finder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reveal Latest Backup in Finder"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在访达中显示最近的备份"
+          }
+        }
+      }
+    },
     "Performance": {
       "localizations": {
         "en": {

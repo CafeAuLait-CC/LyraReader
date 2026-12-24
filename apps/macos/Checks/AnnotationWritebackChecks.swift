@@ -5,6 +5,22 @@ import Foundation
 import PDFKit
 
 extension ReaderChecks {
+    @MainActor
+    static func checkCachedBackup(_ state: AppState, of source: URL, original: Data) throws {
+        guard let backup = state.lastBackupURL?.resolvingSymlinksInPath() else {
+            require(false, "the Finder command has a backup to reveal")
+            return
+        }
+        let root = DocumentEditCache.root.resolvingSymlinksInPath()
+        require(backup.path.hasPrefix(root.path + "/"), "the backup lives in the document cache")
+        let bytes = try Data(contentsOf: backup)
+        require(bytes == original, "the cached backup is byte-identical to the original")
+        let siblings = try FileManager.default.contentsOfDirectory(
+            atPath: source.deletingLastPathComponent().path)
+        require(!siblings.contains { $0.contains(".lyra-reader-backup-") },
+                "saving leaves no timestamped backups beside the PDF")
+    }
+
     /// PDF write-back: copy, replace, backup, duplicate avoidance and what another viewer sees.
     ///
     /// This runs the real engine end to end on a scratch copy of `tests/fixtures/text-page.pdf`:
@@ -286,9 +302,8 @@ extension ReaderChecks {
             return
         }
         require(fileManager.fileExists(atPath: backupPath), "the backup exists on disk")
-        let backupBytes = try Data(contentsOf: URL(fileURLWithPath: backupPath))
-        require(backupBytes == replaceOriginalBytes,
-                "the backup is byte-identical to the original")
+        require(replaceState.lastBackupURL?.path == backupPath, "Finder reveals the reported PDF")
+        try checkCachedBackup(replaceState, of: replaceSource, original: replaceOriginalBytes)
 
         let recordsText = String(decoding: try Data(contentsOf: replaceRecords), as: UTF8.self)
         require(!recordsText.contains(firstID.uuidString)

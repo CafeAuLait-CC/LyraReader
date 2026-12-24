@@ -196,6 +196,7 @@
 "Retry" = "重试";
 "Retry loading the outline" = "重试加载大纲";
 "Return to send · Shift+Return for a new line" = "Return 发送 · Shift+Return 换行";
+"Reveal Latest Backup in Finder" = "在访达中显示最近的备份";
 "Review AI task" = "审核 AI 任务";
 "Review before sending" = "发送前审核";
 "Review sidebar tasks and Interleaf questions in a separate window before sending." = "发送侧栏任务或 Interleaf 问题前，在独立窗口审核请求。";

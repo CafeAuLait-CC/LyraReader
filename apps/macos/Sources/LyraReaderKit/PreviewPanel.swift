@@ -307,9 +307,7 @@ public final class ReferencePreviewModel: ObservableObject {
         public let id: Int
         public let label: String
         public let text: String
-        public var heading: String {
-            ReferencePreviewLayout.citationTitle(from: text).map(ReferencePreviewLayout.displayTitle) ?? "Reference"
-        }
+        public let heading: String
         /// Page the entry is on, when clicking its label should preview that page.
         public let page: Int?
         public let region: CGRect?
@@ -324,8 +322,11 @@ public final class ReferencePreviewModel: ObservableObject {
 
     public func update(entries citationEntries: [AppState.CitationEntry]) {
         entries = citationEntries.enumerated().map { index, entry in
-            Entry(id: index, label: entry.label, text: entry.text,
-                  page: entry.page, region: entry.region)
+            let text = referencePreviewText(raw: entry.text)
+            let heading = ReferencePreviewLayout.citationTitle(from: text)
+                .map(ReferencePreviewLayout.displayTitle) ?? "Reference"
+            return Entry(id: index, label: entry.label, text: text, heading: heading,
+                         page: entry.page, region: entry.region)
         }
     }
 

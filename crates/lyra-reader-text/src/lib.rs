@@ -61,7 +61,10 @@ pub use passages::{
     span_overlapping as annotation_span_overlapping, spans as annotation_spans,
     text_map as annotation_text_map, utf16_slice as annotation_text_slice,
 };
-pub use preview::{citation_title, display_title, is_sentence_continuation_token};
+pub use preview::{
+    CitationSpellings, citation_paragraph, citation_title, display_title,
+    is_sentence_continuation_token,
+};
 pub use selection::{
     ExcludedRange, MAX_REGION_TEXT_CHARS, SelectionLayout, SelectionLine, SelectionStop,
     SelectionTextPage, is_swift_whitespace, is_swift_whitespace_or_newline, normalize_copied_text,
