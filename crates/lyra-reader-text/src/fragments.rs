@@ -143,7 +143,7 @@ pub(crate) fn assign(entries: &mut [ReferenceEntry], pages: &[(u32, &RawTextPage
         if !ends_at_page_end(text, entry.end) {
             continue;
         }
-        let Some((start, end)) = continuation_range(next_text, next.start) else {
+        let Some((start, end)) = continuation_range(text, next_text, next.start) else {
             continue;
         };
         let shapes = geometry
@@ -374,9 +374,24 @@ fn holds_visible(line: &TextLine, text: &RawTextPage, start: usize, end: usize) 
 /// Leading whitespace is skipped, and a repeated bibliography heading (`References`,
 /// `Bibliography`, …) is not part of an entry. `None` when nothing but page furniture stands
 /// before `limit`.
-fn continuation_range(text: &RawTextPage, limit: usize) -> Option<(usize, usize)> {
+fn continuation_range(
+    previous: &RawTextPage,
+    text: &RawTextPage,
+    limit: usize,
+) -> Option<(usize, usize)> {
     let limit = limit.min(text.chars.len());
-    let mut position = 0usize;
+    // A repeated running head before the first entry is not a continuation.
+    // Compare complete lines, keeping any subsequent words of the reference.
+    let mut position = previous
+        .chars
+        .iter()
+        .zip(&text.chars[..limit])
+        .take_while(|(a, b)| a.unicode == b.unicode)
+        .enumerate()
+        .filter(|(_, (_, c))| matches!(c.unicode, 10 | 13))
+        .map(|(i, _)| i + 1)
+        .last()
+        .unwrap_or(0);
     loop {
         position = (position..limit).find(|index| is_visible(text, *index))?;
         let line_end = (position..limit)

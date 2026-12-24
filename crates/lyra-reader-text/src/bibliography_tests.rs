@@ -935,3 +935,154 @@ fn a_single_list_document_reports_one_list_and_never_chooses() {
     assert_eq!(attribution.reason, AttributionReason::OnlyList);
     assert!(!attribution.ambiguous);
 }
+
+/// PDFium can interleave a left gutter before each entry and a right gutter after
+/// the last word of each line, even inside a bracket group.
+fn review_page(columns: [Vec<String>; 2], first: usize) -> RawTextPage {
+    let mut page = RawTextPage::default();
+    let mut number = first;
+    for (column, lines) in columns.into_iter().enumerate() {
+        for (row, line) in lines.iter().enumerate() {
+            let y = 740.0 - row as f64 * 12.0;
+            let counter = format!("{number:03}");
+            number += 1;
+            let mut append = |s: &str, x: f64, height: f64| {
+                page.text.push_str(s);
+                for (i, mut c) in test_page(s).chars.into_iter().enumerate() {
+                    c.rect = Rect::new(x + i as f64 * 4.0, y, 4.0, height);
+                    c.origin = c.rect.origin;
+                    c.font_size = height;
+                    page.chars.push(c);
+                }
+            };
+            if column == 0 {
+                append(&counter, 18., 8.);
+                append(" ", 30., 8.);
+            }
+            append(line, 50. + 265. * column as f64, 9.);
+            if column == 1 {
+                append(" ", 560., 8.);
+                append(&counter, 570., 8.);
+            }
+            append("\r\n", 50. + 265. * column as f64, 9.);
+        }
+    }
+    page
+}
+
+#[test]
+fn review_gutters_do_not_hide_entries_or_split_wrapped_groups() {
+    let prose = vec!["Some ordinary manuscript text.".to_string(); 8];
+    let mut right = prose.clone();
+    right[3] = "Several related models [4,".into();
+    right[4] = "7, 10, 17, 25, 31, 32] work well.".into();
+    right[5] = "See also [036, 637] in the text.".into();
+    let body = review_page([prose, right], 25);
+    assert!(body.text.contains("[4, 036\r\n7,"));
+    let citations = find_citations(&body);
+    let group = &citations[0];
+    let labels = ["4", "7", "10", "17", "25", "31", "32"];
+    assert_eq!(group.labels, labels);
+    assert_eq!(
+        group.text.split_whitespace().collect::<Vec<_>>().join(" "),
+        "[4, 7, 10, 17, 25, 31, 32]"
+    );
+    assert_eq!(body.chars[group.start].unicode, '[' as u32);
+    assert_eq!(body.chars[group.end - 1].unicode, ']' as u32);
+    assert!(group.rect.max_x() < 570.);
+    assert_eq!(citations[1].labels, ["036", "637"]);
+
+    let entries = |first| {
+        (first..first + 16)
+            .map(|n| format!("[{n}] A. Author. A study in 3D. Pages 636–637, 2024."))
+            .collect()
+    };
+    let refs = review_page([entries(1), entries(17)], 605);
+    let pages = [(0, body), (1, refs)];
+    let bibliography = find_reference_lists_with_landings(&pages, &Default::default(), 100);
+    let list = bibliography.document_wide_list().unwrap();
+    assert_eq!(list.entries.len(), 32);
+    let resolved = resolve_references(&group.labels, &list.entries);
+    assert_eq!(
+        resolved
+            .iter()
+            .map(|e| e.label.as_str())
+            .collect::<Vec<_>>(),
+        labels
+    );
+    for entry in resolved {
+        assert_eq!(entry.text, "A. Author. A study in 3D. Pages 636–637, 2024.");
+        assert_eq!(pages[1].1.chars[entry.start].unicode, '[' as u32);
+        assert!(
+            entry
+                .fragments
+                .iter()
+                .all(|f| f.rect.min_x() > 30. && f.rect.max_x() < 570.)
+        );
+    }
+}
+
+#[test]
+fn wrapped_citation_targets_leave_prose_and_the_next_group_clickable() {
+    let mut left = vec!["Some more ordinary manuscript text.".to_string(); 8];
+    left[0] = "Methods to represent objects at scale [15,".into();
+    left[1] = "26] or alternative methods [7, 18, 23] work.".into();
+    let page = review_page([left, vec![]], 35);
+    assert!(page.text.contains("[15,\r\n036 26]"));
+    let targets = citation_targets(&page, &CitationStyle::numeric_only());
+    assert_eq!(targets.len(), 3);
+    let at = |x, y| {
+        targets
+            .iter()
+            .find(|c| c.rect.contains(Point::new(x, y)))
+            .map(|c| c.labels.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    assert_eq!(at(210., 744.), Some(vec!["15", "26"]));
+    assert_eq!(at(54., 732.), Some(vec!["15", "26"]));
+    assert_eq!(at(165., 732.), Some(vec!["7", "18", "23"]));
+    assert_eq!(at(112., 744.), None);
+    assert_eq!(at(112., 732.), None);
+    assert_eq!(at(22., 732.), None);
+    assert_eq!(targets[0].text, targets[1].text);
+    assert_eq!(targets[0].text, "[15,\r\n26]");
+}
+
+#[test]
+fn review_entries_keep_numeric_last_lines_but_not_folios_or_running_heads() {
+    let entries = |first| {
+        (first..first + 7)
+            .map(|n| format!("[{n}] A. Author. An example study. Journal, 2024."))
+            .collect::<Vec<_>>()
+    };
+    let mut right = entries(1);
+    right.push("123–456, 2025. 1, 2".into());
+    let mut first = review_page([vec![], right], 630);
+    let mut second = review_page([entries(8), vec![]], 638);
+    for page in [&mut first, &mut second] {
+        for c in &mut page.chars {
+            if c.rect.min_x() >= 570. || c.rect.min_x() < 30. {
+                c.rect.size.height = 8.45; // only 6% smaller than the references
+            }
+        }
+        let mut header = test_page("Review copy\r\nRunning head\r\n");
+        for c in &mut header.chars {
+            c.rect.origin.y = 780.;
+            c.origin.y = 780.;
+        }
+        page.text.insert_str(0, &header.text);
+        page.chars.splice(0..0, header.chars);
+    }
+    first.text.push('1');
+    let mut folio = test_page("1").chars.remove(0);
+    folio.rect = Rect::new(300., 40., 4., 9.);
+    first.chars.push(folio);
+    let pages = [(0, first), (1, second)];
+    let refs = find_references_with_landings(&pages, &BTreeMap::from([(0, vec![749.])]), 100);
+    assert_eq!(refs.len(), 14);
+    assert_eq!(
+        refs[6].text,
+        "A. Author. An example study. Journal, 2024.\r\n123–456, 2025. 1, 2"
+    );
+    assert_eq!(refs[6].fragments.len(), 1);
+    assert_eq!(refs[7].label, "8");
+}
