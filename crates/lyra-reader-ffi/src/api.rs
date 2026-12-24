@@ -3039,7 +3039,8 @@ impl LyraReaderDocument {
         Ok(hits)
     }
 
-    /// Citations in the body text of `page`, boxed in view space.
+    /// Citation click targets on `page`, boxed in view space. Wrapped citations
+    /// have one target per line, each carrying the full text and labels.
     ///
     /// A page's citations are not a page-local question any more: a superscript numeral is only
     /// a citation when the document's bibliography carries its label, so this call depends on
@@ -3053,7 +3054,7 @@ impl LyraReaderDocument {
     /// one record per page, so this call is a lookup for a page 800 as it is for page 8. The
     /// one-page read below remains as the fallback for a page the index could not read (and for
     /// documents opened before the index exists, where it is the first read). The result is
-    /// produced by the same `find_citations_with` call with the same style either way.
+    /// produced by the same `citation_targets` call with the same style either way.
     pub fn citations(&self, page: u32) -> Result<Vec<CitationRecord>, LyraReaderFfiError> {
         self.ensure_index_loaded();
 
@@ -9477,22 +9478,18 @@ fn citation_records(
     page: u32,
     transform: lyra_reader_core::Transform2D,
 ) -> Vec<CitationRecord> {
-    lyra_reader_text::find_citations_with(raw, style)
+    lyra_reader_text::citation_targets(raw, style)
         .into_iter()
         .map(|citation| {
-            let top_left = Point::new(
-                citation.rect.origin.x,
-                citation.rect.origin.y + citation.rect.size.height,
-            );
-            let view = transform.apply(top_left);
+            let view = transform.apply_rect(citation.rect);
             CitationRecord {
                 page,
                 text: citation.text,
                 labels: citation.labels,
-                x_pt: view.x,
-                y_pt: view.y,
-                width_pt: citation.rect.size.width,
-                height_pt: citation.rect.size.height,
+                x_pt: view.min_x(),
+                y_pt: view.min_y(),
+                width_pt: view.size.width,
+                height_pt: view.size.height,
             }
         })
         .collect()

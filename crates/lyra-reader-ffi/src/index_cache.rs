@@ -114,7 +114,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 ///
 /// Outline destinations retain their page-local height for navigation and live section
 /// tracking. Older records only carry a page, so rebuild them from the PDF's destinations.
-pub(crate) const FORMAT_VERSION: u32 = 8;
+///
+/// # 9
+///
+/// Manuscript gutters no longer contribute citation labels or obscure reference
+/// entries. Wrapped citations have separate targets per line. Rebuild both
+/// sides of the lookup for previously opened PDFs.
+pub(crate) const FORMAT_VERSION: u32 = 9;
 
 /// Tag that identifies our index cache (a JSON file at the right name is not enough).
 pub(crate) const KIND: &str = "lyra-reader-document-index";

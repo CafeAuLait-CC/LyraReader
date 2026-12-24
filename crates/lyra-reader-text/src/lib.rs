@@ -100,6 +100,12 @@ pub struct CharBox {
 
 impl From<RawCharBox> for CharBox {
     fn from(raw: RawCharBox) -> Self {
+        Self::from(&raw)
+    }
+}
+
+impl From<&RawCharBox> for CharBox {
+    fn from(raw: &RawCharBox) -> Self {
         Self {
             rect: raw.rect,
             origin: raw.origin,
@@ -170,7 +176,7 @@ impl TextPage {
     pub fn from_raw(raw: &RawTextPage) -> Self {
         Self {
             page: raw.page,
-            chars: raw.chars.iter().cloned().map(CharBox::from).collect(),
+            chars: raw.chars.iter().map(CharBox::from).collect(),
             blocks: Vec::new(), // TODO(T2.1)
             text: raw.text.clone(),
             is_generated: raw.is_generated,
@@ -1330,9 +1336,20 @@ pub fn find_references_with_landings(
     landings: &std::collections::BTreeMap<u32, Vec<f64>>,
     max_entries: usize,
 ) -> Vec<ReferenceEntry> {
-    // The independent page-density locator remains a CLI diagnostic. Candidate
-    // runs carry entry continuity and style evidence that page scores alone lack.
-    let parsed = find_references(pages.iter().map(|(page, text)| (*page, text)), max_entries);
+    let mut lists = find_reference_lists_with_landings(pages, landings, max_entries);
+    lists
+        .lists
+        .get_mut(lists.document_wide)
+        .map(|list| std::mem::take(&mut list.entries))
+        .unwrap_or_default()
+}
+
+fn refine_from_landings(
+    pages: &[(u32, &RawTextPage)],
+    parsed: Vec<ReferenceEntry>,
+    landings: &std::collections::BTreeMap<u32, Vec<f64>>,
+    max_entries: usize,
+) -> Vec<ReferenceEntry> {
     if landings.is_empty() {
         return parsed;
     }
@@ -1365,14 +1382,6 @@ pub fn find_references_with_landings(
         return parsed;
     }
     rebuilt.truncate(max_entries);
-    // Entries rebuilt from bands carry no geometry yet, and the ones cloned from `parsed` must
-    // agree with them fragment for fragment; deriving both here keeps the two paths identical.
-    let references: Vec<(u32, &RawTextPage)> =
-        pages.iter().map(|(page, text)| (*page, text)).collect();
-    // A page rebuilt from bands ends its entries at the bands' own edges, but a page that kept
-    // its parsed entries still carries whatever the page printed after the list.
-    bibliography::trim_trailing_section(&mut rebuilt, &references);
-    fragments::assign(&mut rebuilt, &references);
     rebuilt
 }
 
@@ -1599,7 +1608,8 @@ pub fn find_references<'a>(
     pages: impl IntoIterator<Item = (u32, &'a RawTextPage)>,
     max_entries: usize,
 ) -> Vec<ReferenceEntry> {
-    let pages: Vec<(u32, &RawTextPage)> = pages.into_iter().collect();
+    let source = line_numbers::ReferencePages::new(pages);
+    let pages = source.pages();
     let mut entries = bibliography::select_reference_run(
         pages.iter().map(|(page, text)| (*page, *text)),
         max_entries,
@@ -1611,6 +1621,7 @@ pub fn find_references<'a>(
     // Geometry comes after selection: which run of entries is the bibliography must not depend
     // on where the columns fall.
     fragments::assign(&mut entries, &pages);
+    source.restore(&mut entries);
     entries
 }
 
@@ -1631,16 +1642,36 @@ pub fn find_reference_lists<'a>(
     pages: impl IntoIterator<Item = (u32, &'a RawTextPage)>,
     max_entries: usize,
 ) -> Bibliography {
-    let pages: Vec<(u32, &RawTextPage)> = pages.into_iter().collect();
+    reference_lists(pages, None, max_entries)
+}
+
+fn reference_lists<'a>(
+    pages: impl IntoIterator<Item = (u32, &'a RawTextPage)>,
+    landings: Option<&std::collections::BTreeMap<u32, Vec<f64>>>,
+    max_entries: usize,
+) -> Bibliography {
+    let source = line_numbers::ReferencePages::new(pages);
+    let pages = source.pages();
     let mut bibliography = bibliography::find_reference_lists(
         pages.iter().map(|(page, text)| (*page, *text)),
         max_entries,
     );
-    for list in &mut bibliography.lists {
-        // Each list ends where the page does; cut the section after it, exactly as the
-        // document-wide path does, then derive the fragment geometry.
+    for (index, list) in bibliography.lists.iter_mut().enumerate() {
+        if index == bibliography.document_wide
+            && let Some(landings) = landings
+        {
+            list.entries = refine_from_landings(
+                &pages,
+                std::mem::take(&mut list.entries),
+                landings,
+                max_entries,
+            );
+        }
+        // Refine before assigning fragments: assignment appends cross-page
+        // continuations to the entry text and must run only once.
         bibliography::trim_trailing_section(&mut list.entries, &pages);
         fragments::assign(&mut list.entries, &pages);
+        source.restore(&mut list.entries);
     }
     bibliography
 }
@@ -1656,15 +1687,11 @@ pub fn find_reference_lists_with_landings(
     landings: &std::collections::BTreeMap<u32, Vec<f64>>,
     max_entries: usize,
 ) -> Bibliography {
-    let mut bibliography =
-        find_reference_lists(pages.iter().map(|(page, text)| (*page, text)), max_entries);
-    if bibliography.lists.is_empty() {
-        return bibliography;
-    }
-    let document_wide = find_references_with_landings(pages, landings, max_entries);
-    let index = bibliography.document_wide;
-    bibliography.lists[index].entries = document_wide;
-    bibliography
+    reference_lists(
+        pages.iter().map(|(page, text)| (*page, text)),
+        Some(landings),
+        max_entries,
+    )
 }
 
 /// Chooses the list a citation on `page`, naming `labels`, is attributed to.
@@ -2305,6 +2332,54 @@ pub fn find_citations(text: &RawTextPage) -> Vec<Citation> {
 /// numerals (`(12)`, `(3–5)`, in a numbered document that does not bracket its citations — see
 /// [`inspect_parenthesised_citations`]).
 pub fn find_citations_with(text: &RawTextPage, style: &CitationStyle) -> Vec<Citation> {
+    let page = line_numbers::ReadingPage::new(text);
+    let mut found = detect_citations(&page.text, style);
+    for citation in &mut found {
+        page.restore(&mut citation.start, &mut citation.end);
+    }
+    found
+}
+
+/// One click target per printed line, each resolving the entire citation. A
+/// wrapped group's enclosing rectangle can cover unrelated prose and citations.
+pub fn citation_targets(text: &RawTextPage, style: &CitationStyle) -> Vec<Citation> {
+    let page = line_numbers::ReadingPage::new(text);
+    let mut targets = Vec::new();
+    for mut citation in detect_citations(&page.text, style) {
+        let chars = &page.text.chars[citation.start..citation.end];
+        page.restore(&mut citation.start, &mut citation.end);
+        let mut line: Option<Rect> = None;
+        for c in chars {
+            let r = c.rect;
+            if char::from_u32(c.unicode).is_some_and(char::is_whitespace)
+                || r.size.width <= 0.
+                || r.size.height <= 0.
+            {
+                continue;
+            }
+            if let Some(prev) = line {
+                if (prev.center().y - r.center().y).abs()
+                    <= prev.size.height.max(r.size.height) * 0.6
+                {
+                    line = Some(prev.union(r));
+                    continue;
+                }
+                targets.push(Citation {
+                    rect: prev,
+                    ..citation.clone()
+                });
+            }
+            line = Some(r);
+        }
+        if let Some(rect) = line {
+            citation.rect = rect;
+            targets.push(citation);
+        }
+    }
+    targets
+}
+
+fn detect_citations(text: &RawTextPage, style: &CitationStyle) -> Vec<Citation> {
     let mut found = find_bracketed_citations(text);
     found.extend(superscript::find(text, style));
     found.extend(paren::find(text, style));
