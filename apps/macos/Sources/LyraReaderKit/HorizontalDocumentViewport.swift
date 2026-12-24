@@ -72,9 +72,12 @@ struct HorizontalDocumentViewport<Content: View>: NSViewRepresentable {
             hasVerticalScroller = false
             hasHorizontalScroller = true
             autohidesScrollers = true
-            // Horizontal overflow must not change the page's height/top during a drawer
-            // transition. The native overlay scroller occupies the bottom edge only.
-            scrollerStyle = .overlay
+            // An overlay scroller is visible only while a scroll is in flight and fades as
+            // soon as it stops. Keep the legacy style so a document wider than the viewport
+            // shows the bottom bar continuously; autohidesScrollers still removes it when the
+            // content fits. tile() below restores the clip view's full height, so the bar
+            // never takes page height or moves the document top.
+            scrollerStyle = .legacy
             horizontalScrollElasticity = .none
             verticalScrollElasticity = .none
             documentView = host
@@ -90,9 +93,9 @@ struct HorizontalDocumentViewport<Content: View>: NSViewRepresentable {
 
         override func tile() {
             super.tile()
-            // AppKit may retile for the user's scroller preference after a wheel event.
-            // This viewport always overlays its horizontal control, so that change must
-            // never remove a strip of page height or move the document vertically.
+            // AppKit may retile for a scroller change after a wheel event. The horizontal bar
+            // overlaps the bottom edge instead of removing a strip of page height, so the
+            // document cannot move vertically when the bar appears or disappears.
             if contentView.frame != bounds { contentView.frame = bounds }
         }
 

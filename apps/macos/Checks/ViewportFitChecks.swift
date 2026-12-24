@@ -36,6 +36,7 @@ extension ReaderChecks {
         try await multiPageResizeChecks(fixture: multipage)
         try fittedTabChecks(singlePage: singlePage, multipage: multipage)
         try await windowResizeChecks(multipage: multipage)
+        try await horizontalScrollbarChecks(fixture: multipage)
     }
 
     /// The document edges keep the preset inset in view points at every ordinary zoom.
@@ -505,5 +506,68 @@ extension ReaderChecks {
             if let canvas = firstCanvas(in: subview) { return canvas }
         }
         return nil
+    }
+
+    /// A document wider than its viewport keeps the bottom horizontal scrollbar visible;
+    /// an overlay scroller that fades as soon as scrolling stops is not enough to discover it.
+    @MainActor
+    private static func horizontalScrollbarChecks(fixture: URL) async throws {
+        _ = NSApplication.shared
+        let state = AppState(engine: try RustEngine())
+        let host = NSHostingView(rootView: ReaderWindow(
+            state: state, opener: DocumentOpenCoordinator(state: state)))
+        let window = NSWindow(
+            contentRect: CGRect(x: 80, y: 80, width: 900, height: 700),
+            styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.contentView = host
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+
+        func horizontalViewport(in view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.hasHorizontalScroller { return scroll }
+            for subview in view.subviews {
+                if let found = horizontalViewport(in: subview) { return found }
+            }
+            return nil
+        }
+
+        require(state.open(url: fixture), "horizontal scroller fixture opens")
+        try await eventually("the horizontal viewport is laid out", {
+            host.layoutSubtreeIfNeeded()
+            return horizontalViewport(in: host) != nil
+        })
+        guard let viewport = horizontalViewport(in: host) else {
+            fatalError("FAIL: horizontal scroller check found no horizontal viewport")
+        }
+        state.zoomToPreset(200)
+        require(state.zoomPercent == 200, "the horizontal scroller fixture zooms to 200%")
+        try await eventually("the zoomed document is wider than its viewport", {
+            host.layoutSubtreeIfNeeded()
+            guard let documentView = viewport.documentView else { return false }
+            return documentView.frame.width > viewport.contentSize.width + 1
+        })
+        try await Task.sleep(for: .milliseconds(600))
+        host.layoutSubtreeIfNeeded()
+        require(viewport.scrollerStyle == .legacy,
+                "the horizontal scroller stays in its persistent style while overflowing")
+        require(viewport.horizontalScroller?.isHidden == false,
+                "a horizontally overflowing document shows the scrollbar without scrolling first")
+        require(viewport.contentView.frame.height >= viewport.bounds.height - 0.5,
+                "showing the horizontal scrollbar does not take page height")
+
+        state.zoomToPreset(AppState.minimumZoomPercent)
+        try await eventually("the minimum zoom fits inside the viewport", {
+            host.layoutSubtreeIfNeeded()
+            guard let documentView = viewport.documentView else { return false }
+            return documentView.frame.width <= viewport.contentSize.width + 1
+        })
+        try await Task.sleep(for: .milliseconds(200))
+        host.layoutSubtreeIfNeeded()
+        require(viewport.horizontalScroller?.isHidden == true,
+                "the horizontal scrollbar hides again when the document fits")
     }
 }
