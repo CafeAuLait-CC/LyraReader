@@ -301,11 +301,13 @@ extension ReaderChecks {
 
     // MARK: - Panel behaviour
 
-    /// New reference previews fit their own content; manual changes last for one preview.
+    /// References fit their content. Only manually adjusted figure crops retain a frame.
     @MainActor static func previewPanelSessionChecks(url: URL) async throws {
         let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
-        let controller = ReferencePreviewPanelController.shared
-        controller.close()
+        let suite = "lyra-preview-frames-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let controller = ReferencePreviewPanelController(frameDefaults: defaults)
 
         let state = AppState(engine: PreviewEngine())
         require(state.open(url: url), "panel fixture opens")
@@ -408,8 +410,60 @@ extension ReaderChecks {
             print("NOTE: the panel's canvas had not materialised in this environment; "
                   + "the second surface inside the panel is unverified here")
         }
+        let figure = CGRect(x: 0, y: 0, width: 300, height: 200)
+        let table = figure.offsetBy(dx: 0, dy: 260)
+        let adjusted = CGRect(x: 64, y: 110, width: 640, height: 390)
+        controller.panel?.applyUserFrame(adjusted)
+        state.openReferencePreview(page: 0, title: "Table 1", from: 0, kind: .figure,
+                                   anchor: click, region: table)
+        controller.sync(state: state, canvasOnScreen: canvas, canvasHeightPt: canvas.height,
+                        screen: screen)
+        let anchor = PreviewPanelGeometry.screenRect(canvasViewRect: click, canvasHeightPt: canvas.height,
+                                                     canvasOnScreen: canvas)
+        let fitted = PreviewPanelGeometry.anchoredFrame(
+            size: CGSize(width: 560, height: 80 + 560 * figure.height / figure.width),
+            anchor: anchor, onScreen: screen)
+        let actual = controller.panel!.frame
+        // A 3:2 crop at 560 pt has a fractional height. AppKit aligns the edges to pixels.
+        require(!controller.userAdjustedFrame && actual.width == fitted.width
+                    && abs(actual.height - fitted.height) < 1
+                    && abs(actual.minX - fitted.minX) < 1 && abs(actual.maxY - fitted.maxY) < 1,
+                "another crop on the same page opens at its own default frame (\(actual) vs \(fitted))")
+        controller.panel?.applyUserFrame(moved)
         state.closeReferencePreview()
         controller.close()
+
+        let restored = ReferencePreviewPanelController(frameDefaults: defaults)
+        defer { restored.close() }
+        state.openReferencePreview(page: 0, title: "Fig. 1", from: 1, kind: .figure,
+                                   anchor: click.offsetBy(dx: 100, dy: 0), region: figure)
+        restored.sync(state: state, screen: screen)
+        require(restored.panel?.frame == adjusted && restored.userAdjustedFrame,
+                "the same figure restores its manual frame from a different mention in a new window")
+        try await eventually("the reopened figure finishes rasterizing", { !state.referencePreviewPages.isEmpty })
+        restored.sync(state: state, screen: screen)
+        require(restored.panel?.frame == adjusted, "a late raster preserves the restored size and origin")
+        state.openReferencePreview(page: 0, title: "Table 1", from: 1, kind: .figure, region: table)
+        restored.sync(state: state, screen: screen)
+        require(restored.panel?.frame == moved, "the table remembers its own frame independently")
+        restored.close()
+        let small = CGRect(x: 0, y: 0, width: 600, height: 400)
+        restored.sync(state: state, screen: small)
+        require(restored.panel?.frame == PreviewPanelGeometry.confinedFrame(moved, onScreen: small),
+                "a remembered frame is kept reachable on a smaller screen")
+        restored.close()
+        state.openReferencePreview(page: 1, title: "Table 1", from: 0, kind: .figure, region: table)
+        restored.sync(state: state, screen: screen)
+        require(!restored.userAdjustedFrame, "equal crops on different pages have independent defaults")
+        state.closeReferencePreview()
+        restored.close()
+        require(state.open(url: url.deletingLastPathComponent().appendingPathComponent("text-page.pdf")),
+                "a second document opens for preview placement")
+        state.openReferencePreview(page: 0, title: "Figure 1", from: 0, kind: .figure, region: figure)
+        restored.sync(state: state, screen: screen)
+        require(!restored.userAdjustedFrame && restored.panel?.frame != adjusted,
+                "matching figure coordinates in another document do not share placement")
+        state.closeReferencePreview()
     }
 
     // MARK: - Smooth scrolling

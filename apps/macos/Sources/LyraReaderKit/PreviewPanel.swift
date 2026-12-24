@@ -430,8 +430,11 @@ public final class ReferencePreviewPanel: NSPanel, NSWindowDelegate {
     /// Applies a frame the controller chose, and records it so the delegate does not mistake it
     /// for a drag.
     package func applyProgrammaticFrame(_ frame: CGRect) {
-        programmaticFrame = frame
+        isConfining = true
+        defer { isConfining = false }
         setFrame(frame, display: true)
+        // AppKit may round a fitted size to the display's backing scale.
+        programmaticFrame = self.frame
     }
 
     /// Applies a frame the reader produced (a background drag or the resize grip), keeps it on
@@ -469,9 +472,8 @@ public final class ReferencePreviewPanel: NSPanel, NSWindowDelegate {
         guard !isConfining else { return }
         if let programmaticFrame, programmaticFrame.equalTo(frame) { return }
         let confined = PreviewPanelGeometry.confinedFrame(frame, onScreen: screenArea)
-        isConfining = true
         if confined != frame { applyProgrammaticFrame(confined) }
-        isConfining = false
+        else { programmaticFrame = nil }
         onUserFrameChange?(confined)
     }
 }
@@ -527,8 +529,8 @@ final class PreviewResizeGrip: NSView {
 
 // MARK: - Controller
 
-/// Owns one child preview per reader window. Each new preview fits its own content; a manual
-/// resize is respected only while that preview remains open. No geometry is persisted.
+/// Owns one child preview per reader window. Only figure and table crops remember manual
+/// placement across openings. Text previews and plain page links always fit their content.
 ///
 /// **One controller per reader window** (`ReaderSession.previewPanels`). It used to be a
 /// process-wide singleton (`shared`) that each window's `ReferencePreviewHost` re-synced with its
@@ -549,10 +551,13 @@ public final class ReferencePreviewPanelController {
     private var hosting: NSHostingView<ReferencePreviewPanelContent>?
     private var grip: PreviewResizeGrip?
     private var escapeMonitor: Any?
+    private let frameDefaults: UserDefaults
+    private var figureFrameKey: String?
 
     /// What the current frame was fitted to. A change here is what re-fits an untouched panel;
     /// ordinary state changes (a raster arriving, a status line) do not.
     private struct FitKey: Equatable {
+        let documentURL: URL?
         let preview: AppState.ReferencePreview?
         /// The raster's own point size, which is what decides an image preview's height.
         let imageSize: CGSize?
@@ -562,7 +567,24 @@ public final class ReferencePreviewPanelController {
 
     /// A fresh panel owner. The app makes one per reader window; ``shared`` remains for callers
     /// without a window.
-    public init() {}
+    public init(frameDefaults: UserDefaults = .standard) {
+        self.frameDefaults = frameDefaults
+    }
+
+    /// Use the target crop, independent of which mention was clicked. The canonical path
+    /// digest stays stable across annotation saves that change the PDF's content hash.
+    private func frameKey(for preview: AppState.ReferencePreview, url: URL?) -> String? {
+        guard preview.kind == .figure, let region = preview.region, let url else { return nil }
+        return "LyraReader.figureFrame.\(DocumentEditCache.legacyKey(for: url)).\(preview.page).\(NSStringFromRect(region))"
+    }
+
+    private func savedFrame(on area: CGRect) -> CGRect? {
+        guard let figureFrameKey, let value = frameDefaults.string(forKey: figureFrameKey) else { return nil }
+        let frame = NSRectFromString(value)
+        guard frame.origin.x.isFinite, frame.origin.y.isFinite,
+              frame.width.isFinite, frame.height.isFinite, !frame.isEmpty else { return nil }
+        return PreviewPanelGeometry.confinedFrame(frame, onScreen: area)
+    }
 
     /// Creates, moves, re-fits or closes the panel to match the state.
     ///
@@ -590,26 +612,29 @@ public final class ReferencePreviewPanelController {
             parentWindow.addChildWindow(panel, ordered: .above)
         }
         panel.appearance = parentWindow?.effectiveAppearance
-        let isNewPreview = !existed || fittedKey?.preview != preview
+        let url = state.document?.url
+        let isNewPreview = !existed || fittedKey?.preview != preview || fittedKey?.documentURL != url
         if isNewPreview {
-            userAdjustedFrame = false
-            rememberedFrame = nil
+            figureFrameKey = frameKey(for: preview, url: url)
+            rememberedFrame = savedFrame(on: area)
+            userAdjustedFrame = rememberedFrame != nil
         }
-        let key = FitKey(preview: preview,
+        let key = FitKey(documentURL: url, preview: preview,
                          imageSize: state.referencePreviewPages.first?.image.pointSize)
         if key != fittedKey {
             model.update(entries: preview.entries)
             fittedKey = key
-            let size = desiredSize(preview: preview, key: key, area: area)
-            if isNewPreview {
-                // Each new preview opens next to the rectangle that was clicked.
+            if isNewPreview, let rememberedFrame {
+                applyGeometry(rememberedFrame, to: panel)
+            } else if isNewPreview {
+                let size = desiredSize(preview: preview, key: key, area: area)
                 applyGeometry(initialFrame(state: state, size: size, preview: preview,
                                            canvasOnScreen: canvasOnScreen,
                                            canvasHeightPt: canvasHeightPt, area: area),
                               to: panel)
             } else if !userAdjustedFrame {
                 // A raster arrived for this preview; fit its aspect ratio without moving the top edge.
-                refit(size: size, of: panel, area: area)
+                refit(size: desiredSize(preview: preview, key: key, area: area), of: panel, area: area)
             }
         }
         if !panel.isVisible {
@@ -636,6 +661,7 @@ public final class ReferencePreviewPanelController {
         hosting = nil
         grip = nil
         fittedKey = nil
+        figureFrameKey = nil
         rememberedFrame = nil
         userAdjustedFrame = false
     }
@@ -659,8 +685,12 @@ public final class ReferencePreviewPanelController {
             return handled ? nil : event
         }
         panel.onUserFrameChange = { [weak self] frame in
-            self?.userAdjustedFrame = true
-            self?.rememberedFrame = frame
+            guard let self else { return }
+            self.userAdjustedFrame = true
+            self.rememberedFrame = frame
+            if let key = self.figureFrameKey {
+                self.frameDefaults.set(NSStringFromRect(frame), forKey: key)
+            }
         }
         panel.onGoBack = { [weak state] in state?.goBack() }
         let hosting = NSHostingView(rootView: ReferencePreviewPanelContent(

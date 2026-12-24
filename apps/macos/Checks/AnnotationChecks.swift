@@ -202,7 +202,7 @@ extension ReaderChecks {
         let placement = futureState.canvasPageFrames
             .first { $0.index == known.page }!
         // Multiply folds opacity into the tint rather than replacing the source glyphs.
-        let expectedColor = Data(known.color.baked(opacity: 1).bgra)
+        let expectedColor = Data(known.color.baked(opacity: Double(known.color.alpha) / 255).bgra)
         require(!expectedRects.isEmpty, "known annotation has nonempty text geometry")
         // Texture-cache IDs are private allocation details. Assert that the actual
         // annotation-colored quads cover the expected text, not a numeric ID range
@@ -863,7 +863,7 @@ extension ReaderChecks {
         let reloaded = customState.annotations.first { $0.note.isEmpty }
         require(reloaded?.color == chosen, "the exact colour survives a save and a reopen")
         // The stored hue/opacity is folded into the Multiply tint used on the canvas.
-        let expected = Data(chosen.baked(opacity: 1).bgra)
+        let expected = Data(chosen.baked(opacity: Double(chosen.alpha) / 255).bgra)
         try await eventually("the custom colour is the one drawn on the canvas", {
             customState.canvasPages.contains { page in
                 page.image.pixelWidth == 1 && page.image.bgra == expected && page.blend == .multiply

@@ -119,7 +119,7 @@ extension ReaderChecks {
                             color: AnnotationColor) -> [LiveMarkupQuad] {
             let frame = frame()
             let bar = style(kind)
-            let baked = color.baked(opacity: 1.0)
+            let baked = color.baked(opacity: kind == .highlight ? Double(color.alpha) / 255 : 1)
             return text.selectionRects(in: range).map { rect in
                 LiveMarkupQuad(
                     topPt: frame.topPt + rect.minY + rect.height * bar.offset,
@@ -421,7 +421,41 @@ extension ReaderChecks {
         require(state.selection != nil, "the restored ordinary selection remains for copying")
         state.clearSelection()
 
-        // ── 9. A two-column drag previews every quad in both columns, and release matches it.
+        // ── 9. Compare each palette tint across the gesture, the edit cache and a real PDF.
+        state.toggleTextMarkupTool(.highlight)
+        var previewTints: [String: Data] = [:]
+        for (name, color) in AppState.annotationPalette {
+            state.annotationColor = color
+            dragToPreview(highlightRange)
+            let preview = overlayQuads()
+            let expected = Data(color.baked(opacity: Double(color.alpha) / 255).bgra)
+            require(preview.count == 1 && preview[0].bgra == expected,
+                    "\(name) preview uses the palette opacity")
+            let index = state.annotations.count
+            release(at: highlightRange)
+            require(state.annotations.count == index + 1 && committedQuads(annotationIndex: index) == preview,
+                    "\(name) keeps its preview tint on release")
+            previewTints["nm:\(state.annotations[index].id.uuidString)"] = preview[0].bgra
+        }
+        let saved = scratch.appendingPathComponent("palette.pdf")
+        let savedCopy = await state.saveAnnotatedCopy(to: saved)
+        require(savedCopy, "the palette highlights save to PDF")
+        let reopened = AppState(engine: try RustEngine())
+        reopened.setViewportSize(CGSize(width: 900, height: 700))
+        reopened.newTab(url: saved)
+        try await eventually("all saved palette highlights match their preview tints", {
+            previewTints.allSatisfy { id, tint in
+                guard let index = reopened.documentAnnotations.firstIndex(where: { $0.id == id }) else {
+                    return false
+                }
+                return reopened.canvasPages.contains {
+                    $0.placement.index == PlacementIndex.documentAnnotation(index, box: 0)
+                        && $0.blend == .multiply && $0.image.bgra == tint
+                }
+            }
+        })
+
+        // ── 10. A two-column drag previews every quad in both columns, and release matches it.
         let twoColumnDocument = scratch.appendingPathComponent("live-markup-columns.pdf")
         try fileManager.copyItem(at: twoColumn, to: twoColumnDocument)
         let columns = AppState(engine: try RustEngine())
@@ -477,7 +511,7 @@ extension ReaderChecks {
                 "the two-column selection has quads in the right column")
         require(columnRects.count >= 4,
                 "the two-column selection covers several lines (\(columnRects.count))")
-        let columnBaked = colorA.baked(opacity: 1.0)
+        let columnBaked = colorA.baked(opacity: Double(colorA.alpha) / 255)
         let columnExpected = columnRects.map { rect in
             LiveMarkupQuad(
                 topPt: columnsFrame.topPt + rect.minY,
@@ -510,5 +544,32 @@ extension ReaderChecks {
                         $0.leftPt + $0.widthPt > columnsFrame.leftPt + midpoint
                     },
                 "the committed two-column mark is present in both columns")
+
+        // Saving in place replaces the engine document. A single drag must still extend
+        // beyond the pressed character without a tab switch, scroll or second attempt.
+        func checkDragAfterSave(_ operation: String) {
+            dragToPreview(plainRange)
+            release(at: plainRange)
+            require(state.selection?.range == plainRange && state.selectedPassageText == "Line 4",
+                    "a drag selects the full text after saving \(operation)")
+            require(overlayQuads() == expectedSelection(plainRange),
+                    "the selected text is visible after saving \(operation)")
+            state.clearSelection()
+        }
+        state.selectTool()
+        let savedHighlights = await state.saveDocumentToOriginal()
+        require(savedHighlights, "save the highlights in place")
+        checkDragAfterSave("new highlights")
+        let documentID = "nm:\(highlight.id.uuidString)"
+        try await eventually("the saved highlight can be deleted", {
+            state.documentAnnotations.contains { $0.id == documentID }
+        })
+        require(state.deleteDocumentAnnotation(documentID), "delete the saved highlight")
+        require(state.hasUnsavedDocumentChanges && state.canUndo,
+                "the deletion remains unsaved and undoable")
+        require(state.eraserPendingSummary == nil, "deleting a highlight shows no ink eraser banner")
+        let savedDeletion = await state.saveDocumentToOriginal()
+        require(savedDeletion && !state.hasPendingFileDeletions, "save the deletion in place")
+        checkDragAfterSave("a highlight deletion")
     }
 }
