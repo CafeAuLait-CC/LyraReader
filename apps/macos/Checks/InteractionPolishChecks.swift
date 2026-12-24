@@ -1,5 +1,6 @@
 import AppKit
 import LyraReaderKit
+import LyraReaderBindings
 import Combine
 import Foundation
 import SwiftUI
@@ -604,13 +605,21 @@ extension ReaderChecks {
         let model = ReferencePreviewModel()
         let short = AppState.CitationEntry(label: "1", text: "An ordinary citation.", page: 1)
         let long = AppState.CitationEntry(label: "2", text: String(repeating: "A complete bibliography entry. ", count: 200), page: 2)
+        let expected = [short, long].map { entry in
+            AppState.CitationEntry(
+                label: entry.label,
+                text: referencePreviewText(raw: entry.text),
+                page: entry.page,
+                region: entry.region
+            )
+        }
         model.update(entries: [short])
         let shortHeight = model.fullContentHeight(panelWidthPt: 520)
         model.update(entries: [short, long])
-        require(model.entries.map(\.text) == [short.text, long.text],
-                "all citation entries preserve their full text without truncation")
-        require(model.entries.map(\.citationEntry) == [short, long],
-                "title headings retain original entry destinations and text")
+        require(model.entries.map(\.text) == expected.map(\.text),
+                "all citation entries preserve their full reflowed text without truncation")
+        require(model.entries.map(\.citationEntry) == expected,
+                "citation entries retain their labels, pages and reflowed text")
         let height = model.fullContentHeight(panelWidthPt: 520)
         require(height > shortHeight, "long citations increase the automatic content height")
         require(model.fullContentHeight(panelWidthPt: 320) > height,
