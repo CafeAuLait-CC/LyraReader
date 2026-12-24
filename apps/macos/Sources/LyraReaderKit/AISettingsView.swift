@@ -83,9 +83,6 @@ public struct AISettingsView: View {
             if mode != .apiKey { connectionTest.cancel() }
         }
         .onDisappear { connectionTest.cancel() }
-        .task(id: store.connectionMode) {
-            if store.connectionMode == .chatGPT { await store.chatGPT.loadModels() }
-        }
     }
 
     private var provider: some View {

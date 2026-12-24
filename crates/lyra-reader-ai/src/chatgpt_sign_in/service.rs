@@ -56,6 +56,8 @@ pub struct ValidatedSignIn {
 pub struct CatalogModel {
     pub id: String,
     pub name: String,
+    #[serde(skip_serializing)]
+    pub reasoning_efforts: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +70,25 @@ struct ModelEntry {
     visibility: Option<String>,
     slug: Option<String>,
     display_name: Option<String>,
+    // Optional metadata can vary by model. A malformed preset must not hide
+    // an otherwise usable model or affect any other entry in the catalog.
+    #[serde(default, alias = "supported_reasoning_efforts")]
+    supported_reasoning_levels: serde_json::Value,
+}
+
+fn reasoning_efforts(levels: &serde_json::Value) -> Vec<String> {
+    let mut efforts = Vec::new();
+    if let Some(levels) = levels.as_array() {
+        for preset in levels {
+            if let Some(effort) = preset.get("effort").unwrap_or(preset).as_str()
+                && crate::chat::is_responses_effort(effort)
+                && !efforts.iter().any(|item| item == effort)
+            {
+                efforts.push(effort.to_owned());
+            }
+        }
+    }
+    efforts
 }
 
 /// Catalog reads use the fixed model endpoint after the required scopes were granted.
@@ -101,7 +122,11 @@ fn models_with(
     listed_models(&bytes)
 }
 
-fn listed_models(bytes: &[u8]) -> Result<Vec<CatalogModel>, SignInError> {
+/// Parse the same bounded account catalog for platform-owned HTTP sessions.
+pub fn listed_models(bytes: &[u8]) -> Result<Vec<CatalogModel>, SignInError> {
+    if bytes.len() > MAX_MODEL_CATALOG_BYTES {
+        return Err(SignInError::ModelCatalogTooLarge);
+    }
     let catalog: Catalog =
         serde_json::from_slice(bytes).map_err(|_| SignInError::InvalidModelCatalog)?;
     Ok(catalog
@@ -120,7 +145,11 @@ fn listed_models(bytes: &[u8]) -> Result<Vec<CatalogModel>, SignInError> {
                 && name.len() <= 240
                 && !name.chars().any(char::is_control)
             {
-                return Some(CatalogModel { id, name });
+                return Some(CatalogModel {
+                    id,
+                    name,
+                    reasoning_efforts: reasoning_efforts(&entry.supported_reasoning_levels),
+                });
             }
             None
         })
@@ -582,6 +611,29 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].id, "retained-v1");
         assert_eq!(result[0].name, "Retained");
+    }
+
+    #[test]
+    fn catalog_preserves_each_models_advertised_efforts_in_order() {
+        let result = listed_models(br#"{"models":[
+            {"visibility":"list","slug":"one","display_name":"One","supported_reasoning_levels":[
+              {"effort":"medium","description":"Balanced"},null,{"effort":2},"low","medium",
+              {"effort":"xhigh"},"bogus",{"effort":"max"}]},
+            {"visibility":"list","slug":"two","display_name":"Two","supported_reasoning_levels":{}},
+            {"visibility":"list","slug":"three","display_name":"Three","default_reasoning_level":"high"},
+            {"visibility":"list","slug":"four","display_name":"Four","supported_reasoning_efforts":["none","minimal"]}
+        ]}"#).unwrap();
+        assert_eq!(
+            result[0].reasoning_efforts,
+            ["medium", "low", "xhigh", "max"]
+        );
+        assert!(result[1].reasoning_efforts.is_empty());
+        assert!(result[2].reasoning_efforts.is_empty());
+        assert_eq!(result[3].reasoning_efforts, ["none", "minimal"]);
+        assert!(matches!(
+            listed_models(&vec![0; MAX_MODEL_CATALOG_BYTES + 1]),
+            Err(SignInError::ModelCatalogTooLarge)
+        ));
     }
 
     #[test]

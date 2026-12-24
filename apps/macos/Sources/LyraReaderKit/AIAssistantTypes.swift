@@ -380,6 +380,7 @@ public struct AIProviderSettings: Equatable, Sendable {
     public var maxTokens: Int?
     public var reasoningMode: AIReasoningMode
     public var reasoningEncoding: AIReasoningEncoding
+    public var chatGPTEffort: String?
     /// Whether the request should carry the region picture. The API-key connection takes the
     /// reader's explicit statement, because a wrong guess could silently send a picture to a
     /// text-only endpoint. The ChatGPT plan connection sets it because the documented Responses
@@ -394,6 +395,7 @@ public struct AIProviderSettings: Equatable, Sendable {
         maxTokens: Int?,
         reasoningMode: AIReasoningMode = .off,
         reasoningEncoding: AIReasoningEncoding = .thinking,
+        chatGPTEffort: String? = nil,
         vision: Bool = false
     ) {
         self.baseURL = baseURL
@@ -402,6 +404,7 @@ public struct AIProviderSettings: Equatable, Sendable {
         self.maxTokens = maxTokens
         self.reasoningMode = reasoningMode
         self.reasoningEncoding = reasoningEncoding
+        self.chatGPTEffort = chatGPTEffort
         self.vision = vision
     }
 
@@ -1301,7 +1304,7 @@ public final class AISettingsStore: ObservableObject {
             return AIProviderSettings(baseURL: "https://api.openai.com/v1", model: account.model,
                                       temperature: nil, maxTokens: nil,
                                       reasoningMode: .providerDefault, reasoningEncoding: .none,
-                                      vision: true)
+                                      chatGPTEffort: chatGPT.reasoningEffort, vision: true)
         }
         let endpoint = try inspectAiBaseUrl(baseUrl: baseURL)
         let model = try validateAiModel(model: model)

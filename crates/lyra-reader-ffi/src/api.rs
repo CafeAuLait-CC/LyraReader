@@ -11169,8 +11169,44 @@ pub fn start_ai_request_audited(
     })
 }
 
-/// Prepare the fixed ChatGPT endpoint without exposing a new UniFFI command.
-pub fn render_chatgpt_plan(mut plan: AiPlanRecord) -> Result<AiPlanRecord, LyraReaderFfiError> {
+#[derive(uniffi::Record)]
+pub struct ChatGptCatalogEntry {
+    pub id: String,
+    pub name: String,
+    pub reasoning_efforts: Vec<String>,
+}
+
+#[uniffi::export]
+pub fn parse_chatgpt_catalog(
+    data: Vec<u8>,
+) -> Result<Vec<ChatGptCatalogEntry>, LyraReaderFfiError> {
+    let models = lyra_reader_ai::chatgpt_sign_in::listed_models(&data).map_err(|error| {
+        LyraReaderFfiError::Ai {
+            code: AiErrorCode::Protocol,
+            severity: AiErrorCode::Protocol.severity(),
+            message: error.to_string(),
+        }
+    })?;
+    Ok(models
+        .into_iter()
+        .map(|model| ChatGptCatalogEntry {
+            id: model.id,
+            name: model.name,
+            reasoning_efforts: model.reasoning_efforts,
+        })
+        .collect())
+}
+
+pub fn render_chatgpt_plan(plan: AiPlanRecord) -> Result<AiPlanRecord, LyraReaderFfiError> {
+    render_chatgpt_plan_with_effort(plan, None)
+}
+
+/// The plan connection owns its reasoning choice independently of API-key settings.
+#[uniffi::export]
+pub fn render_chatgpt_plan_with_effort(
+    mut plan: AiPlanRecord,
+    effort: Option<String>,
+) -> Result<AiPlanRecord, LyraReaderFfiError> {
     plan.base_url = "https://api.openai.com/v1".into();
     plan.endpoint = lyra_reader_ai::openai::CHATGPT_RESPONSES_ENDPOINT.into();
     plan.host = "api.openai.com".into();
@@ -11179,8 +11215,12 @@ pub fn render_chatgpt_plan(mut plan: AiPlanRecord) -> Result<AiPlanRecord, LyraR
     plan.max_tokens = None;
     plan.stream = true;
     plan.include_stream_options = false;
-    plan.reasoning_field = None;
-    plan.reasoning_value = None;
+    let reasoning = effort
+        .as_deref()
+        .map(lyra_reader_ai::chat::responses_reasoning)
+        .transpose()?;
+    plan.reasoning_field = reasoning.as_ref().map(|item| item.field.clone());
+    plan.reasoning_value = reasoning.map(|item| item.value.to_string());
     render_ai_plan(plan, AiWireTransport::Responses)
 }
 

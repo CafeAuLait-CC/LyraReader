@@ -30,6 +30,21 @@ struct ChatGPTConnectionView: View {
                     )) {
                         ForEach(accounts.models) { Text($0.name).tag($0.id) }
                     }
+                    if let model = accounts.selectedModel {
+                        Picker("Reasoning effort", selection: Binding(
+                            get: { accounts.reasoningEffort }, set: { accounts.setReasoningEffort($0) }
+                        )) {
+                            Text(verbatim: chatGPTEffortLabel(nil)).tag(String?.none)
+                            ForEach(model.reasoningEfforts, id: \.self) { effort in
+                                Text(chatGPTEffortLabel(effort)).tag(Optional(effort))
+                            }
+                        }
+                        .disabled(model.reasoningEfforts.isEmpty)
+                        if model.reasoningEfforts.isEmpty {
+                            Text(verbatim: "ChatGPT lists no reasoning options for this model.")
+                                .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
+                        }
+                    }
                 }
                 Text("Region questions send the selected picture to this model as an inline image, in the documented Responses shape. The plan's model catalog does not report image support, so LyraReader tries the request and reports a refusal instead of silently dropping the picture.")
                     .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
@@ -64,5 +79,23 @@ struct ChatGPTConnectionView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .task(id: accounts.selectedID) {
+            // Sign-in loads its own catalog after saving the new credential.
+            if !accounts.isSigningIn { await accounts.loadModels() }
+        }
+    }
+}
+
+func chatGPTEffortLabel(_ effort: String?) -> String {
+    switch effort {
+    case "none": "None"
+    case "minimal": "Minimal"
+    case "low": "Low"
+    case "medium": "Medium"
+    case "high": "High"
+    case "xhigh": "Extra high"
+    case "max": "Max"
+    case let value?: value
+    case nil: "Model default"
     }
 }

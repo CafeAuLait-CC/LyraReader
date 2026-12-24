@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import CryptoKit
 import Foundation
+import LyraReaderBindings
 import Network
 import Security
 
@@ -23,10 +24,13 @@ public final class ChatGPTAccountStore: ObservableObject {
         public let label: String
         public var connected: Bool
         public var model: String
+        // Older accounts have no overrides. A missing key uses the model's own default.
+        var effortsByModel: [String: String]?
     }
     public struct Model: Identifiable, Equatable {
         public let id: String
         public let name: String
+        public let reasoningEfforts: [String]
     }
     struct Credential: Codable {
         var accessToken: String
@@ -44,6 +48,11 @@ public final class ChatGPTAccountStore: ObservableObject {
     @Published public private(set) var isLoadingModels = false
     @Published public private(set) var message: String?
     public var selected: Account? { accounts.first { $0.id == selectedID } }
+    public var selectedModel: Model? { models.first { $0.id == selected?.model } }
+    public var reasoningEffort: String? {
+        guard let account = selected else { return nil }
+        return account.effortsByModel?[account.model]
+    }
     public var isConnected: Bool { selected?.connected == true && !isSigningOut }
     public static let usageURL = URL(string: "https://chatgpt.com/settings/usage")!
     static let resource = "https://api.openai.com/v1"
@@ -84,6 +93,21 @@ public final class ChatGPTAccountStore: ObservableObject {
         accounts[index].model = id; persistMetadata()
     }
 
+    public func setReasoningEffort(_ effort: String?) {
+        guard let model = selectedModel,
+              let index = accounts.firstIndex(where: { $0.id == selectedID }),
+              effort != reasoningEffort else { return }
+        var overrides = accounts[index].effortsByModel ?? [:]
+        if let effort {
+            guard model.reasoningEfforts.contains(effort) else { return }
+            overrides[model.id] = effort
+        } else {
+            overrides.removeValue(forKey: model.id)
+        }
+        accounts[index].effortsByModel = overrides.isEmpty ? nil : overrides
+        persistMetadata()
+    }
+
     /// No network or browser is touched until the user presses Continue with ChatGPT.
     public func signIn(addAccount: Bool = false) {
         guard !isSigningIn, !isSigningOut else { return }
@@ -117,7 +141,8 @@ public final class ChatGPTAccountStore: ObservableObject {
                 let id = existing?.id ?? UUID()
                 let account = Account(id: id, clientID: clientID, subject: identity.subject,
                                       email: identity.email, label: existing?.label ?? "Connection \(accounts.count + 1)",
-                                      connected: true, model: existing?.model ?? "")
+                                      connected: true, model: existing?.model ?? "",
+                                      effortsByModel: existing?.effortsByModel)
                 try saveCredential(credential, id: id)
                 invalidateRequests()
                 if let index = accounts.firstIndex(where: { $0.id == id }) { accounts[index] = account }
@@ -140,27 +165,40 @@ public final class ChatGPTAccountStore: ObservableObject {
     public func cancelSignIn() { loginTask?.cancel() }
 
     public func loadModels() async {
-        guard let account = selected, account.connected, !isLoadingModels else { return }
+        guard let account = selected, isConnected, !isLoadingModels else { return }
+        let catalogEpoch = epoch
         isLoadingModels = true
-        defer { isLoadingModels = false }
+        defer { if epoch == catalogEpoch { isLoadingModels = false } }
         do {
             let token = try await accessToken(for: account.id)
+            guard epoch == catalogEpoch, !Task.isCancelled else { return }
             var request = URLRequest(url: URL(string: Self.resource + "/models")!)
             request.timeoutInterval = 30
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
             let (data, response) = try await session.data(for: request)
             try Self.check(response)
-            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let items = object["models"] as? [[String: Any]] else { throw failure("ChatGPT returned an invalid model catalog.") }
-            guard selectedID == account.id else { return }
-            models = items.compactMap {
-                guard $0["visibility"] as? String == "list", let slug = $0["slug"] as? String,
-                      let name = $0["display_name"] as? String else { return nil }
-                return Model(id: slug, name: name)
+            let catalog = try await Task.detached(priority: .userInitiated) {
+                try parseChatgptCatalog(data: data)
+            }.value
+            guard epoch == catalogEpoch, !Task.isCancelled,
+                  let index = accounts.firstIndex(where: { $0.id == account.id }) else { return }
+            models = catalog.map { Model(id: $0.id, name: $0.name, reasoningEfforts: $0.reasoningEfforts) }
+            var updated = accounts[index]
+            if selectedModel == nil { updated.model = models.first?.id ?? "" }
+            if let saved = updated.effortsByModel {
+                let valid = saved.filter { id, effort in
+                    models.contains { $0.id == id && $0.reasoningEfforts.contains(effort) }
+                }
+                updated.effortsByModel = valid.isEmpty ? nil : valid
             }
-            if !models.contains(where: { $0.id == selected?.model }), let first = models.first { setModel(first.id) }
-            if models.isEmpty { message = "No eligible models were returned for this account." }
-        } catch { if selectedID == account.id { message = AIReadableError.message(error) } }
+            if updated != accounts[index] {
+                accounts[index] = updated
+                persistMetadata()
+            }
+            message = models.isEmpty ? "No eligible models were returned for this account." : nil
+        } catch {
+            if epoch == catalogEpoch, !Task.isCancelled { message = AIReadableError.message(error) }
+        }
     }
 
     public func signOut() async {
@@ -199,6 +237,7 @@ public final class ChatGPTAccountStore: ObservableObject {
     func unregisterRequest(_ id: UUID) { activeRequests.removeValue(forKey: id) }
     private func invalidateRequests() {
         epoch += 1
+        isLoadingModels = false
         let actions = Array(activeRequests.values); activeRequests.removeAll()
         actions.forEach { $0() }
     }

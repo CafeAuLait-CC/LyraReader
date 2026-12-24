@@ -13,11 +13,12 @@ package enum AIPlanWire {
     /// plans get the fixed Responses body.
     package static func render(
         _ source: AiPlanRecord,
-        connection: AIConnectionMode
+        connection: AIConnectionMode,
+        chatGPTEffort: String? = nil
     ) throws -> AiPlanRecord {
         switch connection {
         case .chatGPT:
-            return try ChatGPTResponses.plan(source)
+            return try ChatGPTResponses.plan(source, effort: chatGPTEffort)
         case .apiKey:
             return try renderAiPlan(plan: source, transport: .chatCompletions)
         }

@@ -26,12 +26,8 @@ fileprivate struct ChatGPTStreamFailure: LocalizedError {
 package enum ChatGPTResponses {
     package static let endpoint = "https://api.openai.com/v1/responses"
 
-    package static func plan(_ source: AiPlanRecord) throws -> AiPlanRecord {
-        var plan = source
-        plan.endpoint = endpoint
-        plan.temperature = nil
-        plan.maxTokens = nil
-        for part in plan.parts {
+    package static func plan(_ source: AiPlanRecord, effort: String? = nil) throws -> AiPlanRecord {
+        for part in source.parts {
             guard let image = part.image else { continue }
             guard !image.png.isEmpty, image.widthPx > 0, image.heightPx > 0 else {
                 throw AISettingsError.refused(
@@ -42,7 +38,7 @@ package enum ChatGPTResponses {
                     "The region picture is larger than the \(AIRegionLimits.maximumPNGBytes / (1024 * 1024)) MiB attachment bound. Select a smaller region.")
             }
         }
-        return try renderAiPlan(plan: plan, transport: .responses)
+        return try renderChatgptPlanWithEffort(plan: source, effort: effort)
     }
 
     /// A non-2xx response is where an account or model that will not take an image shows up.

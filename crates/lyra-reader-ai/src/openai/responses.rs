@@ -20,8 +20,15 @@ struct ReviewedResponseBody<'a> {
     model: String,
     stream: bool,
     store: bool,
+    reasoning: Option<ReviewedReasoning>,
     #[serde(borrow)]
     input: &'a RawValue,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewedReasoning {
+    effort: String,
 }
 
 /// Send only the reviewed Responses bytes. The plan token never reaches an
@@ -63,7 +70,17 @@ fn run_with_transport(
             let body = part.wire_body.as_deref().ok_or_else(error)?;
             let decoded: ReviewedResponseBody<'_> =
                 serde_json::from_str(body).map_err(|_| error())?;
-            if decoded.model != plan.model
+            let reasoning = decoded
+                .reasoning
+                .map(|choice| crate::chat::responses_reasoning(&choice.effort))
+                .transpose()?;
+            if reasoning.as_ref()
+                != plan
+                    .wire
+                    .reasoning
+                    .as_ref()
+                    .filter(|field| field.field == "reasoning")
+                || decoded.model != plan.model
                 || !decoded.stream
                 || decoded.store
                 || !decoded.input.get().trim_start().starts_with('[')
@@ -619,7 +636,9 @@ mod tests {
 
     #[test]
     fn responses_sends_exact_review_and_separates_usage_and_reasoning() {
-        let plan = review();
+        let mut plan = review();
+        plan.wire.reasoning = Some(crate::chat::responses_reasoning("xhigh").unwrap());
+        let plan = plan.rendered(ChatTransport::Responses);
         let mock = Playback::new(concat!(
             "data: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\n\n",
             "data: {\"type\":\"response.output_text.delta\",\"delta\":\"answer\"}\n\n",
@@ -657,6 +676,18 @@ mod tests {
     fn responses_rejects_redirected_or_incompatible_review_before_network() {
         let mut plan = review();
         let mock = Playback::new("");
+        plan.wire.reasoning = Some(crate::chat::responses_reasoning("medium").unwrap());
+        assert!(
+            run_with_transport(
+                &plan,
+                "synthetic-access",
+                &mock,
+                &CancellationToken::new(),
+                &mut |_| {}
+            )
+            .is_err()
+        );
+        plan.wire.reasoning = None;
         plan.endpoint = "https://untrusted.example.invalid/v1/responses".into();
         assert!(
             run_with_transport(

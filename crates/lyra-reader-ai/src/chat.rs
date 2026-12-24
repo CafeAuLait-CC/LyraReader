@@ -2309,6 +2309,25 @@ fn make_wire_body_with_stream(
     serde_json::Value::Object(object).to_string()
 }
 
+/// Responses supports a different set of effort values than the API-key controls.
+/// The model catalog further restricts this set for each account and model.
+pub fn is_responses_effort(value: &str) -> bool {
+    matches!(
+        value,
+        "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+    )
+}
+
+pub fn responses_reasoning(effort: &str) -> Result<ReasoningField, AiError> {
+    if !is_responses_effort(effort) {
+        return Err(invalid("Unsupported ChatGPT reasoning effort."));
+    }
+    Ok(ReasoningField {
+        field: "reasoning".into(),
+        value: serde_json::json!({ "effort": effort }),
+    })
+}
+
 /// The documented Responses body for the ChatGPT plan connection. This reproduces the exact
 /// bytes the shell used to build with `JSONSerialization` (sorted keys, and `/` escaped as `\/`)
 /// so both transports stay byte-for-byte what they were before the plan went transport-neutral.
@@ -2329,6 +2348,12 @@ fn make_responses_body(plan: &ChatPlan, part: &ChatPart) -> String {
     }
     body.push_str("],\"role\":\"user\"}],\"model\":");
     push_foundation_json_string(&mut body, &plan.model);
+    if let Some(reasoning) = &plan.wire.reasoning
+        && reasoning.field == "reasoning"
+    {
+        body.push_str(",\"reasoning\":");
+        body.push_str(&reasoning.value.to_string());
+    }
     body.push_str(",\"store\":false,\"stream\":true}");
     body
 }
@@ -6104,6 +6129,22 @@ mod tests {
             plan.responses_body(part),
             include_str!("../tests/fixtures/region_responses_body.json")
         );
+    }
+
+    #[test]
+    fn responses_effort_changes_only_the_previewed_reasoning_field() {
+        let mut plan = fixture_region_plan();
+        let original = include_str!("../tests/fixtures/region_responses_body.json");
+        for effort in ["none", "minimal", "low", "medium", "high", "xhigh", "max"] {
+            plan.wire.reasoning = Some(responses_reasoning(effort).unwrap());
+            let expected = original.replace(
+                r#","store":false"#,
+                &format!(r#","reasoning":{{"effort":"{effort}"}},"store":false"#),
+            );
+            assert_eq!(plan.responses_body(&plan.parts[0]), expected);
+        }
+        assert!(responses_reasoning("default").is_err());
+        assert!(responses_reasoning("off").is_err());
     }
 
     #[test]
