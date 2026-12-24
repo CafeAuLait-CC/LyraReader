@@ -94,9 +94,9 @@ public final class AIAssistantModel: ObservableObject {
     private var readingOptions: AiReadingOptionsRecord?
     private var readingLanguage = ""
     private var taskPreparationID = UUID()
-    private var preparedConnection: AIConnectionMode = .apiKey
+    private(set) var preparedConnection: AIConnectionMode = .apiKey
     private var preparedAccountID: UUID?
-    private var preparedProviderSettings: AIProviderSettings?
+    private(set) var preparedProviderSettings: AIProviderSettings?
     /// Per-document conversations. The model is per window (the side panel owns it), so a
     /// document keeps its chat while it is open in this window and loses it when the window closes.
     private var conversations: [String: [AIChatTurn]] = [:]
@@ -195,7 +195,7 @@ public final class AIAssistantModel: ObservableObject {
     public var finishReason: String? { streamDiagnostics?.finishReason }
 
     public var reasoningTokensIgnored: Bool {
-        settings.reasoningMode == .off && (usage?.reasoningTokens ?? 0) > 0
+        preparedConnection == .apiKey && settings.reasoningMode == .off && (usage?.reasoningTokens ?? 0) > 0
     }
 
     var sentSourcePages: [UInt32] {
@@ -307,7 +307,8 @@ public final class AIAssistantModel: ObservableObject {
             let source: AiPlanRecord
             if let reading { source = try await service.prepareReading(request, options: reading) }
             else { source = try await service.prepare(request) }
-            let plan = try AIPlanWire.render(source, connection: preparedConnection)
+            let plan = try AIPlanWire.render(source, connection: preparedConnection,
+                                             chatGPTEffort: providerSettings.chatGPTEffort)
             guard documentKey == context.documentKey, taskPreparationID == preparationID else { return }
             self.plan = plan
             phase = .preview
@@ -398,7 +399,8 @@ public final class AIAssistantModel: ObservableObject {
         )
         do {
             let source = try await service.prepare(request)
-            let plan = try AIPlanWire.render(source, connection: preparedConnection)
+            let plan = try AIPlanWire.render(source, connection: preparedConnection,
+                                             chatGPTEffort: providerSettings.chatGPTEffort)
             guard documentKey == context.documentKey, taskPreparationID == preparationID, pendingChatQuestion == question else { return }
             self.plan = plan
             phase = .preview
@@ -545,7 +547,8 @@ public final class AIAssistantModel: ObservableObject {
         )
         do {
             let source = try await service.prepare(request)
-            let plan = try AIPlanWire.render(source, connection: preparedConnection)
+            let plan = try AIPlanWire.render(source, connection: preparedConnection,
+                                             chatGPTEffort: providerSettings.chatGPTEffort)
             guard regionPreparationID == preparationID, documentKey == context.documentKey, regionAskedQuestion == question else { return }
             self.plan = plan
             phase = .preview
@@ -835,7 +838,8 @@ public final class AIAssistantModel: ObservableObject {
 
     private func validatePreparedProviderSettings() throws {
         if let preparedProviderSettings, try settings.providerSettings() != preparedProviderSettings {
-            throw AISettingsError.refused("The AI configuration changed. Prepare a new request before sending.", .connectionChanged)
+            throw AISettingsError.refused(
+                "The AI configuration changed. Prepare a new request before sending.", .connectionChanged)
         }
     }
 
@@ -1151,6 +1155,7 @@ public final class AIAssistantModel: ObservableObject {
             return
         }
         do {
+            try validatePreparedProviderSettings()
             let mergePlan = try await service.prepareMerge(
                 AIMergePlanRequest(
                     documentTitle: plan.documentTitle,
@@ -1162,7 +1167,8 @@ public final class AIAssistantModel: ObservableObject {
             if let options = readingOptions {
                 styled = try styleAiReadingPlan(plan: mergePlan, kind: options.kind, detail: options.detail, language: readingLanguage)
             } else { styled = mergePlan }
-            self.mergePlan = try AIPlanWire.render(styled, connection: preparedConnection)
+            self.mergePlan = try AIPlanWire.render(styled, connection: preparedConnection,
+                                                   chatGPTEffort: providerSettings.chatGPTEffort)
             phase = .mergePreview
             statusNote = "Part summaries complete. Review the consolidation request below; sending it is a separate request."
         } catch {

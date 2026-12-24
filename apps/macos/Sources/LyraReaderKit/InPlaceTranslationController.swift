@@ -626,12 +626,19 @@ final class InPlaceTranslationController {
             let sourcePlan = try await preparePlan(item)
             guard let activeItem = active[key], !activeItem.cancelled,
                   documentMatches(item.environment) else { return }
-            let plan = try AIPlanWire.render(sourcePlan, connection: item.environment.connectionMode)
+            let plan = try AIPlanWire.render(sourcePlan, connection: item.environment.connectionMode,
+                                             chatGPTEffort: item.environment.providerSettings.chatGPTEffort)
             let handle = try AIAuditedRequestStart.start(
                 plan: plan, kind: .translation, audit: item.environment.audit
             ) {
                 if item.environment.connectionMode == .chatGPT {
-                    guard let accountID = item.environment.accountID else {
+                    let settings = item.environment.settings
+                    guard settings.connectionMode == .chatGPT,
+                          try settings.providerSettings() == item.environment.providerSettings else {
+                        throw AISettingsError.refused(
+                            "The AI configuration changed. Prepare a new request before sending.", .connectionChanged)
+                    }
+                    guard let accountID = item.environment.accountID, settings.chatGPT.selectedID == accountID else {
                         throw AISettingsError.refused(
                             "The ChatGPT account is no longer selected. Nothing was sent.", .signedOut)
                     }

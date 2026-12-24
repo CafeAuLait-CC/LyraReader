@@ -17,7 +17,9 @@ mod loopback;
 mod service;
 pub use identity::{VerifiedIdentity, verify_id_token};
 pub use loopback::LoopbackAuthorization;
-pub use service::{CatalogModel, Credential, ValidatedSignIn, exchange, models, refresh, revoke};
+pub use service::{
+    CatalogModel, Credential, ValidatedSignIn, exchange, listed_models, models, refresh, revoke,
+};
 
 const AUTHORIZE: &str = "https://auth.openai.com/api/accounts/authorize";
 const RESOURCE: &str = "https://api.openai.com/v1";

@@ -82,8 +82,9 @@ pub fn document_index_cache_path(document: &std::path::Path) -> std::path::PathB
 /// earlier libraries reject the new profile. Version 5 adds shared document analysis handles
 /// and cache-input usage to the matching UniFFI control plane. Version 6 adds saved task
 /// history queries and validated selection replay. Version 9 adds the typed password-required
-/// and wrong-password open failures to the control plane.
-pub const ABI_VERSION: u32 = 9;
+/// and wrong-password open failures to the control plane. Version 10 exposes the account
+/// model catalog and optional ChatGPT reasoning effort.
+pub const ABI_VERSION: u32 = 10;
 
 /// Largest number of page quads one draw call may submit.
 ///

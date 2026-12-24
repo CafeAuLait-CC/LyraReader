@@ -285,9 +285,11 @@ public struct AIAssistantPanel: View {
                 previewRow("Pages", plan.sourcePageLabel)
                 previewRow("Prompt", "\(plan.estimatedTokens) estimated tokens")
                 previewRow("Completion budget", plan.maxTokens.map { String($0) } ?? "provider default")
-                previewRow("Connection", settings.connectionMode == .chatGPT ? "ChatGPT plan usage" : "API key")
-                previewRow("Reasoning", settings.connectionMode == .chatGPT ? "Model default" : settings.reasoningSummary)
-                Text(settings.connectionMode == .chatGPT ? "This request uses your shared ChatGPT plan allowance." : settings.reasoningFieldDescription)
+                let isPlan = model.preparedConnection == .chatGPT
+                let provider = model.preparedProviderSettings
+                previewRow("Connection", isPlan ? "ChatGPT plan usage" : "API key")
+                previewRow("Reasoning", isPlan ? chatGPTEffortLabel(provider?.chatGPTEffort) : settings.reasoningSummary)
+                Text(isPlan ? "This request uses your shared ChatGPT plan allowance." : settings.reasoningFieldDescription)
                     .font(.caption2)
                     .foregroundStyle(LyraReaderTheme.textTertiary)
             }

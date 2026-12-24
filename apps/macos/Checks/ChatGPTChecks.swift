@@ -146,6 +146,8 @@ extension ReaderChecks {
         nonisolated(unsafe) var loginQuery: [String: String] = [:]
         nonisolated(unsafe) var refreshCount = 0
         nonisolated(unsafe) var inferenceCount = 0
+        nonisolated(unsafe) var efforts = ["medium", "xhigh", "max"]
+        nonisolated(unsafe) var catalogCount = 0
         nonisolated(unsafe) var revokeCount = 0
         nonisolated(unsafe) var requestBodies: [Data] = []
         nonisolated(unsafe) var tokenID = ""
@@ -184,9 +186,14 @@ extension ReaderChecks {
                     "expires_in": refreshCount == 0 ? 1 : 3600, "token_type": "Bearer",
                     "scope": "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"]), "application/json")
             case "/v1/models":
-                return (200, try JSONSerialization.data(withJSONObject: ["models": [
-                    ["slug": "test-model", "display_name": "Test Model", "visibility": "list"],
-                    ["slug": "hidden", "display_name": "Hidden", "visibility": "hidden"]]]), "application/json")
+                catalogCount += 1
+                let models: [[String: Any]] = [
+                    ["slug": "test-model", "display_name": "Test Model", "visibility": "list",
+                     "supported_reasoning_levels": efforts.map { ["effort": $0] }],
+                    ["slug": "simple", "display_name": "Simple", "visibility": "list"],
+                    ["slug": "hidden", "display_name": "Hidden", "visibility": "hidden"]
+                ]
+                return (200, try JSONSerialization.data(withJSONObject: ["models": models]), "application/json")
             case "/v1/responses":
                 inferenceCount += 1
                 if let body = request.httpBody { requestBodies.append(body) }
@@ -219,7 +226,7 @@ extension ReaderChecks {
         })
         accounts.signIn()
         try await eventually("official loopback sign-in validates the JWT and loads the model catalog", {
-            !accounts.isSigningIn && accounts.isConnected && accounts.models.count == 1
+            !accounts.isSigningIn && accounts.isConnected && accounts.models.count == 2
         })
         do {
             let pieces = tokenID.split(separator: ".")
@@ -229,6 +236,20 @@ extension ReaderChecks {
         } catch { require(true, "a tampered identity signature cannot activate an account") }
         require(accounts.selected?.email == "reader@example.invalid" && accounts.selected?.model == "test-model",
                 "account display and model choice come from validated identity and eligible catalog")
+        require(accounts.selectedModel?.reasoningEfforts == efforts && accounts.reasoningEffort == nil,
+                "the account starts with model default and the advertised effort order")
+        accounts.setReasoningEffort("low")
+        require(accounts.reasoningEffort == nil, "an unlisted effort cannot be selected")
+        accounts.setReasoningEffort("xhigh")
+        accounts.setModel("simple")
+        accounts.setReasoningEffort("xhigh")
+        require(accounts.selectedModel?.reasoningEfforts == [] && accounts.reasoningEffort == nil,
+                "a model without effort metadata always uses model default")
+        accounts.setModel("test-model")
+        let restored = ChatGPTAccountStore(defaults: defaults, vault: vault, session: session)
+        require(restored.reasoningEffort == "xhigh" && accounts.reasoningEffort == "xhigh" && catalogCount == 1,
+                "the choice survives model switches and relaunch without probing inference")
+        accounts.setReasoningEffort(nil)
         require(refreshCount == 1, "an expiring token rotates once before model discovery")
         require(defaults.dictionaryRepresentation().description.contains("synthetic-access") == false,
                 "OAuth access tokens are absent from UserDefaults")
@@ -248,13 +269,27 @@ extension ReaderChecks {
         require(model.plan?.endpoint == ChatGPTResponses.endpoint, "ChatGPT preview names the actual Responses endpoint")
         if let plan = model.plan, let part = plan.parts.first {
             let body = try JSONSerialization.jsonObject(with: Data(part.wireBody.utf8)) as! [String: Any]
+            require(body["reasoning"] == nil, "model default omits the entire reasoning object")
             require(body["store"] as? Bool == false && body["stream"] as? Bool == true && body["input"] != nil,
                     "the previewed Responses body disables storage and enables streaming")
         }
+        accounts.setReasoningEffort("xhigh")
+        model.send()
+        require(model.phase == .failed && inferenceCount == 0,
+                "changing only the effort invalidates the previous preview")
+        await model.prepare(action: .summarizePage, context: context)
+        guard let preview = model.plan?.parts.first?.wireBody else {
+            fatalError("FAIL: missing reasoning preview")
+        }
+        let payload = try JSONSerialization.jsonObject(with: Data(preview.utf8)) as! [String: Any]
+        require(payload["reasoning"] as? [String: String] == ["effort": "xhigh"]
+                && payload["reasoning_effort"] == nil && payload["thinking"] == nil,
+                "the plan sends only the nested Responses effort")
         model.send()
         try await eventually("ChatGPT responses stream through the real AI state machine", { model.phase.isTerminal })
         require(model.phase == .finished && model.answer == "A synthetic answer." && model.usage?.totalTokens == 16,
                 "only completed Responses streams finish, with text and token usage (\(model.phase), \(model.errorMessage ?? "no error"))")
+        require(requestBodies == [Data(preview.utf8)], "the approved effort and text are sent byte for byte")
         require(inferenceCount == 1 && settings.hasKey == false, "ChatGPT inference needs no API key and makes one explicit request")
         if let plan = model.plan, let part = plan.parts.first {
             let body = try JSONSerialization.jsonObject(with: Data(part.wireBody.utf8)) as! [String: Any]
@@ -308,6 +343,8 @@ extension ReaderChecks {
                 && imageBytes(previewContent) == png,
                 "the previewed Responses body carries an input_image with the exact PNG bytes")
         let previewWireBody = regionPart.wireBody
+        require(previewWireBody.contains(#""reasoning":{"effort":"xhigh"}"#),
+                "region requests keep the model effort alongside the image")
         let sentBodiesBefore = requestBodies.count
         model.send()
         try await eventually("the ChatGPT region request streams to completion",
@@ -392,6 +429,21 @@ extension ReaderChecks {
         require(cancelAndRetry.allSatisfy { (try? userContent($0)).flatMap(imageBytes) == png },
                 "the cancelled request and its retry both carry the same image bytes")
         let beforeReroute = inferenceCount
+        let layers = LayeredSummaryModel(settings: settings)
+        layers.attach(service: RustAIChatService(engine: engine), context: context)
+        try await eventually("summary inspection settles", {
+            !layers.isRefreshing && layers.entries(for: .pages).first?.textHash.isEmpty == false
+        })
+        await layers.prepare(.pages)
+        require(layers.preview?.units.first?.plan?.parts.first?.wireBody.contains(#""reasoning":{"effort":"xhigh"}"#) == true,
+                "layered summaries preview the same model-specific effort")
+        efforts = ["medium"]
+        await accounts.loadModels()
+        require(accounts.reasoningEffort == nil && accounts.selectedModel?.reasoningEfforts == ["medium"],
+                "refresh removes a retired effort from the saved selection")
+        layers.send()
+        require(layers.entries(for: .pages).first?.state.needsRetry == true && inferenceCount == beforeReroute,
+                "a layered preview with a retired effort cannot start a request")
         await model.prepare(action: .summarizePage, context: context)
         settings.connectionMode = .apiKey
         model.send()

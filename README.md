@@ -79,6 +79,8 @@ development notes. In-place body-text editing and full content editing have sepa
 - **AI** — Summary, Translate, Chat and Reading notes in a native sidebar; local request preview and
   history; OpenAI-compatible endpoints or ChatGPT; credentials in the system vault; metadata-only
   request log. In-place translation draws over the source block and writes nothing to the PDF.
+  On macOS, open **Settings → Lyra AI → Connection → ChatGPT plan** to choose a model and
+  its available reasoning efforts. **Model default** leaves the effort unspecified.
 
 ## Tech stack
 

@@ -407,6 +407,9 @@ public final class LayeredSummaryModel: ObservableObject {
     private var cache: AISummaryCache?
     private var fingerprints: [String: AiSummaryFingerprintRecord] = [:]
     private var preparedPlans: [String: AiPlanRecord] = [:]
+    private var preparedConnection: AIConnectionMode?
+    private var preparedAccountID: UUID?
+    private var preparedProvider: AIProviderSettings?
     private var handles: [String: any AIChatHandle] = [:]
     private var answers: [String: String] = [:]
     private var queue: [String] = []
@@ -661,6 +664,8 @@ public final class LayeredSummaryModel: ObservableObject {
             statusNote = errorMessage
             return
         }
+        let connection = settings.connectionMode
+        let accountID = connection == .chatGPT ? settings.chatGPT.selectedID : nil
         let cacheEpoch = epoch
         isPreparing = true
         defer { if cacheEpoch == epoch { isPreparing = false } }
@@ -684,7 +689,7 @@ public final class LayeredSummaryModel: ObservableObject {
         cancelPolling()
         let currentEpoch = epoch
         do {
-            let request = request(layer: layer, entries: batch, model: provider.model)
+            let request = request(layer: layer, entries: batch, model: provider.model, provider: provider)
             var plan = try await service.prepareSummary(request)
             guard currentEpoch == epoch else { return }
             // Each unit is materialised once for the selected connection. The layer envelope
@@ -692,7 +697,8 @@ public final class LayeredSummaryModel: ObservableObject {
             let converted = try plan.units.map { unit -> AiSummaryUnitRecord in
                 var copy = unit
                 if let source = unit.plan {
-                    copy.plan = try AIPlanWire.render(source, connection: settings.connectionMode)
+                    copy.plan = try AIPlanWire.render(source, connection: connection,
+                                                      chatGPTEffort: provider.chatGPTEffort)
                 }
                 return copy
             }
@@ -708,6 +714,9 @@ public final class LayeredSummaryModel: ObservableObject {
             if skipped > 0 {
                 note += " \(skipped) more \(skipped == 1 ? "entry stays" : "entries stay") for the next batch."
             }
+            preparedConnection = connection
+            preparedAccountID = accountID
+            preparedProvider = provider
             preview = plan
             previewLayer = layer
             preparedPlans = [:]
@@ -926,9 +935,16 @@ public final class LayeredSummaryModel: ObservableObject {
     private func request(
         layer: AISummaryLayer,
         entries rows: [AISummaryEntry],
-        model: String
+        model: String,
+        provider: AIProviderSettings? = nil
     ) -> AiSummaryRequestRecord {
-        AiSummaryRequestRecord(
+        // Local fingerprint inspection can run before the reader connects a provider.
+        let configuration = provider ?? AIProviderSettings(
+            baseURL: settings.baseURL, model: model, temperature: settings.temperature,
+            maxTokens: settings.maxTokens, reasoningMode: settings.reasoningMode,
+            reasoningEncoding: settings.reasoningEncoding
+        )
+        return AiSummaryRequestRecord(
             layer: layer.record,
             units: rows.map { entry in
                 AiSummaryUnitRequestRecord(
@@ -944,12 +960,12 @@ public final class LayeredSummaryModel: ObservableObject {
             language: language.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 ? nil : language.trimmingCharacters(in: .whitespacesAndNewlines),
             documentTitle: documentTitle,
-            baseUrl: settings.baseURL,
-            model: model,
-            temperature: settings.temperature,
-            maxTokens: UInt32(max(0, settings.maxTokens)),
-            reasoningMode: settings.reasoningMode.rawValue,
-            reasoningEncoding: settings.reasoningEncoding.rawValue,
+            baseUrl: configuration.baseURL,
+            model: configuration.model,
+            temperature: configuration.temperature,
+            maxTokens: configuration.maxTokens.flatMap(UInt32.init(exactly:)),
+            reasoningMode: configuration.reasoningMode.rawValue,
+            reasoningEncoding: configuration.reasoningEncoding.rawValue,
             documentKnowledgeText: nil,
             documentKnowledgePages: []
         )
@@ -1103,6 +1119,12 @@ public final class LayeredSummaryModel: ObservableObject {
                 throw AISettingsError.refused(AIAssistantModel.noEngineMessage, .notConfigured)
             }
             let handle: any AIChatHandle
+            guard settings.connectionMode == preparedConnection,
+                  try settings.providerSettings() == preparedProvider,
+                  preparedConnection != .chatGPT || settings.chatGPT.selectedID == preparedAccountID else {
+                throw AISettingsError.refused(
+                    "The AI configuration changed. Prepare a new request before sending.", .connectionChanged)
+            }
             if settings.connectionMode == .chatGPT {
                 guard let account = settings.chatGPT.selected, account.connected else {
                     throw AISettingsError.refused(
