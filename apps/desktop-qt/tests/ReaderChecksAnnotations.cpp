@@ -431,6 +431,18 @@ void ReaderChecks::liveTextSelectionPreservesInkAndMarkupUsesTheSameContinuousLi
         QCOMPARE(saved.size(),1);
         const auto savedQuads=saved.first().toMap().value("quads").toList();
         QCOMPARE(savedQuads.size(),1);
+        QVERIFY(qAbs(saved.first().toMap().value("opacity").toDouble()-82.0/255)<.001);
+        QVERIFY(map(readerSurfaceForTest(window)->property("selection")).isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"setAnnotationTool",Q_ARG(QVariant,"select")));
+        QVERIFY(settleReaderViewport(window));
+        QTRY_VERIFY_WITH_TIMEOUT((page=visualItem(window->contentItem(),"pdfPage0")) && page->property("texturesReady").toBool(),10000);
+        const auto next = int(text.indexOf("jumps",end));
+        QVERIFY(next > end);
+        QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,glyphCenter(next));
+        QTest::mouseMove(window,glyphCenter(next+4),20);
+        QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,glyphCenter(next+4));
+        const QVariantMap expected{{"page",0},{"start",next},{"end",next+4}};
+        QTRY_COMPARE(map(readerSurfaceForTest(window)->property("selection")),expected);
         const auto savedRect=savedQuads.first().toMap();
         QVERIFY(qAbs(savedRect.value("width_pt").toDouble()-bounds.value("width").toDouble())<0.05);
     }

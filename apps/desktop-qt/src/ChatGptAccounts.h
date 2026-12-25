@@ -10,6 +10,7 @@
 #include <QVariantMap>
 
 #include <memory>
+#include <optional>
 
 class ReaderController;
 class QSettings;
@@ -22,6 +23,8 @@ class ChatGptAccounts : public QObject {
     Q_PROPERTY(QVariantList models READ models NOTIFY changed)
     Q_PROPERTY(QString accountId READ accountId NOTIFY profileChanged)
     Q_PROPERTY(QString model READ model NOTIFY profileChanged)
+    Q_PROPERTY(QStringList reasoningEfforts READ reasoningEfforts NOTIFY profileChanged)
+    Q_PROPERTY(QString reasoningEffort READ reasoningEffort NOTIFY profileChanged)
     Q_PROPERTY(bool connected READ connected NOTIFY profileChanged)
     Q_PROPERTY(QString connectionMode READ connectionMode NOTIFY connectionModeChanged)
     Q_PROPERTY(QString connectionModeNote READ connectionModeNote NOTIFY connectionModeChanged)
@@ -41,6 +44,9 @@ public:
     QVariantList models() const;
     QString accountId() const { return m_selected; }
     QString model() const;
+    QStringList reasoningEfforts() const;
+    QString reasoningEffort() const;
+    Q_INVOKABLE void selectReasoningEffort(const QString &level);
     bool connected() const;
     QString connectionMode() const;
     QString connectionModeNote() const;
@@ -90,7 +96,7 @@ private:
     bool readPreferences(QSettings &settings);
     bool reloadPreferences();
     bool writePreference(const QString &key,const QVariant &value);
-    bool writeAccount(const QVariantMap &fields,bool enrolling);
+    bool writeAccount(const QVariantMap &fields,bool enrolling, std::optional<QString> effort = std::nullopt);
     void setUsagePreference(const QString &key,bool &current,bool value);
     bool allowsPlan(const QVariantMap &plan,const QString &readingToken) const;
     bool lockAccount(const QString &id);

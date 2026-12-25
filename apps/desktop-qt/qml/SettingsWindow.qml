@@ -982,6 +982,31 @@ ApplicationWindow {
                         Accessible.name: qsTr("ChatGPT model")
                         onActivated: chatGptSettings.accounts.selectModel(currentValue)
                     }
+                    Label {
+                        visible: effortPicker.visible
+                        text: qsTr("Reasoning effort")
+                    }
+                    ComboBox {
+                        id: effortPicker
+                        objectName: "chatGptReasoningEffort"
+                        Layout.fillWidth: true
+                        readonly property var accounts: chatGptSettings.accounts
+                        readonly property var levels: accounts ? accounts.reasoningEfforts : []
+                        visible: !!accounts && !!accounts.model && accounts.models.length > 0
+                        enabled: visible && !accounts.busy && levels.length > 0
+                        Accessible.name: qsTr("Reasoning effort")
+                        model: [qsTr("Model default")].concat(levels.map(function(level) {
+                            return level === "xhigh" ? qsTr("Extra high") : level.charAt(0).toUpperCase() + level.slice(1);
+                        }))
+                        currentIndex: accounts ? levels.indexOf(accounts.reasoningEffort) + 1 : 0
+                        onActivated: index => accounts.selectReasoningEffort(index ? levels[index - 1] : "")
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: effortPicker.visible && !effortPicker.levels.length
+                        text: qsTr("ChatGPT lists no reasoning options for this model.")
+                        wrapMode: Text.Wrap
+                    }
                     Button {
                         objectName: "reloadChatGptModels"
                         Layout.fillWidth: true

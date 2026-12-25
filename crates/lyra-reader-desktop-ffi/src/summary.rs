@@ -2,6 +2,7 @@
 //! Listing rows never extracts page text. Explicit inspection reads only one selected unit;
 //! neither operation builds a prompt, opens a provider connection, or writes a disk cache.
 //! Explicit single-unit preparation builds a preview over the same shared planner, not a send.
+use crate::document::ReviewedTransport;
 use lyra_reader_ffi::api::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -292,8 +293,9 @@ pub(crate) fn prepare(
     document: &std::sync::Arc<LyraReaderDocument>,
     request: InspectRequest,
     settings: AiPlanRequestRecord,
-    account: Option<&str>,
+    transport: ReviewedTransport,
 ) -> Result<(Value, crate::summary_store::Capture), String> {
+    let account = transport.account.clone();
     let units = Units::new(document, request.layer)?;
     let row = units.row(request.index)?;
     let language = settings.language.clone().unwrap_or_default();
@@ -311,12 +313,7 @@ pub(crate) fn prepare(
             .clone()
             .unwrap_or_else(|| "This summary has no extractable text.".into())
     })?;
-    let plan = if account.is_some() {
-        render_chatgpt_plan(plan)
-    } else {
-        render_ai_plan(plan, AiWireTransport::ChatCompletions)
-    }
-    .map_err(|error| error.to_string())?;
+    let plan = transport.render(plan).map_err(|error| error.to_string())?;
     if plan.parts.len() != 1 {
         return Err("A single summary unit must contain exactly one request.".into());
     }

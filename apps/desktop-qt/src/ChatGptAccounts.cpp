@@ -20,6 +20,17 @@
 #include <utility>
 
 namespace {
+const QString effortsKey = QStringLiteral("reasoningEffortByModel");
+
+QStringList advertisedEfforts(const QVariantMap &account, const QString &model) {
+    for (const auto &item : account.value(QStringLiteral("models")).toList()) {
+        const auto entry = item.toMap();
+        if (entry.value(QStringLiteral("id")).toString() == model)
+            return entry.value(QStringLiteral("reasoning_efforts")).toStringList();
+    }
+    return {};
+}
+
 const QString settingsGroup=QStringLiteral("chatGptPlan");
 const QString pendingRegistrationKey=settingsGroup+QStringLiteral("/pendingRegistration");
 
@@ -159,7 +170,11 @@ bool ChatGptAccounts::reloadPreferences() {
         return false;
     }
     const auto previousMode=m_connectionMode;
+    const auto previousAccount=m_selected;
     if(readPreferences(settings)) {
+        // A different process can replace the selection while a window is idle.
+        // Keep warnings from an in-flight sign-in until its vault write finishes.
+        if (previousAccount != m_selected && !busy() && !m_accountLock) m_status.clear();
         m_vault.clearSession();
         if(previousMode!=m_connectionMode)emit connectionModeChanged();
         emit profileChanged();
@@ -194,6 +209,25 @@ void ChatGptAccounts::selectModel(const QString &id) {
     if(!exists)return;
     const bool saved=writeAccount({{QStringLiteral("id"),m_selected},{QStringLiteral("model"),id}},false);
     setStatus(saved?QString{}:tr("Could not save the selected ChatGPT model."));
+}
+
+QStringList ChatGptAccounts::reasoningEfforts() const {
+    return advertisedEfforts(selected(), model());
+}
+
+QString ChatGptAccounts::reasoningEffort() const {
+    const auto level = selected().value(effortsKey).toMap().value(model()).toString();
+    return reasoningEfforts().contains(level) ? level : QString();
+}
+
+void ChatGptAccounts::selectReasoningEffort(const QString &level) {
+    const auto id = m_selected;
+    const auto target = model();
+    if (busy() || !reloadPreferences() || id != m_selected || target != model()
+            || !connected() || target.isEmpty() || level == reasoningEffort()) return;
+    if (!level.isEmpty() && !reasoningEfforts().contains(level)) return;
+    const bool saved = writeAccount({{QStringLiteral("id"), id}}, false, level);
+    setStatus(saved ? QString{} : tr("Could not save the ChatGPT reasoning effort. Check the selected model."));
 }
 
 void ChatGptAccounts::setUseForChat(bool value) {
@@ -303,13 +337,7 @@ void ChatGptAccounts::poll() {
         m_candidate={{QStringLiteral("id"),m_selected}};
         if(reply.value(QStringLiteral("models")).isArray()) {
             const auto catalog=reply.value(QStringLiteral("models")).toArray().toVariantList();
-            const auto preferred=model();
-            const bool keepPreferred=std::any_of(catalog.cbegin(),catalog.cend(),[&](const auto &entry) {
-                return entry.toMap().value(QStringLiteral("id")).toString()==preferred;
-            });
             m_candidate.insert(QStringLiteral("models"),catalog);
-            m_candidate.insert(QStringLiteral("model"),keepPreferred?preferred:
-                catalog.isEmpty()?QString{}:catalog.first().toMap().value(QStringLiteral("id")).toString());
             m_status=catalog.isEmpty()?tr("No eligible models were returned for this account."):tr("ChatGPT models updated.");
         } else {
             m_status=tr("Signed in. Could not load the ChatGPT model catalog: %1")
@@ -373,14 +401,13 @@ void ChatGptAccounts::poll() {
     candidate.insert(QStringLiteral("subject"),subject);
     candidate.insert(QStringLiteral("email"),reply.value(QStringLiteral("email")).toString());
     candidate.insert(QStringLiteral("connected"),true);
-    const auto catalog=reply.value(QStringLiteral("models")).toArray().toVariantList();
-    candidate.insert(QStringLiteral("models"),catalog);
-    const auto preferred=candidate.value(QStringLiteral("model")).toString();
-    const bool hasPreferred=std::any_of(catalog.cbegin(),catalog.cend(),[&](const auto &entry) {
-        return !preferred.isEmpty() && entry.toMap().value(QStringLiteral("id")).toString()==preferred;
-    });
-    if(!hasPreferred)candidate.insert(QStringLiteral("model"),catalog.isEmpty()?QString{}:
-                                     catalog.first().toMap().value(QStringLiteral("id")).toString());
+    // An unavailable catalog must not erase saved choices on sign-in.
+    candidate.remove(QStringLiteral("model"));
+    candidate.remove(effortsKey);
+    if (reply.value(QStringLiteral("models")).isArray())
+        candidate.insert(QStringLiteral("models"),reply.value(QStringLiteral("models")).toArray().toVariantList());
+    else
+        candidate.remove(QStringLiteral("models"));
     if(!lockAccount(::accountId(candidate)))return;
     m_candidate=candidate;
     const auto key=vaultKey(::accountId(m_candidate));
@@ -390,7 +417,7 @@ void ChatGptAccounts::poll() {
     emit changed();
 }
 
-bool ChatGptAccounts::writeAccount(const QVariantMap &fields,bool enrolling) {
+bool ChatGptAccounts::writeAccount(const QVariantMap &fields,bool enrolling, std::optional<QString> effort) {
     QSettings settings;
     const auto id=::accountId(fields);
     const auto config=QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
@@ -403,21 +430,36 @@ bool ChatGptAccounts::writeAccount(const QVariantMap &fields,bool enrolling) {
     const auto roster=settingsGroup+QStringLiteral("/accounts");
     auto accounts=settings.value(roster).toList();
     auto entry=std::find_if(accounts.begin(),accounts.end(),[&](const auto &value){return ::accountId(value)==id;});
-    if(entry==accounts.end()) {
-        if(!enrolling)return false;
-        accounts.append(fields);
-    } else {
-        auto latest=entry->toMap();
-        const auto currentModel=latest.value(QStringLiteral("model")).toString();
-        for(auto it=fields.cbegin();it!=fields.cend();++it)latest.insert(it.key(),it.value());
-        if(enrolling && !currentModel.isEmpty()) {
-            const auto catalog=latest.value(QStringLiteral("models")).toList();
-            if(std::any_of(catalog.cbegin(),catalog.cend(),[&](const auto &model) {
-                return model.toMap().value(QStringLiteral("id")).toString()==currentModel;
-            }))latest.insert(QStringLiteral("model"),currentModel);
-        }
-        *entry=latest;
+    if (entry == accounts.end() && !enrolling) return false;
+    auto latest = entry == accounts.end() ? QVariantMap{} : entry->toMap();
+    const auto currentModel = latest.value(QStringLiteral("model")).toString();
+    // Merge the latest per-model choices under the preferences lock. Another window
+    // may have changed them while the account refresh was in flight.
+    auto choices = latest.value(effortsKey).toMap();
+    if (effort) {
+        if (settings.value(settingsGroup + QStringLiteral("/selected")).toString() != id
+            || currentModel != model() || !latest.value(QStringLiteral("connected")).toBool()
+            || (!effort->isEmpty() && !advertisedEfforts(latest, currentModel).contains(*effort))) return false;
+        if (effort->isEmpty()) choices.remove(currentModel);
+        else choices.insert(currentModel, *effort);
     }
+    for (auto it=fields.cbegin(); it!=fields.cend(); ++it) latest.insert(it.key(),it.value());
+    if (fields.contains(QStringLiteral("models"))) {
+        const auto catalog = latest.value(QStringLiteral("models")).toList();
+        const bool keep = std::any_of(catalog.cbegin(),catalog.cend(),[&](const auto &item) {
+            return item.toMap().value(QStringLiteral("id")).toString() == currentModel;
+        });
+        if (!keep) latest.insert(QStringLiteral("model"), catalog.isEmpty() ? QString{}
+            : catalog.first().toMap().value(QStringLiteral("id")).toString());
+        for (auto it = choices.begin(); it != choices.end();) {
+            if (advertisedEfforts(latest, it.key()).contains(it.value().toString())) ++it;
+            else it = choices.erase(it);
+        }
+    }
+    if (choices.isEmpty()) latest.remove(effortsKey);
+    else latest.insert(effortsKey, choices);
+    if (entry == accounts.end()) accounts.append(latest);
+    else *entry = latest;
     settings.setValue(roster,accounts);
     if(enrolling) {
         settings.setValue(settingsGroup+QStringLiteral("/selected"),id);
@@ -441,6 +483,15 @@ void ChatGptAccounts::signOut() {
 
 bool ChatGptAccounts::allowsPlan(const QVariantMap &plan,const QString &readingToken) const {
     if(m_connectionMode==ConnectionMode::ApiKey || m_connectionMode==ConnectionMode::Invalid)return false;
+    const auto field = plan.value(QStringLiteral("reasoning_field")).toString();
+    const auto encoded = plan.value(QStringLiteral("reasoning_value")).toString();
+    const auto effort = reasoningEffort();
+    if (effort.isEmpty()) {
+        if (!field.isEmpty() || !encoded.isEmpty()) return false;
+    } else if (field != QStringLiteral("reasoning")
+               || QJsonDocument::fromJson(encoded.toUtf8()).object() != QJsonObject{{QStringLiteral("effort"),effort}}) {
+        return false;
+    }
     const auto action=plan.value(QStringLiteral("action")).toString();
     const auto kind=plan.value(QStringLiteral("kind")).toString();
     const auto scope=plan.value(QStringLiteral("reading_scope")).toMap();

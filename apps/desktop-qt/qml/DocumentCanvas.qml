@@ -632,7 +632,11 @@ Item {
                 }
             }
         }
-        ScrollBar.horizontal: ScrollBar { policy: app.focusReadingMode ? ScrollBar.AlwaysOff : ScrollBar.AsNeeded }
+        ScrollBar.horizontal: ScrollBar {
+            objectName: "documentHorizontalScrollBar"
+            policy: !app.focusReadingMode && pageList.contentWidth > pageList.width
+                    ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
         onMovementStarted:++canvas.interactionEpoch
         onContentYChanged: {
             const aligned = !moving && contentY === canvas.pendingAlignedY;

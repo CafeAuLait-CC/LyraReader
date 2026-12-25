@@ -38,6 +38,7 @@ class ReaderController : public QObject {
     Q_PROPERTY(int pageCount READ pageCount NOTIFY documentChanged)
     Q_PROPERTY(double documentWidth READ documentWidth NOTIFY documentChanged)
     Q_PROPERTY(double documentHeight READ documentHeight NOTIFY documentChanged)
+    Q_PROPERTY(QUrl latestBackupUrl READ latestBackupUrl NOTIFY latestBackupChanged)
     Q_PROPERTY(QUrl fileUrl READ fileUrl NOTIFY documentChanged)
     Q_PROPERTY(QVariantMap aiState READ aiState NOTIFY aiStateChanged)
     Q_PROPERTY(QString aiPreviewRevision READ aiPreviewRevision NOTIFY aiStateChanged)
@@ -102,6 +103,7 @@ public:
     int pageCount() const { return int(m_pages.size()); }
     double documentWidth() const { return m_documentWidth; }
     double documentHeight() const { return m_documentHeight; }
+    QUrl latestBackupUrl() const { return m_latestBackupUrl; }
     QUrl fileUrl() const { return m_lastUrl; }
     QVariantList translationOverlays()const;
     QVariantMap translationState()const{return m_translationState;}
@@ -293,6 +295,7 @@ signals:
     void annotationPassagesChanged();
     void translationsChanged();
     void translationOverlaysChanged();
+    void latestBackupChanged();
     void documentChanged();
     void fitPresentationChanged();
     void documentReset();
@@ -526,6 +529,7 @@ private:
     struct ActiveRaster { QString key; bool tile; RasterJobs::Handle ticket; };
     QList<ActiveRaster> m_activeRasters;
     QUrl m_lastUrl;
+    QUrl m_latestBackupUrl;
     QVariantList m_pages;
     QVariantList m_layoutRows;
     double m_documentWidth = 0;

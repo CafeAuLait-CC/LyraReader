@@ -1,5 +1,6 @@
 //! Optional reading lane. The portable AI policy owns multipart completeness and
 //! consolidation. Provider I/O never occupies the foreground assistant's handle.
+use crate::document::ReviewedTransport;
 use crate::document::{DesktopDocument, chatgpt_account};
 use crate::document_cache::{DocumentCache, atomic_write, read_optional_bounded};
 use fs2::FileExt;
@@ -259,8 +260,9 @@ impl DesktopDocument {
     fn prepare_reading(
         &self,
         request: Option<AiPlanRequestRecord>,
-        account: Option<String>,
+        transport: ReviewedTransport,
     ) -> Result<Value, String> {
+        let account = transport.account.clone();
         let token = crate::marks::uuid()?;
         {
             let mut state = self
@@ -320,13 +322,7 @@ impl DesktopDocument {
                     }
                     let plan = active
                         .prepare_ai_plan(request.clone())
-                        .and_then(|plan| {
-                            if account.is_some() {
-                                render_chatgpt_plan(plan)
-                            } else {
-                                render_ai_plan(plan, AiWireTransport::ChatCompletions)
-                            }
-                        })
+                        .and_then(|plan| transport.render(plan))
                         .map_err(|e| e.to_string())?;
                     let settings = ChatSettings {
                         base_url: plan.base_url.clone(),
@@ -665,10 +661,13 @@ impl DesktopDocument {
     }
     pub(super) fn knowledge_command(&self, op: &str, r: &Value) -> Result<Value, String> {
         match op {
-            "knowledge_load" => self.prepare_reading(None, None),
+            "knowledge_load" => self.prepare_reading(None, ReviewedTransport::default()),
             "knowledge_prepare" => {
-                let account = chatgpt_account(&r["request"])?.map(str::to_owned);
-                self.prepare_reading(Some(crate::region::request(r["request"].clone())?), account)
+                let transport = ReviewedTransport::from_request(&r["request"])?;
+                self.prepare_reading(
+                    Some(crate::region::request(r["request"].clone())?),
+                    transport,
+                )
             }
             "knowledge_start" => self.start_reading(r),
             "knowledge_poll" => self.poll_reading(),
@@ -1019,6 +1018,7 @@ mod tests {
         let f = Fixture::new();
         let mut request = input();
         request["chatgpt_account"] = json!("synthetic-reading-account");
+        request["chatgpt_effort"] = json!("low");
         let preview = f
             .doc
             .command(json!({"op":"knowledge_prepare","request":request}))
@@ -1036,6 +1036,7 @@ mod tests {
             serde_json::from_str(preview["plan"]["parts"][0]["wire_body"].as_str().unwrap())
                 .unwrap();
         assert_eq!(payload["store"], false);
+        assert_eq!(payload["reasoning"]["effort"], "low");
         assert!(payload["input"].is_array());
         let mut start = json!({
             "op":"knowledge_start","plan":preview["plan"],"token":preview["token"],

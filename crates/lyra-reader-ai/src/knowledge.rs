@@ -272,6 +272,7 @@ pub fn run_document_reading(
     if transport == ChatTransport::Responses {
         // A consolidation belongs to the same connection the reader approved.
         merge.endpoint.clone_from(&plan.endpoint);
+        merge.wire.reasoning.clone_from(&plan.wire.reasoning);
     }
     let merge = merge.rendered(transport);
     let payloads = merge
@@ -345,6 +346,7 @@ mod tests {
                 settings.base_url = "https://api.openai.com/v1".into();
                 plan.endpoint = crate::openai::CHATGPT_RESPONSES_ENDPOINT.into();
                 plan.is_local = false;
+                plan.wire.reasoning = Some(crate::chat::responses_reasoning("medium").unwrap());
             }
             let plan = plan.rendered(transport);
             let previews = RefCell::new(Vec::new());
@@ -372,6 +374,7 @@ mod tests {
                             let payload: Value =
                                 serde_json::from_str(p.wire_body.as_deref().unwrap()).unwrap();
                             assert!(payload["input"].is_array());
+                            assert_eq!(payload["reasoning"]["effort"], "medium");
                             assert_eq!(payload["store"], false);
                         }
                         emit(RunEvent::PartStarted {

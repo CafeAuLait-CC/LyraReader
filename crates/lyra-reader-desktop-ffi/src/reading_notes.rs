@@ -1,11 +1,11 @@
 //! Native storage adapter for the shared reading-note records.
+use crate::document::ReviewedTransport;
 use crate::document::{DesktopDocument, consolidation_request};
 use lyra_reader_ai::workspace::{ReadingRecord, ReadingWorkspace, reading_scope_key};
 use lyra_reader_ffi::api::{
     AiActionRecord, AiConversationTurnRecord, AiMergePlanRequestRecord, AiPlanRecord,
-    AiPlanRequestRecord, AiReadingOptionsRecord, AiWireTransport, LyraReaderDocument,
-    ai_reading_note_input, build_ai_merge_plan, render_ai_plan, render_chatgpt_plan,
-    style_ai_reading_plan,
+    AiPlanRequestRecord, AiReadingOptionsRecord, LyraReaderDocument, ai_reading_note_input,
+    build_ai_merge_plan, style_ai_reading_plan,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -47,7 +47,7 @@ pub(super) struct PendingNote {
     wire_parts: Vec<[u8; 32]>,
     consolidation: Option<Box<AiMergePlanRequestRecord>>,
     language: String,
-    account: Option<String>,
+    transport: ReviewedTransport,
 }
 
 impl PendingNote {
@@ -81,7 +81,7 @@ impl PendingNote {
             result["region_id"] = json!(self.region_id);
         }
         result["note_capture"] = json!(self.token);
-        if let Some(account) = &self.account {
+        if let Some(account) = &self.transport.account {
             result["chatgpt_account"] = json!(account);
         }
         if final_consolidation {
@@ -109,7 +109,7 @@ impl PendingNote {
                     self.language.clone(),
                 )
             })
-            .and_then(|plan| render_note_plan(plan, self.account.as_deref()))
+            .and_then(|plan| self.transport.render(plan))
             .map_err(|error| error.to_string())?;
         self.endpoint = plan.endpoint.clone();
         self.wire_parts = plan
@@ -130,7 +130,7 @@ impl PendingNote {
         account: Option<&str>,
     ) -> bool {
         self.kind() == kind
-            && self.account.as_deref() == account
+            && self.transport.account.as_deref() == account
             && self.token == token
             && self.fingerprint == fingerprint
             && self.endpoint == plan.endpoint
@@ -168,7 +168,7 @@ impl DesktopDocument {
         id: &str,
         reviewed_region: Option<&str>,
         mut request: AiPlanRequestRecord,
-        account: Option<&str>,
+        transport: ReviewedTransport,
     ) -> Result<Value, String> {
         let fingerprint = document.document_identity().sha256;
         let saved = if reviewed_region.is_none() {
@@ -257,7 +257,7 @@ impl DesktopDocument {
                     detail: "Standard".into(),
                 },
             )
-            .and_then(|plan| render_note_plan(plan, account))
+            .and_then(|plan| transport.render(plan))
             .map_err(|error| error.to_string())?;
         let consolidation = (plan.parts.len() > 1)
             .then(|| consolidation_request(&plan, reasoning_mode, reasoning_encoding).map(Box::new))
@@ -282,7 +282,7 @@ impl DesktopDocument {
                 .collect(),
             consolidation,
             language,
-            account: account.map(str::to_owned),
+            transport,
         };
         let result = capture.preview_value(plan, false)?;
         *self
@@ -606,17 +606,6 @@ impl DesktopDocument {
     }
 }
 
-fn render_note_plan(
-    plan: AiPlanRecord,
-    account: Option<&str>,
-) -> Result<AiPlanRecord, lyra_reader_ffi::api::LyraReaderFfiError> {
-    if account.is_some() {
-        render_chatgpt_plan(plan)
-    } else {
-        render_ai_plan(plan, AiWireTransport::ChatCompletions)
-    }
-}
-
 fn find_note(workspace: &ReadingWorkspace, id: &str) -> Result<ReadingRecord, String> {
     workspace
         .records()
@@ -718,7 +707,12 @@ mod connection_tests {
         plan.parts.push(plan.parts[0].clone());
         plan.parts[1].index = 1;
         for account in [None, Some("synthetic-reviewed-account")] {
-            let plan = render_note_plan(plan.clone(), account).unwrap();
+            let transport = ReviewedTransport::from_request(&account.map_or_else(
+                || json!({}),
+                |id| json!({"chatgpt_account":id,"chatgpt_effort":"medium"}),
+            ))
+            .unwrap();
+            let plan = transport.render(plan.clone()).unwrap();
             let merge = consolidation_request(&plan, "default".into(), "none".into()).unwrap();
             let capture = PendingNote {
                 token: "before-consolidation".into(),
@@ -731,7 +725,7 @@ mod connection_tests {
                 wire_parts: vec![],
                 consolidation: Some(Box::new(merge)),
                 language: "English".into(),
-                account: account.map(str::to_owned),
+                transport,
             };
             let (capture, preview) = capture
                 .consolidate(vec![
@@ -769,6 +763,7 @@ mod connection_tests {
                     lyra_reader_ai::openai::CHATGPT_RESPONSES_ENDPOINT
                 );
                 assert_eq!(wire["store"], false);
+                assert_eq!(wire["reasoning"]["effort"], "medium");
                 assert!(wire["input"].is_array());
             } else {
                 assert!(wire["messages"].is_array());

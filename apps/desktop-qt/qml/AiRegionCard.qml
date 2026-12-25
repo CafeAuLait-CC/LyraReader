@@ -301,7 +301,7 @@ Item {
         if(chatGptAccounts.busy) {app.operationStatus=qsTr("Wait for the ChatGPT connection operation to finish.");return false;}
         showingNote=false;
         owner.prepareAiRegion({baseUrl:"https://api.openai.com/v1", model:chatGptAccounts.model,
-            imageInput:true, chatgptAccount:chatGptAccounts.accountId});
+            imageInput:true, chatgptAccount:chatGptAccounts.accountId, chatgptEffort:chatGptAccounts.reasoningEffort});
         return true;
     }
     function prepareKnowledge() {
@@ -311,6 +311,7 @@ Item {
             if(!chatGptAvailable) {app.operationStatus=qsTr("Sign in and choose a ChatGPT model in Settings.");return false;}
             if(chatGptAccounts.busy) {app.operationStatus=qsTr("Wait for the ChatGPT connection operation to finish.");return false;}
             settings.baseUrl="https://api.openai.com/v1";settings.model=chatGptAccounts.model;
+            settings.chatgptEffort=chatGptAccounts.reasoningEffort;
             settings.chatgptAccount=chatGptAccounts.accountId;settings.reasoningMode="default";settings.reasoningEncoding="none";
         }
         showingNote=true;owner.prepareAiRegion(settings,true);

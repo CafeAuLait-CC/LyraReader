@@ -21,6 +21,7 @@ public:
     QVariantMap model() const { return m_model; }
     QRectF anchor() const { return m_anchor; }
     Q_INVOKABLE void openAt(ReaderController *reader,int page,double x,double y,double sceneX,double sceneY,double zoom);
+    Q_INVOKABLE QString figureFrameKey() const;
     Q_INVOKABLE void close();
     Q_INVOKABLE void togglePin();
     Q_INVOKABLE void showEntry(int index);

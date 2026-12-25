@@ -1,4 +1,7 @@
 #include "PreviewController.h"
+#include <QCryptographicHash>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QFutureWatcher>
 #include <QRegularExpression>
 #include <QUrlQuery>
@@ -129,6 +132,20 @@ void PreviewController::close() {
     QObject::disconnect(m_resetConnection);QObject::disconnect(m_ownerConnection);m_reader.clear();emit changed();
 }
 void PreviewController::togglePin() { if(!visible())return;m_pinned=!m_pinned;emit changed(); }
+QString PreviewController::figureFrameKey() const {
+    if (!m_reader || m_model.value(QStringLiteral("kind")) != QStringLiteral("figure")) return {};
+    const auto identity = m_reader->data().value(QStringLiteral("document_identity")).toMap();
+    const auto path = identity.value(QStringLiteral("canonical_path")).toString();
+    const auto crop = box(m_model.value(QStringLiteral("region")).toMap());
+    if (path.isEmpty() || !crop.isValid()) return {};
+    // Keep the same target across different mentions and in-place PDF saves.
+    const QJsonArray target{path, m_model.value(QStringLiteral("page")).toInt(),
+                            crop.x(), crop.y(), crop.width(), crop.height()};
+    const auto bytes = QJsonDocument(target).toJson(QJsonDocument::Compact);
+    return QStringLiteral("figureFrame.") + QString::fromLatin1(
+        QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
+
 void PreviewController::openAt(ReaderController *reader,int page,double x,double y,double sceneX,double sceneY,double zoom) {
     if(!reader || !reader->renderSource())return;
     if(m_pinned){emit statusMessage(tr("Preview pinned — unpin it to preview another reference."));return;}

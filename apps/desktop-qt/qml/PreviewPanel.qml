@@ -16,6 +16,22 @@ Popup {
     property bool adjusted: false
     property bool manuallySized: false
     property string contentKey: ""
+    property string frameKey: ""
+    function rememberFrame() {
+        if (frameKey && app.session && visible && adjusted)
+            app.session.setPreference(frameKey, {x:x, y:y, width:width, height:height});
+    }
+    function restoreFrame() {
+        const frame = frameKey && app.session ? app.session.preference(frameKey, null) : null;
+        if (!frame || ![frame.x, frame.y, frame.width, frame.height].every(Number.isFinite)
+                || frame.width <= 0 || frame.height <= 0) return false;
+        manuallySized = true;
+        preferredWidth = Math.max(320, frame.width);
+        preferredHeight = Math.max(120, frame.height);
+        x = Math.max(12, Math.min(app.width - width - 12, frame.x));
+        y = Math.max(12, Math.min(app.height - height - 12, frame.y));
+        return true;
+    }
     // Layout rounds its assigned width to logical pixels. Keep the source's fractional width
     // while still reserving the card insets and any visible scroll indicator.
     readonly property real liveImageWidth: Math.max(40, availableWidth - 44 - Math.max(0, scroll.width - scroll.availableWidth))
@@ -61,22 +77,20 @@ Popup {
         target: panel.controller
         function onChanged() {
             if (!controller.visible) {
+                panel.frameKey = "";
                 panel.close();
                 return;
             }
             const key = JSON.stringify(controller.model);
-            if (key !== panel.contentKey) {
+            if (!panel.visible || key !== panel.contentKey) {
                 panel.contentKey = key;
+                panel.frameKey = typeof controller.figureFrameKey === "function" ? controller.figureFrameKey() : "";
+                panel.adjusted = false;
                 panel.manuallySized = false;
                 panel.preferredWidth = panel.textPreview ? 520 : 560;
+                if (!panel.restoreFrame()) panel.positionNearAnchor();
             }
-            if (!panel.visible) {
-                adjusted = false;
-                manuallySized = false;
-                preferredWidth = panel.textPreview ? 520 : 560;
-                panel.positionNearAnchor();
-                panel.open();
-            }
+            if (!panel.visible) panel.open();
         }
     }
     onWidthChanged: if (visible)
@@ -111,7 +125,7 @@ Popup {
                     startX = panel.x;
                     startY = panel.y;
                     panel.adjusted = true;
-                }
+                } else panel.rememberFrame()
                 onActiveTranslationChanged: if (active) {
                     panel.x = Math.max(12, Math.min(app.width - panel.width - 12, startX + activeTranslation.x));
                     panel.y = Math.max(12, Math.min(app.height - panel.height - 12, startY + activeTranslation.y));
@@ -462,7 +476,7 @@ Popup {
                 panel.preferredHeight = startHeight;
                 panel.adjusted = true;
                 panel.manuallySized = true;
-            }
+            } else panel.rememberFrame()
             onActiveTranslationChanged: if (active) {
                 panel.preferredWidth = Math.max(320, Math.min(app.width - panel.x - 12, startWidth + activeTranslation.x));
                 panel.preferredHeight = Math.max(120, Math.min(app.height * .8, app.height - panel.y - 12, startHeight + activeTranslation.y));

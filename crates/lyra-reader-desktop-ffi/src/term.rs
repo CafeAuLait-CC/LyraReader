@@ -1,5 +1,6 @@
 //! One ephemeral term popover owns one frozen revision and one audited request.
 //! No result is archived and the reader's summary/translation request is not borrowed.
+use crate::document::ReviewedTransport;
 use crate::{
     document::{DesktopDocument, chatgpt_account, render_reviewed_plan},
     render_source::RenderSource,
@@ -97,8 +98,8 @@ impl TermService {
                 {
                     return Err("A term explanation requires the current document without a selection or extra context.".into());
                 }
-                let account = chatgpt_account(&request["request"])?;
-                let mut preview = render_reviewed_plan(self.source.prepare_term(input), account)?;
+                let transport = ReviewedTransport::from_request(&request["request"])?;
+                let mut preview = render_reviewed_plan(self.source.prepare_term(input), transport)?;
                 preview["kind"] = json!("reading_term");
                 preview["term_token"] = json!(crate::marks::uuid()?);
                 preview["term_source_sha256"] = json!(self.source.source_sha256());

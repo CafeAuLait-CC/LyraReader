@@ -1006,6 +1006,13 @@ ColumnLayout {
                         onTriggered: app.showDocumentInformation()
                     }
                     LyraMenuItem {
+                        objectName: "revealLatestBackup"
+                        text: qsTr("Reveal Latest Backup in File Manager")
+                        icon.source: "qrc:/icons/folder.svg"
+                        enabled: app.currentReader.pageCount > 0 && String(app.currentReader.latestBackupUrl).length > 0
+                        onTriggered: app.session.showInFileManager(app.currentReader.latestBackupUrl)
+                    }
+                    LyraMenuItem {
                         text: qsTr("Print…")
                         icon.source: "qrc:/icons/print.svg"
                         enabled: app.currentReader.pageCount > 0
