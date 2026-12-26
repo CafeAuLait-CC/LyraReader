@@ -538,13 +538,20 @@ extension ReaderChecks {
         require(state.open(url: fixture), "horizontal scroller fixture opens")
         try await eventually("the horizontal viewport is laid out", {
             host.layoutSubtreeIfNeeded()
-            return horizontalViewport(in: host) != nil
+            guard let viewport = horizontalViewport(in: host) else { return false }
+            return viewport.contentSize.width > 0 && state.contentWidthPt > 0
+                && firstCanvas(in: viewport)?.hasAttachedSurface == true
         })
         guard let viewport = horizontalViewport(in: host) else {
             fatalError("FAIL: horizontal scroller check found no horizontal viewport")
         }
-        state.zoomToPreset(200)
-        require(state.zoomPercent == 200, "the horizontal scroller fixture zooms to 200%")
+        // On a 38 ppi CI display the fixture is only 629 pt wide at 200%.
+        // Keep the usual preset when possible and ensure a margin of real overflow.
+        let actualWidth = state.contentWidthPt * state.displayCalibration.factor
+        let overflowZoom = max(200, Int(ceil(100 * (viewport.contentSize.width + 32) / actualWidth)))
+        state.zoomToPreset(overflowZoom)
+        require(state.zoomPercent == overflowZoom,
+                "the horizontal scroller fixture zooms to \(overflowZoom)%")
         try await eventually("the zoomed document is wider than its viewport", {
             host.layoutSubtreeIfNeeded()
             guard let documentView = viewport.documentView else { return false }
