@@ -736,7 +736,7 @@ fn unknown_surface(id: SurfaceId) -> LyraReaderError {
 fn pollster_block<F: std::future::Future>(future: F) -> F::Output {
     use std::task::{Context, Poll, Waker};
 
-    let mut future = Box::pin(future);
+    let mut future = std::pin::pin!(future);
     // A no-op waker is sufficient because wgpu's native futures never park.
     let waker = Waker::noop();
     let mut context = Context::from_waker(waker);

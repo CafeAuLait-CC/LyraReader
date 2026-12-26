@@ -63,6 +63,7 @@ private slots:
 
     void chatGptSettingsLabelsFitTheSmallestRestorableWindow_data();
     void chatGptSettingsLabelsFitTheSmallestRestorableWindow();
+    void chatGptReasoningFollowsTheAccountAndModel();
     void chatGptModelReloadKeepsTheSavedConnectionWhenAnotherProcessOwnsIt();
     void chatGptPreviewCannotFallBackToANonChatGptConnection();
     void chatGptSelectionPreservesTheReviewedPassage_data();

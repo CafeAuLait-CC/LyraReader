@@ -68,7 +68,8 @@ development notes. In-place body-text editing and full content editing have sepa
   inspector; markup, ink, shapes, sticky notes, text boxes, stamps and image signatures, undo,
   crash recovery and verified writes into the original PDF. Saving in place keeps one verified
   previous version per PDF path in the application cache. On macOS, choose **Reading → Reveal
-  Latest Backup in Finder** after saving to locate it. Clearing the cache removes it.
+  Latest Backup in Finder** after saving to locate it. On Qt, choose **More commands → Reveal
+  Latest Backup in File Manager**. Clearing the cache removes it.
 - **Reduce file size on macOS** — choose File → Reduce File Size… to preview a smaller copy.
   Lossless preserves image samples and merges identical images. High, Medium and Low target
   300, 150 and 72 ppi for eligible RGB images. Save As writes the previewed copy.
@@ -77,14 +78,15 @@ development notes. In-place body-text editing and full content editing have sepa
 - **Edit pages** — rotate, delete, reorder, insert, extract, merge, split; redaction via
   Edit → Redact → Blackout/Erase; flattened copies; forms; document properties (Info/XMP); printing.
 - **Papers** — author–year, bracketed, superscript and parenthetical citations; figure/table/algorithm
-  previews with transparent crops; metadata recognition and BibTeX. On macOS, each figure or table
-  remembers its window position and size after you move or resize it. New previews open beside the
+  previews with transparent crops; metadata recognition and BibTeX. Each figure or table preview
+  remembers its position and size after you move or resize it. New previews open beside the
   clicked mention.
 - **AI** — Summary, Translate, Chat and Reading notes in a native sidebar; local request preview and
   history; OpenAI-compatible endpoints or ChatGPT; credentials in the system vault; metadata-only
   request log. In-place translation draws over the source block and writes nothing to the PDF.
-  On macOS, open **Settings → Lyra AI → Connection → ChatGPT plan** to choose a model and
-  its available reasoning efforts. **Model default** leaves the effort unspecified.
+  In **Settings → Lyra AI → Connection → ChatGPT plan**, choose a model and its reasoning
+  effort. **Model default** leaves the effort unspecified. On Qt, use **Reload models** to
+  refresh a catalog saved by an older version.
 
 ## Tech stack
 

@@ -733,6 +733,65 @@ void ReaderChecks::chatGptSettingsLabelsFitTheSmallestRestorableWindow() {
         QVERIFY(settings->close());
     }
 
+void ReaderChecks::chatGptReasoningFollowsTheAccountAndModel() {
+    ChatGptPreferenceGuard preferences;
+    NativeCorpus::Viewer view;
+    QVERIFY(view.window);
+    auto *accounts = view.workspace.chatGptAccounts();
+    const QVariantList catalog{
+        QVariantMap{{"id","one"},{"name","One"},{"reasoning_efforts",QVariantList{"low","xhigh"}}},
+        QVariantMap{{"id","two"},{"name","Two"},{"reasoning_efforts",QVariantList{"medium"}}},
+        QVariantMap{{"id","legacy"},{"name","Legacy"}}
+    };
+    auto profile = [&](const QString &id) {
+        return QVariantMap{{"id",id},{"connected",true},{"model","one"},{"models",catalog},
+                           {"clientId","oaiapp_synthetic"},{"subject",id},{"future_metadata","preserved"}};
+    };
+    QSettings settings;
+    settings.setValue("chatGptPlan/accounts",QVariantList{profile("first"),profile("second")});
+    settings.setValue("chatGptPlan/selected","first");
+    settings.setValue("chatGptPlan/connectionMode","chatGPT");
+    settings.sync();
+    QVERIFY(accounts->refreshConnection());
+    QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(view.window),"showSettings"));
+    auto *window = view.window->findChild<QQuickWindow *>("settingsWindow");
+    QVERIFY(window && QMetaObject::invokeMethod(window,"selectPage",Q_ARG(QVariant,"ai")));
+    auto *picker = visualItem(window->contentItem(),"chatGptReasoningEffort");
+    QVERIFY(picker);
+    QTRY_VERIFY(picker->isVisible() && picker->isEnabled());
+    QTRY_COMPARE(picker->property("count").toInt(),3);
+    QCOMPARE(picker->property("currentText").toString(),QString("Model default"));
+    const auto revision = accounts->profileRevision();
+    QVERIFY(QMetaObject::invokeMethod(picker,"activated",Q_ARG(int,2)));
+    QTRY_COMPARE(accounts->reasoningEffort(),QString("xhigh"));
+    QVERIFY(accounts->profileRevision() > revision);
+    QCOMPARE(picker->property("currentText").toString(),QString("Extra high"));
+    accounts->selectModel("two");
+    QVERIFY(accounts->reasoningEffort().isEmpty());
+    accounts->selectReasoningEffort("xhigh");
+    QVERIFY(accounts->reasoningEffort().isEmpty());
+    accounts->selectReasoningEffort("medium");
+    QCOMPARE(accounts->reasoningEffort(),QString("medium"));
+    accounts->selectModel("legacy");
+    QTRY_VERIFY(!picker->isEnabled());
+    QCOMPARE(picker->property("currentText").toString(),QString("Model default"));
+    accounts->selectModel("one");
+    QCOMPARE(accounts->reasoningEffort(),QString("xhigh"));
+    accounts->selectAccount("second");
+    QVERIFY(accounts->reasoningEffort().isEmpty());
+    accounts->selectAccount("first");
+    QCOMPARE(accounts->reasoningEffort(),QString("xhigh"));
+    accounts->selectReasoningEffort("");
+    QVERIFY(accounts->reasoningEffort().isEmpty());
+    accounts->selectModel("two");
+    QCOMPARE(accounts->reasoningEffort(),QString("medium"));
+    settings.sync();
+    const auto stored = settings.value("chatGptPlan/accounts").toList().first().toMap();
+    QCOMPARE(stored.value("future_metadata").toString(),QString("preserved"));
+    QCOMPARE(stored.value("reasoningEffortByModel").toMap().size(),1);
+    QVERIFY(window->close());
+}
+
 void ReaderChecks::chatGptModelReloadKeepsTheSavedConnectionWhenAnotherProcessOwnsIt() {
         NativeCorpus::Viewer view;QVERIFY(view.window);
         auto *accounts=view.workspace.chatGptAccounts();QVERIFY(accounts);
@@ -784,6 +843,11 @@ void ReaderChecks::chatGptModelReloadKeepsTheSavedConnectionWhenAnotherProcessOw
         settings.sync();QCOMPARE(settings.value(roster).toList(),original);
         const auto snapshot=qEnvironmentVariable("LYRA_READER_CHATGPT_CATALOG_SNAPSHOT");
         if(!snapshot.isEmpty())QVERIFY(window->grabWindow().save(snapshot));
+        settings.remove(roster);
+        settings.remove(selected);
+        settings.sync();
+        QVERIFY(accounts->refreshConnection());
+        QVERIFY(accounts->status().isEmpty());
         QVERIFY(window->close());
     }
 
@@ -936,7 +1000,7 @@ void ReaderChecks::chatGptRegionPreviewFreezesThePngAndRetiresAnOldAccount() {
         QVERIFY(!button->isVisible());
         const auto png = reader->aiRegion().value("image_png").toString();
         const QVariantMap settings{{"baseUrl", "http://127.0.0.1:1/v1"}, {"model", "fixture"},
-                                   {"chatgptAccount", "synthetic-registration-id"}, {"imageInput", false}};
+                                   {"chatgptAccount", "synthetic-registration-id"}, {"chatgptEffort", "high"}, {"imageInput", false}};
         const QString question = "Which text is in the synthetic image?";
 
         reader->setAiRegionQuestion(question);
@@ -960,6 +1024,7 @@ void ReaderChecks::chatGptRegionPreviewFreezesThePngAndRetiresAnOldAccount() {
         QCOMPARE(parts.size(), 1);
         const auto body = QJsonDocument::fromJson(parts.first().toMap().value("wire_body").toString().toUtf8()).object();
         QVERIFY(body.value("store").isBool() && !body.value("store").toBool());
+        QCOMPARE(body.value("reasoning").toObject().value("effort").toString(),QString("high"));
         int imageCount = 0;
         for (const auto &message : body.value("input").toArray()) {
             for (const auto &content : message.toObject().value("content").toArray()) {

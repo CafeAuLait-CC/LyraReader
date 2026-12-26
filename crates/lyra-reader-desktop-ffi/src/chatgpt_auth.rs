@@ -81,13 +81,25 @@ struct Configuration {
     expected_subject: Option<String>,
 }
 
+// Keep the public catalog's legacy serialization separate from Qt account metadata.
+fn desktop_models(models: &[CatalogModel]) -> Vec<serde_json::Value> {
+    models
+        .iter()
+        .map(|model| {
+            serde_json::json!({
+                "id":model.id, "name":model.name, "reasoning_efforts":model.reasoning_efforts
+            })
+        })
+        .collect()
+}
+
 #[derive(Serialize)]
 struct SignInResult<'a> {
     client_id: &'a str,
     subject: &'a str,
     email: Option<&'a str>,
     credential: &'a Credential,
-    models: &'a [CatalogModel],
+    models: Option<Vec<serde_json::Value>>,
     warning: Option<&'a str>,
 }
 
@@ -149,12 +161,12 @@ pub unsafe extern "C" fn lyra_reader_desktop_chatgpt_auth_begin(
                 }
                 let (models, warning) = match models(&sign_in.credential, cancel) {
                     Ok(items) if items.is_empty() => (
-                        items,
+                        Some(Vec::new()),
                         Some("No eligible models were returned for this account.".into()),
                     ),
-                    Ok(items) => (items, None),
+                    Ok(items) => (Some(desktop_models(&items)), None),
                     Err(error) => (
-                        Vec::new(),
+                        None,
                         Some(format!(
                             "Signed in. Could not load the ChatGPT model catalog: {error}"
                         )),
@@ -165,7 +177,7 @@ pub unsafe extern "C" fn lyra_reader_desktop_chatgpt_auth_begin(
                     subject: &sign_in.identity.subject,
                     email: sign_in.identity.email.as_deref(),
                     credential: &sign_in.credential,
-                    models: &models,
+                    models,
                     warning: warning.as_deref(),
                 })
                 .map_err(|_| {
@@ -238,7 +250,7 @@ pub unsafe extern "C" fn lyra_reader_desktop_chatgpt_session_begin(
                             credential
                         };
                         let (catalog, warning) = match models(&credential, cancel) {
-                            Ok(items) => (Some(items), None),
+                            Ok(items) => (Some(desktop_models(&items)), None),
                             Err(error) => (None, Some(error.to_string())),
                         };
                         // Return a rotated credential even when the catalog fails. The
@@ -345,6 +357,17 @@ pub unsafe extern "C" fn lyra_reader_desktop_chatgpt_auth_free(auth: *mut Deskto
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_catalog_includes_only_advertised_efforts() {
+        let catalog = lyra_reader_ai::chatgpt_sign_in::listed_models(br#"{"models":[
+            {"visibility":"list","slug":"synthetic","display_name":"Synthetic","supported_reasoning_levels":[{"effort":"medium"},{"effort":"bogus"}]}
+        ]}"#).unwrap();
+        assert_eq!(
+            desktop_models(&catalog)[0]["reasoning_efforts"],
+            serde_json::json!(["medium"])
+        );
+    }
 
     #[test]
     fn failed_exchange_only_exposes_registration_once_for_the_next_attempt() {

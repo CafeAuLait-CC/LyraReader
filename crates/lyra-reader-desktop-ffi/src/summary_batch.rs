@@ -1,5 +1,6 @@
 //! Bounded native batch ownership over the shared summary planner and audited transport.
 //! The UI owns displayed text; this adapter retains canonical unsent plans and live handles.
+use crate::document::ReviewedTransport;
 use crate::summary::{Units, prepare_layer, unit_span};
 use lyra_reader_ffi::api::*;
 use serde::{Deserialize, Serialize};
@@ -168,10 +169,11 @@ impl Batch {
         document: &Arc<LyraReaderDocument>,
         request: PrepareRequest,
         settings: AiPlanRequestRecord,
-        account: Option<String>,
+        transport: ReviewedTransport,
         store: &mut crate::summary_store::Store,
         cache: &crate::document_cache::DocumentCache,
     ) -> Result<Value, String> {
+        let account = transport.account.clone();
         if self.running {
             return Err("Stop the current summary batch before preparing another.".into());
         }
@@ -249,13 +251,7 @@ impl Batch {
             let plan = unit
                 .plan
                 .clone()
-                .map(|plan| {
-                    if account.is_some() {
-                        render_chatgpt_plan(plan)
-                    } else {
-                        render_ai_plan(plan, AiWireTransport::ChatCompletions)
-                    }
-                })
+                .map(|plan| transport.render(plan))
                 .transpose()
                 .map_err(|error| error.to_string())?;
             if plan.as_ref().is_some_and(|plan| plan.parts.len() != 1) {

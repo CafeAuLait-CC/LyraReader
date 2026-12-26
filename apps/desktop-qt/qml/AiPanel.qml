@@ -355,6 +355,7 @@ Pane {
             return false;
         }
         request.chatgpt_account = accounts.accountId;
+        if (accounts.reasoningEffort) request.chatgpt_effort = accounts.reasoningEffort;
         request.base_url = "https://api.openai.com/v1";
         request.model = accounts.model;
         request.reasoning_mode = "default";

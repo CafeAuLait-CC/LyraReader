@@ -358,7 +358,11 @@ void ReaderController::prepareAiRegion(const QVariantMap &settings,bool knowledg
         {QStringLiteral("temperature"),chatgptAccount.isEmpty()?settings.value(QStringLiteral("temperature")):QVariant{}},
         {QStringLiteral("max_tokens"),chatgptAccount.isEmpty()?settings.value(QStringLiteral("maxTokens")):QVariant{}},
         {QStringLiteral("reasoning_mode"),settings.value(QStringLiteral("reasoningMode"),QStringLiteral("default"))},{QStringLiteral("reasoning_encoding"),settings.value(QStringLiteral("reasoningEncoding"),QStringLiteral("none"))}};
-    if(!chatgptAccount.isEmpty())request.insert(QStringLiteral("chatgpt_account"),chatgptAccount);
+    if (!chatgptAccount.isEmpty()) {
+        request.insert(QStringLiteral("chatgpt_account"),chatgptAccount);
+        const auto effort = settings.value(QStringLiteral("chatgptEffort")).toString();
+        if (!effort.isEmpty()) request.insert(QStringLiteral("chatgpt_effort"),effort);
+    }
     if(!knowledgeNote) {
         prepareAi(request);
         return;

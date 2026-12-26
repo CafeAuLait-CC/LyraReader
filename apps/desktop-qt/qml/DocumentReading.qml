@@ -75,6 +75,7 @@ Popup {
             reasoning_mode:settings.reasoningMode || "default",reasoning_encoding:settings.reasoningEncoding || "none"};
         if (useChatGpt) {
             request.chatgpt_account=accounts.accountId;
+            if (accounts.reasoningEffort) request.chatgpt_effort = accounts.reasoningEffort;
             request.model=accounts.model;
             request.temperature=null;request.max_tokens=null;
             request.reasoning_mode="default";request.reasoning_encoding="none";

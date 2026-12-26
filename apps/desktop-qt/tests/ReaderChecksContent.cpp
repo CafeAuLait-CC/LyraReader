@@ -668,6 +668,12 @@ void ReaderChecks::deepZoomAcrossRetainedTabsSettlesWithoutAnAnimationLoop() {
             QWheelEvent wheel(point,window->mapToGlobal(point.toPoint()),{},QPoint(0,step==2 ? -120 : 120),Qt::NoButton,step==1 ? Qt::NoModifier : Qt::ControlModifier,Qt::NoScrollPhase,false);
             QGuiApplication::sendEvent(window,&wheel);if(step!=1)QTRY_VERIFY(!qFuzzyCompare(readerSurfaceForTest(window)->property("zoom").toDouble(),previous));
             QVERIFY(settleReaderViewport(window));QTRY_VERIFY2_WITH_TIMEOUT(settle(),qPrintable(settleState()),15000);QTest::qWait(600);
+            // Raster readiness can precede the vertical thumb's idle timer and fade.
+            // Wait for both before counting frames, including when the thumb stays hovered.
+            auto *lane=visualItem(list,"documentVerticalScrollBar");QVERIFY(lane);
+            auto *capsule=visualItem(lane,"readerScrollCapsule");QVERIFY(capsule);
+            QTRY_VERIFY_WITH_TIMEOUT(!lane->property("inUse").toBool(),4000);
+            QTRY_COMPARE_WITH_TIMEOUT(capsule->opacity(),lane->property("hovered").toBool() ? 1.0 : 0.0,2000);
             QSignalSpy frames(window,&QQuickWindow::frameSwapped);QTest::qWait(400);
             qInfo()<<"Deep settled step"<<step<<"scene queue callbacks"<<frames.count();
             QVERIFY2(frames.count()<=4,qPrintable(QString("A settled deep-zoom scene kept animating at step %1").arg(step)));

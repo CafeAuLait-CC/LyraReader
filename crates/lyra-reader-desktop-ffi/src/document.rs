@@ -81,7 +81,7 @@ enum ReadingOutput {
         request: Box<AiMergePlanRequestRecord>,
         style: ReadingSummaryStyle,
         capture: Arc<SummaryCapture>,
-        account: Option<String>,
+        transport: ReviewedTransport,
     },
     Summary {
         capture: Arc<SummaryCapture>,
@@ -250,7 +250,7 @@ impl ReadingReplies {
                 mut request,
                 style,
                 capture,
-                account,
+                transport,
             } => {
                 if let Some(message) = failure.or_else(|| {
                     self.replies
@@ -273,11 +273,12 @@ impl ReadingReplies {
                 for (part, reply) in request.parts.iter_mut().zip(self.replies) {
                     part.summary = reply;
                 }
+                let account = transport.account.clone();
                 let preview = render_reviewed_plan(
                     build_ai_merge_plan(*request).and_then(|plan| {
                         style_ai_reading_plan(plan, "summary".into(), style.detail, style.language)
                     }),
-                    account.as_deref(),
+                    transport,
                 );
                 let mut plan = match preview {
                     Ok(plan) => plan,
@@ -332,18 +333,60 @@ pub(super) fn reference_preview_value(resolved: Vec<ResolvedReference>) -> Resul
     Ok(Value::Array(rows))
 }
 
-pub(super) fn render_reviewed_plan(
-    result: Result<AiPlanRecord, LyraReaderFfiError>,
-    account: Option<&str>,
-) -> Result<Value, String> {
-    let mut plan = value(result.and_then(|plan| {
-        if account.is_some() {
-            render_chatgpt_plan(plan)
+#[derive(Default)]
+pub(crate) struct ReviewedTransport {
+    pub(crate) account: Option<String>,
+    effort: Option<String>,
+}
+
+impl ReviewedTransport {
+    pub(crate) fn from_request(request: &Value) -> Result<Self, String> {
+        let account = chatgpt_account(request)?.map(str::to_owned);
+        let effort = match request.get("chatgpt_effort") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(level))
+                if account.is_some() && lyra_reader_ai::chat::is_responses_effort(level) =>
+            {
+                Some(level.clone())
+            }
+            _ => return Err("Invalid ChatGPT reasoning effort. Preview the request again.".into()),
+        };
+        Ok(Self { account, effort })
+    }
+
+    fn from_plan(plan: &AiPlanRecord, account: Option<&str>) -> Result<Self, String> {
+        let Some(account) = account else {
+            return Ok(Self::default());
+        };
+        let effort = plan
+            .reasoning_value
+            .as_deref()
+            .map(|raw| {
+                let value: Value = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+                text(&value, "effort")
+            })
+            .transpose()?;
+        Ok(Self {
+            account: Some(account.to_owned()),
+            effort,
+        })
+    }
+
+    pub(crate) fn render(&self, plan: AiPlanRecord) -> Result<AiPlanRecord, LyraReaderFfiError> {
+        if self.account.is_some() {
+            render_chatgpt_plan_with_effort(plan, self.effort.clone())
         } else {
             render_ai_plan(plan, AiWireTransport::ChatCompletions)
         }
-    }))?;
-    if let Some(account) = account {
+    }
+}
+
+pub(super) fn render_reviewed_plan(
+    result: Result<AiPlanRecord, LyraReaderFfiError>,
+    transport: ReviewedTransport,
+) -> Result<Value, String> {
+    let mut plan = value(result.and_then(|plan| transport.render(plan)))?;
+    if let Some(account) = transport.account {
         plan["chatgpt_account"] = json!(account);
     }
     Ok(plan)
@@ -1321,8 +1364,8 @@ impl DesktopDocument {
             ),
             "ai_preview" => {
                 let mut request = crate::region::request(r["request"].clone())?;
-                let account = chatgpt_account(&r["request"])?;
-                if account.is_some() {
+                let transport = ReviewedTransport::from_request(&r["request"])?;
+                if transport.account.is_some() {
                     let reading = r["reading"]["kind"].as_str();
                     let eligible = match request.action {
                         AiActionRecord::DocumentChat
@@ -1359,7 +1402,7 @@ impl DesktopDocument {
                             &text(&r["reading"], "id")?,
                             None,
                             request,
-                            account,
+                            transport,
                         );
                     }
                     if options.kind == "region_note" {
@@ -1368,7 +1411,7 @@ impl DesktopDocument {
                             &text(&r["reading"], "id")?,
                             Some(&text(&r["reading"], "expected_history_revision")?),
                             request,
-                            account,
+                            transport,
                         );
                     }
                     if let Some(id) = r["reading"]["saved_translation"].as_str() {
@@ -1379,7 +1422,7 @@ impl DesktopDocument {
                         }
                         let original_action = request.action;
                         self.replay_translation_source(&d, id, &mut request)?;
-                        if account.is_some() && request.action != original_action {
+                        if transport.account.is_some() && request.action != original_action {
                             let message = if original_action == AiActionRecord::TranslateSelection {
                                 "ChatGPT retranslation requires a saved selection."
                             } else {
@@ -1435,8 +1478,10 @@ impl DesktopDocument {
                         language: request.language.as_deref().unwrap_or("").to_owned(),
                         detail: options.detail.clone(),
                     });
-                    let mut plan =
-                        render_reviewed_plan(d.prepare_ai_reading_task(request, options), account)?;
+                    let mut plan = render_reviewed_plan(
+                        d.prepare_ai_reading_task(request, options),
+                        transport,
+                    )?;
                     if let Some(scope) = scope {
                         plan["kind"] = json!(if translation {
                             "reading_translation"
@@ -1461,7 +1506,7 @@ impl DesktopDocument {
                     &d.document_identity().sha256,
                 )?;
                 self.enrich_reading(&mut request, &d.document_identity().sha256)?;
-                render_reviewed_plan(d.prepare_ai_plan(request), account)
+                render_reviewed_plan(d.prepare_ai_plan(request), transport)
             }
             "ai_translation_history" => self.translation_history(&d, arg(&r, "selection")?),
             "ai_translation_history_entry" => self.translation_history_entry(&d, &text(&r, "id")?),
@@ -1538,8 +1583,8 @@ impl DesktopDocument {
             ),
             "ai_summary_prepare" => {
                 let mut request = crate::region::request(r["request"].clone())?;
-                let account = chatgpt_account(&r["request"])?;
-                if account.is_some() {
+                let transport = ReviewedTransport::from_request(&r["request"])?;
+                if transport.account.is_some() {
                     request.base_url = "https://api.openai.com/v1".into();
                     request.reasoning_mode = "default".into();
                     request.reasoning_encoding = "none".into();
@@ -1551,7 +1596,7 @@ impl DesktopDocument {
                 request.document_knowledge_pages.clear();
                 self.enrich_reading(&mut request, &d.document_identity().sha256)?;
                 let (mut preview, capture) =
-                    crate::summary::prepare(&d, arg(&r, "unit")?, request, account)?;
+                    crate::summary::prepare(&d, arg(&r, "unit")?, request, transport)?;
                 let warning = match self
                     .with_summary_store(&d, true, |store, cache| Ok(store.prepare(capture, cache)))
                 {
@@ -1577,8 +1622,8 @@ impl DesktopDocument {
                     );
                 }
                 let mut request = crate::region::request(r["request"].clone())?;
-                let account = chatgpt_account(&r["request"])?.map(str::to_owned);
-                if account.is_some() {
+                let transport = ReviewedTransport::from_request(&r["request"])?;
+                if transport.account.is_some() {
                     request.base_url = "https://api.openai.com/v1".into();
                     request.reasoning_mode = "default".into();
                     request.reasoning_encoding = "none".into();
@@ -1591,7 +1636,7 @@ impl DesktopDocument {
                     self.summary_batch
                         .lock()
                         .map_err(|_| "Summary batch state is unavailable")?
-                        .prepare(&d, arg(&r, "batch")?, request, account, store, cache)
+                        .prepare(&d, arg(&r, "batch")?, request, transport, store, cache)
                 })
             }
             "ai_summary_batch_start" => {
@@ -1720,7 +1765,7 @@ impl DesktopDocument {
                             request: Box::new(request),
                             style,
                             capture,
-                            account: account.map(str::to_owned),
+                            transport: ReviewedTransport::from_plan(&plan,account)?,
                         })
                         }
                     }
@@ -7261,6 +7306,16 @@ mod tests {
             .unwrap();
         let plan = &owned["plan"];
         assert_eq!(plan["chatgpt_account"], "synthetic-owned-account");
+        let default: Value =
+            serde_json::from_str(plan["parts"][0]["wire_body"].as_str().unwrap()).unwrap();
+        assert!(default.get("reasoning").is_none());
+        assert!(ReviewedTransport::from_request(&json!({"chatgpt_effort":"high"})).is_err());
+        assert!(
+            ReviewedTransport::from_request(
+                &json!({"chatgpt_account":"synthetic","chatgpt_effort":"unsupported"})
+            )
+            .is_err()
+        );
         assert_eq!(
             plan["endpoint"],
             lyra_reader_ai::openai::CHATGPT_RESPONSES_ENDPOINT
@@ -7633,6 +7688,7 @@ mod tests {
         let account = "whole-document-connection";
         let mut request = summary_settings();
         request["chatgpt_account"] = json!(account);
+        request["chatgpt_effort"] = json!("high");
         let summary = doc
             .command(json!({"op":"ai_preview","request":request,
             "reading":{"kind":"summary","detail":"Detailed","force":true}}))
@@ -7657,6 +7713,7 @@ mod tests {
                 let wire: Value = serde_json::from_str(body).unwrap();
                 assert_eq!(wire["store"], false);
                 assert!(wire["input"].is_array());
+                assert_eq!(wire["reasoning"]["effort"], "high");
                 assert!(!body.contains("UNVERIFIED_PARTIAL_CONTEXT"));
             }
         }
@@ -7691,7 +7748,7 @@ mod tests {
                 request: Box::new(merge),
                 style,
                 capture,
-                account: Some(account.into()),
+                transport: ReviewedTransport::from_plan(&first_stage, Some(account)).unwrap(),
             },
             count,
         );
@@ -7710,6 +7767,10 @@ mod tests {
         );
         assert_ne!(synthesis["summary_capture"], Value::Null);
         let body = synthesis["parts"][0]["wire_body"].as_str().unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(body).unwrap()["reasoning"]["effort"],
+            "high"
+        );
         assert!(body.contains("Reviewed synthetic partial answer."));
         assert!(body.contains("Consolidate the part summaries"));
         assert!(!body.contains("UNSENT_QUESTION"));

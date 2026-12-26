@@ -305,14 +305,32 @@ void ReaderChecks::previewImageWidthKeepsSubpointLayoutAndRejectsStaleSources() 
         panel->setProperty("preferredWidth",width+70);QTRY_VERIFY(oldCrop.isNull());
         QTRY_VERIFY(visualItem(window->contentItem(),"referencePreviewImage") && visualItem(window->contentItem(),"referencePreviewImage")->property("source").toUrl()!=before);
         QTRY_VERIFY_WITH_TIMEOUT(view.cropReady(),10000);crop=visualItem(window->contentItem(),"referencePreviewImage");QVERIFY(crop);
+        const auto frameKey=preview->figureFrameKey();
+        QVERIFY(!frameKey.isEmpty() && !frameKey.contains(path));
+        panel->setProperty("adjusted",true);
+        panel->setProperty("manuallySized",true);
+        panel->setProperty("preferredHeight",260);
+        panel->setProperty("x",35);
+        panel->setProperty("y",40);
+        QVERIFY(QMetaObject::invokeMethod(panel,"rememberFrame"));
+        const auto savedWidth=panel->property("width");
         const auto source=crop->property("source").toUrl();QCOMPARE(QUrlQuery(source).queryItemValue("transparent"),QString("1"));
         QTest::qWait(150);const auto jobs=RasterJobs::statistics().value("completed");const auto size=crop->property("pixelSize");readerSurfaceForTest(window)->setProperty("appearance","dark");QTest::qWait(120);
         QCOMPARE(readerSurfaceForTest(crop)->property("paperAppearance").toString(),QString("dark-figure"));QCOMPARE(crop->property("source").toUrl(),source);QCOMPARE(crop->property("pixelSize"),size);QCOMPARE(RasterJobs::statistics().value("completed"),jobs);
         preview->close();QTRY_VERIFY(!panel->property("visible").toBool());QTRY_VERIFY(!visualItem(window->contentItem(),"referencePreviewImage"));
         QVERIFY(preview->imageSegments(500,1,"original").isEmpty());
+        preview->openAt(reader,0,125,y,120,100,1);
+        QTRY_VERIFY_WITH_TIMEOUT(preview->visible(),10000);
+        QTRY_VERIFY(panel->property("manuallySized").toBool());
+        QCOMPARE(panel->property("width"),savedWidth);
+        QCOMPARE(panel->property("x").toInt(),35);
+        QCOMPARE(panel->property("y").toInt(),40);
+        preview->close();QTRY_VERIFY(!panel->property("visible").toBool());
         preview->openAt(reader,0,125,y,320,200,1);preview->close();preview->openAt(reader,0,125,y+15,320,200,1);
         QTRY_VERIFY_WITH_TIMEOUT(preview->visible(),10000);QTRY_VERIFY_WITH_TIMEOUT(view.cropReady(),10000);
         QVERIFY(preview->model().value("title").toString().contains("6"));
+        QVERIFY(preview->figureFrameKey()!=frameKey);
+        QVERIFY(!panel->property("manuallySized").toBool());
         preview->showFullPage();QTRY_VERIFY_WITH_TIMEOUT(view.cropReady(),10000);crop=visualItem(window->contentItem(),"referencePreviewImage");QVERIFY(crop);QCOMPARE(readerSurfaceForTest(crop)->property("paperAppearance").toString(),readerSurfaceForTest(window)->property("paperAppearance").toString());
         preview->close();QTRY_VERIFY(!panel->property("visible").toBool());
     }
@@ -345,6 +363,13 @@ void ReaderChecks::singlePageOrdinaryZoomKeepsBothDocumentEdges() {
         view.workspace.openFile(QUrl::fromLocalFile(path));auto *reader=view.workspace.activeReader();QTRY_VERIFY(reader->pageCount()==1 && !reader->loading() && !reader->pendingCommands());QVERIFY(settleReaderViewport(window));readerSurfaceForTest(window)->setProperty("fitting",false);
         QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"changeZoom",Q_ARG(QVariant,percent/100*readerSurfaceForTest(window)->property("calibrationFactor").toDouble()),Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(QMetaObject::invokeMethod(readerSurfaceForTest(window),"navigate",Q_ARG(QVariant,0),Q_ARG(QVariant,0)));QVERIFY(settleReaderViewport(window));
         auto *list=visualItem(window->contentItem(),"pageList"),*page=visualItem(window->contentItem(),"pdfPage0");QVERIFY(list && page);QTRY_VERIFY(std::abs(page->mapToItem(list,QPointF()).y()-8)<.2);
+        auto *bar=visualItem(window->contentItem(),"documentHorizontalScrollBar");QVERIFY(bar);
+        const bool overflow=list->property("contentWidth").toDouble()>list->width();
+        if(percent==250)QVERIFY(overflow);
+        if(percent==25)QVERIFY(!overflow);
+        QTest::qWait(650);
+        QCOMPARE(bar->isVisible(),overflow);
+        if(overflow)QVERIFY(bar->opacity()>0);
         list->setProperty("contentY",list->property("originY").toDouble()+std::max(0.0,list->property("contentHeight").toDouble()-list->height()));QTest::qWait(30);QVERIFY(list->height()-page->mapToItem(list,QPointF(0,page->height())).y()>=7.8);
     }
 
@@ -2232,6 +2257,17 @@ void ReaderChecks::annotationColourMenuKeepsMacExpandedFeedback() {
         button->forceActiveFocus(Qt::TabFocusReason);QTest::keyPress(window,Qt::Key_Space);QCOMPARE(background->property("color").value<QColor>(),colors->property("pressedBg").value<QColor>());QTest::keyRelease(window,Qt::Key_Space);QTRY_VERIFY(menu->property("visible").toBool());
         QVERIFY(menu->setProperty("currentIndex",1));QTest::keyClick(window,Qt::Key_Return);QTRY_VERIFY(!menu->property("visible").toBool());QCOMPARE(readerSurfaceForTest(window)->property("brushColor").toString(),QString("#EFA77D"));QVERIFY(!accessible->state().selected);QCOMPARE(button->mapRectToScene(button->boundingRect()),geometry);
         auto *content=button->property("contentItem").value<QQuickItem *>();QVERIFY(content);QVERIFY(!content->childItems().isEmpty());auto *swatch=content->childItems().first();QCOMPARE(swatch->width(),17.);QCOMPARE(swatch->height(),17.);QCOMPARE(swatch->property("color").value<QColor>(),QColor("#EFA77D"));
+        const QStringList presets{"#E8BC5552","#EFA77D4d","#90B79A47","#7DADD642","#AB9ACB47","#D99A9B47"};
+        QCOMPARE(readerSurfaceForTest(window)->property("markupColor").toString(),presets[1]);
+        for (int index = 0; index < presets.size(); ++index) {
+            button->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(window,Qt::Key_Space);
+            QTRY_VERIFY(menu->property("visible").toBool());
+            QVERIFY(menu->setProperty("currentIndex",index));
+            QTest::keyClick(window,Qt::Key_Return);
+            QTRY_VERIFY(!menu->property("visible").toBool());
+            QCOMPARE(readerSurfaceForTest(window)->property("markupColor").toString(),presets[index]);
+        }
         button->setEnabled(false);QCOMPARE(background->property("color").value<QColor>(),QColor("transparent"));QVERIFY(!menu->property("visible").toBool());
     }
 

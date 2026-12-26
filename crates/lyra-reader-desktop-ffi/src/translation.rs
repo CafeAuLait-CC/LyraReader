@@ -1,4 +1,5 @@
 //! Document-owned in-place translation: canonical previews, bounded audited jobs and atomic cache I/O.
+use crate::document::ReviewedTransport;
 use crate::document::{DesktopDocument, chatgpt_account};
 use crate::document_cache::{DocumentCache, atomic_write, read_optional_bounded};
 use crate::summary_batch::Scope;
@@ -350,10 +351,11 @@ impl Translations {
         &mut self,
         document: &Arc<LyraReaderDocument>,
         mut request: AiPlanRequestRecord,
-        account: Option<String>,
+        transport: ReviewedTransport,
         location: &DocumentCache,
         retry: Option<&Value>,
     ) -> Result<Value, String> {
+        let account = transport.account.clone();
         if self.running {
             return Err("Stop the current translation before preparing another.".into());
         }
@@ -412,13 +414,7 @@ impl Translations {
             });
             let plan = document
                 .prepare_inplace_translation_plan(request.clone())
-                .and_then(|plan| {
-                    if account.is_some() {
-                        render_chatgpt_plan(plan)
-                    } else {
-                        render_ai_plan(plan, AiWireTransport::ChatCompletions)
-                    }
-                })
+                .and_then(|plan| transport.render(plan))
                 .map_err(|e| e.to_string())?;
             if plan.parts.len() != 1 {
                 return Err("One translation target must produce exactly one request.".into());
@@ -894,7 +890,7 @@ impl DesktopDocument {
             "translation_prepare" => translations.prepare(
                 &document,
                 crate::region::request(r["request"].clone())?,
-                chatgpt_account(&r["request"])?.map(str::to_owned),
+                ReviewedTransport::from_request(&r["request"])?,
                 location,
                 (r.get("retry_ids").is_some() || r.get("retry_token").is_some()).then_some(r),
             ),
@@ -1475,6 +1471,7 @@ mod tests {
         let f = Fixture::new();
         let mut request = f.request("http://127.0.0.1:1/v1");
         request["chatgpt_account"] = json!("synthetic-translation-account");
+        request["chatgpt_effort"] = json!("low");
         let preview = f
             .document
             .command(json!({"op":"translation_prepare","request":request}))
@@ -1490,6 +1487,7 @@ mod tests {
         for part in parts {
             let wire: Value = serde_json::from_str(part["wire_body"].as_str().unwrap()).unwrap();
             assert_eq!(wire["store"], false);
+            assert_eq!(wire["reasoning"]["effort"], "low");
             assert!(wire["input"].is_array());
         }
         let mut start = json!({"op":"translation_start","token":plan["token"],

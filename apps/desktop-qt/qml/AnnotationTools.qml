@@ -96,8 +96,26 @@ ToolBar {
                 id:colours
                 objectName:"annotationColourMenu"
                 Repeater {
-                    model:[{color:"#E8BC55",name:qsTr("Amber")},{color:"#EFA77D",name:qsTr("Peach")},{color:"#90B79A",name:qsTr("Sage")},{color:"#7DADD6",name:qsTr("Sky")},{color:"#AB9ACB",name:qsTr("Lavender")},{color:"#D99A9B",name:qsTr("Rose")}]
-                    LyraMenuItem {required property var modelData;text:modelData.name;icon.source:"qrc:/icons/circle-filled.svg";icon.color:enabled ? modelData.color : app.colors.textDisabled;checkable:true;checked:app.brushColor===modelData.color;onTriggered:app.brushColor=modelData.color}
+                    model: [
+                        {color:"#E8BC55", alpha:82, name:qsTr("Gold")},
+                        {color:"#EFA77D", alpha:77, name:qsTr("Apricot")},
+                        {color:"#90B79A", alpha:71, name:qsTr("Sage")},
+                        {color:"#7DADD6", alpha:66, name:qsTr("Mist Blue")},
+                        {color:"#AB9ACB", alpha:71, name:qsTr("Lavender")},
+                        {color:"#D99A9B", alpha:71, name:qsTr("Rose")}
+                    ]
+                    LyraMenuItem {
+                        required property var modelData
+                        text: modelData.name
+                        icon.source: "qrc:/icons/circle-filled.svg"
+                        icon.color: enabled ? modelData.color : app.colors.textDisabled
+                        checkable: true
+                        checked: app.brushColor === modelData.color && Math.round(app.brushOpacity * 255) === modelData.alpha
+                        onTriggered: {
+                            app.brushColor = modelData.color;
+                            app.brushOpacity = modelData.alpha / 255;
+                        }
+                    }
                 }
                 LyraMenuSeparator {}
                 LyraMenuItem {text:qsTr("Custom Colour…");icon.source:"qrc:/icons/circle-filled.svg";onTriggered:customColor.open()}

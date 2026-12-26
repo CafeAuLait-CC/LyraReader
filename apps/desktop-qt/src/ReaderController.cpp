@@ -274,6 +274,10 @@ void ReaderController::openFile(const QUrl &url, const QString &password) {
         if(!alive)return;
         if(chatDraftPending()) {setError(tr("Wait for the chat draft to save before replacing this document."));return;}
     }
+    if (url != m_lastUrl && !m_latestBackupUrl.isEmpty()) {
+        m_latestBackupUrl = QUrl();
+        emit latestBackupChanged();
+    }
     m_lastUrl = url;
     const auto generation = ++m_generation;
     resetAi();m_document.reset();setRasterSource({});
@@ -651,6 +655,18 @@ quint64 ReaderController::submitWithId(quint64 id,const QString &operation,const
             const auto annotationId=arguments.value(QStringLiteral("id")).toString();
             const auto patch=arguments.value(QStringLiteral("patch")).toMap();
             if(patch.contains(QStringLiteral("note")) && m_noteDrafts.value(annotationId)==patch.value(QStringLiteral("note"))){clearNoteDraft(annotationId);if(!current())return;}
+        }
+        if (outcome.error.isEmpty() && (operation == QStringLiteral("document_save")
+                || operation == QStringLiteral("page_apply") || operation.startsWith(QStringLiteral("replace_")))) {
+            const auto result = outcome.result.toMap();
+            const auto report = operation.startsWith(QStringLiteral("replace_"))
+                ? result : result.value(QStringLiteral("report")).toMap();
+            const auto backup = report.value(QStringLiteral("backup_path")).toString();
+            if (!backup.isEmpty()) {
+                m_latestBackupUrl = QUrl::fromLocalFile(backup);
+                emit latestBackupChanged();
+                if (!current()) return;
+            }
         }
         emit commandFinished(id, operation, outcome.result, outcome.error);
     });
