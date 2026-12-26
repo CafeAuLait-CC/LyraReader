@@ -1702,8 +1702,8 @@ fn verify_one(
     // no /BM is multiplied by the reader and by every renderer that implements table 164's
     // default for these kinds; a note is alpha-over. An edit inherits the file's own /BM instead
     // of changing it, so an edit is checked against the blend the source reported.
-    let expected_blend = original.map_or_else(
-        || match expected.kind {
+    let expected_blend = original.map_or(
+        match expected.kind {
             WriteAnnotationKind::Highlight
             | WriteAnnotationKind::Underline
             | WriteAnnotationKind::StrikeOut => lyra_reader_core::AnnotationBlend::Multiply,
