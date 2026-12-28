@@ -256,6 +256,36 @@ struct AIReadingSidebar: View {
         return AIReadingSelectionObservation(document: state.document?.id,
             selection: enabled ? state.selection : nil, enabled: enabled)
     }
+    @ViewBuilder private var prereadingControl: some View {
+        if knowledge.record != nil && knowledge.phase != .failed {
+            Label(aiReadingLabel("Preread complete"), systemImage: "checkmark.circle")
+                .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
+                .fixedSize().help(aiReadingLabel("This document has already been read."))
+        } else if !knowledge.isBlocking {
+            let enabled = reading.settings.canUseAI && !reading.isBusy && state.document?.url != nil
+            Button {
+                overlayVisible = false
+                let instance = state.document?.id
+                Task { @MainActor in
+                    guard state.document?.id == instance else { return }
+                    await reading.requestPrereading(state: state)
+                }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "book")
+                    Text(aiReadingLabel("Preread"))
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(enabled ? LyraReaderTheme.accent : LyraReaderTheme.textSecondary)
+                .fixedSize().frame(height: 28).contentShape(Rectangle())
+            }
+            .disabled(!enabled)
+            .help(aiReadingLabel(reading.settings.canUseAI ? "Preread this document…" : "Connect Lyra AI in Settings to preread."))
+            .accessibilityLabel(aiReadingLabel("Preread this document…"))
+            .background(AITranslationControlProbe(id: "preread-document"))
+        }
+    }
+
     /// Keep the detail view mounted while the sidebar opens or changes from a
     /// column to an overlay. This preserves the text editor, draft and scroll.
     private var workspace: some View {
@@ -283,6 +313,7 @@ struct AIReadingSidebar: View {
                         .font(.callout.weight(.medium)).lineLimit(1).truncationMode(.middle)
                         .foregroundStyle(LyraReaderTheme.textSecondary)
                     Spacer(minLength: 0)
+                    prereadingControl
                     if chat {
                         Button {
                             reading.newSession(pageCount: state.document?.pageCount ?? 0)

@@ -1,6 +1,7 @@
 /* Generated from Localizable.xcstrings by scripts/sync-ai-localizations.py. */
 "%d saved translations" = "%d saved";
 "%lld cached input (of prompt)" = "%lld cached input (of prompt)";
+"%lld pages · %@" = "%lld pages · %@";
 "%lld rows are ready. See the local cache warning." = "%lld rows are ready. See the local cache warning.";
 "1 page" = "1 page";
 "A continuous translation with the original source close at hand." = "A continuous translation with the original source close at hand.";
@@ -49,8 +50,10 @@
 "Close split" = "Close split";
 "Close term explanation" = "Close term explanation";
 "Collapsed" = "Collapsed";
+"Connect Lyra AI in Settings to preread." = "Connect Lyra AI in Settings to preread.";
 "Connect an AI provider in Settings to continue." = "Connect an AI provider in Settings to continue.";
 "Connection" = "Connection";
+"Continue Without Reading" = "Continue Without Reading";
 "Continue at source" = "Continue at source";
 "Continue conversation" = "Continue conversation";
 "Continuous" = "Continuous";
@@ -103,6 +106,7 @@
 "Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model." = "Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model.";
 "German" = "German";
 "Get the shape of this document" = "Get the shape of this document";
+"Get to know this document" = "Get to know this document";
 "Go to page" = "Go to page";
 "High" = "High";
 "High effort" = "High effort";
@@ -184,16 +188,21 @@
 "Preparing document…" = "Preparing document…";
 "Preparing source…" = "Preparing source…";
 "Preparing the question…" = "Preparing the question…";
+"Preread" = "Preread";
 "Preread before using AI" = "Preread before using AI";
+"Preread complete" = "Preread complete";
+"Preread this document…" = "Preread this document…";
 "Prereading document… AI will be ready shortly." = "Prereading document… AI will be ready shortly.";
 "Prereading in progress…" = "Prereading in progress…";
 "Prereading progress" = "Prereading progress";
+"Prereading your document…" = "Prereading your document…";
 "Press Esc to exit Focus Mode" = "Press Esc to exit Focus Mode";
 "Previous results" = "Previous results";
 "Printing failed: the highlighted page text could not be read" = "Printing failed: the highlighted page text could not be read";
 "Provider default (send nothing)" = "Provider default (send nothing)";
 "Providers may ignore or limit temperature and max_tokens." = "Providers may ignore or limit temperature and max_tokens.";
 "Read across languages" = "Read across languages";
+"Read using your local AI service." = "Read using your local AI service.";
 "Reader state was saved, but its directory could not be synchronized: %@" = "Reader state was saved, but its directory could not be synchronized: %@";
 "Reading" = "Reading";
 "Reading more of this PDF…" = "Reading more of this PDF…";
@@ -202,6 +211,7 @@
 "Reading notes are still loading or protected. Original records were kept; reopen the document before editing." = "Reading notes are still loading or protected. Original records were kept; reopen the document before editing.";
 "Reading workflow" = "Reading workflow";
 "Reading your document…" = "Reading your document…";
+"Reads in %lld parts, then combines the ideas." = "Reads in %lld parts, then combines the ideas.";
 "Reasoning" = "Reasoning";
 "Recent" = "Recent";
 "Recent AI requests" = "Recent AI requests";
@@ -221,6 +231,7 @@
 "Resize split" = "Resize split";
 "Retry" = "Retry";
 "Retry loading the outline" = "Retry loading the outline";
+"Retry prereading" = "Retry prereading";
 "Return to send · Shift+Return for a new line" = "Return to send · Shift+Return for a new line";
 "Reveal Latest Backup in Finder" = "Reveal Latest Backup in Finder";
 "Review AI task" = "Review AI task";
@@ -264,6 +275,7 @@
 "Spanish" = "Spanish";
 "Standard" = "Standard";
 "Start fresh" = "Start fresh";
+"Start prereading" = "Start prereading";
 "Stop" = "Stop";
 "Stop Reading" = "Stop Reading";
 "Summaries" = "Summaries";
@@ -285,6 +297,7 @@
 "The document analysis could not start. Please try again." = "The document analysis could not start. Please try again.";
 "The document has changed. Select the passage again before retranslating." = "The document has changed. Select the passage again before retranslating.";
 "The document has changed. This result keeps its original source snapshot." = "The document has changed. This result keeps its original source snapshot.";
+"The document text will be sent to %@." = "The document text will be sent to %@.";
 "The document understanding cache limit is unsupported." = "The document understanding cache limit is unsupported.";
 "The editing session could not be reset after the failure (%@); it was closed so the next change cannot reuse a stale undo snapshot. The original file is unchanged." = "The editing session could not be reset after the failure (%@); it was closed so the next change cannot reuse a stale undo snapshot. The original file is unchanged.";
 "The latest recovery draft could not be saved: %@. Keep this window open to retain the local draft." = "The latest recovery draft could not be saved: %@. Keep this window open to retain the local draft.";
@@ -300,6 +313,7 @@
 "The source document has changed. This result retains its original source snapshot." = "The source document has changed. This result retains its original source snapshot.";
 "The summary page range is invalid. Existing data was kept." = "The summary page range is invalid. Existing data was kept.";
 "These selections are too large together. Remove a region or select a smaller area." = "These selections are too large together. Remove a region or select a smaller area.";
+"This document has already been read." = "This document has already been read.";
 "This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups." = "This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups.";
 "Title" = "Title";
 "Traditional Chinese" = "Traditional Chinese";

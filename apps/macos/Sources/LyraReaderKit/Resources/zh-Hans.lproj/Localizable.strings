@@ -1,6 +1,7 @@
 /* Generated from Localizable.xcstrings by scripts/sync-ai-localizations.py. */
 "%d saved translations" = "%d 条已保存翻译";
 "%lld cached input (of prompt)" = "%lld 个缓存输入 token（包含在输入量中）";
+"%lld pages · %@" = "%lld 页 · %@";
 "%lld rows are ready. See the local cache warning." = "%lld 行已就绪。请查看本地缓存警告。";
 "1 page" = "1 页";
 "A continuous translation with the original source close at hand." = "连续阅读译文，随时对照原文。";
@@ -49,8 +50,10 @@
 "Close split" = "关闭分屏";
 "Close term explanation" = "关闭术语解释";
 "Collapsed" = "已收起";
+"Connect Lyra AI in Settings to preread." = "请先在设置中连接 Lyra AI。";
 "Connect an AI provider in Settings to continue." = "请先在设置中连接 AI 服务。";
 "Connection" = "连接";
+"Continue Without Reading" = "暂不预读";
 "Continue at source" = "回到原文继续";
 "Continue conversation" = "继续对话";
 "Continuous" = "连续";
@@ -103,6 +106,7 @@
 "Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model." = "全文优先会在上下文允许时发送全文。按需查阅首轮只发送问题、对话记录和选区，等模型请求后再补充相关原文。";
 "German" = "德语";
 "Get the shape of this document" = "了解这篇文档";
+"Get to know this document" = "预读当前文档";
 "Go to page" = "前往该页";
 "High" = "高";
 "High effort" = "高";
@@ -184,16 +188,21 @@
 "Preparing document…" = "正在准备文档…";
 "Preparing source…" = "正在准备来源…";
 "Preparing the question…" = "正在准备提问…";
+"Preread" = "预读";
 "Preread before using AI" = "使用 AI 前预读";
+"Preread complete" = "已预读";
+"Preread this document…" = "预读当前文档…";
 "Prereading document… AI will be ready shortly." = "正在预读文档…完成后即可使用 AI。";
 "Prereading in progress…" = "正在预读…";
 "Prereading progress" = "预读进度";
+"Prereading your document…" = "正在预读文档…";
 "Press Esc to exit Focus Mode" = "按 Esc 退出专注阅读";
 "Previous results" = "历史结果";
 "Printing failed: the highlighted page text could not be read" = "打印失败：无法读取带高亮页面的文本层";
 "Provider default (send nothing)" = "服务默认（不发送参数）";
 "Providers may ignore or limit temperature and max_tokens." = "服务商可能忽略或限制 temperature 和 max_tokens 参数。";
 "Read across languages" = "跨语言阅读";
+"Read using your local AI service." = "使用本地 AI 服务预读。";
 "Reader state was saved, but its directory could not be synchronized: %@" = "阅读状态已保存，但无法同步其目录：%@";
 "Reading" = "阅读";
 "Reading more of this PDF…" = "正在查阅论文其他部分…";
@@ -202,6 +211,7 @@
 "Reading notes are still loading or protected. Original records were kept; reopen the document before editing." = "阅读笔记仍在加载或受到保护。原记录已保留；请重新打开文档后再编辑。";
 "Reading workflow" = "阅读流程";
 "Reading your document…" = "正在预读文档…";
+"Reads in %lld parts, then combines the ideas." = "文档将分 %lld 段预读，完成后合并摘要。";
 "Reasoning" = "推理";
 "Recent" = "最近修改";
 "Recent AI requests" = "最近的 AI 请求";
@@ -221,6 +231,7 @@
 "Resize split" = "调整分屏宽度";
 "Retry" = "重试";
 "Retry loading the outline" = "重试加载大纲";
+"Retry prereading" = "重新预读";
 "Return to send · Shift+Return for a new line" = "Return 发送 · Shift+Return 换行";
 "Reveal Latest Backup in Finder" = "在访达中显示最近的备份";
 "Review AI task" = "审核 AI 任务";
@@ -264,6 +275,7 @@
 "Spanish" = "西班牙语";
 "Standard" = "标准";
 "Start fresh" = "独立使用";
+"Start prereading" = "开始预读";
 "Stop" = "停止";
 "Stop Reading" = "停止预读";
 "Summaries" = "总结记录";
@@ -285,6 +297,7 @@
 "The document analysis could not start. Please try again." = "无法开始文档分析，请重试。";
 "The document has changed. Select the passage again before retranslating." = "文档已更改，请重新选择段落后再翻译。";
 "The document has changed. This result keeps its original source snapshot." = "文档已更改，此结果仍保留生成时的来源快照。";
+"The document text will be sent to %@." = "文档正文将发送至 %@。";
 "The document understanding cache limit is unsupported." = "当前文档理解缓存的大小限制不受支持。";
 "The editing session could not be reset after the failure (%@); it was closed so the next change cannot reuse a stale undo snapshot. The original file is unchanged." = "失败后无法重置编辑会话（%@）；会话已关闭，以免下一次修改复用失效的撤销快照。原文件未改变。";
 "The latest recovery draft could not be saved: %@. Keep this window open to retain the local draft." = "无法保存最新恢复草稿：%@。请保持此窗口打开以保留本地草稿。";
@@ -300,6 +313,7 @@
 "The source document has changed. This result retains its original source snapshot." = "源文档已更改，此结果仍然关联生成时的来源快照。";
 "The summary page range is invalid. Existing data was kept." = "摘要页码范围无效。已有数据已保留。";
 "These selections are too large together. Remove a region or select a smaller area." = "合并后的选区超出大小限制。请移除部分选区或缩小框选范围。";
+"This document has already been read." = "当前文档已有预读结果。";
 "This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups." = "将永久删除该副本的摘要、翻译、聊天记录、预读内容、阅读笔记和 Interleaf 对话，以及这些记录的本地备份。";
 "Title" = "标题";
 "Traditional Chinese" = "繁体中文";

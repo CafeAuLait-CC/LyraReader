@@ -9,6 +9,9 @@ import SwiftUI
     var starts = 0
     init(engine: RustEngine) { base = RustAIChatService(engine: engine, useMockProvider: true) }
     func prepare(_ request: AIMakePlanRequest) async throws -> AiPlanRecord { try await base.prepare(request) }
+    func prepareReading(_ request: AIMakePlanRequest, options: AiReadingOptionsRecord) async throws -> AiPlanRecord {
+        try await base.prepareReading(request, options: options)
+    }
     func start(_ plan: AiPlanRecord, apiKey: String) throws -> any AIChatHandle {
         starts += 1; return InteractionChatHandle()
     }
@@ -256,6 +259,62 @@ extension ReaderChecks {
         try await Task.sleep(for: .milliseconds(150))
         require(service.starts == 1, "Return used to commit marked text cannot send another request")
         input.unmarkText()
+
+        // Decline the normal first-use prompt, then open the same sheet from the
+        // real Chat toolbar and again from Summary with automatic prereading off.
+        let knowledge = state.documentKnowledge
+        knowledge.settings = settings
+        settings.prereadingPolicy = "ask"
+        let firstUse = Task { try await knowledge.ensure(service: service, context: state.aiReaderContext!,
+            sourceURL: source, cacheDocumentURL: source) }
+        try await eventually("first-use prereading offers a choice", { knowledge.phase == .consent })
+        knowledge.continueWithoutSummary()
+        let skipped = try await firstUse.value
+        require(skipped.isEmpty && service.starts == 1, "skipping prereading sends nothing")
+        let later = try await knowledge.ensure(service: service, context: state.aiReaderContext!,
+            sourceURL: source, cacheDocumentURL: source)
+        require(later.isEmpty && knowledge.phase == .idle, "automatic use still respects the skip")
+        func prereadButton() -> AITranslationControlMarker? {
+            host.layoutSubtreeIfNeeded()
+            return find(AITranslationControlMarker.self, in: host).first { $0.id == "preread-document" }
+        }
+        func clickPreread() async throws {
+            try await eventually("the toolbar exposes manual prereading", { prereadButton() != nil })
+            let button = prereadButton()!
+            let rect = button.convert(button.bounds, to: nil)
+            require(rect.width > 20 && rect.minX >= 0 && rect.maxX <= host.bounds.width,
+                    "the manual control fits the visible toolbar")
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                window.sendEvent(NSEvent.mouseEvent(with: type, location: CGPoint(x: rect.midX, y: rect.midY),
+                    modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!)
+            }
+            try await eventually("manual prereading reopens the prompt without sending", {
+                knowledge.isPresented && knowledge.phase == .consent && knowledge.reader?.plan != nil && service.starts == 1
+            })
+        }
+        window.setContentSize(CGSize(width: 320, height: 640))
+        try await eventually("the Chat prereading button is visible after skipping", { prereadButton() != nil })
+        try captureReadingInteraction(host, name: "chat-preread")
+        try await clickPreread()
+        knowledge.continueWithoutSummary()
+        try await eventually("declining again restores the manual action", { knowledge.phase == .idle && prereadButton() != nil })
+        settings.prereadingPolicy = "never"
+        navigation.selectedTab = .summary
+        try await eventually("the Summary tab has its own prereading control", {
+            prereadButton() != nil && find(AITranslationControlMarker.self, in: host).contains { $0.id == "segment-Whole document" }
+        })
+        try await clickPreread()
+        knowledge.proceed()
+        try await eventually("manual approval reads this document once", {
+            knowledge.phase == .ready && knowledge.record?.pages == [1] && service.starts == 2 && prereadButton() == nil
+        })
+        require(settings.prereadingPolicy == "never" && reading.chat.chatTurns.count == 1,
+                "manual prereading changes neither global preferences nor conversation history")
+        try captureReadingInteraction(host, name: "summary-preread-ready")
+        await reading.requestPrereading(state: state)
+        require(service.starts == 2 && !knowledge.isPresented, "a matching completed reading is reused")
+        window.setContentSize(CGSize(width: 480, height: 800))
 
         let summary = NSHostingView(rootView: AIReadingSummaryContent(
             text: "# Overview\n\nVisible overview.\n\n## Key ideas\n\nVisible ideas.\n\n## Further details\n\nHidden synthetic detail.",

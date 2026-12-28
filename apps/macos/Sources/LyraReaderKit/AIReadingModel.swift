@@ -375,6 +375,32 @@ final class AIReadingModel: ObservableObject {
 
     var runningTranslation: AiReadingRecord? { activeResults["translation"] }
 
+    func requestPrereading(state: AppState) async {
+        let knowledge = state.documentKnowledge
+        guard !store.isLoading, store.importDate == nil, !knowledge.isBlocking,
+              !isBusy, settings.canUseAI, let context = state.aiReaderContext,
+              documentKey == context.documentKey, documentInstance == state.document?.id,
+              let source = state.document?.url, sourceURL == source,
+              let service = service(state) else { return }
+
+        // Use the underlying service, just as automatic prereading does. Going
+        // through the knowledge wrapper here would wait on this very request.
+        let base = (service as? DocumentKnowledgeService)?.base ?? service
+        knowledge.settings = settings
+        do {
+            _ = try await knowledge.ensure(service: base, context: context, sourceURL: source,
+                cacheDocumentURL: state.translationDocumentURL ?? source, manual: true)
+        } catch is AIPreReadingPause {
+            // The background reader owns progress and completion.
+        } catch is CancellationError {
+            // Closing or replacing the document cancels its consent sheet.
+        } catch {
+            if documentKey == context.documentKey && knowledge.phase != .failed {
+                notice = AIReadableError.message(error)
+            }
+        }
+    }
+
     func askChat(state: AppState) {
         guard !store.isLoading, store.importDate == nil, let context = state.aiReaderContext, !state.documentKnowledge.isBlocking else { return }
         chat.attach(service: service(state), context: context)
