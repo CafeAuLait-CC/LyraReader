@@ -242,7 +242,7 @@ public struct AIChatTurn: Identifiable, Equatable, Sendable {
     public let question: String
     public var answer: String
     public var reasoning: String
-    public let sources: [AIChatSource]
+    public var sources: [AIChatSource]
     /// The document page count when this turn was sent, so citations in old turns are still
     /// verified against the right document after the current plan changes.
     public let pageCount: Int
@@ -460,6 +460,7 @@ public struct AIMakePlanRequest: Sendable {
     /// 1-based pages the shared reading covered, carried with the text as one input record.
     public let documentKnowledgePages: [Int]
     public let includeDocumentContext: Bool
+    public var paper: AiPaperOptions?
     public let sendRegionImage: Bool
     public let settings: AIProviderSettings
 
@@ -473,6 +474,7 @@ public struct AIMakePlanRequest: Sendable {
         region: AIRegionAttachment? = nil,
         sendRegionImage: Bool = false,
         includeDocumentContext: Bool = false,
+        paper: AiPaperOptions? = nil,
         documentKnowledge: Bool = false,
         documentKnowledgeText: String? = nil,
         documentKnowledgePages: [Int] = [],
@@ -489,6 +491,7 @@ public struct AIMakePlanRequest: Sendable {
         self.documentKnowledgeText = documentKnowledgeText
         self.documentKnowledgePages = documentKnowledgePages
         self.includeDocumentContext = includeDocumentContext
+        self.paper = paper
         self.sendRegionImage = sendRegionImage
         self.settings = settings
     }
@@ -498,7 +501,7 @@ extension AIMakePlanRequest {
     func withDocumentContext() -> Self {
         Self(action: action, currentPage: currentPage, selection: selection, question: question,
              language: language, history: history, region: region, sendRegionImage: sendRegionImage,
-             includeDocumentContext: true, documentKnowledge: documentKnowledge,
+             includeDocumentContext: true, paper: paper, documentKnowledge: documentKnowledge,
              documentKnowledgeText: documentKnowledgeText,
              documentKnowledgePages: documentKnowledgePages, settings: settings)
     }
@@ -507,7 +510,7 @@ extension AIMakePlanRequest {
     package func withDocumentKnowledge(_ text: String, pages: [Int]) -> Self {
         Self(action: action, currentPage: currentPage, selection: selection, question: question,
              language: language, history: history, region: region, sendRegionImage: sendRegionImage,
-             includeDocumentContext: includeDocumentContext, documentKnowledge: documentKnowledge,
+             includeDocumentContext: includeDocumentContext, paper: paper, documentKnowledge: documentKnowledge,
              documentKnowledgeText: text, documentKnowledgePages: pages, settings: settings)
     }
 }
@@ -751,7 +754,7 @@ public final class RustAIChatService: AIChatServicing {
     }
 
     public func prepare(_ request: AIMakePlanRequest) async throws -> AiPlanRecord {
-        try await engine.prepareAIPlan(planRecord(request))
+        try await engine.prepareAIPlan(planRecord(request), paper: request.paper)
     }
     public func prepareReading(_ request: AIMakePlanRequest, options: AiReadingOptionsRecord) async throws -> AiPlanRecord {
         try await engine.prepareAIReadingTask(planRecord(request), options: options)
@@ -1326,6 +1329,28 @@ public final class AISettingsStore: ObservableObject {
             reasoningEncoding: reasoningEncoding,
             vision: modelAcceptsImages
         )
+    }
+
+    // An explicit override belongs to this connection and model only.
+    private var contextKey: String {
+        let provider = connectionMode == .chatGPT ? "chatgpt" : baseURL
+        let name = connectionMode == .chatGPT ? chatGPT.selected?.model ?? "" : model
+        return "lyra.context.\(provider).\(name)"
+    }
+
+    var contextOverride: Int {
+        get { defaults.integer(forKey: contextKey) }
+        set {
+            objectWillChange.send()
+            if newValue == 0 { defaults.removeObject(forKey: contextKey) }
+            else { defaults.set(newValue, forKey: contextKey) }
+        }
+    }
+
+    var paperWindow: UInt32 {
+        if (2048...2_000_000).contains(contextOverride) { return UInt32(contextOverride) }
+        if connectionMode == .chatGPT { return chatGPT.selectedModel?.contextWindow ?? 32_768 }
+        return isLocalEndpoint ? 8192 : 32_768
     }
 
     public var isLocalEndpoint: Bool {

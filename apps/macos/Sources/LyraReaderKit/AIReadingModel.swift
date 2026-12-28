@@ -511,10 +511,15 @@ final class AIReadingModel: ObservableObject {
         guard documentInstance == state.document?.id, documentKey == state.aiReaderContext?.documentKey,
               store.importDate == nil, !store.isLoading else { return }
         for entry in state.currentRegionHistory where !entry.knowledgeNote.isEmpty {
+            var pages = [UInt32]()
+            for item in entry.selections {
+                let page = UInt32(clamping: item.page + 1)
+                if !pages.contains(page) { pages.append(page) }
+            }
             var source = AiReadingRecord.make(id: "interleaf:\(entry.id.uuidString)", kind: "message",
-                title: "Interleaf · \(entry.attachment.pageLabel)", content: entry.knowledgeNote,
+                title: "Interleaf · \(LyraReaderBindings.pageLabel(pages: pages))", content: entry.knowledgeNote,
                 conversationID: entry.id.uuidString, question: entry.allTurns.map { "Q: \($0.question)\n\n\($0.answer)" }.joined(separator: "\n\n" ),
-                pages: [UInt32(entry.attachment.page + 1)], excerpt: entry.attachment.text,
+                pages: pages, excerpt: entry.selections.map(\.text).joined(separator: "\n\n"),
                 detail: "Interleaf · \(entry.allTurns.count) rounds")
             source.coveredTurns = UInt32(entry.noteTurnCount ?? 0)
             if let existing = store.records.first(where: { $0.id == source.id }), existing.coveredTurns > source.coveredTurns { continue }

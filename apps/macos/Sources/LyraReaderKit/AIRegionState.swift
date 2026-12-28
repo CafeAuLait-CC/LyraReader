@@ -76,13 +76,18 @@ extension AppState {
         armRegionSelection()
     }
 
-    public func armRegionSelection() {
+    public func armRegionSelection(addingTo card: AIRegionCard? = nil) {
+        if let card {
+            guard regionCards.contains(where: { $0 === card }), !card.isBusy, !card.notesBusy,
+                  card.additionalAttachments.count < 7 else { return }
+        }
         if let reason = regionSelectionUnavailableReason {
             regionRefusalMessage = reason
             statusMessage = reason
             return
         }
         regionRefusalMessage = nil
+        regionAppendTarget = card
         regionSelectionArmed = true
         installRegionEscapeMonitor()
         statusMessage = "Drag a rectangle over the page to ask about it · Esc cancels"
@@ -118,6 +123,7 @@ extension AppState {
 
     public func cancelRegionSelection(reason: String? = nil) {
         removeRegionEscapeMonitor()
+        regionAppendTarget = nil
         guard regionSelectionArmed else { return }
         regionSelectionArmed = false
         regionStatusMessage = reason
@@ -131,8 +137,12 @@ extension AppState {
         removeRegionEscapeMonitor()
         regionSelectionArmed = false
         regionRefusalMessage = nil
+        let target = regionAppendTarget
+        regionAppendTarget = nil
+        let instance = document?.id
         Task { @MainActor [weak self] in
-            await self?.createRegionCard(page: page, rect: rect)
+            guard self?.document?.id == instance else { return }
+            await self?.createRegionCard(page: page, rect: rect, addingTo: target)
         }
     }
 
@@ -140,7 +150,7 @@ extension AppState {
 
     /// Capture and open a card. Public so the native checks can drive the same code path the
     /// canvas does, without synthesising an AppKit mouse event.
-    public func createRegionCard(page: Int, rect: CGRect) async {
+    public func createRegionCard(page: Int, rect: CGRect, addingTo target: AIRegionCard? = nil) async {
         guard document != nil, let key = regionDocumentKey else {
             regionRefusalMessage = "Open a PDF first."
             return
@@ -248,6 +258,16 @@ extension AppState {
         // estimate height; if the measured card is taller than the space below the selection,
         // `updateRegionCardHeight` falls back to the page foot explicitly.
         regionRefusalMessage = nil
+        if let target {
+            guard regionCards.contains(where: { $0 === target }), !target.isBusy, !target.notesBusy,
+                  !closingRegionPapers.contains(target.id), target.additionalAttachments.count < 7 else { return }
+            target.additionalAttachments.append(attachment)
+            persistRegionHistory()
+            refreshRegionLayout(preservingScroll: true)
+            scrollToRegionCard(target)
+            statusMessage = aiReadingLabel("Region added to Interleaf")
+            return
+        }
         addRegionCard(attachment: attachment, tearPlan: tearPlan(for: attachment, textPage: textPage))
     }
 
@@ -342,7 +362,7 @@ extension AppState {
             regionRefusalMessage = "The page layout has changed. This conversation is preserved in Reading notes; select a new region to continue on the edited page."
             return nil
         }
-        guard entry.attachment.page >= 0, entry.attachment.page < (document?.pageCount ?? 0) else {
+        guard entry.selections.allSatisfy({ $0.page >= 0 && $0.page < (document?.pageCount ?? 0) }) else {
             regionRefusalMessage = "That saved region refers to a page that is no longer in this PDF. Its conversation is still available in Reading notes."
             return nil
         }
@@ -369,6 +389,7 @@ extension AppState {
     /// Close one card. `keepHistory` is what separates Done/Collapse from Delete: Done keeps the
     /// question and answer in Region questions, Delete does not.
     public func closeRegionCard(id: UUID, keepHistory: Bool, reason: String? = nil) {
+        if regionAppendTarget?.id == id { cancelRegionSelection() }
         guard keepHistory || regionHistoryEditable else { return }
         guard let card = regionCards.first(where: { $0.id == id }), !closingRegionPapers.contains(id) else { return }
         regionHeightMotionTasks.removeValue(forKey: id)?.cancel()
@@ -433,6 +454,7 @@ extension AppState {
 
     /// Close every open card, optionally keeping them in this document's history.
     public func closeAllRegionCards(reason: String? = nil, keepHistory: Bool = true) {
+        if regionAppendTarget != nil { cancelRegionSelection() }
         guard !regionCards.isEmpty else {
             if let reason { regionStatusMessage = reason }
             return

@@ -58,6 +58,8 @@ pub struct CatalogModel {
     pub name: String,
     #[serde(skip_serializing)]
     pub reasoning_efforts: Vec<String>,
+    #[serde(skip_serializing)]
+    pub context_window: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +72,8 @@ struct ModelEntry {
     visibility: Option<String>,
     slug: Option<String>,
     display_name: Option<String>,
+    #[serde(default, alias = "context_length")]
+    context_window: serde_json::Value,
     // Optional metadata can vary by model. A malformed preset must not hide
     // an otherwise usable model or affect any other entry in the catalog.
     #[serde(default, alias = "supported_reasoning_efforts")]
@@ -149,6 +153,11 @@ pub fn listed_models(bytes: &[u8]) -> Result<Vec<CatalogModel>, SignInError> {
                     id,
                     name,
                     reasoning_efforts: reasoning_efforts(&entry.supported_reasoning_levels),
+                    context_window: entry
+                        .context_window
+                        .as_u64()
+                        .and_then(|n| u32::try_from(n).ok())
+                        .filter(|n| (2048..=2_000_000).contains(n)),
                 });
             }
             None

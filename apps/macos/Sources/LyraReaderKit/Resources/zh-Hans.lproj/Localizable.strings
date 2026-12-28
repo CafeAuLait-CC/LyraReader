@@ -7,8 +7,10 @@
 "A larger cache keeps more nearby pages ready for scrolling. Visible pages stay in memory even if they exceed the budget." = "增大缓存可预留更多相邻页面，让滚动更流畅。即使超出容量，当前可见的页面也会保留在内存中。";
 "A long summary may need a final synthesis of these results. It uses the same provider and source scope." = "长文总结可能需要进一步综合这些结果，使用同一服务和已确认的来源范围。";
 "A saved reading note could not be displayed. Original records were kept and saving is blocked." = "有一条阅读笔记无法显示。原记录已保留，保存已被阻止。";
+"A selected region has no text. Enable image input or remove that region." = "某个选区没有可提取的文字。请启用图片输入或移除该选区。";
 "A verified recovery draft was saved as %@. The original records were kept." = "已将经过验证的恢复草稿保存为 %@。原记录已保留。";
 "API key" = "API 密钥";
+"Add a selection on this or another page" = "在本页或其他页追加选区";
 "Add your own thoughts…" = "添加自己的想法…";
 "All %d pages" = "全文共 %d 页";
 "All notes" = "全部笔记";
@@ -23,6 +25,7 @@
 "Ask about this document" = "围绕这份文档提问";
 "Ask about this document…" = "询问当前文档…";
 "Ask for each document" = "每篇文档询问";
+"Automatic" = "自动";
 "Back" = "返回";
 "Base URL" = "基础网址";
 "Borderless" = "无边框";
@@ -32,6 +35,7 @@
 "Cancel" = "取消";
 "Change the look of region conversations without changing their contents." = "切换显示样式不会更改已有对话内容。";
 "Chat" = "对话";
+"Chat and Interleaf" = "Chat 与 Interleaf";
 "ChatGPT account" = "ChatGPT 账户";
 "ChatGPT plan" = "ChatGPT 订阅";
 "Clear Key" = "清除密钥";
@@ -64,6 +68,7 @@
 "Could not select the annotation's text: the text layer for page %lld could not be read (%@)." = "无法选中批注文字：第 %lld 页的文本层无法读取（%@）。";
 "Current page" = "当前页";
 "Current task" = "当前任务";
+"Current window" = "当前窗口";
 "Delete" = "删除";
 "Delete local Lyra records?" = "删除本地 Lyra 记录？";
 "Detail" = "详细程度";
@@ -93,6 +98,7 @@
 "Focus Mode" = "专注阅读";
 "French" = "法语";
 "From" = "来自";
+"Full text is sent when it fits the estimated budget. Otherwise the model can request up to two more rounds of text from this PDF. Review applies to each request." = "预计窗口能容纳全文时，发送论文全文。否则模型最多可再查阅两轮当前 PDF 的原文。开启审核后，每次发送前都会请你确认。";
 "German" = "德语";
 "Get the shape of this document" = "了解这篇文档";
 "Go to page" = "前往该页";
@@ -127,6 +133,7 @@
 "Missing sources only" = "仅显示源文件已不存在的记录";
 "Model" = "模型";
 "Model accepts image input (vision)" = "模型支持图片输入";
+"Model context window" = "模型上下文窗口";
 "Model name" = "模型名称";
 "Model options" = "模型选项";
 "More" = "更多";
@@ -184,6 +191,7 @@
 "Read across languages" = "跨语言阅读";
 "Reader state was saved, but its directory could not be synchronized: %@" = "阅读状态已保存，但无法同步其目录：%@";
 "Reading" = "阅读";
+"Reading more of this PDF…" = "正在查阅论文其他部分…";
 "Reading note saved" = "读书笔记已保存";
 "Reading notes" = "读书笔记";
 "Reading notes are still loading or protected. Original records were kept; reopen the document before editing." = "阅读笔记仍在加载或受到保护。原记录已保留；请重新打开文档后再编辑。";
@@ -196,10 +204,12 @@
 "Reduce File Size…" = "减小文件大小…";
 "Reduced size" = "压缩后大小";
 "Refresh records" = "刷新记录";
+"Region added to Interleaf" = "已向 Interleaf 追加选区";
 "Region conversations" = "区域对话";
 "Region questions include the selected image and extracted text." = "区域提问会发送所选图片和提取的文字。";
 "Region questions send extracted text only. Enable images only for models that support them." = "区域提问仅发送提取的文字。请确认模型支持图片后再开启。";
 "Remove duplicate images without reducing image quality." = "合并重复图片，保留原始画质。";
+"Remove selection" = "移除此选区";
 "Rendering engine" = "渲染引擎";
 "Request history" = "请求记录";
 "Request review" = "请求审核";
@@ -281,6 +291,7 @@
 "The source document has changed. The saved knowledge and source snapshot are preserved." = "源文档已更改，保存的知识与来源快照仍然保留。";
 "The source document has changed. This result retains its original source snapshot." = "源文档已更改，此结果仍然关联生成时的来源快照。";
 "The summary page range is invalid. Existing data was kept." = "摘要页码范围无效。已有数据已保留。";
+"These selections are too large together. Remove a region or select a smaller area." = "合并后的选区超出大小限制。请移除部分选区或缩小框选范围。";
 "This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups." = "将永久删除该副本的摘要、翻译、聊天记录、预读内容、阅读笔记和 Interleaf 对话，以及这些记录的本地备份。";
 "Title" = "标题";
 "Traditional Chinese" = "繁体中文";

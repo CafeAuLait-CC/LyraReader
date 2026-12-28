@@ -7,8 +7,10 @@
 "A larger cache keeps more nearby pages ready for scrolling. Visible pages stay in memory even if they exceed the budget." = "A larger cache keeps more nearby pages ready for scrolling. Visible pages stay in memory even if they exceed the budget.";
 "A long summary may need a final synthesis of these results. It uses the same provider and source scope." = "A long summary may need a final synthesis of these results. It uses the same provider and source scope.";
 "A saved reading note could not be displayed. Original records were kept and saving is blocked." = "A saved reading note could not be displayed. Original records were kept and saving is blocked.";
+"A selected region has no text. Enable image input or remove that region." = "A selected region has no text. Enable image input or remove that region.";
 "A verified recovery draft was saved as %@. The original records were kept." = "A verified recovery draft was saved as %@. The original records were kept.";
 "API key" = "API key";
+"Add a selection on this or another page" = "Add a selection on this or another page";
 "Add your own thoughts…" = "Add your own thoughts…";
 "All %d pages" = "All %d pages";
 "All notes" = "All notes";
@@ -23,6 +25,7 @@
 "Ask about this document" = "Ask about this document";
 "Ask about this document…" = "Ask about this document…";
 "Ask for each document" = "Ask for each document";
+"Automatic" = "Automatic";
 "Back" = "Back";
 "Base URL" = "Base URL";
 "Borderless" = "Borderless";
@@ -32,6 +35,7 @@
 "Cancel" = "Cancel";
 "Change the look of region conversations without changing their contents." = "Change the look of region conversations without changing their contents.";
 "Chat" = "Chat";
+"Chat and Interleaf" = "Chat and Interleaf";
 "ChatGPT account" = "ChatGPT account";
 "ChatGPT plan" = "ChatGPT plan";
 "Clear Key" = "Clear Key";
@@ -64,6 +68,7 @@
 "Could not select the annotation's text: the text layer for page %lld could not be read (%@)." = "Could not select the annotation's text: the text layer for page %lld could not be read (%@).";
 "Current page" = "Current page";
 "Current task" = "Current task";
+"Current window" = "Current window";
 "Delete" = "Delete";
 "Delete local Lyra records?" = "Delete local Lyra records?";
 "Detail" = "Detail";
@@ -93,6 +98,7 @@
 "Focus Mode" = "Focus Mode";
 "French" = "French";
 "From" = "From";
+"Full text is sent when it fits the estimated budget. Otherwise the model can request up to two more rounds of text from this PDF. Review applies to each request." = "Full text is sent when it fits the estimated budget. Otherwise the model can request up to two more rounds of text from this PDF. Review applies to each request.";
 "German" = "German";
 "Get the shape of this document" = "Get the shape of this document";
 "Go to page" = "Go to page";
@@ -127,6 +133,7 @@
 "Missing sources only" = "Missing sources only";
 "Model" = "Model";
 "Model accepts image input (vision)" = "Model accepts image input (vision)";
+"Model context window" = "Model context window";
 "Model name" = "Model name";
 "Model options" = "Model options";
 "More" = "More";
@@ -184,6 +191,7 @@
 "Read across languages" = "Read across languages";
 "Reader state was saved, but its directory could not be synchronized: %@" = "Reader state was saved, but its directory could not be synchronized: %@";
 "Reading" = "Reading";
+"Reading more of this PDF…" = "Reading more of this PDF…";
 "Reading note saved" = "Reading note saved";
 "Reading notes" = "Reading notes";
 "Reading notes are still loading or protected. Original records were kept; reopen the document before editing." = "Reading notes are still loading or protected. Original records were kept; reopen the document before editing.";
@@ -196,10 +204,12 @@
 "Reduce File Size…" = "Reduce File Size…";
 "Reduced size" = "Reduced size";
 "Refresh records" = "Refresh records";
+"Region added to Interleaf" = "Region added to Interleaf";
 "Region conversations" = "Region conversations";
 "Region questions include the selected image and extracted text." = "Region questions include the selected image and extracted text.";
 "Region questions send extracted text only. Enable images only for models that support them." = "Region questions send extracted text only. Enable images only for models that support them.";
 "Remove duplicate images without reducing image quality." = "Remove duplicate images without reducing image quality.";
+"Remove selection" = "Remove selection";
 "Rendering engine" = "Rendering engine";
 "Request history" = "Request history";
 "Request review" = "Request review";
@@ -281,6 +291,7 @@
 "The source document has changed. The saved knowledge and source snapshot are preserved." = "The source document has changed. The saved knowledge and source snapshot are preserved.";
 "The source document has changed. This result retains its original source snapshot." = "The source document has changed. This result retains its original source snapshot.";
 "The summary page range is invalid. Existing data was kept." = "The summary page range is invalid. Existing data was kept.";
+"These selections are too large together. Remove a region or select a smaller area." = "These selections are too large together. Remove a region or select a smaller area.";
 "This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups." = "This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups.";
 "Title" = "Title";
 "Traditional Chinese" = "Traditional Chinese";

@@ -5077,7 +5077,7 @@ public final class RustEngine: PDFEngine {
     /// and never on the main thread: a document summary reads every page. The result still
     /// describes the document that was open when the call started; an epoch change means the
     /// reader switched tabs, and a stale preview must not be shown for the new file.
-    public func prepareAIPlan(_ request: AiPlanRequestRecord) async throws -> AiPlanRecord {
+    public func prepareAIPlan(_ request: AiPlanRequestRecord, paper: AiPaperOptions? = nil) async throws -> AiPlanRecord {
         guard let document else {
             throw NSError(
                 domain: "LyraReader",
@@ -5089,7 +5089,11 @@ public final class RustEngine: PDFEngine {
         let plan: AiPlanRecord = try await withCheckedThrowingContinuation { continuation in
             rasterQueue.async {
                 do {
-                    continuation.resume(returning: try document.prepareAiPlan(request: request))
+                    if let paper {
+                        continuation.resume(returning: try document.preparePaperPlan(request: request, options: paper))
+                    } else {
+                        continuation.resume(returning: try document.prepareAiPlan(request: request))
+                    }
                 } catch {
                     continuation.resume(throwing: error)
                 }

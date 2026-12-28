@@ -292,6 +292,22 @@ struct AIWorkflowSettings: View {
                 SettingsHint("During prereading, other AI requests wait. A ready status appears when you can continue.")
             }
             SettingsRule()
+            SettingsGroup("Chat and Interleaf") {
+                HStack {
+                    Text(aiReadingLabel("Model context window"))
+                    Spacer()
+                    Picker(aiReadingLabel("Model context window"), selection: $store.contextOverride) {
+                        Text(aiReadingLabel("Automatic")).tag(0)
+                        ForEach([2048, 4096, 8192, 16384, 32768, 65536, 128000, 200000, 256000, 400000, 1000000, 2000000], id: \.self) { n in
+                            Text("\(n) tokens").tag(n)
+                        }
+                    }.labelsHidden().frame(width: 160)
+                }
+                SettingsHint("Full text is sent when it fits the estimated budget. Otherwise the model can request up to two more rounds of text from this PDF. Review applies to each request.")
+                Text(aiReadingLabel("Current window") + " · \(store.paperWindow) tokens")
+                    .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
+            }
+            SettingsRule()
             SettingsGroup("Output language") {
                 TextField(aiReadingLabel("Document language"), text: $store.outputLanguage)
                     .accessibilityLabel(aiReadingLabel("Output language"))

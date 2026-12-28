@@ -4633,7 +4633,16 @@ impl LyraReaderDocument {
         &self,
         request: AiPlanRequestRecord,
     ) -> Result<AiPlanRecord, LyraReaderFfiError> {
-        self.prepare_ai_plan_inner(request, None, None)
+        self.prepare_ai_plan_inner(request, None, None, None)
+    }
+
+    /// Hosts using this entry point handle bounded, read-only document lookups.
+    pub fn prepare_paper_plan(
+        &self,
+        request: AiPlanRequestRecord,
+        options: AiPaperOptions,
+    ) -> Result<AiPlanRecord, LyraReaderFfiError> {
+        self.prepare_ai_plan_inner(request, None, None, Some(options))
     }
 
     /// Build a local preview from the same filtered scalar selection the reader copies.
@@ -4654,7 +4663,7 @@ impl LyraReaderDocument {
                 message: "Select text to translate.".into(),
             })?;
         let source = self.ai_selected_text(selection)?;
-        self.prepare_ai_plan_inner(request, None, Some(source))
+        self.prepare_ai_plan_inner(request, None, Some(source), None)
     }
 
     /// Resolve a saved paragraph on the current page without a provider request.
@@ -4694,7 +4703,7 @@ impl LyraReaderDocument {
         request: AiPlanRequestRecord,
         options: AiReadingOptionsRecord,
     ) -> Result<AiPlanRecord, LyraReaderFfiError> {
-        self.prepare_ai_plan_inner(request, Some(options), None)
+        self.prepare_ai_plan_inner(request, Some(options), None, None)
     }
 }
 
@@ -4758,6 +4767,7 @@ impl LyraReaderDocument {
         request: AiPlanRequestRecord,
         reading: Option<AiReadingOptionsRecord>,
         translation_source: Option<String>,
+        paper: Option<AiPaperOptions>,
     ) -> Result<AiPlanRecord, LyraReaderFfiError> {
         let action = match request.action {
             AiActionRecord::SummarizePage => AiAction::SummarizePage,
@@ -4949,13 +4959,13 @@ impl LyraReaderDocument {
                 }
             };
             let mut document_pages = Vec::new();
-            if region.include_document_context {
+            if region.include_document_context || paper.is_some() {
                 for page in 0..page_count {
                     let (text, chars) = self.ai_page(page)?;
                     document_pages.push(PageText { page, text, chars });
                 }
             }
-            let plan = build_region_question_plan(RegionQuestionRequest {
+            let input = RegionQuestionRequest {
                 document_title,
                 page_count,
                 page: region.page,
@@ -4980,7 +4990,39 @@ impl LyraReaderDocument {
                     .collect(),
                 settings,
                 document_knowledge: knowledge,
-            })?;
+            };
+            let plan = if let Some(options) = paper {
+                if options.extra_regions.len() > 7
+                    || options.extra_regions.iter().any(|r| r.page >= page_count)
+                {
+                    return Err(LyraReaderFfiError::InvalidArgument {
+                        severity: ErrorSeverity::Recoverable,
+                        message: "Invalid additional selection.".into(),
+                    });
+                }
+                let extra = options
+                    .extra_regions
+                    .into_iter()
+                    .map(|r| lyra_reader_ai::chat::ChatSource {
+                        page: r.page + 1,
+                        snippet: r.text.chars().take(180).collect(),
+                        rects: vec![lyra_reader_ai::chat::SourceRect {
+                            x_pt: r.x_pt,
+                            y_pt: r.y_pt,
+                            width_pt: r.width_pt,
+                            height_pt: r.height_pt,
+                        }],
+                    })
+                    .collect();
+                lyra_reader_ai::chat::build_paper_region_plan(
+                    input,
+                    extra,
+                    options.window,
+                    &options.reads,
+                )?
+            } else {
+                build_region_question_plan(input)?
+            };
             return Ok(ai_plan_record(plan));
         }
 
@@ -5086,7 +5128,7 @@ impl LyraReaderDocument {
             .unwrap_or("Document")
             .to_string();
         let plan = if action == AiAction::DocumentChat {
-            build_document_chat_plan(DocumentChatRequest {
+            let input = DocumentChatRequest {
                 document_title,
                 page_count,
                 current_page: request.current_page,
@@ -5102,7 +5144,12 @@ impl LyraReaderDocument {
                 pages,
                 settings,
                 document_knowledge: knowledge,
-            })?
+            };
+            if let Some(options) = paper {
+                lyra_reader_ai::chat::build_paper_chat_plan(input, options.window, &options.reads)?
+            } else {
+                build_document_chat_plan(input)?
+            }
         } else {
             let input = PlanRequest {
                 action,
@@ -10386,6 +10433,13 @@ pub struct AiRegionRecord {
     pub include_document_context: bool,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AiPaperOptions {
+    pub window: u32,
+    pub reads: Vec<String>,
+    pub extra_regions: Vec<AiRegionRecord>,
+}
+
 /// Text extracted from a marquee-selected region, and whether the cap cut it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct AiRegionTextRecord {
@@ -11200,6 +11254,7 @@ pub struct ChatGptCatalogEntry {
     pub id: String,
     pub name: String,
     pub reasoning_efforts: Vec<String>,
+    pub context_window: Option<u32>,
 }
 
 #[uniffi::export]
@@ -11219,6 +11274,7 @@ pub fn parse_chatgpt_catalog(
             id: model.id,
             name: model.name,
             reasoning_efforts: model.reasoning_efforts,
+            context_window: model.context_window,
         })
         .collect())
 }

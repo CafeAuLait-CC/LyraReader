@@ -595,6 +595,7 @@ impl DesktopDocument {
                     region_number: Some(number),
                     draft_question: None,
                     location_invalidated: None,
+                    additional_attachments: Vec::new(),
                     capture_sha256: Some(identity.sha256.clone()),
                 }
             } else {

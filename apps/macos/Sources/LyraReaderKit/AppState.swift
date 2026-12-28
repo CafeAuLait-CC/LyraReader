@@ -2173,6 +2173,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     var closingRegionPapers: Set<UUID> = []
     /// Readable conversations by document key; the lossless revision stays in the I/O adapter.
     @Published public internal(set) var regionHistory: [String: [AIRegionHistoryEntry]] = [:]
+    weak var regionAppendTarget: AIRegionCard?
     @Published public internal(set) var regionSelectionArmed = false
     @Published public internal(set) var regionCaptureInFlight = false
     /// A refusal the reader can read: empty selection, blank region, oversized capture, no engine.

@@ -103,6 +103,12 @@ public final class AIAssistantModel: ObservableObject {
     private var streamingChatTurnID: UUID?
     private var retryingChatTurnID: UUID?
     private var regionPreparationID = UUID()
+    private var paperRequest: AIMakePlanRequest?
+    private var lookupTask: Task<Void, Never>?
+    private var lookupPrefix: String?
+    private var reviewLookups = false
+    private(set) var regionSentPages: [UInt32]?
+    @Published private(set) var readingMore = false
 
     public init(settings: AISettingsStore = .shared, audit: AIAuditTrail = .shared) {
         self.settings = settings
@@ -395,6 +401,7 @@ public final class AIAssistantModel: ObservableObject {
             question: question,
             language: nil,
             history: chatHistoryForRequest(),
+            paper: AiPaperOptions(window: settings.paperWindow, reads: [], extraRegions: []),
             settings: providerSettings
         )
         do {
@@ -403,6 +410,8 @@ public final class AIAssistantModel: ObservableObject {
                                              chatGPTEffort: providerSettings.chatGPTEffort)
             guard documentKey == context.documentKey, taskPreparationID == preparationID, pendingChatQuestion == question else { return }
             self.plan = plan
+            paperRequest = request
+            reviewLookups = settings.reviewBeforeSending
             phase = .preview
             statusNote = "Nothing has been sent yet. The preview lists the pages and characters that will go out; press Send to ask."
         } catch {
@@ -450,7 +459,7 @@ public final class AIAssistantModel: ObservableObject {
     func cancelRegionWork() {
         regionPreparationID = UUID()
         if phase == .preparing || phase == .streaming || phase == .preview || phase == .mergePreview {
-            cancelWork()
+            cancelWork(keepingPaperRequest: phase == .streaming)
             phase = .cancelled
             statusNote = "Stopped. The conversation is kept."
         }
@@ -465,8 +474,10 @@ public final class AIAssistantModel: ObservableObject {
     public func prepareRegion(
         question rawQuestion: String,
         attachment: AIRegionAttachment,
+        additional: [AIRegionAttachment] = [],
         context: AIReaderContext,
-        history: [AIConversationTurn] = []
+        history: [AIConversationTurn] = [],
+        expand: Bool = true
     ) async {
         if documentKey != context.documentKey {
             attach(service: service, context: context)
@@ -483,6 +494,7 @@ public final class AIAssistantModel: ObservableObject {
         resetMergeState()
         resetStreamOutput()
         errorMessage = nil
+        regionSentPages = nil
         regionAskedQuestion = question
         let preparationID = UUID()
         regionPreparationID = preparationID
@@ -534,6 +546,12 @@ public final class AIAssistantModel: ObservableObject {
         pendingChatQuestion = nil
         statusNote = "Building the request preview for this region. Nothing has been sent."
 
+        let selection: AIRegionAttachment
+        do { selection = try attachment.joined(with: additional, vision: providerSettings.vision) }
+        catch {
+            phase = .failed; errorMessage = AIReadableError.message(error); statusNote = errorMessage
+            return
+        }
         let request = AIMakePlanRequest(
             action: .regionQuestion,
             currentPage: context.currentPage,
@@ -541,8 +559,11 @@ public final class AIAssistantModel: ObservableObject {
             question: question,
             language: nil,
             history: history,
-            region: attachment,
+            region: selection,
             sendRegionImage: providerSettings.vision,
+            includeDocumentContext: expand,
+            paper: expand ? AiPaperOptions(window: settings.paperWindow, reads: [],
+                extraRegions: additional.map(\.paperSource)) : nil,
             settings: providerSettings
         )
         do {
@@ -551,6 +572,8 @@ public final class AIAssistantModel: ObservableObject {
                                              chatGPTEffort: providerSettings.chatGPTEffort)
             guard regionPreparationID == preparationID, documentKey == context.documentKey, regionAskedQuestion == question else { return }
             self.plan = plan
+            paperRequest = expand ? request : nil
+            reviewLookups = settings.reviewBeforeSending
             phase = .preview
             let imageNote = plan.parts.first?.includesRegionImage == true
                 ? "The image part is included." : "Text only: the image part is not included."
@@ -687,6 +710,8 @@ public final class AIAssistantModel: ObservableObject {
     /// already-previewed request again.
     public func cancel() {
         guard phase == .streaming else { return }
+        if lookupTask != nil { cancelRegionWork(); return }
+        lookupPrefix = nil
         handle?.cancel()
         statusNote = "Cancelling…"
         let currentHandle = handle
@@ -846,13 +871,16 @@ public final class AIAssistantModel: ObservableObject {
     // MARK: - Polling
 
     private func startPolling(_ handle: any AIChatHandle) {
+        if plan?.action == .regionQuestion { regionSentPages = plan?.sourcePages }
+        lookupPrefix = paperRequest != nil && plan?.parts.first?.userPrompt.hasSuffix("[Lookup available]\n") == true ? "" : nil
         pollTask = Task { @MainActor [weak self] in
             guard let self else { return }
-            while !Task.isCancelled {
+            while !Task.isCancelled && self.handle === handle {
                 let events = handle.poll()
                 if !events.isEmpty {
                     self.apply(events)
                 }
+                guard self.handle === handle else { return }
                 if handle.isFinished {
                     let remaining = handle.poll()
                     if !remaining.isEmpty {
@@ -862,11 +890,78 @@ public final class AIAssistantModel: ObservableObject {
                 }
                 try? await Task.sleep(for: .milliseconds(40))
             }
-            self.finishPolling()
+            if self.handle === handle { self.finishPolling() }
         }
     }
 
+    // Hold only a possible control prefix. Ordinary answers stream immediately, while
+    // a lookup split across arbitrary deltas never becomes a visible or persisted turn.
     private func apply(_ events: [AIStreamEvent]) {
+        guard lookupPrefix != nil else { applyAnswer(events); return }
+        for event in events {
+            switch event {
+            case .delta(let text) where lookupPrefix != nil:
+                let combined = (lookupPrefix ?? "") + text
+                let trimmed = combined.drop(while: { $0.isWhitespace })
+                if combined.utf8.count <= 2048 && ("LYRA_READ ".hasPrefix(trimmed) || trimmed.hasPrefix("LYRA_READ ")) {
+                    lookupPrefix = combined
+                } else {
+                    lookupPrefix = nil
+                    applyAnswer([.delta(combined)])
+                }
+            case .done:
+                let pending = lookupPrefix ?? ""
+                lookupPrefix = nil
+                if pending.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("LYRA_READ ") {
+                    continueReading(pending)
+                    return
+                }
+                if !pending.isEmpty { applyAnswer([.delta(pending)]) }
+                applyAnswer([event])
+            default: applyAnswer([event])
+            }
+        }
+    }
+
+    private func continueReading(_ command: String) {
+        guard var request = paperRequest, var options = request.paper, options.reads.count < 2,
+              let service, let key = documentKey else { cancelRegionWork(); return }
+        options.reads.append(command)
+        request.paper = options
+        handle = nil
+        readingMore = true
+        statusNote = aiReadingLabel("Reading more of this PDF…")
+        let token = taskPreparationID
+        lookupTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if taskPreparationID == token { lookupTask = nil; readingMore = false }
+            }
+            do {
+                try Task.checkCancellation()
+                let source = try await service.prepare(request)
+                guard taskPreparationID == token, documentKey == key, !Task.isCancelled else { return }
+                let next = try AIPlanWire.render(source, connection: preparedConnection,
+                                                 chatGPTEffort: preparedProviderSettings?.chatGPTEffort)
+                if reviewLookups || settings.reviewBeforeSending {
+                    let approved = await AIReadingReviewWindow.review(next)
+                    guard taskPreparationID == token, documentKey == key, !Task.isCancelled else { return }
+                    guard approved else { cancelRegionWork(); return }
+                }
+                let nextHandle = try startPrepared(next, service: service)
+                paperRequest = request
+                plan = next
+                updateStreamingChatTurn { $0.sources = next.chatSources }
+                handle = nextHandle
+                startPolling(nextHandle)
+            } catch {
+                guard taskPreparationID == token, documentKey == key, !Task.isCancelled else { return }
+                failChatTurn(AIReadableError.message(error))
+            }
+        }
+    }
+
+    private func applyAnswer(_ events: [AIStreamEvent]) {
         if streamingChatTurnID != nil {
             applyChat(events)
             return
@@ -1248,7 +1343,7 @@ public final class AIAssistantModel: ObservableObject {
                 apply(remaining)
             }
         }
-        guard phase == .streaming else { return }
+        guard phase == .streaming, lookupTask == nil else { return }
         if streamingChatTurnID != nil {
             failChatTurn("The request ended without a final result. The conversation is kept.")
             return
@@ -1265,12 +1360,15 @@ public final class AIAssistantModel: ObservableObject {
         return true
     }
 
-    private func cancelWork() {
+    private func cancelWork(keepingPaperRequest: Bool = false) {
         taskPreparationID = UUID()
+        lookupTask?.cancel(); lookupTask = nil
+        lookupPrefix = nil; readingMore = false
+        if !keepingPaperRequest { paperRequest = nil }
+        handle?.cancel()
         if streamingChatTurnID != nil {
             finishChatTurn(.cancelled)
         }
-        handle?.cancel()
         handle = nil
         pollTask?.cancel()
         pollTask = nil

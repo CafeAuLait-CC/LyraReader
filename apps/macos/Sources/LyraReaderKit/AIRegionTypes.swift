@@ -54,6 +54,58 @@ public struct AIRegionAttachment: Codable, Equatable, Sendable {
     public var thumbnail: NSImage? { NSImage(data: png) }
 }
 
+extension AIRegionAttachment {
+    /// The two transports accept one image. Stack only the explicitly selected pixels,
+    /// in selection order, without including the area between them or rescaling.
+    func joined(with others: [Self], vision: Bool) throws -> Self {
+        guard !others.isEmpty else { return self }
+        let all = [self] + others
+        let limit = AISettingsError.invalid(aiReadingLabel("These selections are too large together. Remove a region or select a smaller area."))
+        guard all.count <= 8 else { throw limit }
+        if !vision && all.contains(where: { !$0.hasText }) {
+            throw AISettingsError.invalid(aiReadingLabel("A selected region has no text. Enable image input or remove that region."))
+        }
+        let combined = all.enumerated().map { index, item in
+            "[Selection \(index + 1), Page \(item.page + 1)]\n\(item.text)"
+        }.joined(separator: "\n\n")
+        guard combined.count <= AIRegionLimits.maximumTextCharacters else { throw limit }
+        let width = vision ? all.map(\.pixelWidth).max() ?? 0 : pixelWidth
+        let height = vision ? all.reduce(0) { $0 + $1.pixelHeight } + 8 * others.count : pixelHeight
+        var bytes = png
+        if vision {
+            guard height <= AIRegionLimits.maximumEdgePixels, width <= AIRegionLimits.maximumEdgePixels,
+                  width * height <= AIRegionLimits.maximumPixels,
+                  let canvas = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                      bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { throw limit }
+            canvas.setFillColor(gray: 1, alpha: 1)
+            canvas.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            var y = height
+            for item in all {
+                guard let provider = CGDataProvider(data: item.png as CFData),
+                      let image = CGImage(pngDataProviderSource: provider,
+                                          decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+                      image.width == item.pixelWidth, image.height == item.pixelHeight else { throw limit }
+                y -= image.height
+                canvas.draw(image, in: CGRect(x: 0, y: y, width: image.width, height: image.height))
+                y -= 8
+            }
+            guard let image = canvas.makeImage(),
+                  let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
+                  data.count <= AIRegionLimits.maximumPNGBytes else { throw limit }
+            bytes = data
+        }
+        return Self(page: page, rect: rect, text: combined, png: bytes, pixelWidth: width,
+                    pixelHeight: height, captureScale: captureScale, textTruncated: all.contains(where: \.textTruncated))
+    }
+
+    var paperSource: AiRegionRecord {
+        AiRegionRecord(page: UInt32(clamping: page), xPt: rect.minX, yPt: rect.minY,
+            widthPt: rect.width, heightPt: rect.height, text: text, imagePng: nil, imageWidthPx: nil,
+            imageHeightPx: nil, sendImage: false, includeDocumentContext: false)
+    }
+}
+
 /// The bounds the attachment path enforces. Stated in the card, in the refusal, and checked
 /// again by the Rust builder so a stale caller cannot send more than the preview described.
 public enum AIRegionLimits {
@@ -149,6 +201,8 @@ public struct AIRegionHistoryEntry: Codable, Identifiable, Equatable, Sendable {
     public let id: UUID
     public var documentKey: String
     public let attachment: AIRegionAttachment
+    public var additionalAttachments: [AIRegionAttachment]?
+    var selections: [AIRegionAttachment] { [attachment] + (additionalAttachments ?? []) }
     public let question: String
     public let answer: String
     public let state: AIRegionAnswerState
@@ -264,6 +318,8 @@ public final class AIRegionCard: ObservableObject, Identifiable {
     public let id: UUID
     public var documentKey: String
     public let attachment: AIRegionAttachment
+    @Published var additionalAttachments: [AIRegionAttachment] = []
+    var selections: [AIRegionAttachment] { [attachment] + additionalAttachments }
     public let assistant: AIAssistantModel
     public let notesAssistant: AIAssistantModel
     public let createdAt: Date
@@ -313,7 +369,7 @@ public final class AIRegionCard: ObservableObject, Identifiable {
         guard let askedQuestion, !askedQuestion.isEmpty else { return turns }
         return turns + [AIRegionTurn(id: liveTurnID, question: askedQuestion, answer: answer,
                                     state: answerState, error: assistant.errorMessage,
-                                    createdAt: liveTurnDate)]
+                                    createdAt: liveTurnDate, sourcePages: assistant.regionSentPages)]
     }
     public var conversationContext: [AIConversationTurn] {
         allTurns.filter { $0.state == .finished && !$0.answer.isEmpty }
@@ -321,6 +377,7 @@ public final class AIRegionCard: ObservableObject, Identifiable {
     }
     public func restore(_ entry: AIRegionHistoryEntry) {
         restoredEntry = entry
+        additionalAttachments = entry.additionalAttachments ?? []
         turns = entry.allTurns
         knowledgeNote = entry.knowledgeNote
         noteTurnCount = entry.noteTurnCount ?? 0
@@ -333,7 +390,7 @@ public final class AIRegionCard: ObservableObject, Identifiable {
         let history = conversationContext
         turns = allTurns
         liveTurnID = UUID(); liveTurnDate = Date()
-        await assistant.prepareRegion(question: next, attachment: attachment,
+        await assistant.prepareRegion(question: next, attachment: attachment, additional: additionalAttachments,
                                       context: context, history: history)
         if assistant.phase == .preview, let plan = assistant.plan {
             if assistant.settings.reviewBeforeSending {
@@ -354,7 +411,7 @@ public final class AIRegionCard: ObservableObject, Identifiable {
         pendingNoteApplication = true
         await notesAssistant.prepareRegion(
             question: prompt,
-            attachment: attachment, context: context, history: conversationContext)
+            attachment: attachment, additional: additionalAttachments, context: context, history: conversationContext, expand: false)
         if notesAssistant.phase == .preview, let plan = notesAssistant.plan {
             if notesAssistant.settings.reviewBeforeSending {
                 guard await AIReadingReviewWindow.review(plan) else { return }
@@ -382,6 +439,7 @@ public final class AIRegionCard: ObservableObject, Identifiable {
             noteTurnCount: original?.knowledgeNote == knowledgeNote ? original?.noteTurnCount : noteTurnCount,
             regionNumber: regionNumber, draftQuestion: question.isEmpty && original?.draftQuestion == nil ? nil : question,
             captureSha256: restoredEntry?.captureSha256)
+        entry.additionalAttachments = additionalAttachments.isEmpty ? nil : additionalAttachments
         entry.locationInvalidated = restoredEntry?.locationInvalidated
         return entry
     }
