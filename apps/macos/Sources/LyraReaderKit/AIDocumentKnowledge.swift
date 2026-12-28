@@ -31,7 +31,7 @@ public final class AIDocumentKnowledge: ObservableObject {
     @Published public private(set) var failureDetail: String?
     @Published public private(set) var statusVisible = false
     public var settings: AISettingsStore = .shared
-    private let memory = LyraDocumentUnderstanding()
+    private var memory = LyraDocumentUnderstanding()
     let io = DispatchQueue(label: "lyra.ai.understanding.disk", qos: .utility)
     private var memorySource: String?
     private var analysisLease: UInt64?
@@ -213,7 +213,11 @@ public final class AIDocumentKnowledge: ObservableObject {
                     guard self?.epoch == token, self?.phase == .ready else { return }
                     self?.statusVisible = false
                 }
-                do { try await self.persist(to: file) }
+                do {
+                    try await self.persist(to: file)
+                    guard self.epoch == token else { return }
+                    LocalLyraHistory.remember(sourceURL, in: file.deletingLastPathComponent())
+                }
                 catch {
                     guard self.epoch == token, self.backgroundID == job else { return }
                     self.message = "Document reading is ready, but could not be saved for next time."; self.failureDetail = AIReadableError.message(error)
@@ -362,6 +366,12 @@ public final class AIDocumentKnowledge: ObservableObject {
         allowsWithoutSummary = false; retryAction = nil; message = nil; failureDetail = nil
     }
     public func invalidate() { cancel(); record = nil; memorySource = nil }
+
+    func forgetLocalHistory() {
+        invalidate()
+        io.sync {}
+        memory = LyraDocumentUnderstanding()
+    }
 }
 
 @MainActor

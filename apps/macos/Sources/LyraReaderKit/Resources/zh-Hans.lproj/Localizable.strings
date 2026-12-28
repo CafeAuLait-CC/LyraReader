@@ -15,6 +15,7 @@
 "All task results" = "全部任务结果";
 "All translated text" = "全部已翻译内容";
 "An overview, key ideas and links back to the source." = "获取概览、核心观点和原文链接。";
+"Another copy of this PDF has saved summaries, translations or chats. Import the latest history here? The two copies will save changes separately." = "内容相同的另一份 PDF 有已保存的摘要、翻译或对话。要导入最近一份记录吗？导入后，两份文件将各自保存更改。";
 "Another window is saving this reader state. Try again after it finishes." = "另一个窗口正在保存此阅读状态。请在其完成后重试。";
 "Answers link back to passages in this document." = "从回答中的引用可以跳回原文。";
 "Appearance" = "外观";
@@ -63,6 +64,8 @@
 "Could not select the annotation's text: the text layer for page %lld could not be read (%@)." = "无法选中批注文字：第 %lld 页的文本层无法读取（%@）。";
 "Current page" = "当前页";
 "Current task" = "当前任务";
+"Delete" = "删除";
+"Delete local Lyra records?" = "删除本地 Lyra 记录？";
 "Detail" = "详细程度";
 "Detailed" = "详细";
 "Do not preread" = "不预读";
@@ -73,6 +76,7 @@
 "Document reading" = "文档预读";
 "Document translation" = "全文翻译";
 "During prereading, other AI requests wait. A ready status appears when you can continue." = "预读期间暂停其他 AI 请求，完成后会显示就绪提示。";
+"Each entry belongs to one PDF copy. Deleting its AI records keeps the PDF, annotations and reading position." = "每条记录对应一份 PDF 副本。删除该副本的 AI 记录后，PDF、批注和阅读位置都会保留。";
 "Edit note" = "编辑笔记";
 "Encoding" = "编码";
 "English" = "英语";
@@ -94,6 +98,7 @@
 "Go to page" = "前往该页";
 "High" = "高";
 "High effort" = "高";
+"Import history" = "导入记录";
 "Invalid password" = "密码错误";
 "Japanese" = "日语";
 "Keep current note" = "保留当前笔记";
@@ -106,6 +111,8 @@
 "Leave blank to keep the saved key" = "留空以保留当前密钥";
 "Leave blank to use the document language." = "留空则使用文档语言。";
 "Less" = "收起";
+"Local AI history found" = "发现本地 AI 记录";
+"Local Lyra records" = "本地 Lyra 记录";
 "Locate" = "定位";
 "Locate whole document" = "定位全文";
 "Lossless" = "无损";
@@ -117,6 +124,7 @@
 "Max effort" = "最高";
 "Max tokens" = "最大令牌数";
 "Medium" = "中";
+"Missing sources only" = "仅显示源文件已不存在的记录";
 "Model" = "模型";
 "Model accepts image input (vision)" = "模型支持图片输入";
 "Model name" = "模型名称";
@@ -130,7 +138,9 @@
 "Night" = "夜间";
 "Night · White paper" = "夜间 · 白纸";
 "No further reduction at this quality." = "在此质量下无法进一步压缩。";
+"No local Lyra records" = "本地暂无 Lyra 记录";
 "No matching notes" = "没有匹配的笔记";
+"No matching records" = "没有匹配的记录";
 "No reduction" = "无法进一步压缩";
 "No requests recorded." = "尚无请求记录。";
 "No saved key" = "尚未保存密钥";
@@ -185,6 +195,7 @@
 "Reduce File Size" = "减小文件大小";
 "Reduce File Size…" = "减小文件大小…";
 "Reduced size" = "压缩后大小";
+"Refresh records" = "刷新记录";
 "Region conversations" = "区域对话";
 "Region questions include the selected image and extracted text." = "区域提问会发送所选图片和提取的文字。";
 "Region questions send extracted text only. Enable images only for models that support them." = "区域提问仅发送提取的文字。请确认模型支持图片后再开启。";
@@ -214,6 +225,7 @@
 "Saved." = "已保存。";
 "Search" = "搜索";
 "Search failed: %@" = "搜索失败：%@";
+"Search filenames or paths" = "搜索文件名或路径";
 "Search reading notes" = "搜索读书笔记";
 "Select a passage in the document." = "请在文档中选择一段文字。";
 "Selected passage" = "已选段落";
@@ -227,9 +239,14 @@
 "Some annotation passages have no quote: the text layer for page(s) %@ could not be read." = "部分批注段落缺少引用原文：无法读取第 %@ 页的文本层。";
 "Sort" = "排序";
 "Source" = "来源";
+"Source available" = "源文件存在";
+"Source missing" = "源文件已不存在";
+"Source path unknown" = "源文件路径未知";
+"Source unavailable" = "暂时无法访问源文件";
 "Space saved" = "节省空间";
 "Spanish" = "西班牙语";
 "Standard" = "标准";
+"Start fresh" = "独立使用";
 "Stop" = "停止";
 "Stop Reading" = "停止预读";
 "Summaries" = "总结记录";
@@ -264,6 +281,7 @@
 "The source document has changed. The saved knowledge and source snapshot are preserved." = "源文档已更改，保存的知识与来源快照仍然保留。";
 "The source document has changed. This result retains its original source snapshot." = "源文档已更改，此结果仍然关联生成时的来源快照。";
 "The summary page range is invalid. Existing data was kept." = "摘要页码范围无效。已有数据已保留。";
+"This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups." = "将永久删除该副本的摘要、翻译、聊天记录、预读内容、阅读笔记和 Interleaf 对话，以及这些记录的本地备份。";
 "Title" = "标题";
 "Traditional Chinese" = "繁体中文";
 "Translate" = "翻译";

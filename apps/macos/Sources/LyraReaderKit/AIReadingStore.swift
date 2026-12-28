@@ -16,7 +16,44 @@ final class AIReadingStore: ObservableObject {
     private var file: URL?
     private var identity: String?
     private var generation = UUID()
-    private let io = DispatchQueue(label: "lyra.ai.workspace.disk", qos: .utility)
+    private struct Candidate: Sendable {
+        let date: Date
+        let workspace: LyraReadingWorkspace
+        let file: URL
+        let path: String?
+    }
+    @Published private var candidate: Candidate?
+    var importDate: Date? { candidate?.date }
+    var importPath: String? { candidate?.path }
+    private var sourceDocument: URL?
+    private var fingerprint: String?
+    nonisolated static let fileName = "ai-reading-workspace.json"
+    nonisolated private static let limit = 64 * 1024 * 1024
+    private static let io = DispatchQueue(label: "lyra.ai.workspace.disk", qos: .utility)
+
+    /// Look only in local document caches. Older installations have no separate
+    /// fingerprint index. Try newest first and validate the full workspace in Rust.
+    nonisolated private static func availableHistory(for file: URL, fingerprint: String) -> Candidate? {
+        let root = file.deletingLastPathComponent().deletingLastPathComponent()
+        guard let directories = try? LocalLyraHistory.directories(in: root) else { return nil }
+        let candidates: [(Date, URL)] = directories.compactMap { directory in
+            let url = directory.appendingPathComponent(fileName)
+            guard url.path != file.path,
+                  let date = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate else { return nil }
+            return (date, url)
+        }
+        let digest = Data(fingerprint.utf8)
+        for (date, url) in candidates.sorted(by: { $0.0 > $1.0 }) {
+            let directory = url.deletingLastPathComponent()
+            let info = LocalLyraHistory.info(in: directory)
+            if let hash = info?.fingerprint, hash != fingerprint { continue }
+            guard let bytes = try? AIStateFileIO.read(url: url, maximumBytes: limit),
+                  bytes.range(of: digest) != nil,
+                  let history = try? LyraReadingWorkspace(bytes: bytes).matchingHistory(fingerprint: fingerprint) else { continue }
+            return Candidate(date: date, workspace: history, file: url, path: info?.path)
+        }
+        return nil
+    }
 
     func load(document: URL?, identity: String, source: URL? = nil) async {
         guard self.identity != identity else { return }
@@ -25,29 +62,84 @@ final class AIReadingStore: ObservableObject {
         let token = generation
         taskHistories = [:]; scopedTaskHistories = [:]; translationHistories = [:]
         records = []; workspace = nil; error = nil; isLoading = true
+        candidate = nil; file = nil
+        sourceDocument = document; fingerprint = nil
         // A fast document/session switch must see the writes queued by its departing view.
         await flush()
         guard generation == token else { return }
         guard let document else { isLoading = false; return }
-        let file = DocumentEditCache.directory(for: document).appendingPathComponent("ai-reading-workspace.json")
+        let file = DocumentEditCache.directory(for: document).appendingPathComponent(Self.fileName)
         let fingerprintURL = source ?? document
         self.file = file
         do {
-            let loaded = try await Task.detached(priority: .utility) {
-                let bytes: Data?
-                if FileManager.default.fileExists(atPath: file.path) { bytes = try Data(contentsOf: file) }
-                else { bytes = nil }
+            let (loaded, offer, hash) = try await Task.detached(priority: .utility) {
+                let bytes = try AIStateFileIO.read(url: file, maximumBytes: Self.limit)
                 let workspace = try LyraReadingWorkspace(bytes: bytes)
-                try workspace.bindSource(fingerprint: aiDocumentFingerprint(path: fingerprintURL.path))
-                return workspace
+                let fingerprint = try aiDocumentFingerprint(path: fingerprintURL.path)
+                try workspace.bindSource(fingerprint: fingerprint)
+                let offer = bytes == nil ? Self.availableHistory(for: file, fingerprint: fingerprint) : nil
+                return (workspace, offer, fingerprint)
             }.value
             guard generation == token else { return }
             workspace = loaded; try refreshSnapshot(loaded)
+            fingerprint = hash
+            if let offer, FileManager.default.fileExists(atPath: offer.file.path) { candidate = offer }
         } catch {
             guard generation == token else { return }
             self.error = AIReadableError.message(error)
         }
         if generation == token { isLoading = false }
+    }
+
+    /// Do not create a new workspace while the question is pending. An explicit
+    /// independent start writes an empty one so the decision survives a reopen.
+    func resolveHistoryImport(_ accept: Bool) async -> Bool {
+        guard let candidate, let workspace, let file, !isLoading else { return false }
+        let chosen = accept ? candidate.workspace : workspace
+        let source = sourceDocument
+        let hash = fingerprint
+        let token = generation
+        isLoading = true
+        defer { if generation == token { isLoading = false } }
+        do {
+            let saved: AIStateFileIO.Publication = try await withCheckedThrowingContinuation { continuation in
+                Self.io.async {
+                    continuation.resume(with: Result {
+                        let result = try AIStateFileIO.publish(bytes: chosen.encode(), to: file, expectedOriginal: nil,
+                            maximumBytes: Self.limit, lockName: ".ai-reading.lock", previousName: "ai-reading-previous.json")
+                        if let source { LocalLyraHistory.remember(source, in: file.deletingLastPathComponent(), fingerprint: hash) }
+                        return result
+                    })
+                }
+            }
+            guard generation == token else { return false }
+            try refreshSnapshot(chosen)
+            self.workspace = chosen; self.candidate = nil
+            error = saved.warning
+            return true
+        } catch {
+            if generation == token { self.error = AIReadableError.message(error) }
+            return false
+        }
+    }
+
+    /// Drop snapshots and an outstanding import offer when their backing data is deleted.
+    func forget(_ id: String) -> Bool {
+        if candidate?.file.deletingLastPathComponent().lastPathComponent == id {
+            candidate = nil
+        }
+        guard file?.deletingLastPathComponent().lastPathComponent == id else { return false }
+        generation = UUID()
+        isLoading = false
+        candidate = nil
+        records = []; taskHistories = [:]; scopedTaskHistories = [:]; translationHistories = [:]
+        workspace = nil; error = nil
+        do {
+            let fresh = try LyraReadingWorkspace(bytes: nil)
+            if let fingerprint { try fresh.bindSource(fingerprint: fingerprint) }
+            workspace = fresh
+        } catch { self.error = AIReadableError.message(error) }
+        return true
     }
 
     func put(_ record: AiReadingRecord) {
@@ -100,19 +192,22 @@ final class AIReadingStore: ObservableObject {
         } catch { self.error = AIReadableError.message(error) }
     }
     func flush() async {
-        await withCheckedContinuation { continuation in io.async { continuation.resume() } }
+        await withCheckedContinuation { continuation in Self.io.async { continuation.resume() } }
     }
-    /// Only used at application termination, after normal interactive work has ended.
-    func finishPendingWrites() { io.sync { } }
+    /// Drain before a synchronous cache migration or application termination.
+    static func finishPendingWrites() { io.sync { } }
     private func refreshAndSave() throws {
-        guard let workspace, let file else { return }
+        guard candidate == nil, let workspace, let file else { return }
         try refreshSnapshot(workspace)
         let token = generation
-        io.async { [weak self] in
+        let source = sourceDocument
+        let hash = fingerprint
+        Self.io.async { [weak self] in
             do {
                 // Rust serializes the durable workspace away from the UI thread.
                 let bytes = try workspace.encode()
                 try Data(bytes).write(to: file, options: .atomic)
+                if let source { LocalLyraHistory.remember(source, in: file.deletingLastPathComponent(), fingerprint: hash) }
             }
             catch {
                 let message = AIReadableError.message(error)

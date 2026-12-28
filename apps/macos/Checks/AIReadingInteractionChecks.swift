@@ -28,6 +28,10 @@ extension ReaderChecks {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-reading-input-\(UUID())")
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
+        // Other checks open byte-identical fixtures. Only copies in this test should offer an import.
+        let previousCache = DocumentEditCache.rootOverride
+        DocumentEditCache.rootOverride = scratch.appendingPathComponent("Documents")
+        defer { DocumentEditCache.rootOverride = previousCache }
         let source = scratch.appendingPathComponent("synthetic.pdf")
         try FileManager.default.copyItem(at: root.appendingPathComponent("tests/fixtures/text-page.pdf"), to: source)
         let domain = "lyra-reading-input-\(UUID())"

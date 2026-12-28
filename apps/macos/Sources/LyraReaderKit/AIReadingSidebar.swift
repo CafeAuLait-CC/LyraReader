@@ -45,6 +45,7 @@ struct AIReadingSidebar: View {
             }
             if state.document == nil { ContentUnavailableView(aiReadingLabel("Open a document"), systemImage: "doc") }
             else if reading.store.isLoading { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            else if let date = reading.store.importDate { historyOffer(date) }
             else {
                 if knowledge.isBlocking { readiness }
                 if let error = reading.store.error { Text(error).font(.caption).foregroundStyle(LyraReaderTheme.errorFg).padding(12) }
@@ -92,6 +93,32 @@ struct AIReadingSidebar: View {
             selectedTaskID = nil
         }
         .onDisappear { reading.cancelPresentation() }
+    }
+
+    private func historyOffer(_ date: Date) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(aiReadingLabel("Local AI history found"), systemImage: "clock.arrow.circlepath")
+                    .font(.headline)
+                Text(aiReadingLabel("Another copy of this PDF has saved summaries, translations or chats. Import the latest history here? The two copies will save changes separately."))
+                if let path = reading.store.importPath {
+                    Text(path).font(.caption).textSelection(.enabled)
+                }
+                Text(date.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
+                if let error = reading.store.error { Text(error).foregroundStyle(LyraReaderTheme.errorFg) }
+                HStack {
+                    Button(aiReadingLabel("Import history")) {
+                        Task { await reading.resolveHistoryImport(true, state: state) }
+                    }.buttonStyle(.borderedProminent)
+                    Button(aiReadingLabel("Start fresh")) {
+                        Task { await reading.resolveHistoryImport(false, state: state) }
+                    }.buttonStyle(.bordered)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(18)
+        }
     }
 
     private var header: some View {

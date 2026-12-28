@@ -127,6 +127,13 @@ final class AIRegionHistoryStore: @unchecked Sendable {
     /// hook drains here because AppKit cannot await after willTerminate returns.
     func finishPendingWrites() { queue.sync {} }
 
+    func forget(_ key: String) {
+        queue.sync {
+            revisions = revisions.filter { $0.value.key != key }
+            recoveries = recoveries.filter { $0.value.key != key }
+        }
+    }
+
     enum StoreFailure: LocalizedError {
         case protected
         case publication(String, String?)

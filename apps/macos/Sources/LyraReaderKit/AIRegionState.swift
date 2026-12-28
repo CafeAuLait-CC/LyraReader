@@ -534,7 +534,9 @@ extension AppState {
         let token = regionHistoryLoadTokens[key]
         regionHistoryPendingWrites += 1
         let entries = currentRegionHistory
-        regionHistoryStore.save(entries: entries, recoveryEntries: recoveryEntries ?? entries, url: regionHistoryFile(for: url), key: key) { [weak self] result in
+        let historyFile = regionHistoryFile(for: url)
+        if !entries.isEmpty { LocalLyraHistory.remember(url, in: historyFile.deletingLastPathComponent()) }
+        regionHistoryStore.save(entries: entries, recoveryEntries: recoveryEntries ?? entries, url: historyFile, key: key) { [weak self] result in
             guard let self else { return }
             self.regionHistoryPendingWrites -= 1
             defer { self.resumeRegionHistoryWaitersIfIdle() }
@@ -592,7 +594,7 @@ extension AppState {
         }
     }
 
-    private func resumeRegionHistoryWaitersIfIdle() {
+    func resumeRegionHistoryWaitersIfIdle() {
         guard regionHistoryLoading.isEmpty, regionHistoryPendingWrites == 0 else { return }
         let waiters = regionHistoryWaiters
         regionHistoryWaiters.removeAll()

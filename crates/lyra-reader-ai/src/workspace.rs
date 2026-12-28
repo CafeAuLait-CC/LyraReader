@@ -368,6 +368,35 @@ impl ReadingWorkspace {
         Ok(bytes)
     }
 
+    /// A separate copy may opt in to the history for these exact PDF bytes.
+    /// Do not transfer notes, region conversations, or results from older revisions.
+    /// Keep record metadata (including versions) intact across the native boundary.
+    pub fn matching_history(mut self, fingerprint: &str) -> Option<Self> {
+        if fingerprint.is_empty() || self.source_hash != fingerprint {
+            return None;
+        }
+        let sessions: BTreeSet<_> = self
+            .records
+            .iter()
+            .filter(|r| r.kind == "conversation" && r.source_hash == fingerprint)
+            .map(|r| r.id.clone())
+            .collect();
+        self.records.retain(|r| {
+            r.source_hash == fingerprint
+                && match r.kind.as_str() {
+                    "summary" | "translation" | "conversation" => true,
+                    "message" => {
+                        sessions.contains(&r.conversation_id) && !r.id.starts_with("interleaf:")
+                    }
+                    _ => false,
+                }
+        });
+        self.records
+            .iter()
+            .any(|r| r.kind != "conversation" || !r.question.trim().is_empty())
+            .then_some(self)
+    }
+
     pub fn bind_source(&mut self, fingerprint: String) {
         self.source_hash = fingerprint;
     }
@@ -1480,6 +1509,42 @@ mod tests {
             json["records"][0]["future_record"]
         );
     }
+    #[test]
+    fn history_import_only_includes_matching_results_and_document_chats() {
+        let mut w = ReadingWorkspace::default();
+        w.bind_source("current".into());
+        let record = |kind: &str, id: &str| ReadingRecord {
+            kind: kind.into(),
+            id: id.into(),
+            conversation_id: "session".into(),
+            ..Default::default()
+        };
+        w.put(record("conversation", "session")).unwrap();
+        assert!(w.clone().matching_history("current").is_none());
+        w.put_all(vec![
+            record("message", "answer"),
+            record("message", "interleaf:session"),
+            record("note", "private"),
+            record("summary", "summary"),
+            record("translation", "translation"),
+            ReadingRecord {
+                source_hash: "older".into(),
+                ..record("summary", "old")
+            },
+        ])
+        .unwrap();
+        assert!(w.clone().matching_history("different").is_none());
+        let imported = w.matching_history("current").unwrap();
+        assert_eq!(
+            imported
+                .records
+                .iter()
+                .map(|r| r.id.as_str())
+                .collect::<Vec<_>>(),
+            ["session", "answer", "summary", "translation"]
+        );
+    }
+
     #[test]
     fn corrupt_cache_is_not_an_empty_workspace() {
         assert!(

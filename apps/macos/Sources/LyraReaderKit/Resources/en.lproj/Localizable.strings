@@ -15,6 +15,7 @@
 "All task results" = "All task results";
 "All translated text" = "All translated text";
 "An overview, key ideas and links back to the source." = "An overview, key ideas and links back to the source.";
+"Another copy of this PDF has saved summaries, translations or chats. Import the latest history here? The two copies will save changes separately." = "Another copy of this PDF has saved summaries, translations or chats. Import the latest history here? The two copies will save changes separately.";
 "Another window is saving this reader state. Try again after it finishes." = "Another window is saving this reader state. Try again after it finishes.";
 "Answers link back to passages in this document." = "Answers link back to passages in this document.";
 "Appearance" = "Appearance";
@@ -63,6 +64,8 @@
 "Could not select the annotation's text: the text layer for page %lld could not be read (%@)." = "Could not select the annotation's text: the text layer for page %lld could not be read (%@).";
 "Current page" = "Current page";
 "Current task" = "Current task";
+"Delete" = "Delete";
+"Delete local Lyra records?" = "Delete local Lyra records?";
 "Detail" = "Detail";
 "Detailed" = "Detailed";
 "Do not preread" = "Do not preread";
@@ -73,6 +76,7 @@
 "Document reading" = "Document reading";
 "Document translation" = "Document translation";
 "During prereading, other AI requests wait. A ready status appears when you can continue." = "During prereading, other AI requests wait. A ready status appears when you can continue.";
+"Each entry belongs to one PDF copy. Deleting its AI records keeps the PDF, annotations and reading position." = "Each entry belongs to one PDF copy. Deleting its AI records keeps the PDF, annotations and reading position.";
 "Edit note" = "Edit note";
 "Encoding" = "Encoding";
 "English" = "English";
@@ -94,6 +98,7 @@
 "Go to page" = "Go to page";
 "High" = "High";
 "High effort" = "High effort";
+"Import history" = "Import history";
 "Invalid password" = "Invalid password";
 "Japanese" = "Japanese";
 "Keep current note" = "Keep current note";
@@ -106,6 +111,8 @@
 "Leave blank to keep the saved key" = "Leave blank to keep the saved key";
 "Leave blank to use the document language." = "Leave blank to use the document language.";
 "Less" = "Less";
+"Local AI history found" = "Local AI history found";
+"Local Lyra records" = "Local Lyra records";
 "Locate" = "Locate";
 "Locate whole document" = "Locate whole document";
 "Lossless" = "Lossless";
@@ -117,6 +124,7 @@
 "Max effort" = "Max effort";
 "Max tokens" = "Max tokens";
 "Medium" = "Medium";
+"Missing sources only" = "Missing sources only";
 "Model" = "Model";
 "Model accepts image input (vision)" = "Model accepts image input (vision)";
 "Model name" = "Model name";
@@ -130,7 +138,9 @@
 "Night" = "Night";
 "Night · White paper" = "Night · White paper";
 "No further reduction at this quality." = "No further reduction at this quality.";
+"No local Lyra records" = "No local Lyra records";
 "No matching notes" = "No matching notes";
+"No matching records" = "No matching records";
 "No reduction" = "No reduction";
 "No requests recorded." = "No requests recorded.";
 "No saved key" = "No saved key";
@@ -185,6 +195,7 @@
 "Reduce File Size" = "Reduce File Size";
 "Reduce File Size…" = "Reduce File Size…";
 "Reduced size" = "Reduced size";
+"Refresh records" = "Refresh records";
 "Region conversations" = "Region conversations";
 "Region questions include the selected image and extracted text." = "Region questions include the selected image and extracted text.";
 "Region questions send extracted text only. Enable images only for models that support them." = "Region questions send extracted text only. Enable images only for models that support them.";
@@ -214,6 +225,7 @@
 "Saved." = "Saved.";
 "Search" = "Search";
 "Search failed: %@" = "Search failed: %@";
+"Search filenames or paths" = "Search filenames or paths";
 "Search reading notes" = "Search reading notes";
 "Select a passage in the document." = "Select a passage in the document.";
 "Selected passage" = "Selected passage";
@@ -227,9 +239,14 @@
 "Some annotation passages have no quote: the text layer for page(s) %@ could not be read." = "Some annotation passages have no quote: the text layer for page(s) %@ could not be read.";
 "Sort" = "Sort";
 "Source" = "Source";
+"Source available" = "Source available";
+"Source missing" = "Source missing";
+"Source path unknown" = "Source path unknown";
+"Source unavailable" = "Source unavailable";
 "Space saved" = "Space saved";
 "Spanish" = "Spanish";
 "Standard" = "Standard";
+"Start fresh" = "Start fresh";
 "Stop" = "Stop";
 "Stop Reading" = "Stop Reading";
 "Summaries" = "Summaries";
@@ -264,6 +281,7 @@
 "The source document has changed. The saved knowledge and source snapshot are preserved." = "The source document has changed. The saved knowledge and source snapshot are preserved.";
 "The source document has changed. This result retains its original source snapshot." = "The source document has changed. This result retains its original source snapshot.";
 "The summary page range is invalid. Existing data was kept." = "The summary page range is invalid. Existing data was kept.";
+"This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups." = "This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups.";
 "Title" = "Title";
 "Traditional Chinese" = "Traditional Chinese";
 "Translate" = "Translate";

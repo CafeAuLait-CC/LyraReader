@@ -55,6 +55,10 @@ extension ReaderChecks {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-shared-reading-\(UUID())")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        // Other checks open byte-identical fixtures. Only copies in this test should offer an import.
+        let previousCache = DocumentEditCache.rootOverride
+        DocumentEditCache.rootOverride = folder.appendingPathComponent("Documents")
+        defer { DocumentEditCache.rootOverride = previousCache }
         let domain = "lyra-shared-reading-\(UUID())"
         let defaults = UserDefaults(suiteName: domain)!
         defer { defaults.removePersistentDomain(forName: domain) }
@@ -127,6 +131,12 @@ extension ReaderChecks {
         otherReading.serviceOverride = DocumentKnowledgeService(base: otherService, knowledge: otherKnowledge,
             context: otherContext, sourceURL: other, cacheDocumentURL: other)
         await otherReading.bind(otherState)
+        require(otherReading.store.importDate != nil, "the identical second copy offers the first copy’s history")
+        otherReading.run("summary", state: otherState, force: true)
+        try await Task.sleep(for: .milliseconds(100))
+        require(otherService.sent.count == 1 && otherReading.store.records.isEmpty,
+                "a shortcut cannot start a task before the import choice")
+        await otherReading.resolveHistoryImport(false, state: otherState)
         otherReading.run("summary", state: otherState)
         try await eventually("Summary displays the completed preread", { otherReading.result("summary") != nil })
         require(otherService.sent.count == 1,

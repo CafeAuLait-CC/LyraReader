@@ -98,6 +98,7 @@ public final class AISettingsRoute: ObservableObject {
         case ai
         case workflow
         case requests
+        case localHistory
     }
 
     public static let shared = AISettingsRoute()
