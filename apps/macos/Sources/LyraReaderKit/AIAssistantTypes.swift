@@ -1100,6 +1100,54 @@ public enum AISettingsError: LocalizedError, Equatable {
     }
 }
 
+/// Resolve once per turn. A follow-up lookup keeps the same scope even if the
+/// reader changes preferences while a provider is streaming.
+enum AIPaperStrategy: String, CaseIterable {
+    case smart, fullFirst, onDemand
+
+    var label: String {
+        switch self {
+        case .smart: return "Smart"
+        case .fullFirst: return "Full text first"
+        case .onDemand: return "On demand"
+        }
+    }
+
+    func scope(for question: String, region: Bool) -> AiPaperScope {
+        switch self {
+        case .fullFirst: return .document
+        case .onDemand: return .onDemand
+        case .smart:
+            if Self.isConversationTask(question) { return .onDemand }
+            return region ? .nearby : .document
+        }
+    }
+
+    // Use local cues only. Keep the normal document prefix for short substantive
+    // follow-ups such as "Why?" and for translation of a named section.
+    private static func isConversationTask(_ question: String) -> Bool {
+        let q = question.lowercased().trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+        let social = ["hi", "hello", "hey", "thanks", "thank you", "thank you so much", "thanks a lot",
+                      "ok", "okay", "got it", "你好", "嗨", "谢谢", "谢谢你", "多谢", "非常感谢", "感谢", "好的", "明白了", "知道了"]
+        if social.contains(q) { return true }
+        let transforms = ["翻译", "译成", "译为", "翻成", "改写", "重写", "润色", "精简", "简短点", "再短一点",
+                          "换个说法", "改成表格", "用中文回答", "用英文回答", "translate", "rewrite", "rephrase",
+                          "paraphrase", "polish", "shorten", "make it shorter", "make it more concise"]
+        guard transforms.contains(where: { q.contains($0) }) else { return false }
+        let targets = ["上面", "上文", "刚才", "上一条", "上一个回答", "你的回答", "这句话", "这段话", "以下", "下面",
+                       "your answer", "your response", "previous answer", "this sentence", "the following"]
+        if targets.contains(where: { q.contains($0) }) { return true }
+        let document = ["论文", "文章", "原文", "全文", "正文", "摘要", "结论", "引言", "章节", "作者", "公式",
+                        "这一页", "本页", "第", "paper", "document", "article", "abstract", "section", "chapter",
+                        "page ", "conclusion", "introduction", "figure ", "table ", "equation "]
+        if document.contains(where: { q.contains($0) }) { return false }
+        let prefix = ["请帮我", "请你", "请", "帮我", "麻烦", "could you ", "can you ", "please "]
+        let task = prefix.first(where: { q.hasPrefix($0) }).map { q.dropFirst($0.count).trimmingCharacters(in: .whitespaces) } ?? q
+        return transforms.contains(where: { task.hasPrefix($0) }) ||
+            task.hasPrefix("把") || task.hasPrefix("将")
+    }
+}
+
 /// The settings the panel and the Settings window share. Secrets go to `keyStore`; everything
 /// else is a non-secret preference in `UserDefaults`.
 @MainActor
@@ -1142,6 +1190,8 @@ public final class AISettingsStore: ObservableObject {
         }
     }
     @Published public var reviewBeforeSending: Bool { didSet { defaults.set(reviewBeforeSending, forKey: "aiReviewBeforeSending") } }
+    @Published var chatStrategy: AIPaperStrategy { didSet { defaults.set(chatStrategy.rawValue, forKey: "aiChatStrategy") } }
+    @Published var interleafStrategy: AIPaperStrategy { didSet { defaults.set(interleafStrategy.rawValue, forKey: "aiInterleafStrategy") } }
     @Published public var prereadingPolicy: String { didSet { defaults.set(prereadingPolicy, forKey: "aiPrereadingPolicy") } }
     @Published public var outputLanguage: String { didSet { defaults.set(outputLanguage, forKey: "aiOutputLanguage") } }
     public let chatGPT: ChatGPTAccountStore
@@ -1165,6 +1215,8 @@ public final class AISettingsStore: ObservableObject {
         self.connectionMode = defaults.string(forKey: "aiConnectionMode").flatMap(AIConnectionMode.init(rawValue:)) ?? .apiKey
         self.defaults = defaults
         self.reviewBeforeSending = defaults.bool(forKey: "aiReviewBeforeSending")
+        self.chatStrategy = defaults.string(forKey: "aiChatStrategy").flatMap(AIPaperStrategy.init(rawValue:)) ?? .smart
+        self.interleafStrategy = defaults.string(forKey: "aiInterleafStrategy").flatMap(AIPaperStrategy.init(rawValue:)) ?? .smart
         self.prereadingPolicy = defaults.string(forKey: "aiPrereadingPolicy") ?? "ask"
         self.outputLanguage = defaults.string(forKey: "aiOutputLanguage") ?? ""
         self.keyStore = keyStore

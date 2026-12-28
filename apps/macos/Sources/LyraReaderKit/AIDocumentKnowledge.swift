@@ -401,7 +401,10 @@ package final class DocumentKnowledgeService: AIChatServicing {
         case .translateSelection: kind = "translation"
         default: kind = "question"
         }
-        if !aiNeedsDocumentUnderstanding(kind: kind) {
+        // A selection or conversation-only turn must not first send the entire
+        // paper for prereading. This also covers its subsequent explicit lookups.
+        let needsPrior = request.paper.map { $0.scope == .document } ?? aiNeedsDocumentUnderstanding(kind: kind)
+        if !needsPrior {
             guard !knowledge.isBlocking else { throw AIPreReadingPause(message: aiReadingLabel("Document analysis is already in progress.")) }
             return try await base.prepare(request)
         }

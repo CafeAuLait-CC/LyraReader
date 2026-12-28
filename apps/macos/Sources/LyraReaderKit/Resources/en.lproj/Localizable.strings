@@ -36,6 +36,7 @@
 "Change the look of region conversations without changing their contents." = "Change the look of region conversations without changing their contents.";
 "Chat" = "Chat";
 "Chat and Interleaf" = "Chat and Interleaf";
+"Chat strategy" = "Chat strategy";
 "ChatGPT account" = "ChatGPT account";
 "ChatGPT plan" = "ChatGPT plan";
 "Clear Key" = "Clear Key";
@@ -98,13 +99,15 @@
 "Focus Mode" = "Focus Mode";
 "French" = "French";
 "From" = "From";
-"Full text is sent when it fits the estimated budget. Otherwise the model can request up to two more rounds of text from this PDF. Review applies to each request." = "Full text is sent when it fits the estimated budget. Otherwise the model can request up to two more rounds of text from this PDF. Review applies to each request.";
+"Full text first" = "Full text first";
+"Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model." = "Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model.";
 "German" = "German";
 "Get the shape of this document" = "Get the shape of this document";
 "Go to page" = "Go to page";
 "High" = "High";
 "High effort" = "High effort";
 "Import history" = "Import history";
+"Interleaf strategy" = "Interleaf strategy";
 "Invalid password" = "Invalid password";
 "Japanese" = "Japanese";
 "Keep current note" = "Keep current note";
@@ -155,6 +158,7 @@
 "None" = "None";
 "Note update stopped. Your existing note is preserved." = "Note update stopped. Your existing note is preserved.";
 "Off" = "Off";
+"On demand" = "On demand";
 "Open" = "Open";
 "Open a document" = "Open a document";
 "OpenAI-compatible provider" = "OpenAI-compatible provider";
@@ -179,6 +183,7 @@
 "Performance" = "Performance";
 "Preparing document…" = "Preparing document…";
 "Preparing source…" = "Preparing source…";
+"Preparing the question…" = "Preparing the question…";
 "Preread before using AI" = "Preread before using AI";
 "Prereading document… AI will be ready shortly." = "Prereading document… AI will be ready shortly.";
 "Prereading in progress…" = "Prereading in progress…";
@@ -246,6 +251,8 @@
 "Settings changed. Generate again to update this result." = "Settings changed. Generate again to update this result.";
 "Show original" = "Show original";
 "Simplified Chinese" = "Simplified Chinese";
+"Smart" = "Smart";
+"Smart skips the paper for greetings and rewrites in Chat. Interleaf starts with your selections and may include a few nearby lines." = "Smart skips the paper for greetings and rewrites in Chat. Interleaf starts with your selections and may include a few nearby lines.";
 "Some annotation passages have no quote: the text layer for page(s) %@ could not be read." = "Some annotation passages have no quote: the text layer for page(s) %@ could not be read.";
 "Sort" = "Sort";
 "Source" = "Source";
@@ -283,6 +290,7 @@
 "The latest recovery draft could not be saved: %@. Keep this window open to retain the local draft." = "The latest recovery draft could not be saved: %@. Keep this window open to retain the local draft.";
 "The local reader-state location or limit is invalid. Existing data was kept." = "The local reader-state location or limit is invalid. Existing data was kept.";
 "The local reader-state write could not be verified. Existing data was kept." = "The local reader-state write could not be verified. Existing data was kept.";
+"The model can request up to two more rounds of text. When review is enabled, you approve each request." = "The model can request up to two more rounds of text. When review is enabled, you approve each request.";
 "The saved document understanding is too large. Its file was kept." = "The saved document understanding is too large. Its file was kept.";
 "The saved reader state exceeds its read limit. Existing data was kept." = "The saved reader state exceeds its read limit. Existing data was kept.";
 "The saved reader state is not a regular file. Existing data was kept." = "The saved reader state is not a regular file. Existing data was kept.";

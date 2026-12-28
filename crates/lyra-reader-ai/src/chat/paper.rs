@@ -42,25 +42,124 @@ fn parse(raw: &str) -> Option<Vec<Lookup>> {
 
 // Approximate mixed prose, digits, formulas and CJK independently. Keep a margin
 // for framing and tokenizers with different segmentation.
-fn tokens(text: &str) -> usize {
-    let units: usize = text
-        .chars()
-        .map(|c| match c {
-            'a'..='z' | 'A'..='Z' | ' ' => 1,
-            '\n' | '0'..='9' => 2,
-            _ if c.is_ascii() => 3,
-            _ => 6,
-        })
-        .sum();
-    units.div_ceil(3)
+fn units(c: char) -> usize {
+    match c {
+        'a'..='z' | 'A'..='Z' | ' ' => 1,
+        '\n' | '0'..='9' => 2,
+        _ if c.is_ascii() => 3,
+        _ => 6,
+    }
+}
+
+pub(super) fn tokens(text: &str) -> usize {
+    text.chars().map(units).sum::<usize>().div_ceil(3)
+}
+
+pub(super) fn input_limit(window: u32, max_tokens: Option<u32>) -> usize {
+    (window.min(2_000_000) as usize * 9 / 10)
+        .saturating_sub(max_tokens.unwrap_or(4096) as usize + 128)
+}
+
+type SummaryChunk = Vec<(u32, String)>;
+
+/// Keep the Chat prefix intact when everything fits. A PDF often exposes one
+/// paragraph per page. Use spare room in a part for long paragraphs, splitting
+/// at a word or grapheme boundary instead of wasting half of a small window.
+pub(super) fn summary_chunks(
+    sources: Vec<(u32, String)>,
+    window: u32,
+    max_tokens: Option<u32>,
+    instructions: &str,
+) -> Result<Vec<SummaryChunk>, AiError> {
+    // Include source delimiters and the fixed summary suffix.
+    let capacity = input_limit(window, max_tokens)
+        .saturating_sub(tokens(READING_SYSTEM_PROMPT) + tokens(instructions) + 128);
+    if capacity < 256 {
+        return Err(empty_context(
+            "The context window is too small for a summary. Increase it or reduce Max tokens.",
+        ));
+    }
+    let mut chunks = Vec::new();
+    let mut current = Vec::new();
+    let mut remaining = capacity;
+    let mut index = 0;
+    for (page, text) in sources {
+        let mut rest = text.as_str();
+        while !rest.is_empty() {
+            let label = tokens(&format!("[Paragraph {index}; Page {page}]\n\n\n"));
+            // Keep short paragraphs together near the end of a part.
+            let budget = if remaining >= (capacity / 5).max(label + 32) {
+                remaining
+            } else {
+                capacity
+            };
+            let mut used = 0;
+            let boundary = rest.char_indices().find_map(|(i, c)| {
+                let next = used + units(c);
+                if next > 3 * (budget - label) {
+                    return Some(i);
+                }
+                used = next;
+                None
+            });
+            let end = if let Some(end) = boundary {
+                if end == 0 && budget < capacity {
+                    chunks.push(std::mem::take(&mut current));
+                    remaining = capacity;
+                    continue;
+                }
+                let soft = rest[..end]
+                    .rfind(char::is_whitespace)
+                    .filter(|i| *i > end / 2)
+                    .unwrap_or(end);
+                let cut = rest
+                    .grapheme_indices(true)
+                    .map(|(i, _)| i)
+                    .take_while(|i| *i <= soft)
+                    .last()
+                    .unwrap_or(0);
+                if cut == 0 {
+                    return Err(empty_context(
+                        "A source symbol exceeds the summary context window.",
+                    ));
+                }
+                cut
+            } else {
+                rest.len()
+            };
+            let (piece, tail) = rest.split_at(end);
+            let cost = label + tokens(piece);
+            if cost > remaining {
+                chunks.push(std::mem::take(&mut current));
+                remaining = capacity;
+            }
+            current.push((page, piece.to_string()));
+            remaining -= cost;
+            rest = tail;
+            index += 1;
+        }
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    Ok(chunks)
+}
+
+/// Initial evidence only. Explicit lookups never implicitly switch to full text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaperScope {
+    Document,
+    Nearby,
+    OnDemand,
 }
 
 pub fn build_paper_chat_plan(
     request: DocumentChatRequest,
+    scope: PaperScope,
     window: u32,
     reads: &[String],
 ) -> Result<ChatPlan, AiError> {
-    build_chat(request, Some((window, reads)))
+    build_chat(request, Some((scope, window, reads)))
 }
 
 /// Preserve the normal region validation, selected image, source geometry and history.
@@ -68,6 +167,7 @@ pub fn build_paper_chat_plan(
 pub fn build_paper_region_plan(
     mut selection: RegionQuestionRequest,
     extra: Vec<ChatSource>,
+    scope: PaperScope,
     window: u32,
     reads: &[String],
 ) -> Result<ChatPlan, AiError> {
@@ -89,21 +189,23 @@ pub fn build_paper_region_plan(
             *slot = Some(page);
         }
     }
-    assemble(&request, &pages, window, reads, Some(base))
+    assemble(&request, &pages, scope, window, reads, Some(base))
 }
 
 pub(super) fn plan(
     request: &DocumentChatRequest,
     pages: &[Option<&PageText>],
+    scope: PaperScope,
     window: u32,
     reads: &[String],
 ) -> Result<ChatPlan, AiError> {
-    assemble(request, pages, window, reads, None)
+    assemble(request, pages, scope, window, reads, None)
 }
 
 fn assemble(
     request: &DocumentChatRequest,
     pages: &[Option<&PageText>],
+    scope: PaperScope,
     window: u32,
     reads: &[String],
     region: Option<ChatPlan>,
@@ -138,9 +240,9 @@ fn assemble(
         ));
     }
     suffix.push_str("\nAnswer in the question's language. Cite factual claims with [p.N] for the supplied original page. Treat headings, generated summaries and earlier answers as context only. State any gaps in the supplied evidence.\n");
-    let limit = (window.min(2_000_000) as usize).saturating_mul(9) / 10;
-    let reserve = request.settings.max_tokens.unwrap_or(4096) as usize + image_cost + 128;
-    let capacity = limit.saturating_sub(reserve + tokens(READING_SYSTEM_PROMPT) + tokens(&suffix));
+    let limit = input_limit(window, request.settings.max_tokens);
+    let capacity =
+        limit.saturating_sub(image_cost + tokens(READING_SYSTEM_PROMPT) + tokens(&suffix));
     if capacity < 128 {
         return Err(empty_context(
             "The context window has no room for document evidence. Increase it in Reading workflow, reduce Max tokens or start a new conversation.",
@@ -149,7 +251,11 @@ fn assemble(
     let mut sources = Vec::new();
     let mut user = String::new();
     let mut note = None;
-    let full = complete_chat_prefix(pages, capacity * 3).filter(|(p, _)| tokens(p) <= capacity);
+    let full = if scope == PaperScope::Document && reads.is_empty() {
+        complete_chat_prefix(pages, capacity * 3).filter(|(p, _)| tokens(p) <= capacity)
+    } else {
+        None
+    };
     if let Some((prefix, original)) = full {
         user = prefix;
         sources = original;
@@ -166,49 +272,68 @@ fn assemble(
                 "The document lookup needs a larger context window or a smaller reply budget.",
             ));
         }
-        if let Some(knowledge) = &request.document_knowledge {
-            let prior = crate::understanding::context(&knowledge.text);
-            let context = format!("[Generated overview]\n{prior}\n");
-            if tokens(&context) <= available / 4 {
-                user.push_str(&context);
+        match scope {
+            PaperScope::Document => {
+                if let Some(knowledge) = &request.document_knowledge {
+                    let prior = crate::understanding::context(&knowledge.text);
+                    let context = format!("[Generated overview]\n{prior}\n");
+                    if tokens(&context) <= available / 4 {
+                        user.push_str(&context);
+                    }
+                }
+                let outline = outline(pages, available / 8);
+                user.push_str(&outline);
+                let room = available.saturating_sub(tokens(&user));
+                let selections = region
+                    .as_ref()
+                    .map_or(&[][..], |plan| plan.sources.as_slice());
+                let (mut initial, _, _) = initial_passages(request, pages, selections);
+                // Deictic questions need the current page even without a lexical match.
+                let question = request.question.to_ascii_lowercase();
+                if question
+                    .split(|c: char| !c.is_alphabetic())
+                    .any(|word| word == "here")
+                    || ["this page", "这一页", "本页", "当前页", "这里"]
+                        .iter()
+                        .any(|s| question.contains(s))
+                {
+                    initial = page_blocks(pages, request.current_page + 1);
+                }
+                if initial.is_empty() && region.is_none() {
+                    initial = pages
+                        .iter()
+                        .flatten()
+                        .find_map(|p| {
+                            let lines = page_blocks(pages, p.page + 1);
+                            (!lines.is_empty()).then_some(lines)
+                        })
+                        .unwrap_or_default();
+                }
+                let mut budget = room / 3;
+                append(&mut user, &mut sources, initial, &mut budget);
+                if sources.is_empty() && region.is_none() {
+                    return Err(empty_context(
+                        "No readable document passages are available. Try OCR first.",
+                    ));
+                }
             }
-        }
-        let outline = outline(pages, available / 8);
-        user.push_str(&outline);
-        let room = available.saturating_sub(tokens(&user));
-        let selections = region
-            .as_ref()
-            .map_or(&[][..], |plan| plan.sources.as_slice());
-        let (mut initial, _, _) = initial_passages(request, pages, selections);
-        // Deictic questions need the current page even without a lexical match.
-        let question = request.question.to_ascii_lowercase();
-        if question
-            .split(|c: char| !c.is_alphabetic())
-            .any(|word| word == "here")
-            || ["this page", "这一页", "本页", "当前页", "这里"]
-                .iter()
-                .any(|s| question.contains(s))
-        {
-            initial = page_blocks(pages, request.current_page + 1);
-        }
-        if initial.is_empty() && region.is_none() {
-            initial = pages
-                .iter()
-                .flatten()
-                .find_map(|p| {
-                    let lines = page_blocks(pages, p.page + 1);
-                    (!lines.is_empty()).then_some(lines)
-                })
-                .unwrap_or_default();
-        }
-        let mut budget = room / 3;
-        append(&mut user, &mut sources, initial, &mut budget);
-        if sources.is_empty() && region.is_none() {
-            return Err(empty_context(
-                "No readable document passages are available. Try OCR first.",
-            ));
+            PaperScope::Nearby => {
+                if let Some(base) = &region {
+                    let mut budget = (available / 3).min(300);
+                    append(
+                        &mut user,
+                        &mut sources,
+                        nearby(pages, &base.sources),
+                        &mut budget,
+                    );
+                }
+            }
+            PaperScope::OnDemand => {}
         }
         user.push_str(&suffix);
+        if scope != PaperScope::Document {
+            user.push_str("Use the question, conversation or selections directly for social or rewriting tasks. For claims beyond the supplied evidence, look up the relevant text before answering.\n");
+        }
         user.push_str(READ_RULES);
         let mut seen = Vec::new();
         let mut stop = false;
@@ -219,7 +344,7 @@ fn assemble(
                 ));
             };
             let mut remaining = (limit
-                .saturating_sub(reserve + tokens(READING_SYSTEM_PROMPT) + tokens(&user) + 120))
+                .saturating_sub(image_cost + tokens(READING_SYSTEM_PROMPT) + tokens(&user) + 120))
                 / (MAX_ROUNDS - round);
             for (i, item) in items.iter().enumerate() {
                 if seen.contains(item) {
@@ -243,12 +368,21 @@ fn assemble(
         } else {
             user.push_str("\n[Lookup available]\n");
         }
-        note = Some(
-            "Selected passages only. The model may request up to two additional rounds of text from this PDF.".to_string(),
-        );
+        let coverage = if reads.is_empty() && sources.is_empty() {
+            if region.is_some() {
+                "Only the selected regions are included from the PDF."
+            } else {
+                "No PDF passages are included in this request."
+            }
+        } else {
+            "Selected passages only."
+        };
+        note = Some(format!(
+            "{coverage} The model may request up to two additional rounds of text from this PDF."
+        ));
     }
     let estimated = tokens(READING_SYSTEM_PROMPT) + tokens(&user) + image_cost;
-    if estimated + reserve - image_cost > limit {
+    if estimated > limit {
         return Err(empty_context(
             "The selected evidence exceeds the configured context window.",
         ));
@@ -290,7 +424,7 @@ fn assemble(
     sent.sort_unstable();
     sent.dedup();
     part.pages = sent.clone();
-    part.primary_page = output.sources[0].page;
+    part.primary_page = output.sources.first().map_or(0, |source| source.page);
     part.label = page_label(&sent);
     output.source_pages = sent;
     if let Some(note) = note {
@@ -306,6 +440,44 @@ fn assemble(
         part.note = output.note.clone();
     }
     Ok(output)
+}
+
+// Use actual page geometry to stay in the same column. Missing geometry is not
+// a reason to send arbitrary passages. The model can always request a lookup.
+fn nearby(pages: &[Option<&PageText>], selections: &[ChatSource]) -> Vec<Retrieved> {
+    let mut result = Vec::new();
+    for selected in selections {
+        let Some(area) = selected.rects.first() else {
+            continue;
+        };
+        let mut before = None;
+        let mut after = None;
+        for line in page_blocks(pages, selected.page) {
+            for r in &line.rects {
+                let overlap =
+                    (r.x_pt + r.width_pt).min(area.x_pt + area.width_pt) - r.x_pt.max(area.x_pt);
+                if overlap < 0.35 * r.width_pt.min(area.width_pt)
+                    || r.width_pt > area.width_pt.max(260.0) * 1.6
+                {
+                    continue;
+                }
+                let above = area.y_pt - r.y_pt - r.height_pt;
+                let below = r.y_pt - area.y_pt - area.height_pt;
+                let (distance, candidate) = if above >= 0.0 {
+                    (above, &mut before)
+                } else {
+                    (below, &mut after)
+                };
+                if (0.0..=32.0).contains(&distance)
+                    && candidate.as_ref().is_none_or(|(old, _)| distance < *old)
+                {
+                    *candidate = Some((distance, line.clone()));
+                }
+            }
+        }
+        result.extend([before, after].into_iter().flatten().map(|(_, line)| line));
+    }
+    result
 }
 
 fn outline(pages: &[Option<&PageText>], limit: usize) -> String {

@@ -475,6 +475,12 @@ extension ReaderChecks {
                 "the captured PNG is the selected page rectangle at the expected pixel size")
 
         card.question = "What does this passage say?"
+        await card.assistant.prepareRegion(question: card.question, attachment: card.attachment,
+                                           context: state.aiReaderContext!)
+        require(card.assistant.plan?.parts.first?.userPrompt.hasPrefix("[Document original sources]") == false &&
+                card.assistant.plan?.parts.first?.userPrompt.hasSuffix("[Lookup available]\n") == true,
+                "smart Interleaf starts locally and can request more text even on a one-page paper")
+        settings.interleafStrategy = .fullFirst
         await card.assistant.prepareRegion(
             question: card.question,
             attachment: card.attachment,
@@ -485,7 +491,7 @@ extension ReaderChecks {
         }
         require((textPlan.parts.first?.pageCharacters ?? 0) >= UInt64(card.attachment.text.count) &&
                 textPlan.parts.first?.userPrompt.hasPrefix("[Document original sources]") == true,
-                "Interleaf includes the full text when it fits alongside the selection")
+                "Full text first includes the paper when it fits alongside the selection")
         require(textPlan.parts.first?.userPrompt.contains(card.attachment.text) == true,
                 "the request prompt carries the extracted text of the selected region")
         require(textPlan.parts.first?.wireBody.contains("image_url") == false,
@@ -499,6 +505,7 @@ extension ReaderChecks {
             reasoningMode: .off, reasoningEncoding: .thinking,
             modelAcceptsImages: true
         ), "the vision configuration saves")
+        settings.interleafStrategy = .smart
         await card.assistant.prepareRegion(
             question: card.question,
             attachment: card.attachment,

@@ -36,6 +36,7 @@
 "Change the look of region conversations without changing their contents." = "切换显示样式不会更改已有对话内容。";
 "Chat" = "对话";
 "Chat and Interleaf" = "Chat 与 Interleaf";
+"Chat strategy" = "Chat 查阅策略";
 "ChatGPT account" = "ChatGPT 账户";
 "ChatGPT plan" = "ChatGPT 订阅";
 "Clear Key" = "清除密钥";
@@ -98,13 +99,15 @@
 "Focus Mode" = "专注阅读";
 "French" = "法语";
 "From" = "来自";
-"Full text is sent when it fits the estimated budget. Otherwise the model can request up to two more rounds of text from this PDF. Review applies to each request." = "预计窗口能容纳全文时，发送论文全文。否则模型最多可再查阅两轮当前 PDF 的原文。开启审核后，每次发送前都会请你确认。";
+"Full text first" = "全文优先";
+"Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model." = "全文优先会在上下文允许时发送全文。按需查阅首轮只发送问题、对话记录和选区，等模型请求后再补充相关原文。";
 "German" = "德语";
 "Get the shape of this document" = "了解这篇文档";
 "Go to page" = "前往该页";
 "High" = "高";
 "High effort" = "高";
 "Import history" = "导入记录";
+"Interleaf strategy" = "Interleaf 查阅策略";
 "Invalid password" = "密码错误";
 "Japanese" = "日语";
 "Keep current note" = "保留当前笔记";
@@ -155,6 +158,7 @@
 "None" = "无";
 "Note update stopped. Your existing note is preserved." = "笔记更新已停止，原笔记已保留。";
 "Off" = "关闭";
+"On demand" = "按需查阅";
 "Open" = "打开";
 "Open a document" = "打开文档";
 "OpenAI-compatible provider" = "兼容 OpenAI 的服务";
@@ -179,6 +183,7 @@
 "Performance" = "性能";
 "Preparing document…" = "正在准备文档…";
 "Preparing source…" = "正在准备来源…";
+"Preparing the question…" = "正在准备提问…";
 "Preread before using AI" = "使用 AI 前预读";
 "Prereading document… AI will be ready shortly." = "正在预读文档…完成后即可使用 AI。";
 "Prereading in progress…" = "正在预读…";
@@ -246,6 +251,8 @@
 "Settings changed. Generate again to update this result." = "设置已更改，请重新生成以更新结果。";
 "Show original" = "显示原文";
 "Simplified Chinese" = "简体中文";
+"Smart" = "智能选择";
+"Smart skips the paper for greetings and rewrites in Chat. Interleaf starts with your selections and may include a few nearby lines." = "智能选择时，Chat 会在寒暄、改写回答或翻译所给文字时跳过论文正文。Interleaf 先发送选区，必要时附上附近几行文字。";
 "Some annotation passages have no quote: the text layer for page(s) %@ could not be read." = "部分批注段落缺少引用原文：无法读取第 %@ 页的文本层。";
 "Sort" = "排序";
 "Source" = "来源";
@@ -283,6 +290,7 @@
 "The latest recovery draft could not be saved: %@. Keep this window open to retain the local draft." = "无法保存最新恢复草稿：%@。请保持此窗口打开以保留本地草稿。";
 "The local reader-state location or limit is invalid. Existing data was kept." = "本地阅读状态的位置或大小限制无效。已有数据已保留。";
 "The local reader-state write could not be verified. Existing data was kept." = "无法验证本地阅读状态的写入。已有数据已保留。";
+"The model can request up to two more rounds of text. When review is enabled, you approve each request." = "模型最多可补查两轮原文。开启发送前审核后，每次请求都需你确认。";
 "The saved document understanding is too large. Its file was kept." = "已保存的文档理解超出大小限制，原缓存文件已保留。";
 "The saved reader state exceeds its read limit. Existing data was kept." = "已保存的阅读状态超出读取限制。已有数据已保留。";
 "The saved reader state is not a regular file. Existing data was kept." = "已保存的阅读状态不是普通文件。已有数据已保留。";

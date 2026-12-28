@@ -73,6 +73,18 @@ extension ReaderChecks {
         let knowledge = state.documentKnowledge; knowledge.settings = settings
         let context = state.aiReaderContext!
         let wrapped = DocumentKnowledgeService(base: service, knowledge: knowledge, context: context, sourceURL: source, cacheDocumentURL: source)
+        let lightweight = AIAssistantModel(settings: settings)
+        lightweight.attach(service: wrapped, context: context)
+        lightweight.chatQuestion = "谢谢"
+        await lightweight.prepareDocumentChat(context: context)
+        require(lightweight.phase == .preview && lightweight.plan?.sourcePages.isEmpty == true &&
+                knowledge.phase == .idle && service.sent.isEmpty, "a greeting never starts hidden prereading")
+        settings.chatStrategy = .onDemand
+        lightweight.chatQuestion = "Summarize the paper."
+        await lightweight.prepareDocumentChat(context: context)
+        require(lightweight.phase == .preview && lightweight.plan?.sourcePages.isEmpty == true &&
+                knowledge.phase == .idle && service.sent.isEmpty, "on-demand questions bypass prereading")
+        settings.chatStrategy = .smart
         let reading = AIReadingModel(settings: settings, audit: AIAuditTrail.shared)
         reading.serviceOverride = wrapped
         await reading.bind(state)

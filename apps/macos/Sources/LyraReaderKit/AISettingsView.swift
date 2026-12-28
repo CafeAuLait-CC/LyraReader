@@ -275,6 +275,18 @@ public struct AISettingsView: View {
 struct AIWorkflowSettings: View {
     @ObservedObject var store: AISettingsStore
 
+    private func strategyPicker(_ title: String, _ strategy: Binding<AIPaperStrategy>) -> some View {
+        HStack {
+            Text(aiReadingLabel(title))
+            Spacer()
+            Picker(aiReadingLabel(title), selection: strategy) {
+                ForEach(AIPaperStrategy.allCases, id: \.self) { option in
+                    Text(aiReadingLabel(option.label)).tag(option)
+                }
+            }.labelsHidden().pickerStyle(.menu).frame(width: 160)
+        }
+    }
+
     var body: some View {
         SettingsPage {
             SettingsGroup("Request review") {
@@ -293,6 +305,10 @@ struct AIWorkflowSettings: View {
             }
             SettingsRule()
             SettingsGroup("Chat and Interleaf") {
+                strategyPicker("Chat strategy", $store.chatStrategy)
+                strategyPicker("Interleaf strategy", $store.interleafStrategy)
+                SettingsHint("Smart skips the paper for greetings and rewrites in Chat. Interleaf starts with your selections and may include a few nearby lines.")
+                SettingsHint("Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model.")
                 HStack {
                     Text(aiReadingLabel("Model context window"))
                     Spacer()
@@ -303,7 +319,7 @@ struct AIWorkflowSettings: View {
                         }
                     }.labelsHidden().frame(width: 160)
                 }
-                SettingsHint("Full text is sent when it fits the estimated budget. Otherwise the model can request up to two more rounds of text from this PDF. Review applies to each request.")
+                SettingsHint("The model can request up to two more rounds of text. When review is enabled, you approve each request.")
                 Text(aiReadingLabel("Current window") + " · \(store.paperWindow) tokens")
                     .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
             }

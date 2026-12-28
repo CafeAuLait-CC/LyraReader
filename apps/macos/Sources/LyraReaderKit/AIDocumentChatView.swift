@@ -77,7 +77,7 @@ public struct AIDocumentChatView: View {
                     if model.phase == .preparing, model.pendingChatQuestion != nil {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text("Finding relevant passages in the whole document…")
+                            Text(aiReadingLabel("Preparing the question…"))
                                 .font(.caption2)
                                 .foregroundStyle(LyraReaderTheme.textSecondary)
                         }

@@ -311,8 +311,12 @@ public final class AIAssistantModel: ObservableObject {
 
         do {
             let source: AiPlanRecord
-            if let reading { source = try await service.prepareReading(request, options: reading) }
-            else { source = try await service.prepare(request) }
+            if var reading {
+                if reading.kind == "summary" && (documentKnowledge || context.selection == nil) {
+                    reading.window = settings.paperWindow
+                }
+                source = try await service.prepareReading(request, options: reading)
+            } else { source = try await service.prepare(request) }
             let plan = try AIPlanWire.render(source, connection: preparedConnection,
                                              chatGPTEffort: providerSettings.chatGPTEffort)
             guard documentKey == context.documentKey, taskPreparationID == preparationID else { return }
@@ -392,7 +396,7 @@ public final class AIAssistantModel: ObservableObject {
         errorMessage = nil
         retryingChatTurnID = nil
         pendingChatQuestion = question
-        statusNote = "Finding relevant passages in the whole document. Nothing has been sent."
+        statusNote = aiReadingLabel("Preparing the question…")
 
         let request = AIMakePlanRequest(
             action: .documentChat,
@@ -401,7 +405,8 @@ public final class AIAssistantModel: ObservableObject {
             question: question,
             language: nil,
             history: chatHistoryForRequest(),
-            paper: AiPaperOptions(window: settings.paperWindow, reads: [], extraRegions: []),
+            paper: AiPaperOptions(scope: settings.chatStrategy.scope(for: question, region: false),
+                                  window: settings.paperWindow, reads: [], extraRegions: []),
             settings: providerSettings
         )
         do {
@@ -562,8 +567,8 @@ public final class AIAssistantModel: ObservableObject {
             region: selection,
             sendRegionImage: providerSettings.vision,
             includeDocumentContext: expand,
-            paper: expand ? AiPaperOptions(window: settings.paperWindow, reads: [],
-                extraRegions: additional.map(\.paperSource)) : nil,
+            paper: expand ? AiPaperOptions(scope: settings.interleafStrategy.scope(for: question, region: true),
+                window: settings.paperWindow, reads: [], extraRegions: additional.map(\.paperSource)) : nil,
             settings: providerSettings
         )
         do {

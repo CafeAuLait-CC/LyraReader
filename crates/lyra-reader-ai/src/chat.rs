@@ -12,7 +12,7 @@
 //! body for the selected transport, and the preview and the send share that same string.
 
 mod paper;
-pub use paper::{build_paper_chat_plan, build_paper_region_plan};
+pub use paper::{PaperScope, build_paper_chat_plan, build_paper_region_plan};
 
 use std::collections::HashSet;
 use std::net::Ipv4Addr;
@@ -1200,6 +1200,28 @@ pub fn build_reading_task_with_selection(
     detail: &str,
     fragments: Vec<SelectionRange>,
 ) -> Result<ChatPlan, AiError> {
+    reading_task(request, kind, detail, fragments, None)
+}
+
+/// Whole-document prereading and Summary can use the same model-aware budget.
+/// Do not use a selection or a previous generated digest as input to a preread.
+pub fn build_windowed_summary(
+    mut request: PlanRequest,
+    detail: &str,
+    window: u32,
+) -> Result<ChatPlan, AiError> {
+    request.selection = None;
+    request.document_knowledge = None;
+    reading_task(request, "summary", detail, Vec::new(), Some(window))
+}
+
+fn reading_task(
+    request: PlanRequest,
+    kind: &str,
+    detail: &str,
+    fragments: Vec<SelectionRange>,
+    summary_window: Option<u32>,
+) -> Result<ChatPlan, AiError> {
     if request.page_count == 0 || request.current_page >= request.page_count {
         return Err(empty_context(
             "The reading task has no valid document page.",
@@ -1309,69 +1331,75 @@ pub fn build_reading_task_with_selection(
             "This document exceeds the supported reading-task size.",
         ));
     }
-    let limit = if kind == "translation" {
-        let budget = request.settings.max_tokens.unwrap_or(4096);
-        if budget < 128 {
-            return Err(empty_context(
-                "Translation needs an output budget of at least 128 tokens. Increase it in AI settings.",
-            ));
-        }
-        usize::try_from(budget)
-            .map_err(|_| empty_context("Invalid output budget."))?
-            .min(16_000)
-    } else if kind == "summary" {
-        crate::understanding::ANALYSIS_PART_CHARS
+    let terminology_context = sources.first().map(|(_, text)| grapheme_prefix(text, 1200));
+    let chunks = if let Some(window) = summary_window {
+        paper::summary_chunks(sources, window, request.settings.max_tokens, &instructions)?
     } else {
-        MAX_COMPLETE_SUMMARY_CHARS
-    };
-    let mut chunks: Vec<Vec<(u32, String)>> = Vec::new();
-    let mut current = Vec::new();
-    let mut count = 0;
-    for (page, text) in &sources {
-        let mut rest = text.as_str();
-        while !rest.is_empty() {
-            let boundary = rest
-                .char_indices()
-                .nth(limit)
-                .map(|(i, _)| i)
-                .unwrap_or(rest.len());
-            let boundary = if boundary < rest.len() {
-                rest[..boundary]
-                    .rfind(char::is_whitespace)
-                    .filter(|i| *i > boundary / 2)
-                    .unwrap_or(boundary)
-            } else {
-                boundary
-            };
-            let boundary = if boundary == rest.len() {
-                boundary
-            } else {
-                rest.grapheme_indices(true)
-                    .map(|(index, _)| index)
-                    .take_while(|index| *index <= boundary)
-                    .last()
-                    .filter(|index| *index > 0)
-                    .unwrap_or(0)
-            };
-            if boundary == 0 {
+        let limit = if kind == "translation" {
+            let budget = request.settings.max_tokens.unwrap_or(4096);
+            if budget < 128 {
                 return Err(empty_context(
-                    "A source symbol exceeds the translation capacity. Increase the output budget.",
+                    "Translation needs an output budget of at least 128 tokens. Increase it in AI settings.",
                 ));
             }
-            let (piece, next) = rest.split_at(boundary);
-            let length = piece.chars().count();
-            if count + length > limit && !current.is_empty() {
-                chunks.push(std::mem::take(&mut current));
-                count = 0;
+            usize::try_from(budget)
+                .map_err(|_| empty_context("Invalid output budget."))?
+                .min(16_000)
+        } else if kind == "summary" {
+            crate::understanding::ANALYSIS_PART_CHARS
+        } else {
+            MAX_COMPLETE_SUMMARY_CHARS
+        };
+        let mut chunks: Vec<Vec<(u32, String)>> = Vec::new();
+        let mut current = Vec::new();
+        let mut count = 0;
+        for (page, text) in &sources {
+            let mut rest = text.as_str();
+            while !rest.is_empty() {
+                let boundary = rest
+                    .char_indices()
+                    .nth(limit)
+                    .map(|(i, _)| i)
+                    .unwrap_or(rest.len());
+                let boundary = if boundary < rest.len() {
+                    rest[..boundary]
+                        .rfind(char::is_whitespace)
+                        .filter(|i| *i > boundary / 2)
+                        .unwrap_or(boundary)
+                } else {
+                    boundary
+                };
+                let boundary = if boundary == rest.len() {
+                    boundary
+                } else {
+                    rest.grapheme_indices(true)
+                        .map(|(index, _)| index)
+                        .take_while(|index| *index <= boundary)
+                        .last()
+                        .filter(|index| *index > 0)
+                        .unwrap_or(0)
+                };
+                if boundary == 0 {
+                    return Err(empty_context(
+                        "A source symbol exceeds the translation capacity. Increase the output budget.",
+                    ));
+                }
+                let (piece, next) = rest.split_at(boundary);
+                let length = piece.chars().count();
+                if count + length > limit && !current.is_empty() {
+                    chunks.push(std::mem::take(&mut current));
+                    count = 0;
+                }
+                current.push((*page, piece.to_string()));
+                count += length;
+                rest = next;
             }
-            current.push((*page, piece.to_string()));
-            count += length;
-            rest = next;
         }
-    }
-    if !current.is_empty() {
-        chunks.push(current);
-    }
+        if !current.is_empty() {
+            chunks.push(current);
+        }
+        chunks
+    };
     let total = u32::try_from(chunks.len())
         .map_err(|_| empty_context("The reading task has too many sections."))?;
     let system = if kind == "translation" {
@@ -1383,7 +1411,6 @@ pub fn build_reading_task_with_selection(
     };
     let mut output: Option<ChatPlan> = None;
     let mut source_map = Vec::new();
-    let terminology_context = sources.first().map(|(_, text)| grapheme_prefix(text, 1200));
     let mut previous_context: Option<String> = None;
     for (index, chunk) in chunks.into_iter().enumerate() {
         let pages: Vec<_> = chunk
@@ -3321,7 +3348,7 @@ pub fn build_document_chat_plan(request: DocumentChatRequest) -> Result<ChatPlan
 
 fn build_chat(
     request: DocumentChatRequest,
-    paper: Option<(u32, &[String])>,
+    paper: Option<(PaperScope, u32, &[String])>,
 ) -> Result<ChatPlan, AiError> {
     if request.page_count == 0 {
         return Err(empty_context("This document has no pages."));
@@ -3350,8 +3377,8 @@ fn build_chat(
             *slot = Some(page);
         }
     }
-    if let Some((window, reads)) = paper {
-        return paper::plan(&request, &pages, window, reads);
+    if let Some((scope, window, reads)) = paper {
+        return paper::plan(&request, &pages, scope, window, reads);
     }
     let full = request
         .document_knowledge
@@ -5852,10 +5879,11 @@ mod tests {
         let mut input = chat_request(vec![]);
         input.pages[0].text = "An independent, complete document. ".repeat(500);
         input.settings.max_tokens = Some(512);
-        let first = build_paper_chat_plan(input.clone(), 32768, &[]).unwrap();
+        let first = build_paper_chat_plan(input.clone(), PaperScope::Document, 32768, &[]).unwrap();
         input.question = "Which appendix describes typography?".into();
         input.current_page = 4;
-        let second = build_paper_chat_plan(input.clone(), 32768, &[]).unwrap();
+        let second =
+            build_paper_chat_plan(input.clone(), PaperScope::Document, 32768, &[]).unwrap();
         assert_eq!(first.source_pages, (1..=8).collect::<Vec<_>>());
         let prefix = |plan: &ChatPlan| {
             plan.parts[0]
@@ -5868,7 +5896,7 @@ mod tests {
         assert!(prefix(&first).len() > 12000);
         assert_eq!(prefix(&first), prefix(&second));
         assert_eq!(first.parts[0].system_prompt, READING_SYSTEM_PROMPT);
-        let small = build_paper_chat_plan(input, 4096, &[]).unwrap();
+        let small = build_paper_chat_plan(input, PaperScope::Document, 4096, &[]).unwrap();
         assert!(small.parts[0].user_prompt.ends_with("[Lookup available]\n"));
         assert!(small.estimated_tokens() + 512 < 4096);
     }
@@ -5884,16 +5912,27 @@ mod tests {
         let one = r#"LYRA_READ [{"section":"3"},{"table":2}]"#.to_string();
         let named = build_paper_chat_plan(
             input.clone(),
+            PaperScope::Document,
             16384,
             &[r#"LYRA_READ [{"section":"Measurements"}]"#.into()],
         )
         .unwrap();
         assert!(named.parts[0].user_prompt.contains("gauge was calibrated"));
         let two = r#"LYRA_READ [{"equation":2},{"page":8},{"search":"typography"}]"#.to_string();
-        let first =
-            build_paper_chat_plan(input.clone(), 16384, std::slice::from_ref(&one)).unwrap();
-        let next =
-            build_paper_chat_plan(input.clone(), 16384, &[one.clone(), two.clone()]).unwrap();
+        let first = build_paper_chat_plan(
+            input.clone(),
+            PaperScope::Document,
+            16384,
+            std::slice::from_ref(&one),
+        )
+        .unwrap();
+        let next = build_paper_chat_plan(
+            input.clone(),
+            PaperScope::Document,
+            16384,
+            &[one.clone(), two.clone()],
+        )
+        .unwrap();
         let text = &next.parts[0].user_prompt;
         assert!(
             text.starts_with(
@@ -5913,14 +5952,30 @@ mod tests {
         }
         assert!([3, 5, 7, 8].iter().all(|p| next.source_pages.contains(p)));
         assert!(!text.ends_with("[Lookup available]\n"));
-        assert!(build_paper_chat_plan(input.clone(), 16384, &[one, two.clone(), two]).is_err());
+        assert!(
+            build_paper_chat_plan(
+                input.clone(),
+                PaperScope::Document,
+                16384,
+                &[one, two.clone(), two]
+            )
+            .is_err()
+        );
         for bad in [
             r#"LYRA_READ [{"url":"file:///a"}]"#,
             r#"LYRA_READ [{"page":0}]"#,
             "LYRA_READ []",
             "Just an answer",
         ] {
-            assert!(build_paper_chat_plan(input.clone(), 16384, &[bad.to_owned()]).is_err());
+            assert!(
+                build_paper_chat_plan(
+                    input.clone(),
+                    PaperScope::Document,
+                    16384,
+                    &[bad.to_owned()]
+                )
+                .is_err()
+            );
         }
     }
 
@@ -5929,7 +5984,9 @@ mod tests {
         let mut region = region_request("Selected text", Some(png(100, 120)), true);
         region.settings.max_tokens = Some(512);
         region.document_pages = chat_document().into_iter().take(3).collect();
-        let full = build_paper_region_plan(region.clone(), vec![], 16384, &[]).unwrap();
+        let full =
+            build_paper_region_plan(region.clone(), vec![], PaperScope::Document, 16384, &[])
+                .unwrap();
         assert!(
             full.parts[0]
                 .user_prompt
@@ -5940,6 +5997,7 @@ mod tests {
         let expanded = build_paper_region_plan(
             region.clone(),
             vec![],
+            PaperScope::Document,
             8192,
             &[r#"LYRA_READ [{"page":3}]"#.into()],
         )
@@ -5947,6 +6005,81 @@ mod tests {
         assert_eq!(expanded.parts[0].image, region.image);
         assert!(expanded.source_pages.contains(&3));
         assert!(expanded.parts[0].user_prompt.contains("Selected text"));
+    }
+
+    #[test]
+    fn on_demand_chat_has_no_sources_until_an_explicit_read_even_for_tiny_papers() {
+        let mut input = chat_request(vec![]);
+        input.document_knowledge = Some(DocumentKnowledgeInput {
+            text: "PRIVATE DIGEST".into(),
+            pages: vec![1],
+        });
+        let first = build_paper_chat_plan(input.clone(), PaperScope::OnDemand, 32768, &[]).unwrap();
+        let part = &first.parts[0];
+        assert_eq!(part.primary_page, 0);
+        assert!(first.source_pages.is_empty() && first.sources.is_empty() && part.pages.is_empty());
+        assert_eq!(part.page_characters, 0);
+        assert!(!part.user_prompt.contains("PRIVATE DIGEST"));
+        assert!(!part.user_prompt.contains("administrative scheduling"));
+        assert!(!part.user_prompt.contains("PDF outline"));
+        assert!(part.user_prompt.ends_with("[Lookup available]\n"));
+        let next = build_paper_chat_plan(
+            input,
+            PaperScope::OnDemand,
+            32768,
+            &[r#"LYRA_READ [{"page":3}]"#.into()],
+        )
+        .unwrap();
+        assert_eq!(next.source_pages, [3]);
+        assert!(
+            next.parts[0]
+                .user_prompt
+                .contains("administrative scheduling")
+        );
+        assert!(!next.parts[0].user_prompt.contains("introductio"));
+        assert!(!next.parts[0].user_prompt.contains("PRIVATE DIGEST"));
+    }
+
+    #[test]
+    fn nearby_region_stays_local_and_on_demand_never_includes_neighbors() {
+        let mut region = region_request("Selected line", None, false);
+        region.rect.height_pt = 11.0;
+        region.document_pages = chat_document().into_iter().take(3).collect();
+        region.document_pages[1] = page_with_geometry(
+            1,
+            &[
+                "Distant text",
+                "Prior line",
+                "Selected line",
+                "Following line",
+            ],
+        );
+        let smart = build_paper_region_plan(region.clone(), vec![], PaperScope::Nearby, 32768, &[])
+            .unwrap();
+        let text = &smart.parts[0].user_prompt;
+        assert!(text.contains("Prior line") && text.contains("Following line"));
+        assert!(!text.contains("Distant text") && !text.contains("administrative scheduling"));
+        assert_eq!(smart.source_pages, [2]);
+        let minimal =
+            build_paper_region_plan(region.clone(), vec![], PaperScope::OnDemand, 32768, &[])
+                .unwrap();
+        assert!(minimal.parts[0].user_prompt.contains("Selected line"));
+        assert!(!minimal.parts[0].user_prompt.contains("Prior line"));
+        let expanded = build_paper_region_plan(
+            region,
+            vec![],
+            PaperScope::Nearby,
+            32768,
+            &[r#"LYRA_READ [{"page":3}]"#.into()],
+        )
+        .unwrap();
+        assert_eq!(expanded.source_pages, [2, 3]);
+        assert!(
+            expanded.parts[0]
+                .user_prompt
+                .contains("administrative scheduling")
+        );
+        assert!(!expanded.parts[0].user_prompt.contains("broad background"));
     }
 
     #[test]

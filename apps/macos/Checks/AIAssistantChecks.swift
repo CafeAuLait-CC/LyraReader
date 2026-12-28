@@ -180,6 +180,15 @@ extension ReaderChecks {
         let fixture = makeSettings(key: nil)
         defer { fixture.cleanup() }
         let store = fixture.store
+        require(store.chatStrategy == .smart && store.interleafStrategy == .smart,
+                "Chat and Interleaf start with independent smart reading policies")
+        store.chatStrategy = .onDemand
+        store.interleafStrategy = .fullFirst
+        let reload = AISettingsStore(defaults: fixture.defaults, keyStore: fixture.keyStore)
+        require(reload.chatStrategy == .onDemand && reload.interleafStrategy == .fullFirst,
+                "the two strategies persist independently")
+        store.chatStrategy = .smart
+        store.interleafStrategy = .smart
         let key = "sk-check-not-real-\(UUID().uuidString)"
 
         require(!store.hasKey, "an unconfigured store reports no key")
@@ -1547,6 +1556,48 @@ extension ReaderChecks {
         require(roomy.plan?.sourcePages == Array(1...8).map(UInt32.init) &&
                 roomy.plan?.parts[0].userPrompt.hasPrefix("[Document original sources]") == true,
                 "the same paper goes in full when the window permits, without a preread")
+        for task in ["谢谢！", "Hi", "把刚才的回答翻成英文", "Please rephrase your answer", "翻译这句话"] {
+            roomy.chatQuestion = task
+            await roomy.prepareDocumentChat(context: context)
+            require(roomy.plan?.sourcePages.isEmpty == true && roomy.plan?.parts.first?.pageCharacters == 0 &&
+                    roomy.plan?.parts.first?.wireBody.contains("[Document original sources]") == false,
+                    "a greeting or conversational transform skips the paper")
+        }
+        for question in ["为什么？", "Translate section 3", "文章自己提出的 limitation 有哪些？"] {
+            roomy.chatQuestion = question
+            await roomy.prepareDocumentChat(context: context)
+            require(roomy.plan?.parts.first?.userPrompt.hasPrefix("[Document original sources]") == true,
+                    "a short document follow-up preserves the prefix")
+        }
+        await region.prepareRegion(question: "翻译这句话", attachment: selection(1), context: context)
+        require(region.plan?.sourcePages == [2] && region.plan?.parts.first?.userPrompt.contains("Selected passage 1") == true &&
+                region.plan?.parts.first?.userPrompt.contains("[Retrieved context]") == false,
+                "smart region translation keeps just the requested selection")
+        fixture.store.interleafStrategy = .fullFirst
+        await region.prepareRegion(question: "翻译这句话", attachment: selection(1), context: context)
+        require(region.plan?.sourcePages.count == 8 && fixture.store.chatStrategy == .smart,
+                "Interleaf full text first applies independently of Chat")
+        fixture.store.chatStrategy = .onDemand
+        let lookup = ScriptedAIChatService(engine: engine, events: [.delta(#"LYRA_READ [{"page":7}]"#), .done])
+        lookup.additionalStreams = [[.delta("Library [p.7]."), .done]]
+        let lazy = AIAssistantModel(settings: fixture.store)
+        lazy.attach(service: lookup, context: context)
+        lazy.chatQuestion = question
+        await lazy.prepareDocumentChat(context: context)
+        require(lazy.plan?.sourcePages.isEmpty == true && lazy.plan?.parts.first?.userPrompt.contains("[PDF outline") == false,
+                "on demand waits for a lookup even for a paper that fits")
+        fixture.store.chatStrategy = .fullFirst
+        lazy.send()
+        try await eventually("on-demand lookup completes without widening after a settings change", { lazy.phase == .finished })
+        require(lookup.startCount == 2 && lazy.plan?.sourcePages == [7],
+                "only the explicitly requested page was supplied")
+        roomy.chatQuestion = "谢谢"
+        await roomy.prepareDocumentChat(context: context)
+        require(roomy.plan?.sourcePages.count == 8, "full text first remains explicit for short Chat turns")
+        fixture.store.interleafStrategy = .onDemand
+        await region.prepareRegion(question: question, attachment: selection(1), additional: [selection(3)], context: context)
+        require(region.plan?.sourcePages == [2,4] && region.plan?.parts.first?.userPrompt.contains("[Retrieved context]") == false,
+                "on-demand Interleaf sends only the explicit regions")
         fixture.store.contextOverride = 0
         print("AI-DOCCHAT pages=\(sentPages.sorted()) document_chars=\(preview.parts[0].pageCharacters) request_chars=\(preview.parts[0].requestCharacters) chips=\(links.chips.map(\.page))")
     }

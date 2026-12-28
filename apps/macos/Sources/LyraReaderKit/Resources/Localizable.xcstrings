@@ -66,22 +66,6 @@
         }
       }
     },
-    "Full text is sent when it fits the estimated budget. Otherwise the model can request up to two more rounds of text from this PDF. Review applies to each request.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Full text is sent when it fits the estimated budget. Otherwise the model can request up to two more rounds of text from this PDF. Review applies to each request."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预计窗口能容纳全文时，发送论文全文。否则模型最多可再查阅两轮当前 PDF 的原文。开启审核后，每次发送前都会请你确认。"
-          }
-        }
-      }
-    },
     "Reading more of this PDF…": {
       "localizations": {
         "en": {
@@ -5134,6 +5118,150 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法进一步压缩"
+          }
+        }
+      }
+    },
+    "Chat strategy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat strategy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat 查阅策略"
+          }
+        }
+      }
+    },
+    "Interleaf strategy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interleaf strategy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interleaf 查阅策略"
+          }
+        }
+      }
+    },
+    "Smart": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smart"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能选择"
+          }
+        }
+      }
+    },
+    "Full text first": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full text first"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全文优先"
+          }
+        }
+      }
+    },
+    "On demand": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On demand"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按需查阅"
+          }
+        }
+      }
+    },
+    "Preparing the question…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing the question…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在准备提问…"
+          }
+        }
+      }
+    },
+    "Smart skips the paper for greetings and rewrites in Chat. Interleaf starts with your selections and may include a few nearby lines.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smart skips the paper for greetings and rewrites in Chat. Interleaf starts with your selections and may include a few nearby lines."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能选择时，Chat 会在寒暄、改写回答或翻译所给文字时跳过论文正文。Interleaf 先发送选区，必要时附上附近几行文字。"
+          }
+        }
+      }
+    },
+    "Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全文优先会在上下文允许时发送全文。按需查阅首轮只发送问题、对话记录和选区，等模型请求后再补充相关原文。"
+          }
+        }
+      }
+    },
+    "The model can request up to two more rounds of text. When review is enabled, you approve each request.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model can request up to two more rounds of text. When review is enabled, you approve each request."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型最多可补查两轮原文。开启发送前审核后，每次请求都需你确认。"
           }
         }
       }
