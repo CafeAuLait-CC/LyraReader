@@ -180,7 +180,8 @@ fn usable(character: &CharBox) -> bool {
         .all(|v| v.is_finite())
 }
 
-pub(crate) fn selection_exclusions(chars: &[CharBox]) -> Vec<u32> {
+/// Indices of repeated margin counters in a page of view-space (Y down) glyphs.
+pub fn selection_exclusions(chars: &[CharBox]) -> Vec<u32> {
     let mut letters: Vec<_> = chars
         .iter()
         .filter(|c| usable(c) && char::from_u32(c.unicode).is_some_and(char::is_alphabetic))

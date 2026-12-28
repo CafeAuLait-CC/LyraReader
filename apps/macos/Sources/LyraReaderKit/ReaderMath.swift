@@ -32,7 +32,7 @@ public enum ReaderMathError: Error, Equatable, LocalizedError {
 /// **Covered:** letters, digits, Greek letters, common binary operators and relations, explicit
 /// spacing, superscripts and subscripts, `\frac`, `\sqrt` (including an index), `\sum`, `\prod`,
 /// `\int` and `\oint` with limits, `\left … \right` delimiters, `\text`, `\mathrm`, `\mathbf`,
-/// `\mathbb` (as a plain math font fallback), `\hat`, `\bar`, `\vec`, `\dot`, and the
+/// `\boxed`, `\underbrace`, `\boldsymbol`, `\top`, `\mathbb` (as a plain math font fallback), `\hat`, `\bar`, `\vec`, `\dot`, and the
 /// `matrix`/`pmatrix`/`bmatrix`/`vmatrix`/`cases`/`aligned` environments.
 ///
 /// **Not covered:** colour, macros, alignment other than simple matrices, commutative diagrams,
@@ -141,6 +141,8 @@ private struct MathBox {
     var width: CGFloat
     var ascent: CGFloat
     var descent: CGFloat
+    // Single glyphs expose their actual ink for placing accents on lower-case letters.
+    var inkBounds: CGRect? = nil
     var draw: (CGContext, CGFloat, CGFloat) -> Void
 
     var height: CGFloat { ascent + descent }
@@ -160,6 +162,9 @@ private indirect enum MathNode {
     case text(String, size: CGFloat, italic: Bool, bold: Bool)
     case space(CGFloat)
     case row([MathNode])
+    case styled(MathNode, italic: Bool, bold: Bool)
+    case boxed(MathNode)
+    case underbrace(MathNode)
     case fraction(MathNode, MathNode)
     case squareRoot(index: MathNode?, body: MathNode)
     case script(base: MathNode, superscript: MathNode?, subscriptNode: MathNode?, limits: Bool)
@@ -199,6 +204,7 @@ private struct MathParser {
         var tokens: [MathToken] = []
         let chars = Array(source)
         var i = 0
+        var textDepth = 0
         while i < chars.count {
             let char = chars[i]
             if char == "\\" {
@@ -238,12 +244,17 @@ private struct MathParser {
                 continue
             }
             switch char {
-            case "{": tokens.append(.open)
-            case "}": tokens.append(.close)
+            case "{":
+                if textDepth > 0 || tokens.last == .command("text") { textDepth += 1 }
+                tokens.append(.open)
+            case "}":
+                if textDepth > 0 { textDepth -= 1 }
+                tokens.append(.close)
             case "^": tokens.append(.superscript)
             case "_": tokens.append(.subscriptMark)
             case "&": tokens.append(.ampersand)
-            case " ", "\n", "\t": break
+            case " ", "\n", "\t", "\r", "\r\n":
+                if textDepth > 0 { tokens.append(.space) }
             default: tokens.append(.character(char))
             }
             i += 1
@@ -455,16 +466,15 @@ private struct MathParser {
             }
             let body = try readGroup()
             return .squareRoot(index: index, body: body)
-        case "text", "mathrm":
+        case "text", "operatorname":
             return .text(try readRawGroup(), size: 0, italic: false, bold: false)
-        case "mathbf", "boldsymbol":
-            return .text(try readRawGroup(), size: 0, italic: false, bold: true)
-        case "mathit":
-            return .text(try readRawGroup(), size: 0, italic: true, bold: false)
-        case "operatorname":
-            return .text(try readRawGroup(), size: 0, italic: false, bold: false)
-        case "mathbb", "mathcal", "mathsf", "mathtt":
-            return .text(try readRawGroup(), size: 0, italic: false, bold: false)
+        case "mathbf", "boldsymbol", "mathit", "mathrm", "mathbb", "mathcal", "mathsf", "mathtt":
+            // A font argument is still mathematics, including Greek symbols and scripts.
+            return .styled(try readGroup(), italic: name == "mathit", bold: name == "mathbf" || name == "boldsymbol")
+        case "boxed":
+            return .boxed(try readGroup())
+        case "underbrace":
+            return .underbrace(try readGroup())
         case "hat", "widehat":
             return .accent(try readGroup(), symbol: "^")
         case "bar", "overline":
@@ -639,7 +649,7 @@ private struct MathParser {
         "ldots": "…", "cdots": "⋯", "dots": "…", "prime": "′",
         "sum": "∑", "prod": "∏", "coprod": "∐", "bigcup": "⋃", "bigcap": "⋂",
         "int": "∫", "iint": "∬", "iiint": "∭", "oint": "∮",
-        "sqrt": "√", "angle": "∠", "perp": "⊥", "parallel": "∥", "mid": "|",
+        "sqrt": "√", "angle": "∠", "perp": "⊥", "top": "⊤", "parallel": "∥", "mid": "|",
         "langle": "⟨", "rangle": "⟩", "lbrace": "{", "rbrace": "}",
     ]
 
@@ -650,6 +660,8 @@ private struct MathParser {
 
 private struct MathLayout {
     let ink: NSColor
+    var italicStyle = false
+    var boldStyle = false
 
     func font(size: CGFloat, italic: Bool = false, bold: Bool = false) -> NSFont {
         let family = NSFont(name: "Times New Roman", size: size)
@@ -670,7 +682,7 @@ private struct MathLayout {
         italic: Bool = false,
         bold: Bool = false
     ) -> MathBox {
-        let font = font(size: size, italic: italic, bold: bold)
+        let font = font(size: size, italic: italic || italicStyle, bold: bold || boldStyle)
         let attributed = NSAttributedString(
             string: text,
             attributes: [.font: font, .foregroundColor: ink]
@@ -680,7 +692,9 @@ private struct MathLayout {
         var descent: CGFloat = 0
         var leading: CGFloat = 0
         let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        return MathBox(width: max(0, width), ascent: ascent, descent: descent) { context, x, y in
+        let bounds = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds)
+        return MathBox(width: max(0, width), ascent: ascent, descent: descent,
+                       inkBounds: bounds.isEmpty ? nil : bounds) { context, x, y in
             context.saveGState()
             context.textMatrix = .identity
             context.textPosition = CGPoint(x: x, y: y)
@@ -699,6 +713,7 @@ private struct MathLayout {
         for node in nodes {
             boxes.append(layout(node, size: size, display: display, baseSize: baseSize))
         }
+        if boxes.count == 1 { return boxes[0] }
         let width = boxes.reduce(0) { $0 + $1.width }
         let ascent = boxes.map(\.ascent).max() ?? 0
         let descent = boxes.map(\.descent).max() ?? 0
@@ -729,6 +744,44 @@ private struct MathLayout {
             return MathBox(width: em * size, ascent: 0, descent: 0) { _, _, _ in }
         case .row(let nodes):
             return layoutRow(nodes, size: size, display: display, baseSize: baseSize)
+        case .styled(let body, let italic, let bold):
+            return MathLayout(ink: ink, italicStyle: italic, boldStyle: bold)
+                .layout(body, size: size, display: display, baseSize: baseSize)
+        case .boxed(let bodyNode):
+            let body = layout(bodyNode, size: size, display: display, baseSize: baseSize)
+            let pad = size * 0.20
+            let width = body.width + 2 * pad
+            let stroke = max(0.6, size * 0.05)
+            return MathBox(width: width, ascent: body.ascent + pad, descent: body.descent + pad) { context, x, y in
+                body.draw(context, x + pad, y)
+                context.setStrokeColor(ink.cgColor)
+                context.setLineWidth(stroke)
+                context.stroke(CGRect(x: x, y: y - body.descent - pad, width: width, height: body.height + 2 * pad)
+                    .insetBy(dx: stroke / 2, dy: stroke / 2))
+            }
+        case .underbrace(let bodyNode):
+            let body = layout(bodyNode, size: size, display: display, baseSize: baseSize)
+            let width = max(body.width, size * 0.6)
+            let depth = size * 0.32
+            let gap = size * 0.08
+            let bend = min(width / 4, depth)
+            return MathBox(width: width, ascent: body.ascent, descent: body.descent + gap + depth) { context, x, y in
+                body.draw(context, x + (width - body.width) / 2, y)
+                let middle = x + width / 2
+                let top = y - body.descent - gap
+                let rail = top - depth / 2
+                context.setStrokeColor(ink.cgColor)
+                context.setLineWidth(max(0.6, size * 0.05))
+                context.beginPath()
+                context.move(to: CGPoint(x: x, y: top))
+                context.addQuadCurve(to: CGPoint(x: x + bend, y: rail), control: CGPoint(x: x, y: rail))
+                context.addLine(to: CGPoint(x: middle - bend, y: rail))
+                context.addQuadCurve(to: CGPoint(x: middle, y: top - depth), control: CGPoint(x: middle, y: rail))
+                context.addQuadCurve(to: CGPoint(x: middle + bend, y: rail), control: CGPoint(x: middle, y: rail))
+                context.addLine(to: CGPoint(x: x + width - bend, y: rail))
+                context.addQuadCurve(to: CGPoint(x: x + width, y: top), control: CGPoint(x: x + width, y: rail))
+                context.strokePath()
+            }
         case .fraction(let numerator, let denominator):
             let scale: CGFloat = display ? 0.95 : 0.86
             let num = layout(numerator, size: size * scale, display: false, baseSize: baseSize)
@@ -778,11 +831,14 @@ private struct MathLayout {
                     indexBox.draw(context, bodyX - inset - indexBox.width, y + indexBaseline)
                 }
             }
-        case .script(let baseNode, let superscript, let subscriptNode, let limits):
+        case .script(let baseNode, let superscript, let subscriptNode, _):
             let base = layout(baseNode, size: size, display: display, baseSize: baseSize)
             let small = size * 0.70
             let sup = superscript.map { layout($0, size: small, display: false, baseSize: baseSize) }
             let sub = subscriptNode.map { layout($0, size: small, display: false, baseSize: baseSize) }
+            if case .underbrace = baseNode {
+                return stacked(base, lower: sub, upper: sup, gap: size * 0.12)
+            }
             let supShift = max(size * 0.34, (sup?.descent ?? 0) + size * 0.14)
             let subShift = max(size * 0.18, (sub?.ascent ?? 0) - size * 0.04)
             let scriptWidth = max(sup?.width ?? 0, sub?.width ?? 0) + size * 0.06
@@ -804,21 +860,7 @@ private struct MathLayout {
             let upperBox = upper.map { layout($0, size: size * 0.65, display: false, baseSize: baseSize) }
             let stackLimits = display && !["∫", "∬", "∭", "∮"].contains(symbol)
             if stackLimits, lowerBox != nil || upperBox != nil {
-                let gap = size * 0.12
-                let width = max(op.width, max(lowerBox?.width ?? 0, upperBox?.width ?? 0))
-                let ascent = (upperBox?.height ?? 0) + gap + op.ascent
-                let descent = (lowerBox?.height ?? 0) + gap + op.descent
-                return MathBox(width: width, ascent: ascent, descent: descent) { context, x, y in
-                    op.draw(context, x + (width - op.width) / 2, y)
-                    if let upperBox {
-                        upperBox.draw(context, x + (width - upperBox.width) / 2,
-                                      y + op.ascent + gap + upperBox.descent)
-                    }
-                    if let lowerBox {
-                        lowerBox.draw(context, x + (width - lowerBox.width) / 2,
-                                      y - op.descent - gap - lowerBox.ascent)
-                    }
-                }
+                return stacked(op, lower: lowerBox, upper: upperBox, gap: size * 0.12)
             }
             let subWidth = max(lowerBox?.width ?? 0, upperBox?.width ?? 0)
             let ascent = max(op.ascent, (upperBox?.height ?? 0) + size * 0.06)
@@ -892,13 +934,38 @@ private struct MathLayout {
             }
         case .accent(let bodyNode, let symbol):
             let body = layout(bodyNode, size: size, display: display, baseSize: baseSize)
-            let accent = textBox(symbol, size: max(size * 0.55, 6))
+            let bottom = (body.inkBounds?.maxY ?? body.ascent) + size * 0.08
+            if symbol == "‾" {
+                let thickness = max(0.6, size * 0.05)
+                return MathBox(width: body.width, ascent: max(body.ascent, bottom + thickness),
+                               descent: body.descent) { context, x, y in
+                    body.draw(context, x, y)
+                    context.setFillColor(ink.cgColor)
+                    context.fill(CGRect(x: x, y: y + bottom, width: body.width, height: thickness))
+                }
+            }
+            let accent = textBox(symbol, size: max(size * 0.65, 6))
             let width = max(body.width, accent.width)
-            let ascent = body.ascent + accent.height * 0.65
+            let ascent = max(body.ascent, bottom + (accent.inkBounds?.height ?? accent.height))
+            let baseline = bottom - (accent.inkBounds?.minY ?? -accent.descent)
             return MathBox(width: width, ascent: ascent, descent: body.descent) { context, x, y in
                 body.draw(context, x + (width - body.width) / 2, y)
-                accent.draw(context, x + (width - accent.width) / 2,
-                            y + body.ascent + accent.height * 0.15)
+                accent.draw(context, x + (width - accent.width) / 2, y + baseline)
+            }
+        }
+    }
+
+    private func stacked(_ base: MathBox, lower: MathBox?, upper: MathBox?, gap: CGFloat) -> MathBox {
+        let width = max(base.width, lower?.width ?? 0, upper?.width ?? 0)
+        let ascent = base.ascent + (upper.map { $0.height + gap } ?? 0)
+        let descent = base.descent + (lower.map { $0.height + gap } ?? 0)
+        return MathBox(width: width, ascent: ascent, descent: descent) { context, x, y in
+            base.draw(context, x + (width - base.width) / 2, y)
+            if let upper {
+                upper.draw(context, x + (width - upper.width) / 2, y + base.ascent + gap + upper.descent)
+            }
+            if let lower {
+                lower.draw(context, x + (width - lower.width) / 2, y - base.descent - gap - lower.ascent)
             }
         }
     }

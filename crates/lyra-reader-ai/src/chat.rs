@@ -2447,7 +2447,8 @@ fn retrieval_context_label() -> &'static str {
 }
 
 /// The character sequence the page context sends: the raw text with a real margin line-number
-/// column removed. The rule is geometric and deliberately narrow:
+/// column removed. Interleaved counters on either side use the selection engine's
+/// geometric detector. For PDFs emitting the gutter as a separate block, require:
 ///
 /// * the line consists only of digits (so a numbered list item or a table row, both of which
 ///   carry other text on the same line, is never a candidate);
@@ -2475,6 +2476,42 @@ fn page_without_margin_numbers(page: &PageText) -> String {
     if glyph_text != page.text {
         // The boxes and the text disagree; removing characters would corrupt the context.
         return page.text.clone();
+    }
+
+    if page
+        .chars
+        .iter()
+        .filter(|c| (48..=57).contains(&c.unicode))
+        .take(6)
+        .count()
+        == 6
+    {
+        let glyphs: Vec<_> = page
+            .chars
+            .iter()
+            .map(|c| lyra_reader_text::CharBox {
+                unicode: c.unicode,
+                rect: lyra_reader_core::Rect::new(c.x_pt, c.y_pt, c.width_pt, c.height_pt),
+                origin: lyra_reader_core::Point::new(c.x_pt, c.y_pt),
+                font_size: c.height_pt,
+                logical_order: 0,
+            })
+            .collect();
+        let excluded = lyra_reader_text::manuscript_line_number_indices(&glyphs);
+        if !excluded.is_empty() {
+            let mut indices = excluded.into_iter().peekable();
+            return page
+                .text
+                .chars()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    if indices.next_if_eq(&(i as u32)).is_some() {
+                        return None;
+                    }
+                    Some(if c == '\u{2}' { '\n' } else { c })
+                })
+                .collect();
+        }
     }
 
     const MIN_GUTTER_LINES: usize = 5;
@@ -3077,10 +3114,69 @@ fn heading_section(line: &str) -> Option<String> {
     section_number(line)
 }
 
-/// Explicit chapter requests read consecutive original text through the next sibling heading.
+/// Short headings are often the only occurrence of a topic in a paper. Match
+/// complete topic words (including mixed Chinese/English queries) before ranking
+/// isolated lines. Only standalone titles can start an unnumbered section.
+fn section_topic(text: &str) -> Option<&'static str> {
+    match text {
+        "limitations" | "limitation" | "局限性" | "局限" | "不足" => Some("limitations"),
+        "conclusion" | "conclusions" | "结论" => Some("conclusion"),
+        "discussion" | "讨论" => Some("discussion"),
+        "related work" | "相关工作" => Some("related work"),
+        "future work" | "未来工作" => Some("future work"),
+        "ablation" | "ablations" | "ablation study" | "ablation studies" | "消融实验" => {
+            Some("ablation")
+        }
+        "abstract" | "摘要" => Some("abstract"),
+        "introduction" | "引言" => Some("introduction"),
+        "references" | "参考文献" => Some("references"),
+        _ => None,
+    }
+}
+
+fn requested_topic(question: &str) -> Option<&'static str> {
+    let lower = question.to_ascii_lowercase();
+    let words: Vec<_> = lower
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|s| !s.is_empty())
+        .collect();
+    let mut topics = words
+        .iter()
+        .filter_map(|w| section_topic(w))
+        .chain(words.windows(2).filter_map(|w| section_topic(&w.join(" "))))
+        .chain(
+            [
+                "局限",
+                "不足",
+                "结论",
+                "讨论",
+                "相关工作",
+                "未来工作",
+                "消融实验",
+                "摘要",
+                "引言",
+                "参考文献",
+            ]
+            .into_iter()
+            .filter(|term| question.contains(term))
+            .filter_map(section_topic),
+        );
+    let topic = topics.next()?;
+    // Comparisons across topics need the ordinary whole-document retrieval path.
+    topics.all(|other| other == topic).then_some(topic)
+}
+
+/// Read consecutive original text through the next sibling heading.
 /// A budget stop is reported to the model; it must never claim exhaustive chapter coverage.
-fn chapter_context(pages: &[Option<&PageText>], number: &str) -> Option<(Vec<Retrieved>, bool)> {
-    let mut active = false;
+fn chapter_context(
+    pages: &[Option<&PageText>],
+    number: Option<&str>,
+    topic: Option<&str>,
+) -> Option<(Vec<Retrieved>, bool)> {
+    if number.is_none() && topic.is_none() {
+        return None;
+    }
+    let mut active: Option<String> = None;
     let mut result = Vec::new();
     let mut count = 0usize;
     for page in pages.iter().flatten() {
@@ -3090,14 +3186,35 @@ fn chapter_context(pages: &[Option<&PageText>], number: &str) -> Option<(Vec<Ret
             .filter(|l| !l.is_empty())
         {
             let heading = line.trim_start_matches('#').trim();
-            if let Some(found) = heading_section(heading) {
-                if found == number {
-                    active = true;
-                } else if active && !found.starts_with(&format!("{number}.")) {
+            let found = heading_section(heading);
+            let title = if found.is_some() {
+                heading
+                    .trim_start_matches(|c: char| c.is_ascii_digit() || c == '.')
+                    .trim()
+            } else {
+                heading
+            };
+            let title = title.trim_end_matches(':').to_ascii_lowercase();
+            let named = section_topic(&title);
+            if let Some(parent) = &active {
+                if found
+                    .as_ref()
+                    .is_some_and(|n| n != parent && !n.starts_with(&format!("{parent}.")))
+                    || (found.is_none() && named.is_some() && named != topic)
+                {
                     return Some((result, false));
                 }
+            } else if number.is_some() && found.as_deref() == number
+                || number.is_none()
+                    && (named == topic
+                        || (found.is_some()
+                            && title
+                                .split_whitespace()
+                                .any(|word| section_topic(word) == topic)))
+            {
+                active = Some(found.unwrap_or_default());
             }
-            if !active {
+            if active.is_none() {
                 continue;
             }
             for text in split_block(line) {
@@ -3180,30 +3297,43 @@ pub fn build_document_chat_plan(request: DocumentChatRequest) -> Result<ChatPlan
         .as_ref()
         .and_then(|_| complete_chat_prefix(&pages));
     let follow_up = request.history.last().filter(|_| is_follow_up(question));
-    let chapter_number = requested_section(question)
-        .or_else(|| follow_up.and_then(|turn| requested_section(&turn.question)));
-    let chapter = chapter_number
-        .as_deref()
-        .and_then(|number| chapter_context(&pages, number));
-    let blocks = document_blocks(&pages);
-    let query =
-        follow_up.map(|turn| format!("{}\n{question}", grapheme_prefix(&turn.question, 4000)));
-    let mut retrieved = retrieve(
-        &blocks,
-        query.as_deref().unwrap_or(question),
-        None,
-        CHAT_RETRIEVED_BLOCKS,
-        MAX_CHAT_CONTEXT_CHARS,
-    );
-    let sampled = retrieved.is_empty() && full.is_none() && chapter.is_none();
-    if sampled {
-        retrieved = sample_document_context(&blocks);
+    let mut chapter_number = requested_section(question);
+    let mut topic = requested_topic(question);
+    if chapter_number.is_none()
+        && topic.is_none()
+        && let Some(turn) = follow_up
+    {
+        chapter_number = requested_section(&turn.question);
+        topic = requested_topic(&turn.question);
     }
-    if let Some((_, sources)) = &full {
-        retrieved = sources.clone();
+    let chapter = if full.is_none() {
+        chapter_context(&pages, chapter_number.as_deref(), topic)
+    } else {
+        None
+    };
+    let mut sampled = false;
+    let retrieved = if let Some((_, sources)) = &full {
+        sources.clone()
     } else if let Some((sources, _)) = &chapter {
-        retrieved = sources.clone();
-    }
+        sources.clone()
+    } else {
+        let blocks = document_blocks(&pages);
+        let query =
+            follow_up.map(|turn| format!("{}\n{question}", grapheme_prefix(&turn.question, 4000)));
+        let matches = retrieve(
+            &blocks,
+            query.as_deref().unwrap_or(question),
+            None,
+            CHAT_RETRIEVED_BLOCKS,
+            MAX_CHAT_CONTEXT_CHARS,
+        );
+        if matches.is_empty() {
+            sampled = true;
+            sample_document_context(&blocks)
+        } else {
+            matches
+        }
+    };
     if retrieved.is_empty() {
         return Err(empty_context(
             "No readable document passages are available. If this is a scanned PDF, add OCR or select readable text before asking.",
@@ -3244,7 +3374,7 @@ pub fn build_document_chat_plan(request: DocumentChatRequest) -> Result<ChatPlan
         && let Some((_, limited)) = &chapter
     {
         user.push_str(if *limited { "\n[Context selection]\nThe requested chapter was read from its beginning up to this request's source budget. This is partial chapter coverage; state missing evidence and do not claim to have inspected the rest.\n" }
-            else { "\n[Context selection]\nThe supplied original passages follow the requested numbered section through the next detected sibling heading. Only the passages actually included here are evidence.\n" });
+            else { "\n[Context selection]\nThe supplied original passages follow the requested section through the next detected sibling heading. Only the passages actually included here are evidence.\n" });
     }
     if full.is_none() && chapter.is_some() {
         user.push_str("\n[Retrieved passages from the document]\n");
@@ -5680,6 +5810,68 @@ mod tests {
             pages: chat_document(),
             settings: settings("http://localhost:11434/v1"),
             document_knowledge: None,
+        }
+    }
+
+    #[test]
+    fn document_chat_reads_short_headings_between_manuscript_counters() {
+        let mut text = String::new();
+        let mut chars = Vec::new();
+        for (index, line) in [
+            "Earlier experimental results are unrelated.",
+            "5. Limitations",
+            "The instrument was only tested indoors.",
+            "More measurements are needed in cold weather.",
+            "The trial excluded some participants.",
+            "A longer trial could change the result.",
+            "The estimate has substantial uncertainty.",
+            "6. Conclusion",
+            "Later conclusions are unrelated.",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let y = 10. + index as f64 * 12.;
+            for (col, digit) in format!("{} ", 321 + index).chars().enumerate() {
+                push_page_run(
+                    &mut text,
+                    &mut chars,
+                    &digit.to_string(),
+                    10. + col as f64 * 4.,
+                    y,
+                    4.,
+                    6.,
+                );
+            }
+            push_page_run(&mut text, &mut chars, line, 60., y, 5., 9.);
+            push_page_run(&mut text, &mut chars, "\r\n", 400., y, 0., 0.);
+        }
+        let mut input = chat_request(vec![]);
+        input.pages = vec![PageText {
+            page: 4,
+            text,
+            chars,
+        }];
+        for question in [
+            "文章自己提出的 limitation 有哪些？",
+            "作者提到了哪些局限性？",
+            "第5节",
+            "limitations?",
+        ] {
+            input.question = question.into();
+            let plan = build_document_chat_plan(input.clone()).unwrap();
+            let prompt = &plan.parts[0].user_prompt;
+            assert!(
+                prompt.contains("only tested indoors")
+                    && prompt.contains("substantial uncertainty"),
+                "{prompt}"
+            );
+            assert!(
+                !prompt.contains("unrelated") && !prompt.contains("322"),
+                "{prompt}"
+            );
+            assert_eq!(plan.source_pages, vec![5]);
+            assert!(plan.sources.iter().all(|s| !s.rects.is_empty()));
         }
     }
 

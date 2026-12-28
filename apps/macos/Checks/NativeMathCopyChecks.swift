@@ -143,6 +143,33 @@ extension ReaderChecks {
         require(exact.source == source && cached.source == source, "fresh and cached images report exact untrimmed source")
         inlineWindow.orderOut(nil)
 
+        func render(_ expression: String) throws -> ReaderMathImage {
+            let result = try ReaderMathRenderer.render(expression, fontSize: 17, display: true, ink: .black).get()
+            require(result.source == expression, "styled mathematics preserves the original LaTeX")
+            return result
+        }
+        let sigma = try render(#"\boldsymbol{\Sigma}_i"#)
+        let literal = try render(#"\mathbf{Σ}_i"#)
+        require(sigma.image.tiffRepresentation == literal.image.tiffRepresentation,
+                "a bold Greek command draws the same glyph as its Unicode form")
+        let value = try render(#"25\%"#)
+        let boxed = try render(#"\boxed{25\%}"#)
+        require(boxed.size.width > value.size.width && boxed.size.height > value.size.height,
+                "a boxed percentage has room for its border")
+        let term = try render(#"\bar{\mathbf{v}}_i\bar{\mathbf{v}}_i^\top"#)
+        let annotated = try render(#"\underbrace{\bar{\mathbf{v}}_i\bar{\mathbf{v}}_i^{\top}}_{\text{方向分量}}"#)
+        require(annotated.descent > term.descent + 12 && annotated.ascent == term.ascent,
+                "the brace and its caption extend below the term")
+        for (name, expression) in [
+            ("boxed", #"\text{Test score}=\frac{1+2}{12}\times100\%=\boxed{25\%}"#),
+            ("underbrace", #"\boldsymbol{\Sigma}_i=\underbrace{\sigma_i^2\bar{\mathbf{v}}_i\bar{\mathbf{v}}_i^\top}_{\text{方向分量}}+\underbrace{\sigma_0^2\mathbf{I}}_{\text{基础分量}}"#),
+            ("bold-matrix", #"\boldsymbol{\Sigma}_i=\begin{bmatrix}\sigma_0^2&0\\0&\sigma_1^2\end{bmatrix}"#)
+        ] {
+            let result = try render(expression)
+            if let data = result.image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data),
+               let png = bitmap.representation(using: .png, properties: [:]) { try save(png, "raster-\(name).png") }
+        }
+
         // Inspect actual glyph ink, independent of MathBox metrics: the first and last
         // disconnected column groups are delimiters, the middle groups are matrix cells.
         let matrices = [

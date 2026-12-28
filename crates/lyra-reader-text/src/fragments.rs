@@ -334,18 +334,18 @@ fn stays_in_flow(
     end: usize,
     next_start: usize,
 ) -> bool {
-    let Some(next_line) = shapes.lines.iter().find(|line| {
-        (line.range.start as usize) <= next_start && next_start < (line.range.end as usize)
-    }) else {
+    // A geometric line's min..max indices may span thousands of unrelated glyphs when
+    // PDFium places two columns on one baseline. Anchor to the actual label and check
+    // only glyphs from the proposed continuation, in the same column.
+    let Some(label) = text.chars.get(next_start) else {
         return true;
     };
-    let limit = next_line.rect.origin.y - FLOW_SLACK_PITCHES * shapes.pitch();
-    shapes
-        .lines
+    let limit = label.rect.origin.y - FLOW_SLACK_PITCHES * shapes.pitch();
+    text.chars[start..end]
         .iter()
-        .filter(|line| holds_visible(line, text, start, end))
-        .filter(|line| shapes.same_column(line.rect, next_line.rect))
-        .all(|line| line.rect.origin.y >= limit)
+        .filter(|c| visible(c) && c.rect.size.height > 0.0)
+        .filter(|c| shapes.same_column(c.rect, label.rect))
+        .all(|c| c.rect.origin.y >= limit)
 }
 
 /// Median height of the visible lines, the page's unit of vertical distance.
@@ -573,6 +573,8 @@ mod tests {
             "{}",
             entry.text
         );
+        assert!(entry.text.contains("which is this one right here."));
+        assert!(!entry.text.contains("Beta"));
         assert_eq!(entry.fragments.len(), 2, "{:?}", entry.fragments);
 
         let gutter = gutter_of(&text);
@@ -638,6 +640,37 @@ mod tests {
             "the continuation must stop at the next entry's label"
         );
         assert!(entry.fragments[1].rect.origin.y > 680.0);
+    }
+
+    #[test]
+    fn a_line_range_spanning_both_columns_does_not_hide_a_page_continuation() {
+        let first = page(
+            0,
+            &[
+                (50.0, 700.0, "[1] Alpha 2020. First work."),
+                (50.0, 688.0, "[2] Beta and"),
+            ],
+        );
+        let mut second = page(
+            1,
+            &[
+                (50.0, 700.0, "Gamma. A long title"),
+                (50.0, 688.0, "with two more"),
+                (50.0, 676.0, "lines. Journal 2021."),
+                (50.0, 664.0, "[3] Next work 2022."),
+                (320.0, 700.0, "[4] Last work 2023."),
+            ],
+        );
+        // A space from another column joins the first line in geometric order.
+        let space = second.text.find("[4]").unwrap() + 3;
+        second.chars[space].rect.origin.x = 147.0;
+        let entries = references(&[(0, &first), (1, &second)]);
+        assert_eq!(
+            entries[1].text,
+            "Beta and Gamma. A long title with two more lines. Journal 2021."
+        );
+        assert_eq!(entries[1].fragments.len(), 2);
+        assert_eq!(entries[1].fragments[1].end, entries[2].start);
     }
 
     #[test]

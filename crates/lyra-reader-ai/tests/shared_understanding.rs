@@ -122,6 +122,25 @@ fn a_long_document_reads_the_requested_chapter_and_resolves_followups() {
 }
 
 #[test]
+fn topic_requests_read_across_pages_with_a_preread_and_stop_before_the_next_section() {
+    let mut input = request(&format!(
+        "{}\nLimitations\nThe smallest sample was excluded.",
+        "Earlier observations are distractors. ".repeat(400)
+    ));
+    input.page_count = 2;
+    input.pages.push(PageText {
+        page: 1,
+        text: "Outdoor trials are pending.\nConclusion\nOutside the requested section.".into(),
+        chars: vec![],
+    });
+    let plan = build_document_chat_plan(chat(input, "作者提到了哪些不足？")).unwrap();
+    let prompt = &plan.parts[0].user_prompt;
+    assert!(prompt.contains("Generated overview") && prompt.contains("smallest sample"));
+    assert!(prompt.contains("Outdoor trials") && !prompt.contains("Outside the requested"));
+    assert_eq!(plan.source_pages, [1, 2]);
+}
+
+#[test]
 fn oversized_chapter_has_a_bounded_and_honest_source_scope() {
     let input = request(&format!(
         "3. Method\n{}\n4. Results\nFinal result.",

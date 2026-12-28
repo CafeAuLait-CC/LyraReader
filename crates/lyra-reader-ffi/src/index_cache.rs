@@ -120,7 +120,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Manuscript gutters no longer contribute citation labels or obscure reference
 /// entries. Wrapped citations have separate targets per line. Rebuild both
 /// sides of the lookup for previously opened PDFs.
-pub(crate) const FORMAT_VERSION: u32 = 9;
+///
+/// # 10
+///
+/// Recompute cross-page reference continuations and column-local equation crops.
+pub(crate) const FORMAT_VERSION: u32 = 10;
 
 /// Tag that identifies our index cache (a JSON file at the right name is not enough).
 pub(crate) const KIND: &str = "lyra-reader-document-index";

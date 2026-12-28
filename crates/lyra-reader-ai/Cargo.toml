@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 lyra-reader-core = { workspace = true }
+lyra-reader-text = { workspace = true }
 lyra-reader-edit = { workspace = true }
 serde = { version = "1", features = ["derive"] }
 # The document-knowledge block and its character counters keep the pre-refactor Swift unit:
