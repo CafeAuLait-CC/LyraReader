@@ -3744,6 +3744,60 @@ mod tests {
     }
 
     #[test]
+    fn a_malformed_existing_outline_does_not_block_an_annotation_save() {
+        if !crate::is_available() {
+            eprintln!("skipping: PDFium unavailable");
+            return;
+        }
+        let directory = scratch("malformed-outline");
+        let source = bookmark_outline_fixture(&directory, "outlined.pdf");
+        let mut document = lopdf::Document::load(&source).expect("load outlined fixture");
+        let catalog = document
+            .trailer
+            .get(b"Root")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let outlines_id = document
+            .get_dictionary(catalog)
+            .unwrap()
+            .get(b"Outlines")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let first = document
+            .get_dictionary(outlines_id)
+            .unwrap()
+            .get(b"First")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        document
+            .get_dictionary_mut(outlines_id)
+            .unwrap()
+            .set("Last", lopdf::Object::Reference(first));
+        let malformed = directory.join("malformed-outline.pdf");
+        document
+            .save(&malformed)
+            .expect("save malformed outline fixture");
+        let before = outline_rows(&malformed);
+        assert_eq!(before.len(), 8, "the malformed fixture keeps its outline");
+
+        let saved = directory.join("saved.pdf");
+        let report = save_annotated_pdf(
+            &malformed,
+            &saved,
+            std::slice::from_ref(&highlight()),
+            &[],
+            None,
+            SaveMode::Copy,
+        )
+        .expect("a pre-existing outline chain mismatch must not block an annotation save");
+        assert_eq!(report.preexisting_outline_entry_count, before.len());
+        assert_eq!(outline_rows(&saved), before);
+    }
+
+    #[test]
     fn bookmarks_follow_a_page_reorder_and_never_reference_a_deleted_page() {
         if !crate::is_available() {
             eprintln!("skipping: PDFium unavailable");
