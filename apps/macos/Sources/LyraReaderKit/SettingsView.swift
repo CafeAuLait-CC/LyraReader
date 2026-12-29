@@ -46,6 +46,7 @@ public struct SettingsView: View {
                 case .ai: AISettingsView(store: .shared, draft: draft)
                 case .workflow: AIWorkflowSettings(store: .shared)
                 case .requests: AIRequestSettings()
+                case .localHistory: LocalLyraHistorySettings(registry: registry)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -94,13 +95,14 @@ public struct SettingsView: View {
             navigationItem(.ai, icon: "cable.connector")
             navigationItem(.workflow, icon: "slider.horizontal.3")
             navigationItem(.requests, icon: "clock.arrow.circlepath")
+            navigationItem(.localHistory, icon: "externaldrive")
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 12)
         .frame(width: 210)
         .background(LyraReaderTheme.sidebarBg)
         .onMoveCommand { direction in
-            let items: [AISettingsRoute.Tab] = [.reading, .performance, .ai, .workflow, .requests]
+            let items: [AISettingsRoute.Tab] = [.reading, .performance, .ai, .workflow, .requests, .localHistory]
             guard direction == .up || direction == .down,
                   let current = items.firstIndex(of: focused ?? route.selectedTab) else { return }
             let next = current + (direction == .up ? -1 : 1)
@@ -236,6 +238,7 @@ private extension AISettingsRoute.Tab {
         case .ai: aiReadingLabel("Connection")
         case .workflow: aiReadingLabel("Reading workflow")
         case .requests: aiReadingLabel("Request history")
+        case .localHistory: aiReadingLabel("Local Lyra records")
         }
     }
 }

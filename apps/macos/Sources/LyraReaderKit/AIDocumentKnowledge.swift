@@ -31,7 +31,7 @@ public final class AIDocumentKnowledge: ObservableObject {
     @Published public private(set) var failureDetail: String?
     @Published public private(set) var statusVisible = false
     public var settings: AISettingsStore = .shared
-    private let memory = LyraDocumentUnderstanding()
+    private var memory = LyraDocumentUnderstanding()
     let io = DispatchQueue(label: "lyra.ai.understanding.disk", qos: .utility)
     private var memorySource: String?
     private var analysisLease: UInt64?
@@ -51,22 +51,32 @@ public final class AIDocumentKnowledge: ObservableObject {
     public init() {}
 
     public func ensure(service: any AIChatServicing, context: AIReaderContext,
-                       sourceURL: URL, cacheDocumentURL: URL) async throws -> String {
+                       sourceURL: URL, cacheDocumentURL: URL, manual: Bool = false) async throws -> String {
+        // Manual entry reopens the normal consent sheet for this document only.
+        // Keep the automatic preference and any earlier skip intact until approval.
+        if manual {
+            guard !isBlocking, pending == nil else { return "" }
+            statusVisible = false
+            message = nil
+            failureDetail = nil
+        }
         let sourceKey = DocumentEditCache.documentIdentity(for: sourceURL) ?? sourceURL.standardizedFileURL.path
         let cacheKey = DocumentEditCache.documentIdentity(for: cacheDocumentURL) ?? cacheDocumentURL.standardizedFileURL.path
         let identity = sourceKey + "|" + cacheKey
         if let sourceIdentity, sourceIdentity != identity { invalidate() }
         sourceIdentity = identity
-        let gate = try aiReadingGate(policy: settings.prereadingPolicy,
-            state: allowsWithoutSummary && record == nil && background == nil ? "skipped" : phase.rawValue, hasCache: false)
+        let skipped = !manual && allowsWithoutSummary && record == nil && background == nil
+        let gate = try aiReadingGate(policy: manual ? "ask" : settings.prereadingPolicy,
+            state: skipped ? "skipped" : phase.rawValue, hasCache: false)
         if gate == "wait" { throw AIPreReadingPause(message: "Document prereading is in progress. Continue when Lyra AI is ready.") }
-        if phase == .failed { throw AIPreReadingPause(message: "Prereading paused. Retry or choose Continue Without Reading.") }
+        if !manual && phase == .failed { throw AIPreReadingPause(message: "Prereading paused. Retry or choose Continue Without Reading.") }
         if let pending { return try await pending.value }
-        if allowsWithoutSummary && record == nil { phase = .idle; return "" }
+        if skipped { phase = .idle; return "" }
         let token = epoch
         retryAction = { [weak self] in
             Task { @MainActor [weak self] in
-                do { _ = try await self?.ensure(service: service, context: context, sourceURL: sourceURL, cacheDocumentURL: cacheDocumentURL) }
+                do { _ = try await self?.ensure(service: service, context: context, sourceURL: sourceURL,
+                                                 cacheDocumentURL: cacheDocumentURL, manual: manual) }
                 catch is AIPreReadingPause { /* The shared status already explains the gate. */ }
                 catch is CancellationError { /* Leaving the document cancels the retry. */ }
                 catch { self?.failureDetail = AIReadableError.message(error) }
@@ -82,7 +92,7 @@ public final class AIDocumentKnowledge: ObservableObject {
                 self.publish(cached); self.phase = .ready
                 return cached.content
             }
-            if gate == "ready" || self.allowsWithoutSummary { self.phase = .idle; return "" }
+            if gate == "ready" || (!manual && self.allowsWithoutSummary) { self.phase = .idle; return "" }
             self.record = nil
             let model = AIAssistantModel(settings: self.settings)
             model.attach(service: service, context: context)
@@ -213,7 +223,11 @@ public final class AIDocumentKnowledge: ObservableObject {
                     guard self?.epoch == token, self?.phase == .ready else { return }
                     self?.statusVisible = false
                 }
-                do { try await self.persist(to: file) }
+                do {
+                    try await self.persist(to: file)
+                    guard self.epoch == token else { return }
+                    LocalLyraHistory.remember(sourceURL, in: file.deletingLastPathComponent())
+                }
                 catch {
                     guard self.epoch == token, self.backgroundID == job else { return }
                     self.message = "Document reading is ready, but could not be saved for next time."; self.failureDetail = AIReadableError.message(error)
@@ -362,6 +376,12 @@ public final class AIDocumentKnowledge: ObservableObject {
         allowsWithoutSummary = false; retryAction = nil; message = nil; failureDetail = nil
     }
     public func invalidate() { cancel(); record = nil; memorySource = nil }
+
+    func forgetLocalHistory() {
+        invalidate()
+        io.sync {}
+        memory = LyraDocumentUnderstanding()
+    }
 }
 
 @MainActor
@@ -391,7 +411,10 @@ package final class DocumentKnowledgeService: AIChatServicing {
         case .translateSelection: kind = "translation"
         default: kind = "question"
         }
-        if !aiNeedsDocumentUnderstanding(kind: kind) {
+        // A selection or conversation-only turn must not first send the entire
+        // paper for prereading. This also covers its subsequent explicit lookups.
+        let needsPrior = request.paper.map { $0.scope == .document } ?? aiNeedsDocumentUnderstanding(kind: kind)
+        if !needsPrior {
             guard !knowledge.isBlocking else { throw AIPreReadingPause(message: aiReadingLabel("Document analysis is already in progress.")) }
             return try await base.prepare(request)
         }
@@ -436,7 +459,7 @@ struct AIDocumentKnowledgeSheet: View {
             HStack(spacing: 10) {
                 LyraAIIcon(isActive: knowledge.phase == .reading || knowledge.phase == .preparing).frame(width: 32, height: 32)
                     .foregroundStyle(LyraReaderTheme.accent)
-                Text(knowledge.phase == .reading ? "Prereading your document…" : "Get to know this document")
+                Text(aiReadingLabel(knowledge.phase == .reading ? "Prereading your document…" : "Get to know this document"))
                     .font(.system(size: 18, weight: .semibold))
             }
             Text(aiReadingLabel("Lyra can read this document once to connect ideas across your questions, and save that understanding locally. You can keep reading the PDF while it works; AI tools become available when prereading finishes. You can also continue without it."))
@@ -446,11 +469,11 @@ struct AIDocumentKnowledgeSheet: View {
                 Text(message).font(.caption).foregroundStyle(LyraReaderTheme.warningFg).textSelection(.enabled)
             }
             HStack {
-                Button("Continue Without Reading") { knowledge.continueWithoutSummary() }
+                Button(aiReadingLabel("Continue Without Reading")) { knowledge.continueWithoutSummary() }
                     .buttonStyle(ReaderPanelButtonStyle())
                     .keyboardShortcut(.cancelAction)
                 if knowledge.phase != .reading {
-                    Button("Start prereading") { knowledge.proceed() }
+                    Button(aiReadingLabel("Start prereading")) { knowledge.proceed() }
                         .buttonStyle(ReaderPanelButtonStyle(prominent: true))
                         .keyboardShortcut(.defaultAction)
                         .disabled(knowledge.reader?.plan == nil || knowledge.reader?.phase != .preview)
@@ -492,8 +515,8 @@ struct AIDocumentKnowledgeStatus: View {
                     }
                     if knowledge.record == nil || knowledge.phase == .failed {
                         HStack {
-                            Button("Retry prereading") { knowledge.retry() }
-                            Button("Continue Without Reading") { knowledge.continueWithoutSummary() }
+                            Button(aiReadingLabel("Retry prereading")) { knowledge.retry() }
+                            Button(aiReadingLabel("Continue Without Reading")) { knowledge.continueWithoutSummary() }
                         }.buttonStyle(.plain)
                     }
                 }
@@ -527,11 +550,12 @@ private struct AIDocumentKnowledgeProgress: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if let plan = reader.plan {
-                Text("\(plan.pageCount) pages · \(plan.model)").font(.caption.weight(.medium))
-                Text(plan.isLocal ? "Read using your local AI service." : "The document text will be sent to \(plan.host).")
+                Text(String(format: aiReadingLabel("%lld pages · %@"), Int64(plan.pageCount), plan.model)).font(.caption.weight(.medium))
+                Text(plan.isLocal ? aiReadingLabel("Read using your local AI service.")
+                     : String(format: aiReadingLabel("The document text will be sent to %@."), plan.host))
                     .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
                 if plan.parts.count > 1 {
-                    Text("Reads in \(plan.parts.count) parts, then combines the ideas.")
+                    Text(String(format: aiReadingLabel("Reads in %lld parts, then combines the ideas."), Int64(plan.parts.count)))
                         .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
                 }
                 if reading {

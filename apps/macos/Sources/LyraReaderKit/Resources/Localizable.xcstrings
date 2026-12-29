@@ -2,6 +2,454 @@
   "sourceLanguage": "en",
   "version": "1.0",
   "strings": {
+    "Chat and Interleaf": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat and Interleaf"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat 与 Interleaf"
+          }
+        }
+      }
+    },
+    "Model context window": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model context window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型上下文窗口"
+          }
+        }
+      }
+    },
+    "Current window": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前窗口"
+          }
+        }
+      }
+    },
+    "Automatic": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
+    "Reading more of this PDF…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading more of this PDF…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在查阅论文其他部分…"
+          }
+        }
+      }
+    },
+    "Add a selection on this or another page": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a selection on this or another page"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在本页或其他页追加选区"
+          }
+        }
+      }
+    },
+    "Remove selection": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove selection"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除此选区"
+          }
+        }
+      }
+    },
+    "Region added to Interleaf": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Region added to Interleaf"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已向 Interleaf 追加选区"
+          }
+        }
+      }
+    },
+    "These selections are too large together. Remove a region or select a smaller area.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These selections are too large together. Remove a region or select a smaller area."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "合并后的选区超出大小限制。请移除部分选区或缩小框选范围。"
+          }
+        }
+      }
+    },
+    "A selected region has no text. Enable image input or remove that region.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A selected region has no text. Enable image input or remove that region."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "某个选区没有可提取的文字。请启用图片输入或移除该选区。"
+          }
+        }
+      }
+    },
+    "Local Lyra records": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Lyra records"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地 Lyra 记录"
+          }
+        }
+      }
+    },
+    "Source available": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source available"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "源文件存在"
+          }
+        }
+      }
+    },
+    "Source missing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source missing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "源文件已不存在"
+          }
+        }
+      }
+    },
+    "Source path unknown": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source path unknown"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "源文件路径未知"
+          }
+        }
+      }
+    },
+    "Source unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Source unavailable"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法访问源文件"
+          }
+        }
+      }
+    },
+    "Search filenames or paths": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search filenames or paths"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索文件名或路径"
+          }
+        }
+      }
+    },
+    "Missing sources only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Missing sources only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅显示源文件已不存在的记录"
+          }
+        }
+      }
+    },
+    "Refresh records": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh records"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新记录"
+          }
+        }
+      }
+    },
+    "No local Lyra records": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No local Lyra records"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本地暂无 Lyra 记录"
+          }
+        }
+      }
+    },
+    "No matching records": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching records"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有匹配的记录"
+          }
+        }
+      }
+    },
+    "Each entry belongs to one PDF copy. Deleting its AI records keeps the PDF, annotations and reading position.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each entry belongs to one PDF copy. Deleting its AI records keeps the PDF, annotations and reading position."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每条记录对应一份 PDF 副本。删除该副本的 AI 记录后，PDF、批注和阅读位置都会保留。"
+          }
+        }
+      }
+    },
+    "Delete local Lyra records?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete local Lyra records?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除本地 Lyra 记录？"
+          }
+        }
+      }
+    },
+    "Delete": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除"
+          }
+        }
+      }
+    },
+    "This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This permanently deletes this copy’s summaries, translations, chats, prereading, reading notes and Interleaf conversations, including their local backups."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将永久删除该副本的摘要、翻译、聊天记录、预读内容、阅读笔记和 Interleaf 对话，以及这些记录的本地备份。"
+          }
+        }
+      }
+    },
+    "Local AI history found": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local AI history found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发现本地 AI 记录"
+          }
+        }
+      }
+    },
+    "Another copy of this PDF has saved summaries, translations or chats. Import the latest history here? The two copies will save changes separately.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another copy of this PDF has saved summaries, translations or chats. Import the latest history here? The two copies will save changes separately."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "内容相同的另一份 PDF 有已保存的摘要、翻译或对话。要导入最近一份记录吗？导入后，两份文件将各自保存更改。"
+          }
+        }
+      }
+    },
+    "Import history": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "导入记录"
+          }
+        }
+      }
+    },
+    "Start fresh": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start fresh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独立使用"
+          }
+        }
+      }
+    },
     "New Tab": {
       "localizations": {
         "en": {
@@ -4670,6 +5118,374 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法进一步压缩"
+          }
+        }
+      }
+    },
+    "Chat strategy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat strategy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat 查阅策略"
+          }
+        }
+      }
+    },
+    "Interleaf strategy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interleaf strategy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interleaf 查阅策略"
+          }
+        }
+      }
+    },
+    "Smart": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smart"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能选择"
+          }
+        }
+      }
+    },
+    "Full text first": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full text first"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全文优先"
+          }
+        }
+      }
+    },
+    "On demand": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On demand"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按需查阅"
+          }
+        }
+      }
+    },
+    "Preparing the question…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing the question…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在准备提问…"
+          }
+        }
+      }
+    },
+    "Smart skips the paper for greetings and rewrites in Chat. Interleaf starts with your selections and may include a few nearby lines.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Smart skips the paper for greetings and rewrites in Chat. Interleaf starts with your selections and may include a few nearby lines."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "智能选择时，Chat 会在寒暄、改写回答或翻译所给文字时跳过论文正文。Interleaf 先发送选区，必要时附上附近几行文字。"
+          }
+        }
+      }
+    },
+    "Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全文优先会在上下文允许时发送全文。按需查阅首轮只发送问题、对话记录和选区，等模型请求后再补充相关原文。"
+          }
+        }
+      }
+    },
+    "The model can request up to two more rounds of text. When review is enabled, you approve each request.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The model can request up to two more rounds of text. When review is enabled, you approve each request."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模型最多可补查两轮原文。开启发送前审核后，每次请求都需你确认。"
+          }
+        }
+      }
+    },
+    "Preread": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preread"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预读"
+          }
+        }
+      }
+    },
+    "Preread this document…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preread this document…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预读当前文档…"
+          }
+        }
+      }
+    },
+    "Connect Lyra AI in Settings to preread.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect Lyra AI in Settings to preread."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先在设置中连接 Lyra AI。"
+          }
+        }
+      }
+    },
+    "Preread complete": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preread complete"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已预读"
+          }
+        }
+      }
+    },
+    "This document has already been read.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This document has already been read."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前文档已有预读结果。"
+          }
+        }
+      }
+    },
+    "Prereading your document…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prereading your document…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在预读文档…"
+          }
+        }
+      }
+    },
+    "Get to know this document": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get to know this document"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预读当前文档"
+          }
+        }
+      }
+    },
+    "Continue Without Reading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue Without Reading"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂不预读"
+          }
+        }
+      }
+    },
+    "Start prereading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start prereading"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开始预读"
+          }
+        }
+      }
+    },
+    "Retry prereading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry prereading"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新预读"
+          }
+        }
+      }
+    },
+    "%lld pages · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld pages · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 页 · %@"
+          }
+        }
+      }
+    },
+    "Read using your local AI service.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read using your local AI service."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用本地 AI 服务预读。"
+          }
+        }
+      }
+    },
+    "The document text will be sent to %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The document text will be sent to %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文档正文将发送至 %@。"
+          }
+        }
+      }
+    },
+    "Reads in %lld parts, then combines the ideas.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reads in %lld parts, then combines the ideas."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文档将分 %lld 段预读，完成后合并摘要。"
           }
         }
       }

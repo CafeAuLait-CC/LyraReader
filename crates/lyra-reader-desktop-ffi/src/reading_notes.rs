@@ -254,6 +254,7 @@ impl DesktopDocument {
                 request,
                 AiReadingOptionsRecord {
                     kind: "note".into(),
+                    window: None,
                     detail: "Standard".into(),
                 },
             )

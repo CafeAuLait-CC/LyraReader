@@ -101,6 +101,11 @@ public enum AIRegionMarkdownExport {
             }
             markdown += "![\(altText(index: index, entry: entry))](\(linkPath(folder: imageFolderName, file: imageName)))\n\n"
             markdown += "**Page:** \(entry.attachment.page + 1) · **Region:** \(Int(entry.attachment.rect.width.rounded())) × \(Int(entry.attachment.rect.height.rounded())) pt · **Asked:** \(AIRegionDates.iso.string(from: entry.createdAt))\n\n"
+            for (offset, item) in (entry.additionalAttachments ?? []).enumerated() {
+                let file = String(format: "region-%02d-%02d.png", index + 1, offset + 2)
+                images.append(AIRegionExportImage(fileName: file, data: item.png))
+                markdown += "![Selection \(offset + 2) on page \(item.page + 1)](\(linkPath(folder: imageFolderName, file: file)))\n\n"
+            }
             if !entry.knowledgeNote.isEmpty {
                 markdown += "### Reading note\n\n" + entry.knowledgeNote.trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n"
             }

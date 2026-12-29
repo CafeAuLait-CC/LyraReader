@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
 import LyraReaderBindings
-import LyraReaderKit
+@testable import LyraReaderKit
 import SwiftUI
 
 /// Region questions: the real gap in the page flow, the capture, the request body, anchoring,
@@ -191,6 +191,23 @@ extension ReaderChecks {
         require(abs(state.contentHeightPt - (beforeHeight + gapHeight)) < 0.01,
                 "content height grows by the gap")
 
+        let originalTop = state.regionGapTop(for: card.id)
+        state.armRegionSelection(addingTo: card)
+        state.handleRegionSelection(page: 1, rect: CGRect(x: 64, y: 70, width: 125, height: 65))
+        try await eventually("a second page joins the first selection", { card.selections.count == 2 })
+        require(state.regionCards.count == 1 && state.regionCards[0] === card &&
+                state.regionGapTop(for: card.id) == originalTop && card.selections.map(\.page) == [0, 1],
+                "adding another page retains the first paper gap")
+        let joined = try card.attachment.joined(with: card.additionalAttachments, vision: true)
+        require(joined.pixelHeight == card.selections.reduce(8) { $0 + $1.pixelHeight } &&
+                joined.pixelWidth == card.attachment.pixelWidth && joined.text.contains("[Selection 2, Page 2]"),
+                "vision receives only the two crops in selection order")
+        await state.waitForRegionHistoryWrites()
+        let bytes = try JSONEncoder().encode([card.historyEntry!])
+        let saved = try LyraRegionHistory.validated(bytes: bytes)
+        let snapshot = try saved.snapshot(documentKey: card.documentKey)
+        let decoded = try JSONDecoder().decode(AIRegionHistoryEntry.self, from: snapshot.entries[0])
+        require(decoded.selections == card.selections, "the native and shared codecs preserve every crop")
         state.closeRegionCard(id: card.id, keepHistory: true)
         state.reloadVisiblePages()
         let restoredPage1 = state.canvasPageFrames.first { $0.index == 1 }!.topPt
@@ -201,6 +218,9 @@ extension ReaderChecks {
         require(state.currentRegionHistory.count == 1 && state.currentRegionHistory[0].id == card.id
                     && state.currentRegionHistory[0].allTurns.isEmpty,
                 "an unasked selection remains available as a marker without an invented turn")
+        let restored = state.reopenRegionCard(from: decoded)
+        require(restored?.selections == card.selections && restored?.attachment.rect == card.attachment.rect,
+                "reopening restores the additional region and original anchor")
     }
 
     // MARK: - The card geometry, measured in a hosted window
@@ -455,6 +475,12 @@ extension ReaderChecks {
                 "the captured PNG is the selected page rectangle at the expected pixel size")
 
         card.question = "What does this passage say?"
+        await card.assistant.prepareRegion(question: card.question, attachment: card.attachment,
+                                           context: state.aiReaderContext!)
+        require(card.assistant.plan?.parts.first?.userPrompt.hasPrefix("[Document original sources]") == false &&
+                card.assistant.plan?.parts.first?.userPrompt.hasSuffix("[Lookup available]\n") == true,
+                "smart Interleaf starts locally and can request more text even on a one-page paper")
+        settings.interleafStrategy = .fullFirst
         await card.assistant.prepareRegion(
             question: card.question,
             attachment: card.attachment,
@@ -463,8 +489,9 @@ extension ReaderChecks {
         guard let textPlan = card.assistant.plan else {
             fatalError("FAIL: the text-only preview was built: \(card.assistant.errorMessage ?? "")")
         }
-        require(textPlan.parts.first?.pageCharacters == UInt64(card.attachment.text.count),
-                "the plan reports the region's extracted character count")
+        require((textPlan.parts.first?.pageCharacters ?? 0) >= UInt64(card.attachment.text.count) &&
+                textPlan.parts.first?.userPrompt.hasPrefix("[Document original sources]") == true,
+                "Full text first includes the paper when it fits alongside the selection")
         require(textPlan.parts.first?.userPrompt.contains(card.attachment.text) == true,
                 "the request prompt carries the extracted text of the selected region")
         require(textPlan.parts.first?.wireBody.contains("image_url") == false,
@@ -478,6 +505,7 @@ extension ReaderChecks {
             reasoningMode: .off, reasoningEncoding: .thinking,
             modelAcceptsImages: true
         ), "the vision configuration saves")
+        settings.interleafStrategy = .smart
         await card.assistant.prepareRegion(
             question: card.question,
             attachment: card.attachment,

@@ -32,6 +32,7 @@ impl RenderSource {
             request,
             AiReadingOptionsRecord {
                 kind: "term".into(),
+                window: None,
                 detail: "Standard".into(),
             },
         )

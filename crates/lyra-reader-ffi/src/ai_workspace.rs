@@ -225,6 +225,20 @@ impl LyraReadingWorkspace {
             state: Mutex::new(state),
         }))
     }
+    /// Return an independent history only when this workspace belongs to the same bytes.
+    pub fn matching_history(
+        &self,
+        fingerprint: String,
+    ) -> Result<Option<Arc<Self>>, LyraReaderFfiError> {
+        Ok(lyra_reader_core::sync::lock(&self.state)?
+            .clone()
+            .matching_history(&fingerprint)
+            .map(|state| {
+                Arc::new(Self {
+                    state: Mutex::new(state),
+                })
+            }))
+    }
     pub fn bind_source(&self, fingerprint: String) -> Result<(), LyraReaderFfiError> {
         lyra_reader_core::sync::lock(&self.state)?.bind_source(fingerprint);
         Ok(())

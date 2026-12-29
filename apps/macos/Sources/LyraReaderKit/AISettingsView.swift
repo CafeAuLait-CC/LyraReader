@@ -275,6 +275,18 @@ public struct AISettingsView: View {
 struct AIWorkflowSettings: View {
     @ObservedObject var store: AISettingsStore
 
+    private func strategyPicker(_ title: String, _ strategy: Binding<AIPaperStrategy>) -> some View {
+        HStack {
+            Text(aiReadingLabel(title))
+            Spacer()
+            Picker(aiReadingLabel(title), selection: strategy) {
+                ForEach(AIPaperStrategy.allCases, id: \.self) { option in
+                    Text(aiReadingLabel(option.label)).tag(option)
+                }
+            }.labelsHidden().pickerStyle(.menu).frame(width: 160)
+        }
+    }
+
     var body: some View {
         SettingsPage {
             SettingsGroup("Request review") {
@@ -290,6 +302,26 @@ struct AIWorkflowSettings: View {
                     Text(aiReadingLabel("Do not preread")).tag("never")
                 }.labelsHidden().pickerStyle(.radioGroup)
                 SettingsHint("During prereading, other AI requests wait. A ready status appears when you can continue.")
+            }
+            SettingsRule()
+            SettingsGroup("Chat and Interleaf") {
+                strategyPicker("Chat strategy", $store.chatStrategy)
+                strategyPicker("Interleaf strategy", $store.interleafStrategy)
+                SettingsHint("Smart skips the paper for greetings and rewrites in Chat. Interleaf starts with your selections and may include a few nearby lines.")
+                SettingsHint("Full text first includes the paper when it fits. On demand starts with your question, conversation and any selections, then reads passages only when requested by the model.")
+                HStack {
+                    Text(aiReadingLabel("Model context window"))
+                    Spacer()
+                    Picker(aiReadingLabel("Model context window"), selection: $store.contextOverride) {
+                        Text(aiReadingLabel("Automatic")).tag(0)
+                        ForEach([2048, 4096, 8192, 16384, 32768, 65536, 128000, 200000, 256000, 400000, 1000000, 2000000], id: \.self) { n in
+                            Text("\(n) tokens").tag(n)
+                        }
+                    }.labelsHidden().frame(width: 160)
+                }
+                SettingsHint("The model can request up to two more rounds of text. When review is enabled, you approve each request.")
+                Text(aiReadingLabel("Current window") + " · \(store.paperWindow) tokens")
+                    .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
             }
             SettingsRule()
             SettingsGroup("Output language") {

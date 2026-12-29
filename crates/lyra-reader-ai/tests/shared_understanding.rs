@@ -122,6 +122,25 @@ fn a_long_document_reads_the_requested_chapter_and_resolves_followups() {
 }
 
 #[test]
+fn topic_requests_read_across_pages_with_a_preread_and_stop_before_the_next_section() {
+    let mut input = request(&format!(
+        "{}\nLimitations\nThe smallest sample was excluded.",
+        "Earlier observations are distractors. ".repeat(400)
+    ));
+    input.page_count = 2;
+    input.pages.push(PageText {
+        page: 1,
+        text: "Outdoor trials are pending.\nConclusion\nOutside the requested section.".into(),
+        chars: vec![],
+    });
+    let plan = build_document_chat_plan(chat(input, "作者提到了哪些不足？")).unwrap();
+    let prompt = &plan.parts[0].user_prompt;
+    assert!(prompt.contains("Generated overview") && prompt.contains("smallest sample"));
+    assert!(prompt.contains("Outdoor trials") && !prompt.contains("Outside the requested"));
+    assert_eq!(plan.source_pages, [1, 2]);
+}
+
+#[test]
 fn oversized_chapter_has_a_bounded_and_honest_source_scope() {
     let input = request(&format!(
         "3. Method\n{}\n4. Results\nFinal result.",
@@ -159,4 +178,55 @@ fn compact_understanding_keeps_the_end_and_usage_distinguishes_unknown_from_hits
     assert_eq!(unknown.cached_tokens, None);
     assert_eq!(response_usage(&serde_json::json!({"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":50}}})).unwrap().cached_tokens, None);
     assert_eq!(TokenUsage::default().cached_tokens, None);
+}
+
+#[test]
+fn windowed_preread_avoids_serial_calls_and_keeps_all_source_text() {
+    use lyra_reader_ai::chat::{PaperScope, build_paper_chat_plan, build_windowed_summary};
+    let text = "Synthetic study results and evidence. ".repeat(1200);
+    let mut input = request(text.trim());
+    input.settings.max_tokens = None;
+    assert!(
+        build_document_knowledge_plan(input.clone())
+            .unwrap()
+            .parts
+            .len()
+            > 1
+    );
+    let full = build_windowed_summary(input.clone(), "Standard", 32768).unwrap();
+    assert_eq!(full.parts.len(), 1);
+    let answer = build_paper_chat_plan(
+        chat(input.clone(), "Why?"),
+        PaperScope::Document,
+        32768,
+        &[],
+    )
+    .unwrap();
+    let marker = "[End document original sources]\n\n";
+    let end = full.parts[0].user_prompt.find(marker).unwrap() + marker.len();
+    assert!(
+        answer.parts[0]
+            .user_prompt
+            .starts_with(&full.parts[0].user_prompt[..end])
+    );
+    for content in [text, "这是包含数字123与组合符号a\u{301}的段落".repeat(1100)] {
+        let small = build_windowed_summary(request(content.trim()), "Standard", 4096).unwrap();
+        assert!(small.parts.len() > 1);
+        assert_eq!(
+            small
+                .sources
+                .iter()
+                .map(|s| s.snippet.as_str())
+                .collect::<String>(),
+            content.trim()
+        );
+        assert!(small.parts.iter().all(|part| part.page_characters > 0));
+        assert!(
+            small
+                .sources
+                .iter()
+                .all(|s| !s.snippet.starts_with('\u{301}'))
+        );
+    }
+    assert!(build_windowed_summary(input, "Standard", 2048).is_err());
 }

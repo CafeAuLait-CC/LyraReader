@@ -31,6 +31,7 @@ public final class ChatGPTAccountStore: ObservableObject {
         public let id: String
         public let name: String
         public let reasoningEfforts: [String]
+        public var contextWindow: UInt32? = nil
     }
     struct Credential: Codable {
         var accessToken: String
@@ -182,7 +183,7 @@ public final class ChatGPTAccountStore: ObservableObject {
             }.value
             guard epoch == catalogEpoch, !Task.isCancelled,
                   let index = accounts.firstIndex(where: { $0.id == account.id }) else { return }
-            models = catalog.map { Model(id: $0.id, name: $0.name, reasoningEfforts: $0.reasoningEfforts) }
+            models = catalog.map { Model(id: $0.id, name: $0.name, reasoningEfforts: $0.reasoningEfforts, contextWindow: $0.contextWindow) }
             var updated = accounts[index]
             if selectedModel == nil { updated.model = models.first?.id ?? "" }
             if let saved = updated.effortsByModel {

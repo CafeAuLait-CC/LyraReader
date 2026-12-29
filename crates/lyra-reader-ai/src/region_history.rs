@@ -97,6 +97,8 @@ pub struct Entry {
     pub id: String,
     pub document_key: String,
     pub attachment: Attachment,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_attachments: Vec<Attachment>,
     pub question: String,
     pub answer: String,
     pub state: AnswerState,
@@ -157,6 +159,10 @@ impl Entry {
             digest.update(field.as_bytes());
         }
         digest.update(self.attachment.page.to_le_bytes());
+        for additional in &self.additional_attachments {
+            digest.update(additional.page.to_le_bytes());
+            digest.update(additional.text.as_bytes());
+        }
         digest.update([
             u8::from(self.location_invalidated == Some(true)),
             u8::from(self.note_turn_count.is_some()),
@@ -244,11 +250,15 @@ impl Entry {
         if self.knowledge_note.is_empty() {
             return Err("This region has no saved knowledge note.".into());
         }
-        let page = self
-            .attachment
-            .page
-            .checked_add(1)
-            .ok_or("The saved region page is outside the supported range.")?;
+        // validate_reopen checked every zero-based page against the document length.
+        let mut pages = Vec::new();
+        let mut excerpts = Vec::new();
+        for item in std::iter::once(&self.attachment).chain(&self.additional_attachments) {
+            if !pages.contains(&(item.page + 1)) {
+                pages.push(item.page + 1);
+            }
+            excerpts.push(item.text.as_str());
+        }
         let prefix = match self.note_turn_count {
             Some(count) => usize::try_from(count)
                 .map_err(|_| "The saved knowledge coverage is outside the supported range.")?,
@@ -285,12 +295,15 @@ impl Entry {
         Ok(ReadingRecord {
             id: format!("interleaf:{}", self.id),
             kind: "message".into(),
-            title: format!("Interleaf · page {page}"),
+            title: format!(
+                "Interleaf · {}",
+                crate::chat::page_label(&pages).to_ascii_lowercase()
+            ),
             content: self.knowledge_note.clone(),
             conversation_id: self.id.clone(),
             question,
-            pages: vec![page],
-            excerpt: self.attachment.text.clone(),
+            pages,
+            excerpt: excerpts.join("\n\n"),
             detail: format!("Interleaf · {} rounds", self.display_turns().count()),
             source_hash: sha.into(),
             status: "finished".into(),
@@ -304,7 +317,12 @@ impl Entry {
         if self.location_invalidated == Some(true) || self.capture_sha256.as_deref() != Some(sha) {
             return Err("The saved region's document revision is unavailable. Its capture remains in Reading notes; select a new region to continue".into());
         }
-        if self.attachment.page >= page_count {
+        if self.attachment.page >= page_count
+            || self
+                .additional_attachments
+                .iter()
+                .any(|a| a.page >= page_count)
+        {
             return Err("The saved region's original page is unavailable. Its conversation was kept in Reading notes".into());
         }
         Ok(())
@@ -344,36 +362,40 @@ impl Entry {
         {
             return Err("Invalid region capture revision".into());
         }
-        let a = &self.attachment;
-        let [[x, y], [w, h]] = a.rect;
-        if ![x, y, w, h, a.capture_scale].iter().all(|n| n.is_finite())
-            || x < 0.0
-            || y < 0.0
-            || w <= 0.0
-            || h <= 0.0
-            || !(x + w).is_finite()
-            || !(y + h).is_finite()
-            || a.capture_scale <= 0.0
-            || a.pixel_width == 0
-            || a.pixel_height == 0
-            || a.pixel_width > 4096
-            || a.pixel_height > 4096
-            || u64::from(a.pixel_width) * u64::from(a.pixel_height) > 4_000_000
-            || a.png.len() > crate::MAX_REGION_IMAGE_BYTES.div_ceil(3) * 4
-            || a.text.len() > MAX_TEXT_BYTES
-        {
-            return Err("Invalid or oversized region attachment".into());
+        if self.additional_attachments.len() > 7 {
+            return Err("Too many selected regions".into());
         }
-        let png = lyra_reader_edit::records::base64_decode(&a.png)
-            .ok_or("Invalid saved region PNG encoding")?;
-        if png.len() > crate::MAX_REGION_IMAGE_BYTES
-            || png.len() < 24
-            || &png[..8] != b"\x89PNG\r\n\x1a\n"
-            || &png[12..16] != b"IHDR"
-            || png[16..20] != a.pixel_width.to_be_bytes()
-            || png[20..24] != a.pixel_height.to_be_bytes()
-        {
-            return Err("Saved region PNG dimensions do not match its capture".into());
+        for a in std::iter::once(&self.attachment).chain(&self.additional_attachments) {
+            let [[x, y], [w, h]] = a.rect;
+            if ![x, y, w, h, a.capture_scale].iter().all(|n| n.is_finite())
+                || x < 0.0
+                || y < 0.0
+                || w <= 0.0
+                || h <= 0.0
+                || !(x + w).is_finite()
+                || !(y + h).is_finite()
+                || a.capture_scale <= 0.0
+                || a.pixel_width == 0
+                || a.pixel_height == 0
+                || a.pixel_width > 4096
+                || a.pixel_height > 4096
+                || u64::from(a.pixel_width) * u64::from(a.pixel_height) > 4_000_000
+                || a.png.len() > crate::MAX_REGION_IMAGE_BYTES.div_ceil(3) * 4
+                || a.text.len() > MAX_TEXT_BYTES
+            {
+                return Err("Invalid or oversized region attachment".into());
+            }
+            let png = lyra_reader_edit::records::base64_decode(&a.png)
+                .ok_or("Invalid saved region PNG encoding")?;
+            if png.len() > crate::MAX_REGION_IMAGE_BYTES
+                || png.len() < 24
+                || &png[..8] != b"\x89PNG\r\n\x1a\n"
+                || &png[12..16] != b"IHDR"
+                || png[16..20] != a.pixel_width.to_be_bytes()
+                || png[20..24] != a.pixel_height.to_be_bytes()
+            {
+                return Err("Saved region PNG dimensions do not match its capture".into());
+            }
         }
         let mut ids = HashSet::new();
         for t in &self.turns {
@@ -930,6 +952,7 @@ fn has_foreign_fields(v: &Value) -> bool {
             "id",
             "documentKey",
             "attachment",
+            "additionalAttachments",
             "question",
             "answer",
             "state",
@@ -1295,6 +1318,18 @@ mod tests {
             entry
                 .reading_source(&"b".repeat(64), 1, 20, KnowledgeCoverage::RecordedPrefix)
                 .is_err()
+        );
+        let mut second = entry.attachment.clone();
+        second.page = 2;
+        second.text = "Continuation".into();
+        entry.additional_attachments.push(second);
+        let combined = entry
+            .reading_source(&sha, 3, 20, KnowledgeCoverage::RecordedPrefix)
+            .unwrap();
+        assert_eq!(combined.pages, vec![1, 3]);
+        assert_eq!(
+            combined.excerpt,
+            format!("{}\n\nContinuation", entry.attachment.text)
         );
         entry.note_turn_count = Some(4);
         assert!(entry.validate().is_err());

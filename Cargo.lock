@@ -912,6 +912,7 @@ dependencies = [
  "httparse",
  "lyra-reader-core",
  "lyra-reader-edit",
+ "lyra-reader-text",
  "percent-encoding",
  "rcgen",
  "ring",

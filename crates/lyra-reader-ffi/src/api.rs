@@ -66,12 +66,12 @@ use lyra_reader_ai::MockProvider;
 use lyra_reader_ai::chat::{
     Action as AiAction, CONNECTION_TEST_MAX_TOKENS, ChatImage, ChatPlan, ChatSettings,
     ChatTransport, ChatWire, ConversationTurn, DocumentChatRequest, DocumentKnowledgeInput,
-    MergePart, MergePlanRequest, NOTHING_RELEVANT_MESSAGE, PageChar, PageText, PlanRequest,
-    ReasoningEncoding, ReasoningField, ReasoningMode, RegionQuestionRequest, RegionRect,
-    SUMMARY_ABSTRACT_MAX_CHARS, SUMMARY_ABSTRACT_MAX_PAGES, SUMMARY_MAX_CONCURRENT_REQUESTS,
-    SUMMARY_MAX_REQUESTS_PER_BATCH, SUMMARY_PAGE_MAX_CHARS, SUMMARY_SECTION_MAX_CHARS,
-    SelectionRange as AiSelectionRange, SourceRect as AiSourceRect, SummaryLayer,
-    SummaryLayerRequest, SummaryUnitRequest, abstract_sample_page_indices,
+    MergePart, MergePlanRequest, NOTHING_RELEVANT_MESSAGE, PageChar, PageText, PaperScope,
+    PlanRequest, ReasoningEncoding, ReasoningField, ReasoningMode, RegionQuestionRequest,
+    RegionRect, SUMMARY_ABSTRACT_MAX_CHARS, SUMMARY_ABSTRACT_MAX_PAGES,
+    SUMMARY_MAX_CONCURRENT_REQUESTS, SUMMARY_MAX_REQUESTS_PER_BATCH, SUMMARY_PAGE_MAX_CHARS,
+    SUMMARY_SECTION_MAX_CHARS, SelectionRange as AiSelectionRange, SourceRect as AiSourceRect,
+    SummaryLayer, SummaryLayerRequest, SummaryUnitRequest, abstract_sample_page_indices,
     build_connection_test_plan, build_document_chat_plan, build_document_knowledge_plan,
     build_merge_plan, build_plan_with_selection, build_reading_task_with_selection,
     build_region_question_plan, build_summary_layer, inspect_base_url, inspect_summary_layer,
@@ -4633,7 +4633,16 @@ impl LyraReaderDocument {
         &self,
         request: AiPlanRequestRecord,
     ) -> Result<AiPlanRecord, LyraReaderFfiError> {
-        self.prepare_ai_plan_inner(request, None, None)
+        self.prepare_ai_plan_inner(request, None, None, None)
+    }
+
+    /// Hosts using this entry point handle bounded, read-only document lookups.
+    pub fn prepare_paper_plan(
+        &self,
+        request: AiPlanRequestRecord,
+        options: AiPaperOptions,
+    ) -> Result<AiPlanRecord, LyraReaderFfiError> {
+        self.prepare_ai_plan_inner(request, None, None, Some(options))
     }
 
     /// Build a local preview from the same filtered scalar selection the reader copies.
@@ -4654,7 +4663,7 @@ impl LyraReaderDocument {
                 message: "Select text to translate.".into(),
             })?;
         let source = self.ai_selected_text(selection)?;
-        self.prepare_ai_plan_inner(request, None, Some(source))
+        self.prepare_ai_plan_inner(request, None, Some(source), None)
     }
 
     /// Resolve a saved paragraph on the current page without a provider request.
@@ -4694,7 +4703,7 @@ impl LyraReaderDocument {
         request: AiPlanRequestRecord,
         options: AiReadingOptionsRecord,
     ) -> Result<AiPlanRecord, LyraReaderFfiError> {
-        self.prepare_ai_plan_inner(request, Some(options), None)
+        self.prepare_ai_plan_inner(request, Some(options), None, None)
     }
 }
 
@@ -4758,6 +4767,7 @@ impl LyraReaderDocument {
         request: AiPlanRequestRecord,
         reading: Option<AiReadingOptionsRecord>,
         translation_source: Option<String>,
+        paper: Option<AiPaperOptions>,
     ) -> Result<AiPlanRecord, LyraReaderFfiError> {
         let action = match request.action {
             AiActionRecord::SummarizePage => AiAction::SummarizePage,
@@ -4828,7 +4838,7 @@ impl LyraReaderDocument {
         // existing `selection` path and its prompt bytes.
         let mut selection_scopes: Vec<AiSelectionRange> = Vec::new();
         let mut fragment_pages: Vec<PageText> = Vec::new();
-        if request.selection_fragments.len() > 1 {
+        if !request.document_knowledge && request.selection_fragments.len() > 1 {
             for fragment in &request.selection_fragments {
                 if fragment.page >= page_count {
                     return Err(LyraReaderFfiError::Ai {
@@ -4949,13 +4959,31 @@ impl LyraReaderDocument {
                 }
             };
             let mut document_pages = Vec::new();
-            if region.include_document_context {
-                for page in 0..page_count {
-                    let (text, chars) = self.ai_page(page)?;
-                    document_pages.push(PageText { page, text, chars });
+            let page_list: Vec<_> = match &paper {
+                Some(options)
+                    if options.reads.is_empty() && options.scope == AiPaperScope::OnDemand =>
+                {
+                    Vec::new()
                 }
+                Some(options)
+                    if options.reads.is_empty() && options.scope == AiPaperScope::Nearby =>
+                {
+                    let mut pages = vec![region.page];
+                    for extra in &options.extra_regions {
+                        if extra.page < page_count && !pages.contains(&extra.page) {
+                            pages.push(extra.page);
+                        }
+                    }
+                    pages
+                }
+                None if !region.include_document_context => Vec::new(),
+                _ => (0..page_count).collect(),
+            };
+            for page in page_list {
+                let (text, chars) = self.ai_page(page)?;
+                document_pages.push(PageText { page, text, chars });
             }
-            let plan = build_region_question_plan(RegionQuestionRequest {
+            let input = RegionQuestionRequest {
                 document_title,
                 page_count,
                 page: region.page,
@@ -4980,7 +5008,40 @@ impl LyraReaderDocument {
                     .collect(),
                 settings,
                 document_knowledge: knowledge,
-            })?;
+            };
+            let plan = if let Some(options) = paper {
+                if options.extra_regions.len() > 7
+                    || options.extra_regions.iter().any(|r| r.page >= page_count)
+                {
+                    return Err(LyraReaderFfiError::InvalidArgument {
+                        severity: ErrorSeverity::Recoverable,
+                        message: "Invalid additional selection.".into(),
+                    });
+                }
+                let extra = options
+                    .extra_regions
+                    .into_iter()
+                    .map(|r| lyra_reader_ai::chat::ChatSource {
+                        page: r.page + 1,
+                        snippet: r.text.chars().take(180).collect(),
+                        rects: vec![lyra_reader_ai::chat::SourceRect {
+                            x_pt: r.x_pt,
+                            y_pt: r.y_pt,
+                            width_pt: r.width_pt,
+                            height_pt: r.height_pt,
+                        }],
+                    })
+                    .collect();
+                lyra_reader_ai::chat::build_paper_region_plan(
+                    input,
+                    extra,
+                    options.scope.into(),
+                    options.window,
+                    &options.reads,
+                )?
+            } else {
+                build_region_question_plan(input)?
+            };
             return Ok(ai_plan_record(plan));
         }
 
@@ -4991,7 +5052,13 @@ impl LyraReaderDocument {
                     matches!(options.kind.as_str(), "summary" | "translation" | "term")
                 })
         });
-        let pages = if !fragment_pages.is_empty() {
+        let pages = if action == AiAction::DocumentChat
+            && paper
+                .as_ref()
+                .is_some_and(|p| p.reads.is_empty() && p.scope != AiPaperScope::Document)
+        {
+            Vec::new()
+        } else if !fragment_pages.is_empty() {
             fragment_pages
         } else if let Some(range) = reading_range {
             // The canvas range is over the untouched page indices. The selection reader
@@ -5086,7 +5153,7 @@ impl LyraReaderDocument {
             .unwrap_or("Document")
             .to_string();
         let plan = if action == AiAction::DocumentChat {
-            build_document_chat_plan(DocumentChatRequest {
+            let input = DocumentChatRequest {
                 document_title,
                 page_count,
                 current_page: request.current_page,
@@ -5102,7 +5169,17 @@ impl LyraReaderDocument {
                 pages,
                 settings,
                 document_knowledge: knowledge,
-            })?
+            };
+            if let Some(options) = paper {
+                lyra_reader_ai::chat::build_paper_chat_plan(
+                    input,
+                    options.scope.into(),
+                    options.window,
+                    &options.reads,
+                )?
+            } else {
+                build_document_chat_plan(input)?
+            }
         } else {
             let input = PlanRequest {
                 action,
@@ -5118,6 +5195,13 @@ impl LyraReaderDocument {
             };
             if let Some(source) = translation_source {
                 lyra_reader_ai::chat::build_inplace_translation_plan(input, source)?
+            } else if let Some(options) = &reading
+                && let Some(window) = options.window
+                && options.kind == "summary"
+                && (request.document_knowledge
+                    || (selection.is_none() && selection_scopes.is_empty()))
+            {
+                lyra_reader_ai::chat::build_windowed_summary(input, &options.detail, window)?
             } else if request.document_knowledge {
                 build_document_knowledge_plan(input)?
             } else if let Some(options) = reading {
@@ -10335,6 +10419,9 @@ fn open_document_impl(
 pub struct AiReadingOptionsRecord {
     pub kind: String,
     pub detail: String,
+    /// Window in tokens for whole-document summaries and prereading.
+    #[uniffi(default = None)]
+    pub window: Option<u32>,
 }
 
 /// What the reader asked the assistant to do, as the Swift panel names it.
@@ -10384,6 +10471,31 @@ pub struct AiRegionRecord {
     /// Whether the configured model accepts image input. False degrades to text only.
     pub send_image: bool,
     pub include_document_context: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum AiPaperScope {
+    Document,
+    Nearby,
+    OnDemand,
+}
+
+impl From<AiPaperScope> for PaperScope {
+    fn from(value: AiPaperScope) -> Self {
+        match value {
+            AiPaperScope::Document => Self::Document,
+            AiPaperScope::Nearby => Self::Nearby,
+            AiPaperScope::OnDemand => Self::OnDemand,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct AiPaperOptions {
+    pub scope: AiPaperScope,
+    pub window: u32,
+    pub reads: Vec<String>,
+    pub extra_regions: Vec<AiRegionRecord>,
 }
 
 /// Text extracted from a marquee-selected region, and whether the cap cut it.
@@ -11200,6 +11312,7 @@ pub struct ChatGptCatalogEntry {
     pub id: String,
     pub name: String,
     pub reasoning_efforts: Vec<String>,
+    pub context_window: Option<u32>,
 }
 
 #[uniffi::export]
@@ -11219,6 +11332,7 @@ pub fn parse_chatgpt_catalog(
             id: model.id,
             name: model.name,
             reasoning_efforts: model.reasoning_efforts,
+            context_window: model.context_window,
         })
         .collect())
 }

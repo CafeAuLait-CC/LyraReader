@@ -77,7 +77,7 @@ public struct AIDocumentChatView: View {
                     if model.phase == .preparing, model.pendingChatQuestion != nil {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text("Finding relevant passages in the whole document…")
+                            Text(aiReadingLabel("Preparing the question…"))
                                 .font(.caption2)
                                 .foregroundStyle(LyraReaderTheme.textSecondary)
                         }
@@ -114,7 +114,7 @@ public struct AIDocumentChatView: View {
     }
 
     private var showsChatStatus: Bool {
-        if onAsk != nil { return model.phase == .failed && model.chatTurns.isEmpty }
+        if onAsk != nil { return model.readingMore || (model.phase == .failed && model.chatTurns.isEmpty) }
         return model.isDocumentChatPlan || model.isChatStreaming
             || model.pendingChatQuestion != nil
             || model.chatTurns.last?.state == .nothingRelevant

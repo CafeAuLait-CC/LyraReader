@@ -533,6 +533,7 @@ mod tests {
                 request.clone(),
                 lyra_reader_ffi::api::AiReadingOptionsRecord {
                     kind: "summary".into(),
+                    window: None,
                     detail: "Standard".into(),
                 },
             )

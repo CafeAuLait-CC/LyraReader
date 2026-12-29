@@ -786,6 +786,7 @@ final class InPlaceTranslationController {
         guard let cacheURL else { return }
         do {
             try TranslationCacheStore.save(entries, to: cacheURL)
+            if let documentURL { LocalLyraHistory.remember(documentURL, in: cacheURL.deletingLastPathComponent()) }
             cacheWriteCount += 1
         } catch {
             notice = "The translation is on screen but could not be cached: \(error.localizedDescription)"

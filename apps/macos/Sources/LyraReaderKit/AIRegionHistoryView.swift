@@ -118,18 +118,21 @@ struct AIRegionHistoryView: View {
                             answer(entry.knowledgeNote, entry: entry)
                         }.padding(10).background(LyraReaderTheme.noteBg, in: RoundedRectangle(cornerRadius: 7))
                     }
-                    if entry.locationInvalidated == true {
+                    if entry.locationInvalidated == true || entry.selections.count > 1 {
                         DisclosureGroup("Original selection") {
-                            if let image = entry.attachment.thumbnail {
-                                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
-                                    .frame(maxHeight: 180)
+                            ForEach(Array(entry.selections.enumerated()), id: \.offset) { _, item in
+                                Text(item.pageLabel).font(.caption)
+                                if let image = item.thumbnail {
+                                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                                        .frame(maxHeight: 180)
+                                }
+                                Text(item.text).font(.caption).textSelection(.enabled)
                             }
-                            Text(entry.attachment.text).font(.caption).textSelection(.enabled)
                         }
                     }
                     ForEach(entry.allTurns) { turn in
                         Text(turn.question).font(.system(size: 13, weight: .medium)).textSelection(.enabled)
-                        if !turn.answer.isEmpty { answer(turn.answer, entry: entry) }
+                        if !turn.answer.isEmpty { answer(turn.answer, entry: entry, sources: turn.sourcePages ?? [UInt32(clamping: entry.attachment.page + 1)]) }
                         if let error = turn.error {
                             Text(error).font(.caption).foregroundStyle(LyraReaderTheme.errorFg)
                         }
@@ -148,8 +151,8 @@ struct AIRegionHistoryView: View {
             }
         }
     }
-    private func answer(_ text: String, entry: AIRegionHistoryEntry) -> some View {
+    private func answer(_ text: String, entry: AIRegionHistoryEntry, sources: [UInt32]? = nil) -> some View {
         AIAnswerView(text: text, pageCount: state.document?.pageCount ?? 0,
-                     verifiedPages: Set(entry.citedPages), onJump: { state.gotoPage($0 - 1) })
+                     verifiedPages: entry.locationInvalidated == true ? [] : Set((sources ?? entry.allTurns.flatMap { $0.sourcePages ?? [] }).map(Int.init)), onJump: { state.gotoPage($0 - 1) })
     }
 }

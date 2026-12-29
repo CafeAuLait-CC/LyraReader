@@ -325,6 +325,7 @@ public final class AISummaryCache {
             worker.store(record) { continuation.resume(returning: $0) }
         }
         apply(snapshot)
+        if FileManager.default.fileExists(atPath: fileURL.path) { LocalLyraHistory.remember(documentURL, in: directory) }
     }
 
     /// The application termination hook drains queued publications before process exit.

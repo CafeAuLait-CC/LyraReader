@@ -31,7 +31,7 @@ public struct AIRegionCardsOverlay: View {
 
 /// A small reading conversation: paper context, a bounded transcript and a fixed composer.
 struct AIRegionCardView: View {
-    let state: AppState
+    @ObservedObject var state: AppState
     @ObservedObject var card: AIRegionCard
     @ObservedObject private var assistant: AIAssistantModel
     @ObservedObject private var notes: AIAssistantModel
@@ -91,7 +91,7 @@ struct AIRegionCardView: View {
             state.closeRegionCard(id: card.id, keepHistory: true)
         }, delete: {
             requestDelete()
-        }, regionID: card.id, enabled: state.selectedAnnotationID == nil && !state.contentEditEnabled && !confirmingDelete && !editingNote && !showingSelection && !showingDetails))
+        }, regionID: card.id, enabled: !state.regionSelectionArmed && state.selectedAnnotationID == nil && !state.contentEditEnabled && !confirmingDelete && !editingNote && !showingSelection && !showingDetails))
         // The paper's native frame catches up after the measured-height callback. Keep the
         // natural-sized content at its top during that interval instead of centering it in
         // the previous frame, which visibly moves the header and composer on every growth.
@@ -136,10 +136,29 @@ struct AIRegionCardView: View {
             Button { showingSelection.toggle() } label: {
                 HStack(spacing: 5) {
                     Text("\(card.attachment.pageLabel) · Region \(card.regionNumber)").font(.system(size: 12, weight: .semibold))
+                    if card.selections.count > 1 {
+                        Text("+\(card.additionalAttachments.count)").font(.caption.bold())
+                            .foregroundStyle(LyraReaderTheme.accent)
+                    }
                     Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
                 }
             }.buttonStyle(.plain).help("View selected region")
                 .popover(isPresented: $showingSelection) { selectionPreview }
+            Button {
+                if state.regionSelectionArmed && state.regionAppendTarget === card {
+                    state.cancelRegionSelection()
+                } else {
+                    questionFocused = false
+                    state.armRegionSelection(addingTo: card)
+                }
+            } label: {
+                Image(systemName: state.regionSelectionArmed && state.regionAppendTarget === card ? "xmark.circle" : "plus.square.dashed")
+                    .frame(width: 24, height: 24).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(card.isBusy || card.notesBusy || state.regionCaptureInFlight || card.selections.count >= 8)
+            .help(aiReadingLabel("Add a selection on this or another page"))
+            .accessibilityLabel(aiReadingLabel("Add a selection on this or another page"))
             if showingNote {
                 Text("Reading note").font(.system(size: 12, design: .serif)).foregroundStyle(LyraReaderTheme.noteFg)
             } else if card.isBusy || card.notesBusy {
@@ -192,15 +211,31 @@ struct AIRegionCardView: View {
         } else { confirmingDelete = true }
     }
     private var selectionPreview: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let image = card.attachment.thumbnail {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
-                    .frame(maxWidth: 360, maxHeight: 230)
-            }
-            Text("\(card.attachment.pageLabel) · \(card.attachment.sizeLabel)")
-                .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
-            Text(card.attachment.text).font(.caption).lineLimit(5).textSelection(.enabled)
-        }.padding(14).frame(width: 360).background(LyraReaderTheme.raisedBg)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(Array(card.selections.enumerated()), id: \.offset) { index, item in
+                    if index > 0 { Divider() }
+                    HStack {
+                        Text("\(index + 1) · \(item.pageLabel) · \(item.sizeLabel)").font(.caption)
+                        Spacer()
+                        if index > 0 {
+                            Button(aiReadingLabel("Remove selection")) {
+                                guard card.additionalAttachments.indices.contains(index - 1) else { return }
+                                card.additionalAttachments.remove(at: index - 1)
+                                state.persistRegionHistory()
+                                state.refreshRegionLayout(preservingScroll: true)
+                            }.disabled(card.isBusy || card.notesBusy)
+                        }
+                    }
+                    if let image = item.thumbnail {
+                        Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                            .frame(maxWidth: 330, maxHeight: 200)
+                    }
+                    Text(item.text).font(.caption).lineLimit(5).textSelection(.enabled)
+                }
+            }.padding(14)
+        }.frame(width: 360, height: card.selections.count == 1 ? 310 : 430)
+            .background(LyraReaderTheme.raisedBg)
     }
     private var transcript: some View {
         ScrollViewReader { proxy in
@@ -252,10 +287,10 @@ struct AIRegionCardView: View {
             }
             if !turn.answer.isEmpty {
                 AIAnswerView(text: turn.answer, pageCount: state.document?.pageCount ?? 0,
-                             verifiedPages: [card.attachment.page + 1],
+                             verifiedPages: Set(turn.sourcePages?.map(Int.init) ?? [card.attachment.page + 1]),
                              onJump: { state.gotoPage($0 - 1) })
             } else if card.isBusy && turn.id == card.allTurns.last?.id {
-                Text("Thinking…").font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
+                Text(assistant.readingMore ? aiReadingLabel("Reading more of this PDF…") : "Thinking…").font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
             }
             if let error = turn.error {
                 Text(error).font(.caption).foregroundStyle(LyraReaderTheme.errorFg).textSelection(.enabled)
@@ -270,10 +305,10 @@ struct AIRegionCardView: View {
         if card.notesBusy {
             AIAnswerView(text: notes.answer.isEmpty ? "Organizing key points…" : notes.answer,
                          pageCount: state.document?.pageCount ?? 0,
-                         verifiedPages: [card.attachment.page + 1], onJump: { state.gotoPage($0 - 1) })
+                         verifiedPages: Set(card.allTurns.flatMap { $0.sourcePages?.map(Int.init) ?? [card.attachment.page + 1] }), onJump: { state.gotoPage($0 - 1) })
         } else if !card.knowledgeNote.isEmpty {
             AIAnswerView(text: card.knowledgeNote, pageCount: state.document?.pageCount ?? 0,
-                         verifiedPages: [card.attachment.page + 1], onJump: { state.gotoPage($0 - 1) })
+                         verifiedPages: Set(card.allTurns.flatMap { $0.sourcePages?.map(Int.init) ?? [card.attachment.page + 1] }), onJump: { state.gotoPage($0 - 1) })
         } else {
             Text(notes.errorMessage ?? "Choose Distill into Reading Note to collect the key points.")
                 .font(.caption).foregroundStyle(LyraReaderTheme.textSecondary)
@@ -622,13 +657,13 @@ final class AIRegionCanvasHost: NSView {
         var occupied: [CGRect] = []
         for entry in entries.sorted(by: { ($0.regionNumber ?? 0) < ($1.regionNumber ?? 0) }) {
             let active = state.regionCards.contains { $0.id == entry.id }
-            let rects = AIRegionMarkerGeometry.rectangles(attachment: entry.attachment,
+            let rects = entry.selections.flatMap { AIRegionMarkerGeometry.rectangles(attachment: $0,
                 frames: pageFrames, width: size.width, contentWidth: state.contentWidthPt,
-                scroll: scroll, zoom: zoom)
+                scroll: scroll, zoom: zoom) }
             if active { rects.forEach { path.addRoundedRect(in: $0, cornerWidth: 2, cornerHeight: 2) } }
             let button = markers[entry.id] ?? AIRegionMarkerButton(frame: .zero)
             if button.superview == nil { addSubview(button); markers[entry.id] = button }
-            guard let anchor = rects.first, anchor.intersects(viewport) else { button.isHidden = true; continue }
+            guard let anchor = rects.first(where: { $0.intersects(viewport) }) else { button.isHidden = true; continue }
             let number = entry.regionNumber ?? 1
             button.regionID = entry.id
             button.title = active ? "Region \(number)" : "\(number)"

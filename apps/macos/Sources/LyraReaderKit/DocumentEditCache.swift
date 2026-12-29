@@ -274,7 +274,9 @@ import LyraReaderBindings
         "source.json",
         "translations.json",
         "summaries.json",
+        AIReadingStore.fileName,
         "document-knowledge-v1.json",
+        "document-understanding-v2.json",
         "region-conversations-v1.json",
     ]
 
@@ -283,6 +285,7 @@ import LyraReaderBindings
     static func copyForRename(from source: URL, to destination: URL) throws {
         guard source != destination else { return }
         let manager = FileManager.default
+        AIReadingStore.finishPendingWrites()
         let files = carriedFileNames + ["session.json"]
         for name in files {
             let old = source.appendingPathComponent(name)
@@ -308,6 +311,7 @@ import LyraReaderBindings
     /// overwrites an existing new-key file and never deletes the old copy.
     public static func carryDocumentState(from source: URL, to destination: URL) {
         guard source.path != destination.path else { return }
+        AIReadingStore.finishPendingWrites()
         let manager = FileManager.default
         try? manager.createDirectory(at: destination, withIntermediateDirectories: true)
         for name in carriedFileNames {

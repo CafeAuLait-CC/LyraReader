@@ -63,6 +63,10 @@ extension ReaderChecks {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("lyra-ai-workspace-\(UUID())")
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: scratch) }
+        // Other checks open byte-identical fixtures. Only copies in this test should offer an import.
+        let previousCache = DocumentEditCache.rootOverride
+        DocumentEditCache.rootOverride = scratch.appendingPathComponent("Documents")
+        defer { DocumentEditCache.rootOverride = previousCache }
         let source = scratch.appendingPathComponent("synthetic.pdf")
         try FileManager.default.copyItem(at: root.appendingPathComponent("tests/fixtures/text-page.pdf"), to: source)
         let domain = "lyra-ai-workspace-\(UUID())"
@@ -176,7 +180,11 @@ extension ReaderChecks {
         await relaunched.bind(state)
         require(relaunched.result("translation")?.id == reading.result("translation")?.id && relaunched.translationSelection,
                 "a new presentation opens the latest saved selection translation without requiring a new selection")
+        require(relaunched.result("summary")?.id == summary.id && relaunched.sessionID == session
+                && relaunched.chat.chatTurns.map(\.question) == reading.chat.chatTurns.map(\.question)
+                && relaunched.chat.chatQuestion == "Unsent draft", "launch restores the summary and the last populated conversation")
         relaunched.cancelPresentation()
+        await relaunched.store.flush()
         try await translationPresentationChecks(state: state, reading: reading,
             select: { try await select($0, capture: false) }, service: service)
         try await captureReadingWorkspace(state: state, reading: reading)
@@ -197,7 +205,130 @@ extension ReaderChecks {
         stale.send()
         require(stale.phase == .failed && service.starts == beforeChange,
                 "changing provider settings cannot send an earlier reviewed plan with the new connection")
+        try await readingHistoryIdentityChecks(source: source, settings: settings, service: service)
         print("PASS: reading workspace tasks, source maps, note deduplication, edits, full sessions and disk restoration")
+    }
+
+    @MainActor private static func readingHistoryIdentityChecks(source: URL, settings: AISettingsStore,
+                                                               service: ReadingTaskService) async throws {
+        let folder = source.deletingLastPathComponent().appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let copy = folder.appendingPathComponent(source.lastPathComponent)
+        try FileManager.default.copyItem(at: source, to: copy)
+        let alias = folder.appendingPathComponent("alias.pdf")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: source)
+        require(DocumentEditCache.documentIdentity(for: alias) == DocumentEditCache.documentIdentity(for: source)
+                && DocumentEditCache.documentIdentity(for: copy) != DocumentEditCache.documentIdentity(for: source),
+                "symlinks share one identity and byte-identical copies have independent identities")
+        let state = AppState(engine: try RustEngine())
+        let reading = AIReadingModel(settings: settings, audit: .shared)
+        reading.serviceOverride = service
+        let starts = service.starts
+        require(state.newTab(url: copy), "open an identical copy")
+        await reading.bind(state)
+        require(reading.store.importDate != nil && reading.store.records.isEmpty && reading.chat.chatTurns.isEmpty,
+                "the copy asks before exposing any history")
+        await reading.resolveHistoryImport(true, state: state)
+        require(reading.store.error == nil && reading.store.importDate == nil && reading.result("summary") != nil
+                && reading.result("translation") != nil && reading.chat.chatTurns.count == 10,
+                "confirmed import restores all three histories without a request")
+        reading.chat.chatQuestion = "Draft entered just before closing"
+        state.closeTab(state.activeTabIndex!)
+        let reopened = AIReadingStore()
+        await reopened.load(document: copy, identity: "reopened")
+        require(reopened.importDate == nil && reopened.records.contains { $0.question == "Draft entered just before closing" },
+                "a fast tab close and reopen saves the draft before debounce")
+        let original = AIReadingStore()
+        await original.load(document: source, identity: "original")
+        require(!original.records.contains { $0.question == "Draft entered just before closing" },
+                "the imported copy never writes to the original")
+        let moved = folder.appendingPathComponent("moved.pdf")
+        try FileManager.default.moveItem(at: copy, to: moved)
+        let independent = AIReadingStore()
+        await independent.load(document: moved, identity: "moved")
+        require(independent.importDate != nil && independent.records.isEmpty, "an external move prompts before import")
+        let resolved = await independent.resolveHistoryImport(false)
+        require(resolved, "independent start succeeds")
+        await independent.load(document: moved, identity: "moved-again")
+        require(independent.importDate == nil && independent.records.isEmpty, "a declined import stays independent on reopen")
+        var changed = try Data(contentsOf: moved)
+        changed.append(Data("\n% different bytes\n".utf8))
+        try changed.write(to: copy, options: .atomic)
+        await reopened.load(document: copy, identity: "replacement")
+        require(reopened.importDate == nil && reopened.records.isEmpty, "replacement bytes do not inherit a same-name history")
+        let carried = folder.appendingPathComponent("carried")
+        try FileManager.default.createDirectory(at: carried, withIntermediateDirectories: true)
+        let originalCache = DocumentEditCache.directory(for: source)
+        try DocumentEditCache.copyForRename(from: originalCache, to: carried)
+        let workspace = carried.appendingPathComponent(AIReadingStore.fileName)
+        require(FileManager.default.fileExists(atPath: workspace.path), "in-app renaming carries the AI workspace")
+        DocumentEditCache.carryDocumentState(from: originalCache, to: carried)
+        require(FileManager.default.contentsEqual(atPath: workspace.path,
+            andPath: originalCache.appendingPathComponent(AIReadingStore.fileName).path), "in-place saves carry all AI records")
+        try await localLyraRecordChecks(source: source, moved: moved, settings: settings, service: service)
+        require(service.starts == starts, "all history operations are local")
+    }
+
+    @MainActor private static func localLyraRecordChecks(source: URL, moved: URL, settings: AISettingsStore,
+                                                         service: ReadingTaskService) async throws {
+        let files = FileManager.default
+        let cache = DocumentEditCache.directory(for: source)
+        let missing = DocumentEditCache.directory(for: moved)
+        let bytes = try Data(contentsOf: source)
+        try files.moveItem(at: moved, to: moved.appendingPathExtension("away"))
+        let state = AppState(engine: try RustEngine())
+        let panel = AIReadingModel(settings: settings, audit: .shared)
+        panel.serviceOverride = service
+        require(state.newTab(url: source), "open the original for record management")
+        await panel.bind(state)
+        require(!panel.chat.chatTurns.isEmpty && !panel.store.notes(query: "", recent: false).isEmpty,
+                "the open copy has saved conversations and reading notes")
+        panel.chat.chatQuestion = "Pending draft"
+        panel.saveChat()
+        let recovery = "region-conversations-v1.recovery-\(UUID().uuidString)"
+        let backups = ["region-conversations-v1.previous.json", recovery + ".json", recovery + ".previous.json",
+                       "summaries.previous.json", "document-knowledge-v1.json", "translations.json"]
+        for name in backups + ["unrelated.txt"] {
+            try Data("synthetic".utf8).write(to: cache.appendingPathComponent(name))
+        }
+        let root = DocumentEditCache.root
+        let link = root.appendingPathComponent(String(repeating: "f", count: 64))
+        try files.createSymbolicLink(at: link, withDestinationURL: cache)
+        let rows = try LocalLyraHistory.scan(root: root, recent: [:])
+        guard let available = rows.first(where: { $0.id == cache.lastPathComponent }),
+              let gone = rows.first(where: { $0.id == missing.lastPathComponent }) else {
+            fail("FAIL: local records contain both present and moved PDFs")
+        }
+        require(available.source == .present && available.name == source.lastPathComponent &&
+                gone.source == .missing && gone.name == moved.lastPathComponent &&
+                !rows.contains { $0.id == link.lastPathComponent }, "settings resolve paths and ignore symlink directories")
+        let route = AISettingsRoute.shared
+        let before = route.selectedTab
+        route.selectedTab = .localHistory
+        defer { route.selectedTab = before }
+        let host = NSHostingView(rootView: SettingsView(registry: ReaderWindowRegistry()))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 736, height: 480),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = host; window.setContentSize(NSSize(width: 736, height: 480)); window.orderFrontRegardless()
+        defer { window.orderOut(nil); window.contentView = nil }
+        try await Task.sleep(for: .milliseconds(300))
+        try captureReadingInteraction(host, name: "local-records")
+        try gone.delete(states: [state], assistants: [])
+        require(!files.fileExists(atPath: missing.appendingPathComponent(AIReadingStore.fileName).path)
+                && !panel.chat.chatTurns.isEmpty, "deleting a missing source leaves the open copy alone")
+        try available.delete(states: [state], assistants: [])
+        require(panel.store.records.isEmpty && panel.chat.chatTurns.isEmpty && panel.chat.chatQuestion.isEmpty,
+                "deletion clears live notes, results, chat and drafts")
+        state.closeTab(state.activeTabIndex!)
+        try await Task.sleep(for: .milliseconds(500))
+        await panel.store.flush()
+        let remaining = try LocalLyraHistory.scan(root: root, recent: [:])
+        let after = try Data(contentsOf: source)
+        require(!remaining.contains { $0.id == available.id || $0.id == gone.id } &&
+                remaining.contains { other in rows.contains { $0.id == other.id } } &&
+                backups.allSatisfy { !files.fileExists(atPath: cache.appendingPathComponent($0).path) } &&
+                files.fileExists(atPath: cache.appendingPathComponent("unrelated.txt").path) && bytes == after,
+                "closing cannot recreate deleted records and preserves other copies, unrelated files and the PDF")
     }
 
     @MainActor private static func translationPresentationChecks(state: AppState, reading: AIReadingModel,

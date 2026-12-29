@@ -84,8 +84,9 @@ pub fn document_index_cache_path(document: &std::path::Path) -> std::path::PathB
 /// history queries and validated selection replay. Version 9 adds the typed password-required
 /// and wrong-password open failures to the control plane. Version 10 exposes the account
 /// model catalog and optional ChatGPT reasoning effort. Version 11 adds citation preview
-/// text reflow to the control plane.
-pub const ABI_VERSION: u32 = 11;
+/// text reflow to the control plane. Version 12 adds bounded paper-context and lookup
+/// previews, window-sized whole-document summaries, and catalog context windows.
+pub const ABI_VERSION: u32 = 12;
 
 /// Largest number of page quads one draw call may submit.
 ///

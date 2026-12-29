@@ -77,7 +77,21 @@ final class AIReadingModel: ObservableObject {
             }
         }.store(in: &bindings)
         NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification).sink { [weak self] _ in
-            self?.cancelPresentation(); self?.store.finishPendingWrites()
+            self?.cancelPresentation(); AIReadingStore.finishPendingWrites()
+        }.store(in: &bindings)
+        NotificationCenter.default.publisher(for: .lyraHistoryDeleted).sink { [weak self] note in
+            guard let self, let id = note.object as? String else { return }
+            self.presentations[id] = nil
+            guard self.store.forget(id) else { return }
+            self.activeResults.removeAll()
+            self.chat.clearChat()
+            self.cancelPresentation()
+            self.summary.discard(); self.translation.discard(); self.chat.discard()
+            self.sessionID = UUID().uuidString
+            self.selectedNoteID = nil; self.translationResultID = nil; self.translationDraft = false
+            self.frozenSummary = nil; self.frozenTranslation = nil
+            self.summaryExcerpt = ""; self.translationExcerpt = ""
+            self.summarySelection = false; self.translationSelection = false; self.notice = nil
         }.store(in: &bindings)
         settings.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &bindings)
         settings.$outputLanguage.dropFirst().sink { [weak self] language in self?.language = language }.store(in: &bindings)
@@ -183,6 +197,7 @@ final class AIReadingModel: ObservableObject {
 
     func bind(_ state: AppState) async {
         guard let context = state.aiReaderContext else { return }
+        state.boundReadingModel = self
         let instance = state.document?.id
         let currentSource = state.document?.url
         guard documentKey != context.documentKey || documentInstance != instance || sourceURL != currentSource else {
@@ -221,11 +236,31 @@ final class AIReadingModel: ObservableObject {
         await store.load(document: state.translationDocumentURL ?? state.document?.url,
             identity: "\(context.documentKey):\(instance?.uuidString ?? "none"):\(currentSource?.path ?? "none")", source: state.document?.url)
         guard documentKey == context.documentKey, documentInstance == instance else { return }
+        guard store.importDate == nil else {
+            sessionID = UUID().uuidString
+            chat.restoreChat([], draft: "")
+            return
+        }
+        restoreHistory(state, context: context)
+    }
+
+    func resolveHistoryImport(_ accept: Bool, state: AppState) async {
+        guard let context = state.aiReaderContext, documentKey == context.documentKey,
+              documentInstance == state.document?.id, await store.resolveHistoryImport(accept),
+              documentKey == context.documentKey, documentInstance == state.document?.id else { return }
+        restoreHistory(state, context: context)
+    }
+
+    private func restoreHistory(_ state: AppState, context: AIReaderContext) {
         if let translationResultID, let saved = store.taskHistory("translation").first(where: { $0.id == translationResultID }) {
             translationExcerpt = saved.excerpt
         }
-        if presentations[context.documentKey] == nil, let latest = store.taskHistory("translation").first { openTranslation(latest) }
-        if let session = sessions.first { openSession(session.id, pageCount: context.pageCount, saveCurrent: false) }
+        if translationResultID == nil, !translationDraft, let latest = store.taskHistory("translation").first { openTranslation(latest) }
+        // Empty auto-created conversations from older versions should not hide the last chat.
+        let used = Set(store.records.filter { $0.kind == "message" }.map(\.conversationId))
+        if let session = sessions.first(where: { used.contains($0.id) || !$0.question.isEmpty }) ?? sessions.first {
+            openSession(session.id, pageCount: context.pageCount, saveCurrent: false)
+        }
         else { newSession(pageCount: context.pageCount, saveCurrent: false) }
         importInterleaf(state)
     }
@@ -271,7 +306,7 @@ final class AIReadingModel: ObservableObject {
     func run(_ kind: String, state: AppState, force: Bool = false) {
         guard let live = state.aiReaderContext, !state.documentKnowledge.isBlocking else { return }
         let worker = worker(kind)
-        guard !worker.isPreparing, !worker.isSending else { return }
+        guard !store.isLoading, store.importDate == nil, !worker.isPreparing, !worker.isSending else { return }
         if kind == "summary", summarySelection { refreshSummarySelection(state) }
         if kind == "translation", translationResultID != nil, let record = result(kind) {
             do { try restoreTranslationSource(record, live: live) }
@@ -294,7 +329,7 @@ final class AIReadingModel: ObservableObject {
     private func startReadingTask(_ kind: String, state: AppState, context: AIReaderContext, usesSelection: Bool,
         sourceID: String, excerpt: String, outputLanguage: String, requestedDetail: String, force: Bool) {
         let worker = worker(kind)
-        guard !worker.isPreparing, !worker.isSending else { return }
+        guard !store.isLoading, store.importDate == nil, !worker.isPreparing, !worker.isSending else { return }
         if kind == "summary" && !usesSelection { analysisOwner = state.documentKnowledge }
         let token = generation
         let id = UUID().uuidString
@@ -340,8 +375,34 @@ final class AIReadingModel: ObservableObject {
 
     var runningTranslation: AiReadingRecord? { activeResults["translation"] }
 
+    func requestPrereading(state: AppState) async {
+        let knowledge = state.documentKnowledge
+        guard !store.isLoading, store.importDate == nil, !knowledge.isBlocking,
+              !isBusy, settings.canUseAI, let context = state.aiReaderContext,
+              documentKey == context.documentKey, documentInstance == state.document?.id,
+              let source = state.document?.url, sourceURL == source,
+              let service = service(state) else { return }
+
+        // Use the underlying service, just as automatic prereading does. Going
+        // through the knowledge wrapper here would wait on this very request.
+        let base = (service as? DocumentKnowledgeService)?.base ?? service
+        knowledge.settings = settings
+        do {
+            _ = try await knowledge.ensure(service: base, context: context, sourceURL: source,
+                cacheDocumentURL: state.translationDocumentURL ?? source, manual: true)
+        } catch is AIPreReadingPause {
+            // The background reader owns progress and completion.
+        } catch is CancellationError {
+            // Closing or replacing the document cancels its consent sheet.
+        } catch {
+            if documentKey == context.documentKey && knowledge.phase != .failed {
+                notice = AIReadableError.message(error)
+            }
+        }
+    }
+
     func askChat(state: AppState) {
-        guard let context = state.aiReaderContext, !state.documentKnowledge.isBlocking else { return }
+        guard !store.isLoading, store.importDate == nil, let context = state.aiReaderContext, !state.documentKnowledge.isBlocking else { return }
         chat.attach(service: service(state), context: context)
         let token = generation
         let session = sessionID
@@ -387,7 +448,8 @@ final class AIReadingModel: ObservableObject {
         keep(source)
     }
     func saveChat() {
-        guard documentKey != nil else { return }
+        guard documentKey != nil, store.isAvailable, !store.isLoading, store.importDate == nil else { return }
+        guard !chat.chatTurns.isEmpty || !chat.chatQuestion.isEmpty || sessions.contains(where: { $0.id == sessionID }) else { return }
         let title = chat.chatTurns.first?.question ?? "New conversation"
         var records = [AiReadingRecord.make(id: sessionID, kind: "conversation", title: title, question: chat.chatQuestion)]
         for turn in chat.chatTurns {
@@ -472,11 +534,18 @@ final class AIReadingModel: ObservableObject {
     }
 
     func importInterleaf(_ state: AppState) {
+        guard documentInstance == state.document?.id, documentKey == state.aiReaderContext?.documentKey,
+              store.importDate == nil, !store.isLoading else { return }
         for entry in state.currentRegionHistory where !entry.knowledgeNote.isEmpty {
+            var pages = [UInt32]()
+            for item in entry.selections {
+                let page = UInt32(clamping: item.page + 1)
+                if !pages.contains(page) { pages.append(page) }
+            }
             var source = AiReadingRecord.make(id: "interleaf:\(entry.id.uuidString)", kind: "message",
-                title: "Interleaf · \(entry.attachment.pageLabel)", content: entry.knowledgeNote,
+                title: "Interleaf · \(LyraReaderBindings.pageLabel(pages: pages))", content: entry.knowledgeNote,
                 conversationID: entry.id.uuidString, question: entry.allTurns.map { "Q: \($0.question)\n\n\($0.answer)" }.joined(separator: "\n\n" ),
-                pages: [UInt32(entry.attachment.page + 1)], excerpt: entry.attachment.text,
+                pages: pages, excerpt: entry.selections.map(\.text).joined(separator: "\n\n"),
                 detail: "Interleaf · \(entry.allTurns.count) rounds")
             source.coveredTurns = UInt32(entry.noteTurnCount ?? 0)
             if let existing = store.records.first(where: { $0.id == source.id }), existing.coveredTurns > source.coveredTurns { continue }

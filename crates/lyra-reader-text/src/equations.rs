@@ -6,11 +6,14 @@ use lyra_reader_core::{RawTextPage, Rect};
 /// The printed right-margin number anchors a display equation. Prose and adjacent equation
 /// numbers bound its vertical band, so a preview cannot adopt the entire surrounding derivation.
 pub fn find_numbered_equations(page: &RawTextPage, bounds: Rect) -> Vec<Caption> {
+    let reading = crate::line_numbers::ReadingPage::new(page);
+    let page = reading.text.as_ref();
     let chars: Vec<char> = page
         .chars
         .iter()
         .map(|c| char::from_u32(c.unicode).unwrap_or(char::REPLACEMENT_CHARACTER))
         .collect();
+    let gutter = std::cell::OnceCell::new();
     let mut anchors = Vec::new();
     for start in 0..chars.len() {
         if chars[start] != '(' {
@@ -24,7 +27,24 @@ pub fn find_numbered_equations(page: &RawTextPage, bounds: Rect) -> Vec<Caption>
             continue;
         }
         let number = union_boxes(&page.chars[start..end]);
-        if number.origin.x < bounds.origin.x + bounds.size.width * 0.65 {
+        // A display label is near the right edge of its own column. Compute the
+        // gutter only on pages that actually contain a possible equation label.
+        let split =
+            *gutter.get_or_init(|| crate::tables::column_gutter(&crate::lines_from(page), None));
+        let column = match split {
+            Some(x) if number.max_x() <= x => Rect::new(
+                bounds.origin.x,
+                bounds.origin.y,
+                x - bounds.origin.x,
+                bounds.size.height,
+            ),
+            Some(x) if number.origin.x >= x => {
+                Rect::new(x, bounds.origin.y, bounds.max_x() - x, bounds.size.height)
+            }
+            Some(_) => continue,
+            None => bounds,
+        };
+        if number.origin.x < column.origin.x + column.size.width * 0.65 {
             continue;
         }
         let center = number.origin.y + number.size.height / 2.0;
@@ -35,6 +55,7 @@ pub fn find_numbered_equations(page: &RawTextPage, bounds: Rect) -> Vec<Caption>
             .filter(|c| {
                 let y = c.rect.origin.y + c.rect.size.height / 2.0;
                 (y - center).abs() < height * 1.5
+                    && c.rect.origin.x >= column.origin.x
                     && c.rect.max_x() < number.origin.x
                     && char::from_u32(c.unicode).is_some_and(|c| !c.is_whitespace())
             })
@@ -50,15 +71,18 @@ pub fn find_numbered_equations(page: &RawTextPage, bounds: Rect) -> Vec<Caption>
         {
             continue;
         }
-        anchors.push((start, end, number, center));
+        anchors.push((start, end, number, center, column));
     }
     let lines = crate::caption_lines(page, &chars);
     anchors
         .iter()
-        .filter_map(|&(start, end, number, center)| {
+        .filter_map(|&(mut start, mut end, number, center, column)| {
             let mut bottom = (center - 64.0).max(bounds.origin.y);
             let mut top = (center + 64.0).min(bounds.max_y());
-            for &(_, _, _, other) in &anchors {
+            for &(_, _, _, other, other_column) in &anchors {
+                if column != other_column {
+                    continue;
+                }
                 if other > center {
                     top = top.min((other + center) / 2.0);
                 }
@@ -67,6 +91,9 @@ pub fn find_numbered_equations(page: &RawTextPage, bounds: Rect) -> Vec<Caption>
                 }
             }
             for line in &lines {
+                if line.rect.max_x() <= column.origin.x || line.rect.origin.x >= column.max_x() {
+                    continue;
+                }
                 let prose_letters = page.chars[line.start..line.end]
                     .iter()
                     .filter(|c| {
@@ -96,7 +123,7 @@ pub fn find_numbered_equations(page: &RawTextPage, bounds: Rect) -> Vec<Caption>
                     let y = c.rect.origin.y + c.rect.size.height / 2.0;
                     y >= bottom
                         && y <= top
-                        && c.rect.origin.x >= bounds.origin.x
+                        && c.rect.origin.x >= column.origin.x
                         && c.rect.max_x() <= number.max_x() + 1.0
                         && char::from_u32(c.unicode).is_some_and(|c| !c.is_whitespace())
                 })
@@ -110,11 +137,14 @@ pub fn find_numbered_equations(page: &RawTextPage, bounds: Rect) -> Vec<Caption>
                 rect.size.width + margin * 2.0,
                 rect.size.height + margin * 2.0,
             )
-            .intersection(bounds)?;
+            .intersection(column)?;
+            let label = chars[start + 1..end - 1].iter().collect();
+            let text = chars[start..end].iter().collect();
+            reading.restore(&mut start, &mut end);
             Some(Caption {
                 kind: "Equation".into(),
-                label: chars[start + 1..end - 1].iter().collect(),
-                text: chars[start..end].iter().collect(),
+                label,
+                text,
                 start,
                 end,
                 rect,
@@ -129,8 +159,7 @@ mod tests {
     use lyra_reader_core::{Point, RawCharBox};
 
     fn page() -> RawTextPage {
-        let mut raw = RawTextPage::default();
-        for (x, y, text) in [
+        positioned(&[
             (
                 72.0,
                 710.0,
@@ -146,7 +175,12 @@ mod tests {
                 555.0,
                 "Since x = y, this explanation stays outside the crop.\n",
             ),
-        ] {
+        ])
+    }
+
+    fn positioned(lines: &[(f64, f64, &str)]) -> RawTextPage {
+        let mut raw = RawTextPage::default();
+        for &(x, y, text) in lines {
             raw.text.push_str(text);
             raw.chars
                 .extend(text.chars().enumerate().map(|(i, c)| RawCharBox {
@@ -170,6 +204,37 @@ mod tests {
         assert!(found[0].rect.max_y() >= 670.0 && found[0].rect.max_y() < 680.0);
         assert!(found[0].rect.origin.x > 160.0);
         assert!(found[1].rect.origin.y > 590.0 && found[1].rect.max_y() < 620.0);
+    }
+
+    #[test]
+    fn display_bands_and_math_evidence_are_local_to_each_column() {
+        let body = "Several words of prose fill this column here.\n";
+        let raw = positioned(&[
+            (50., 730., body),
+            (50., 716., body),
+            (100., 680., "a = b + c\n"),
+            (272., 680., "(1)\n"),
+            (50., 643., body),
+            (50., 631., body),
+            (50., 600., "some words\n"),
+            (272., 600., "(3)\n"),
+            (320., 730., body),
+            (320., 716., body),
+            (320., 680., body),
+            (320., 668., body),
+            (380., 648., "x = y + z\n"),
+            (380., 633., "= u + v\n"),
+            (542., 633., "(2)\n"),
+            (320., 610., body),
+            (380., 600., "x = y\n"),
+        ]);
+        let found = find_numbered_equations(&raw, Rect::new(0., 0., 600., 800.));
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert_eq!(found[0].label, "1");
+        assert!(found[0].rect.max_x() < 300.);
+        assert_eq!(found[1].label, "2");
+        assert!(found[1].rect.min_x() > 370.);
+        assert!(found[1].rect.max_y() >= 658.);
     }
 
     #[test]

@@ -2173,6 +2173,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     var closingRegionPapers: Set<UUID> = []
     /// Readable conversations by document key; the lossless revision stays in the I/O adapter.
     @Published public internal(set) var regionHistory: [String: [AIRegionHistoryEntry]] = [:]
+    weak var regionAppendTarget: AIRegionCard?
     @Published public internal(set) var regionSelectionArmed = false
     @Published public internal(set) var regionCaptureInFlight = false
     /// A refusal the reader can read: empty selection, blank region, oversized capture, no engine.
@@ -2184,6 +2185,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public var regionChatServiceOverride: (() -> (any AIChatServicing)?)?
     public static var usesDocumentKnowledge = true
     public lazy var documentKnowledge = AIDocumentKnowledge()
+    // The assistant may be hidden when a tab closes. Capture its last draft before
+    // replacing the document, even if the SwiftUI disappearance callback runs later.
+    weak var boundReadingModel: AIReadingModel?
     var regionContentObservers: [UUID: AnyCancellable] = [:]
     var regionHistoryLoadFailures = Set<String>()
     var regionHistoryLoading = Set<String>()
@@ -3516,6 +3520,23 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         var lastUsed: UInt64
     }
 
+    func prepareLyraHistoryDeletion(_ id: String) {
+        for key in retainedTabs.keys where retainedTabs[key]?.state.translationSnapshot.cacheURL?.deletingLastPathComponent().lastPathComponent == id {
+            retainedTabs[key]?.state.translationSnapshot = TranslationSessionSnapshot()
+        }
+        if regionDocumentKey == id {
+            documentKnowledge.forgetLocalHistory()
+            inPlaceTranslation.reset()
+            closeAllRegionCards(keepHistory: false)
+        }
+        regionHistoryLoadTokens[id] = nil
+        regionHistory[id] = nil
+        regionHistoryLoading.remove(id)
+        regionHistoryLoadFailures.remove(id)
+        regionHistoryStore.forget(id)
+        resumeRegionHistoryWaitersIfIdle()
+    }
+
     private var retainedTabs: [UUID: RetainedTab] = [:]
     private var useTick: UInt64 = 0
     /// Diagnostic counter: each entry is one least-recently-used document closed because the
@@ -4755,7 +4776,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         // The perf trace's close records describe the state the document still has, so they run
         // before any of it is cleared; the first open (no document yet) emits nothing.
         let hadDocument = document != nil
-        if hadDocument { reportPerfDocumentClose() }
+        if hadDocument {
+            boundReadingModel?.cancelPresentation()
+            boundReadingModel = nil
+            reportPerfDocumentClose()
+        }
         stopPerfMemorySampling()
         documentKnowledge.invalidate()
         let wasChanging = isChangingDocumentState
@@ -11493,7 +11518,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return
         }
         let newDirectory = DocumentEditCache.directory(for: url)
+        boundReadingModel?.saveChat()
         DocumentEditCache.carryDocumentState(from: source, to: newDirectory)
+        if FileManager.default.fileExists(atPath: newDirectory.appendingPathComponent(AIReadingStore.fileName).path) {
+            LocalLyraHistory.remember(url, in: newDirectory)
+        }
         inPlaceTranslation.rebindCache(to: newDirectory)
     }
 
@@ -20783,6 +20812,7 @@ extension AppState {
         guard !hasUnsavedDocumentChanges, !hasPendingAnnotationWrite else {
             throw failure("Finish saving changes before renaming this PDF.")
         }
+        boundReadingModel?.saveChat()
         let oldCache = DocumentEditCache.directory(for: source)
         let oldScroll = regionUnshiftedScrollYPt(scrollYPt)
         let oldZoom = zoomPercent
@@ -20793,6 +20823,9 @@ extension AppState {
             DocumentEditCache.adopt(documentId: loaded.documentId, for: destination)
             let cache = DocumentEditCache.directory(for: destination)
             try DocumentEditCache.copyForRename(from: oldCache, to: cache)
+            if FileManager.default.fileExists(atPath: cache.appendingPathComponent(AIReadingStore.fileName).path) {
+                LocalLyraHistory.remember(destination, in: cache)
+            }
             guard loadDocument(url: destination, restoringTabScroll: oldScroll, preparedDocument: loaded) else {
                 throw failure("Could not reopen the renamed PDF.")
             }

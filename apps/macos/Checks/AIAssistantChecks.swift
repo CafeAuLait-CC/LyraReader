@@ -40,6 +40,7 @@ private final class RecordingAIService: AIChatServicing {
 private final class ScriptedAIChatService: AIChatServicing {
     private let base: RustAIChatService
     private let scriptedEvents: [AIStreamEvent]
+    var additionalStreams: [[AIStreamEvent]] = []
     private(set) var startCount = 0
 
     init(engine: RustEngine, events: [AIStreamEvent]) {
@@ -53,7 +54,7 @@ private final class ScriptedAIChatService: AIChatServicing {
 
     func start(_ plan: AiPlanRecord, apiKey: String) throws -> any AIChatHandle {
         startCount += 1
-        return ScriptedAIChatHandle(events: scriptedEvents)
+        return ScriptedAIChatHandle(events: startCount > 1 && !additionalStreams.isEmpty ? additionalStreams.removeFirst() : scriptedEvents)
     }
 }
 
@@ -179,6 +180,15 @@ extension ReaderChecks {
         let fixture = makeSettings(key: nil)
         defer { fixture.cleanup() }
         let store = fixture.store
+        require(store.chatStrategy == .smart && store.interleafStrategy == .smart,
+                "Chat and Interleaf start with independent smart reading policies")
+        store.chatStrategy = .onDemand
+        store.interleafStrategy = .fullFirst
+        let reload = AISettingsStore(defaults: fixture.defaults, keyStore: fixture.keyStore)
+        require(reload.chatStrategy == .onDemand && reload.interleafStrategy == .fullFirst,
+                "the two strategies persist independently")
+        store.chatStrategy = .smart
+        store.interleafStrategy = .smart
         let key = "sk-check-not-real-\(UUID().uuidString)"
 
         require(!store.hasKey, "an unconfigured store reports no key")
@@ -1145,7 +1155,9 @@ extension ReaderChecks {
             context.setFillColor(NSColor.white.cgColor)
             context.fill(mediaBox)
             context.setFillColor(NSColor.black.cgColor)
-            for (index, line) in lines.enumerated() {
+            // Exceed a small local model's window but fit in a larger one.
+            let padding = Array(repeating: "Synthetic neutral material describing background procedures plus general remarks.", count: 37)
+            for (index, line) in (lines + padding).enumerated() {
                 let attributed = NSAttributedString(string: line, attributes: attributes)
                 let ctLine = CTLineCreateWithAttributedString(attributed)
                 context.textPosition = CGPoint(x: 72, y: 720 - CGFloat(index) * 18)
@@ -1500,6 +1512,93 @@ extension ReaderChecks {
         require(boundedModel.chatTurns.count == 7,
                 "switching back restores the complete conversation")
 
+        let readService = ScriptedAIChatService(engine: engine, events: [
+            .delta("LYR"), .delta(#"A_READ [{"page":7}]"#), .usage(AIUsage(promptTokens: 12)), .done])
+        readService.additionalStreams = [
+            [.delta(#"LYRA_READ [{"page":3}]"#), .usage(AIUsage(promptTokens: 17)), .done],
+            [.delta("The library is thanked [p.7]. Scheduling is discussed [p.3]."),
+             .usage(AIUsage(promptTokens: 23, cachedTokens: 10)), .done]]
+        let browsing = AIAssistantModel(settings: fixture.store)
+        browsing.attach(service: readService, context: context)
+        browsing.chatQuestion = question
+        await browsing.prepareDocumentChat(context: context)
+        browsing.send()
+        try await eventually("two lookups and one answer finish as one turn", { browsing.phase == .finished })
+        require(readService.startCount == 3 && browsing.chatTurns.count == 1 &&
+                browsing.chatTurns[0].usage?.promptTokens == 52 && browsing.chatTurns[0].usage?.cachedTokens == 10 &&
+                !browsing.chatTurns[0].answer.contains("LYRA_READ") &&
+                browsing.chatTurns[0].backlinks(pageCount: 8).unverified.isEmpty &&
+                browsing.plan?.parts[0].userPrompt.contains("Administrative scheduling") == true,
+                "lookups preserve citations, hide control messages and account for all requests")
+
+        let regionService = ScriptedAIChatService(engine: engine, events: [
+            .delta(#"LYRA_READ [{"page":7}]"#), .done])
+        regionService.additionalStreams = [[.partStarted(index: 0, total: 1, label: "region"), .delta("Additional evidence [p.7]."), .done]]
+        let region = AIAssistantModel(settings: fixture.store)
+        region.attach(service: regionService, context: context)
+        let box = CGRect(x: 72, y: 64, width: 230, height: 28)
+        func selection(_ page: Int) -> AIRegionAttachment {
+            AIRegionAttachment(page: page, rect: box, text: "Selected passage \(page)", png: Data([1]), pixelWidth: 1, pixelHeight: 1, captureScale: 2)
+        }
+        await region.prepareRegion(question: question, attachment: selection(1), additional: [selection(3)], context: context)
+        require(region.plan?.parts[0].userPrompt.contains("[Selection 2, Page 4]") == true &&
+                region.plan?.sourcePages.contains(7) == false, "Interleaf sends both selections before requesting more evidence")
+        region.send()
+        try await eventually("Interleaf also handles autonomous lookups", { region.phase == .finished })
+        require(regionService.startCount == 2 && region.regionSentPages?.contains(7) == true &&
+                region.answer == "Additional evidence [p.7].", "Interleaf verifies the additional page without changing the crop")
+
+        fixture.store.contextOverride = 65_536
+        let roomy = AIAssistantModel(settings: fixture.store)
+        roomy.attach(service: recording, context: context)
+        roomy.chatQuestion = "Explain the experiment."
+        await roomy.prepareDocumentChat(context: context)
+        require(roomy.plan?.sourcePages == Array(1...8).map(UInt32.init) &&
+                roomy.plan?.parts[0].userPrompt.hasPrefix("[Document original sources]") == true,
+                "the same paper goes in full when the window permits, without a preread")
+        for task in ["谢谢！", "Hi", "把刚才的回答翻成英文", "Please rephrase your answer", "翻译这句话"] {
+            roomy.chatQuestion = task
+            await roomy.prepareDocumentChat(context: context)
+            require(roomy.plan?.sourcePages.isEmpty == true && roomy.plan?.parts.first?.pageCharacters == 0 &&
+                    roomy.plan?.parts.first?.wireBody.contains("[Document original sources]") == false,
+                    "a greeting or conversational transform skips the paper")
+        }
+        for question in ["为什么？", "Translate section 3", "文章自己提出的 limitation 有哪些？"] {
+            roomy.chatQuestion = question
+            await roomy.prepareDocumentChat(context: context)
+            require(roomy.plan?.parts.first?.userPrompt.hasPrefix("[Document original sources]") == true,
+                    "a short document follow-up preserves the prefix")
+        }
+        await region.prepareRegion(question: "翻译这句话", attachment: selection(1), context: context)
+        require(region.plan?.sourcePages == [2] && region.plan?.parts.first?.userPrompt.contains("Selected passage 1") == true &&
+                region.plan?.parts.first?.userPrompt.contains("[Retrieved context]") == false,
+                "smart region translation keeps just the requested selection")
+        fixture.store.interleafStrategy = .fullFirst
+        await region.prepareRegion(question: "翻译这句话", attachment: selection(1), context: context)
+        require(region.plan?.sourcePages.count == 8 && fixture.store.chatStrategy == .smart,
+                "Interleaf full text first applies independently of Chat")
+        fixture.store.chatStrategy = .onDemand
+        let lookup = ScriptedAIChatService(engine: engine, events: [.delta(#"LYRA_READ [{"page":7}]"#), .done])
+        lookup.additionalStreams = [[.delta("Library [p.7]."), .done]]
+        let lazy = AIAssistantModel(settings: fixture.store)
+        lazy.attach(service: lookup, context: context)
+        lazy.chatQuestion = question
+        await lazy.prepareDocumentChat(context: context)
+        require(lazy.plan?.sourcePages.isEmpty == true && lazy.plan?.parts.first?.userPrompt.contains("[PDF outline") == false,
+                "on demand waits for a lookup even for a paper that fits")
+        fixture.store.chatStrategy = .fullFirst
+        lazy.send()
+        try await eventually("on-demand lookup completes without widening after a settings change", { lazy.phase == .finished })
+        require(lookup.startCount == 2 && lazy.plan?.sourcePages == [7],
+                "only the explicitly requested page was supplied")
+        roomy.chatQuestion = "谢谢"
+        await roomy.prepareDocumentChat(context: context)
+        require(roomy.plan?.sourcePages.count == 8, "full text first remains explicit for short Chat turns")
+        fixture.store.interleafStrategy = .onDemand
+        await region.prepareRegion(question: question, attachment: selection(1), additional: [selection(3)], context: context)
+        require(region.plan?.sourcePages == [2,4] && region.plan?.parts.first?.userPrompt.contains("[Retrieved context]") == false,
+                "on-demand Interleaf sends only the explicit regions")
+        fixture.store.contextOverride = 0
         print("AI-DOCCHAT pages=\(sentPages.sorted()) document_chars=\(preview.parts[0].pageCharacters) request_chars=\(preview.parts[0].requestCharacters) chips=\(links.chips.map(\.page))")
     }
 }
