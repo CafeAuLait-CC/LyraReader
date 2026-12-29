@@ -555,8 +555,9 @@ extension ReaderChecks {
         }
         require(harness.state.rightPanelVisible,
                 "the primary assistant drawer's visibility state is preserved")
-        require(harness.sidePanelWidth < 0.5,
-                "the narrow assistant drawer is not also drawn beside the full-height pane")
+        try await harness.waitForLayout("the narrow assistant drawer is not also drawn beside the full-height pane") {
+            harness.sidePanelWidth < 0.5
+        }
         try await harness.waitForLayout("the PDF fills its remaining width beside Lyra") {
             abs(harness.state.canvasViewportWidthPt - plan.primaryWidth) < 1
         }

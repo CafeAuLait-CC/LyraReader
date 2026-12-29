@@ -180,8 +180,19 @@ fn usable(character: &CharBox) -> bool {
         .all(|v| v.is_finite())
 }
 
-/// Indices of repeated margin counters in a page of view-space (Y down) glyphs.
+/// Indices of repeated margin counters in a page of view-space (Y down) glyphs,
+/// using the frozen selection contract: counters are smaller than the prose.
 pub fn selection_exclusions(chars: &[CharBox]) -> Vec<u32> {
+    line_number_indices(chars, false)
+}
+
+/// Page-context margin counters. Some manuscript templates print these larger
+/// than the prose, so a distinct size on either side of the body height counts.
+pub fn manuscript_line_number_indices(chars: &[CharBox]) -> Vec<u32> {
+    line_number_indices(chars, true)
+}
+
+fn line_number_indices(chars: &[CharBox], allow_larger: bool) -> Vec<u32> {
     let mut letters: Vec<_> = chars
         .iter()
         .filter(|c| usable(c) && char::from_u32(c.unicode).is_some_and(char::is_alphabetic))
@@ -244,13 +255,18 @@ pub fn selection_exclusions(chars: &[CharBox]) -> Vec<u32> {
         let beside_prose = if row.len() >= 8 {
             let mut heights: Vec<_> = row.iter().map(|c| c.rect.size.height).collect();
             heights.sort_by(f64::total_cmp);
-            // Review counters can be only slightly smaller than bibliography
-            // text. Same-size numeric table cells and list counters stay intact.
+            // Review counters can be smaller or larger than the prose (manuscript
+            // templates use both). Require a distinct size; same-size numeric
+            // table cells and list counters stay intact.
             let median = heights[heights.len() / 2];
-            if rect.size.height >= median {
-                continue;
+            if allow_larger {
+                (rect.size.height - median).abs() > median * 0.04
+            } else {
+                if rect.size.height >= median {
+                    continue;
+                }
+                rect.size.height < median * 0.96
             }
-            rect.size.height < median * 0.96
         } else {
             false
         };
