@@ -5603,6 +5603,58 @@ mod tests {
     }
 
     #[test]
+    fn page_context_removes_margin_counters_larger_than_the_body() {
+        let mut text = String::new();
+        let mut chars = Vec::new();
+        for line in 0..=10 {
+            let y = 10.0 + line as f64 * 12.0;
+            push_page_run(
+                &mut text,
+                &mut chars,
+                &format!("{line:03}"),
+                10.0,
+                y,
+                4.0,
+                9.0,
+            );
+            push_page_run(&mut text, &mut chars, "\r\n", 22.0, y, 0.0, 0.0);
+            push_page_run(
+                &mut text,
+                &mut chars,
+                "This manuscript paragraph carries more than eight letters.",
+                60.0,
+                y,
+                5.0,
+                8.0,
+            );
+            push_page_run(&mut text, &mut chars, "\r\n", 500.0, y, 0.0, 0.0);
+        }
+        let request = PlanRequest {
+            action: Action::SummarizePage,
+            document_title: "Numbered margin".to_string(),
+            page_count: 1,
+            current_page: 0,
+            selection: None,
+            question: None,
+            language: None,
+            pages: vec![PageText {
+                page: 0,
+                text,
+                chars,
+            }],
+            settings: settings("http://localhost:11434/v1"),
+            document_knowledge: None,
+        };
+        let plan = build_plan(request).unwrap();
+        let prompt = &plan.parts[0].user_prompt;
+        assert!(
+            !prompt.contains("000") && !prompt.contains("010"),
+            "the larger margin counters are not document text: {prompt}"
+        );
+        assert!(prompt.contains("This manuscript paragraph carries more than eight letters."));
+    }
+
+    #[test]
     fn numbered_lists_and_table_rows_are_not_mistaken_for_a_gutter() {
         let mut text = String::new();
         let mut chars = Vec::new();

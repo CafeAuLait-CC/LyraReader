@@ -49,7 +49,7 @@ pub use figures::{
     CaptionMention, PageEvidence, caption_region, caption_region_from,
     caption_region_without_margin, find_caption_mentions,
 };
-pub use line_numbers::selection_exclusions as manuscript_line_number_indices;
+pub use line_numbers::manuscript_line_number_indices;
 pub use navigation::is_navigation_page;
 pub use note_markers::{
     MAX_INLINE_NOTE_BOXES, MAX_INLINE_NOTE_MARKERS, inline_note_markers, note_line_bounds,
