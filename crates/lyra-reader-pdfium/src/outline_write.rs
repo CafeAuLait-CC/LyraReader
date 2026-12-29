@@ -749,6 +749,18 @@ pub(crate) fn verify_outline(
                 "the writer reported bookmarks for a save that removed them",
             ));
         }
+        if report.is_none() {
+            // No bookmark subtree existed, so there was nothing to remove or write. Some
+            // third-party PDFs already have an inconsistent outline root (for example /Last
+            // is not the tail of the /Next chain). The node comparison above proves the
+            // existing outline survived; do not turn its pre-existing malformation into a
+            // failed annotation save.
+            return Ok(OutlineVerification {
+                preexisting_entry_count,
+                written_ids: Vec::new(),
+                title: None,
+            });
+        }
         if let Some(root_id) = after_root.id() {
             let children = after_root.children(&after_view);
             let root_dictionary = after_root
