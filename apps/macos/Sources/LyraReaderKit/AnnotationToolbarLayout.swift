@@ -304,9 +304,18 @@ struct ContentEditToolRow: View {
 /// the Annotate button in the main toolbar is the row's only open/close control.
 struct AnnotationToolRow: View {
     @ObservedObject var state: AppState
+    @Environment(\.readerRowWidth) private var rowWidth
+
+    private var expanded: Bool { state.annotationTool == .highlight || state.annotationTool == .pen }
+    private let swatchWidth: CGFloat = 30
+    private let menuWidth: CGFloat = 32
 
     var body: some View {
+        let extra = expanded ? CGFloat(AppState.annotationPalette.count) * swatchWidth - menuWidth : 0
         HStack(spacing: 0) {
+            // Balance the extra swatches on the left so the clicked tool stays put.
+            // This space gives way first when the right margin is too narrow.
+            Color.clear.frame(minWidth: 0, maxWidth: extra).allowsHitTesting(false)
             group(.markup) {
                 toggleTool(
                     "Highlight", "highlighter", .highlight,
@@ -340,8 +349,10 @@ struct AnnotationToolRow: View {
                 signatureMenu
             }
             Color.clear.frame(width: 8, height: 1).allowsHitTesting(false)
-            colorMenu
+            colorPicker
         }
+        .frame(minWidth: rowWidth, idealWidth: rowWidth)
+        .animation(ReaderMotion.secondaryRowAnimation, value: expanded)
     }
 
     private func group<Content: View>(
@@ -451,25 +462,63 @@ struct AnnotationToolRow: View {
         ]
     }
 
+    private var colorPicker: some View {
+        HStack(spacing: 0) {
+            ForEach(AppState.annotationPalette, id: \.name) { item in
+                let selected = annotationColor == item.color
+                let tint = swatchColor(item.color)
+                Button { state.chooseAnnotationColor(item.color) } label: {
+                    Circle().fill(tint).frame(width: 17, height: 17)
+                        .overlay {
+                            if selected && expanded {
+                                Circle().strokeBorder(tint, lineWidth: 2)
+                                    .frame(width: 25, height: 25)
+                                    .background(AnnotationToolbarFrameReader(id: "ring.\(item.name)"))
+                            }
+                        }
+                        .frame(width: swatchWidth, height: AnnotationToolbarLayout.buttonHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .modifier(ReaderPointingHand())
+                .help(item.name)
+                .accessibilityLabel(item.name)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .background {
+                    if expanded { AnnotationToolbarFrameReader(id: "color.\(item.name)") }
+                }
+                .frame(width: expanded ? swatchWidth : 0)
+            }
+        }
+        .opacity(expanded ? 1 : 0)
+        .allowsHitTesting(expanded)
+        .disabled(!expanded)
+        .accessibilityHidden(!expanded)
+        .frame(minWidth: menuWidth)
+        .fixedSize(horizontal: true, vertical: false)
+        .overlay { if !expanded { colorMenu } }
+        .modifier(AnnotationToolbarItemFrame(id: "Annotation color", width: nil))
+    }
+
+    private func swatchColor(_ color: AnnotationColor) -> Color {
+        Color(red: Double(color.red) / 255, green: Double(color.green) / 255,
+              blue: Double(color.blue) / 255)
+    }
+
     private var colorMenu: some View {
         LyraReaderMenu(title: "Annotation color",
-                       items: AppState.annotationPalette.enumerated().map { _, item in
+                       items: AppState.annotationPalette.map { item in
             LyraReaderMenuItem(item.name, icon: "circle.fill",
                                selected: annotationColor == item.color,
-                               color: Color(red: Double(item.color.red) / 255,
-                                            green: Double(item.color.green) / 255,
-                                            blue: Double(item.color.blue) / 255)) {
+                               color: swatchColor(item.color)) {
                 state.chooseAnnotationColor(item.color)
             }
         }) {
-            Image(systemName: "circle.fill")
-                .foregroundStyle(Color(red: Double(annotationColor.red) / 255,
-                                       green: Double(annotationColor.green) / 255,
-                                       blue: Double(annotationColor.blue) / 255))
-                .font(.system(size: 17)).frame(width: 32, height: 32)
+            Circle().fill(swatchColor(annotationColor)).frame(width: 17, height: 17)
+                .frame(width: menuWidth, height: AnnotationToolbarLayout.buttonHeight)
         }
         .help("Annotation color")
-        .modifier(AnnotationToolbarItemFrame(id: "Annotation color", width: 32))
+        .modifier(AnnotationToolbarItemFrame(id: "color.menu", width: menuWidth))
     }
 
     private var annotationColor: AnnotationColor { state.toolbarAnnotationColor }
