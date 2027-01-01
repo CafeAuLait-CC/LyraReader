@@ -28,6 +28,19 @@ extension ReaderChecks {
                 "same-sentence highlights merge while repeated words in another sentence stay separate")
         require(passages[0].text.contains("Generating human motion with diffusion models poses several challenges."),
                 "annotation excerpts retain the full sentence and join wrapped lines")
+        var mixed = marks
+        mixed[1].note = "Keep this mark"
+        let sticky = AppState.Annotation(id: UUID(), kind: .stickyNote, page: 1, start: 0, end: 0,
+                                         color: .defaultNote, note: "Placed", createdAt: Date())
+        mixed.append(sticky)
+        let filtered = AnnotationSidebarPage.build(
+            passages: AnnotationPassage.build(document: [], own: mixed, pages: [0: page], maps: &maps),
+            document: [], own: mixed, stickyNotesOnly: true)
+        require(filtered.map(\.annotationCount) == [1, 1]
+                && filtered[0].rows[0].contains(.own(mixed[1].id))
+                && !filtered[0].rows[0].contains(.own(mixed[0].id))
+                && filtered[1].rows[0].contains(.own(sticky.id)),
+                "the sticky note filter keeps placed and inline notes and omits plain marks in the same sentence")
         let attributed = passages[0].attributed(appearance: .original)
         require(attributed.runs.filter { $0.backgroundColor != nil }.count == 2,
                 "both original highlight colors survive Unicode offset mapping")
@@ -80,11 +93,16 @@ extension ReaderChecks {
         let selected = text.selectionRects(in: start...(start + pattern.count - 1))[0]
         try await eventually("the note has a real text selection", {
             guard let placement = state.canvasPageFrames.first(where: { $0.index == 0 }) else { return false }
-            state.beginSelection(at: CGPoint(x: placement.leftPt + selected.minX + 0.2, y: selected.midY))
-            state.extendSelection(to: CGPoint(x: placement.leftPt + selected.maxX - 0.2, y: selected.midY))
+            state.beginSelection(at: CGPoint(x: placement.leftPt + selected.minX + 0.2, y: placement.topPt + selected.midY))
+            state.extendSelection(to: CGPoint(x: placement.leftPt + selected.maxX - 0.2, y: placement.topPt + selected.midY))
             return state.selection != nil
         })
-        state.beginNoteFromSelection()
+        let frame = state.canvasPageFrames.first { $0.index == 0 }!
+        let point = CGPoint(x: frame.leftPt + selected.midX, y: frame.topPt + selected.midY)
+        state.annotationColor = pink
+        require(CanvasContextMenu.perform(.addNoteToSelection, state: state, at: point)
+                && state.editingAnnotation?.kind == .highlight && state.editingAnnotation?.color == pink,
+                "adding a note to selected text creates a highlight with the current colour")
         let id = state.editingAnnotationID!
         require(state.sidebarTab == .annotations && state.sidebarVisible && state.editingAnnotationAnchor != nil,
                 "Add Note opens the themed editor beside its line and reveals the annotation list")
@@ -97,6 +115,23 @@ extension ReaderChecks {
         let index = state.annotations.firstIndex { $0.id == id }!
         require(state.canvasPages.contains { $0.placement.index == PlacementIndex.ownAnnotation(index) && $0.blend == .multiply },
                 "own highlights use Multiply, preserving black source glyphs")
+        func badge() -> Data? {
+            state.canvasPages.first { $0.placement.index == PlacementIndex.ownNote(index) }?.image.bgra
+        }
+        state.clearAnnotationSelection()
+        state.beginSelection(at: point)
+        state.endPointerInteraction(at: point, wasClick: true)
+        let before = badge()
+        require(state.selectedAnnotationID == id && state.toolbarAnnotationColor == pink && before != nil,
+                "clicking a highlight makes its colour the toolbar selection")
+        state.chooseAnnotationColor(yellow)
+        require(state.annotations[index].color == yellow && state.annotationColor == pink
+                && badge() != nil && badge() != before && state.annotations[index].note == "A useful comment.",
+                "the toolbar recolours the highlight and its rendered badge without changing the next tool colour")
+        state.undo()
+        require(state.annotations[index].color == pink && badge() == before, "undo restores both colours")
+        state.redo()
+        require(state.annotations[index].color == yellow, "redo restores the chosen highlight colour")
         let marker = state.ownInlineNoteMarkers[0]
         let placement = state.canvasPageFrames.first { $0.index == 0 }!
         require(state.openInlineNote(at: CGPoint(x: placement.leftPt + marker.rect.midX,
@@ -112,7 +147,8 @@ extension ReaderChecks {
         let reader = try RustEngine()
         _ = try reader.openDocument(at: copy)
         let saved = try await reader.annotations()
-        require(saved.contains { $0.contents == "A useful comment." && $0.hasInlineNote },
+        require(saved.contains { $0.contents == "A useful comment." && $0.hasInlineNote
+            && $0.color?.red == yellow.red && $0.color?.green == yellow.green && $0.color?.blue == yellow.blue },
                 "the note reopens as standard commented text markup")
 
         let window = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 1000, height: 800),

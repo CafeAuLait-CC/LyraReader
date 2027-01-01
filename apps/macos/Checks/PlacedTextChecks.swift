@@ -432,8 +432,7 @@ extension ReaderChecks {
                 "the written sticky note reads as a /Text note icon")
         require(readNote.contents == "A note written by LyraReader.", "the note's text survives")
         require(readNote.author == AppState.annotationAuthor, "the note's author survives")
-        require(readNote.color?.red == 0xE8 && readNote.color?.green == 0xBC
-                    && readNote.color?.blue == 0x55,
+        require(readNote.color == .defaultNote,
                 "the note's colour survives exactly")
         guard let readBox = reader.documentAnnotations.first(where: {
             $0.id == "nm:\(writeBoxID.uuidString)"

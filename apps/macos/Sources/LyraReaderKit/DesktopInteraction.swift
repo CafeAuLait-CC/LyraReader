@@ -173,8 +173,11 @@ public enum CanvasContextMenu {
         if selected { return sections }
 
         if state.canPlaceFillSignAnnotation && !state.contentEditEnabled {
+            let note = state.highlightSource(at: point) != nil
+                ? item("Add Note to Selection…", .addNoteToSelection)
+                : item(page == nil ? "Sticky Note Tool" : "Add Sticky Note", .stickyNote)
             sections.append([
-                item(page == nil ? "Sticky Note Tool" : "Add Sticky Note", .stickyNote),
+                note,
                 item(page == nil ? "Text Box Tool" : "Add Text Box", .textBox),
                 item("Pen Tool", .pen),
             ])
@@ -260,14 +263,18 @@ public enum CanvasContextMenu {
             state.copySelection()
             return true
         case .highlightSelection:
-            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .highlight)
+            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .highlight, color: state.annotationColor)
         case .underlineSelection:
             return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .underline)
         case .strikeoutSelection:
             return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .strikeout)
         case .addNoteToSelection:
-            guard state.selection != nil, let note else { return false }
-            return state.addNoteFromSelection(note: note)
+            guard state.beginInlineNote(at: point) else { return false }
+            if let note {
+                state.updateEditingText(note)
+                return state.commitTextEditing()
+            }
+            return true
         case .translateSelection:
             guard state.selection != nil else { return false }
             return state.performTranslationAction()
@@ -343,11 +350,7 @@ public enum CanvasContextMenu {
             for item in section {
                 let handler = ContextMenuHandler { [weak state] in
                     guard let state else { return }
-                    if item.action == .addNoteToSelection {
-                        state.beginNoteFromSelection()
-                    } else {
-                        _ = perform(item.action, state: state, at: point)
-                    }
+                    _ = perform(item.action, state: state, at: point)
                 }
                 let menuItem = NSMenuItem(
                     title: item.title,

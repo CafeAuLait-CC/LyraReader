@@ -39,42 +39,26 @@ public enum LyraReaderTheme {
                 blue: base.blueComponent * (1 - amount) + ink.blueComponent * amount, alpha: 1)
             return (paper, paper, ink)
         }
-        let colors: (UInt32, UInt32, UInt32)
-        if darkPaper {
-            switch state {
-            case .normal: colors = (0x413B2E, 0x534A35, 0xC1AB7F)
-            case .hovered: colors = (0x4A4231, 0x60533B, 0xD3BC8C)
-            case .active: colors = (0x51452F, 0x6D5938, 0xE7C07B)
+        // Use the same hue for the paper and its linework. The stored opacity
+        // applies to the text highlight only. Keep the icon legible on both papers.
+        func tint(_ amount: CGFloat, toward neutral: CGFloat) -> NSColor {
+            func channel(_ value: UInt8) -> CGFloat {
+                CGFloat(value) / 255 * amount + neutral * (1 - amount)
             }
-        } else {
-            switch state {
-            case .normal: colors = (0xF5ECD7, 0xE8DABE, 0x857252)
-            case .hovered: colors = (0xEFE0BC, 0xDFCCA0, 0x79613A)
-            case .active: colors = (0xEBD7A6, 0xD7BB7D, 0x735423)
-            }
+            return NSColor(srgbRed: channel(highlight.red), green: channel(highlight.green),
+                           blue: channel(highlight.blue), alpha: 1)
         }
-        let base = (paper: color(colors.0), fold: color(colors.1), ink: color(colors.2))
-        // Keep the paper artwork and its interaction states, with an opaque pastel tint from
-        // the attached markup. Highlight opacity belongs to the text, not to this badge.
-        let amount: CGFloat = darkPaper ? 0.28 : 0.4
-        // A neutral light base keeps pale pink/blue highlights from inheriting the ordinary
-        // sticker's yellow cast. Its brightness still follows the existing hover/open palette.
-        let neutral = max(base.paper.redComponent, base.paper.greenComponent, base.paper.blueComponent)
-        let tintedPaper = NSColor(
-            srgbRed: (darkPaper ? base.paper.redComponent : neutral) * (1 - amount) + CGFloat(highlight.red) / 255 * amount,
-            green: (darkPaper ? base.paper.greenComponent : neutral) * (1 - amount) + CGFloat(highlight.green) / 255 * amount,
-            blue: (darkPaper ? base.paper.blueComponent : neutral) * (1 - amount) + CGFloat(highlight.blue) / 255 * amount, alpha: 1)
-        // The pastel tint otherwise washes out the very small change in the base palette.
-        // Deepen coloured markers on light paper; lift them on dark paper to retain contrast.
-        let feedback: CGFloat = switch state { case .normal: 0; case .hovered: 0.18; case .active: 0.28 }
+        let ink = darkPaper ? tint(0.55, toward: 1) : tint(0.48, toward: 0)
+        let base = darkPaper ? tint(0.28, toward: 0.12) : tint(0.40, toward: 1)
+        let feedback: CGFloat = switch state { case .normal: 0; case .hovered: 0.20; case .active: 0.32 }
         let target: CGFloat = darkPaper ? 1 : 0
         let paper = NSColor(
-            srgbRed: tintedPaper.redComponent * (1 - feedback) + target * feedback,
-            green: tintedPaper.greenComponent * (1 - feedback) + target * feedback,
-            blue: tintedPaper.blueComponent * (1 - feedback) + target * feedback, alpha: 1)
+            srgbRed: base.redComponent * (1 - feedback) + target * feedback,
+            green: base.greenComponent * (1 - feedback) + target * feedback,
+            blue: base.blueComponent * (1 - feedback) + target * feedback, alpha: 1)
         let fold = NSColor(srgbRed: paper.redComponent * 0.86,
                            green: paper.greenComponent * 0.86, blue: paper.blueComponent * 0.86, alpha: 1)
-        return (paper, fold, base.ink)
+        return (paper, fold, ink)
     }
 
     public static let windowBg = Color(nsColor: adaptive(0xFAFAFA, 0x201F1D))

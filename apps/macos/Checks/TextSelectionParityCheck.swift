@@ -280,6 +280,12 @@ extension ReaderChecks {
             let local = localTextPage(record)
             require(record.selectionExcludedIndices.count == 60,
                     "both interleaved line-number gutters are recognized")
+            let counters = try document.search(pattern: "001", limit: 5)
+            let values = try document.search(pattern: "42", limit: 30)
+            require(counters.isEmpty && values.count == 20 && values.allSatisfy { hit in
+                !hit.snippet.contains("001") && !hit.snippet.contains("020")
+                    && local.string(in: Int(hit.start)...(Int(hit.end) - 1)) == "42"
+            }, "search excludes gutter hits and snippet counters while retaining inline numbers at PDF offsets")
             let upper = record.chars.count - 1
             let copied = local.string(in: 0...upper)
             let cached = try document.textRangeString(page: 0, start: 0, end: UInt32(upper))

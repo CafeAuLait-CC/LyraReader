@@ -13,6 +13,7 @@
 "API key" = "API key";
 "Add a selection on this or another page" = "Add a selection on this or another page";
 "Add your own thoughts…" = "Add your own thoughts…";
+"All" = "All";
 "All %d pages" = "All %d pages";
 "All notes" = "All notes";
 "All task results" = "All task results";
@@ -159,6 +160,7 @@
 "No requests recorded." = "No requests recorded.";
 "No saved key" = "No saved key";
 "No saved task results" = "No saved task results";
+"No sticky notes" = "No sticky notes";
 "None" = "None";
 "Note update stopped. Your existing note is preserved." = "Note update stopped. Your existing note is preserved.";
 "Off" = "Off";
@@ -276,6 +278,7 @@
 "Standard" = "Standard";
 "Start fresh" = "Start fresh";
 "Start prereading" = "Start prereading";
+"Sticky Notes" = "Sticky Notes";
 "Stop" = "Stop";
 "Stop Reading" = "Stop Reading";
 "Summaries" = "Summaries";

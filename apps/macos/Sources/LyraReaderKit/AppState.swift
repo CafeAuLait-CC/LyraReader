@@ -1175,6 +1175,9 @@ public final class AppState: ObservableObject, InPlaceTranslationHost {
     }
     private var passageTextMaps: [Int: AnnotationSentenceMap] = [:]
     @Published package private(set) var annotationPassages: [AnnotationPassage] = []
+    @Published package var stickyNotesOnly = false {
+        didSet { rebuildAnnotationSidebar() }
+    }
     @Published package private(set) var annotationSidebarPages: [AnnotationSidebarPage] = []
     private var textPagesInFlight: Set<Int> = []
 
@@ -3087,7 +3090,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     private var resizeHandle: TextBoxResizeHandle?
     /// The cached annotation whose text editor is open, and the state needed to commit or
     /// cancel that one editing session as one undoable change.
-    @Published public private(set) var editingAnnotationID: UUID?
+    @Published public private(set) var editingAnnotationID: UUID? {
+        didSet { if stickyNotesOnly { rebuildAnnotationSidebar() } }
+    }
     private var editingWasCreated = false
     private var editingOriginalText = ""
     private var editingOriginalAnnotation: Annotation?
@@ -6258,44 +6263,66 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         addAnnotationFromSelection(kind: .highlight, color: color)
     }
 
-    /// Attaches a note to the current selection.
-    ///
-    /// A note in this reader is a highlight that carries text (the same `Annotation.note` the
-    /// sidebar edits), so this is not a second annotation model: it is
-    /// ``addAnnotationFromSelection(kind:color:note:)`` with the note the reader typed. The text
-    /// range stays visible on the page, and the note is edited where every other note is.
+    /// Programmatic equivalent of entering a comment in the selection editor.
     @discardableResult
     public func addNoteFromSelection(note: String) -> Bool {
-        addAnnotationFromSelection(kind: .highlight, note: note)
+        guard beginNoteFromSelection() else { return false }
+        updateEditingText(note)
+        return commitTextEditing()
     }
 
-    /// The context menu starts a themed paper editor directly beside the selected line.
-    public func beginNoteFromSelection() {
-        guard let selected = selection else { return }
-        let existing = annotations.first { annotation in
-            guard annotation.kind.isTextMarkup else { return false }
-            return selected.fragments.contains { fragment in
-                fragment.page == annotation.page
-                    && fragment.textRuns.contains { range in
-                        range.lowerBound == annotation.start
-                            && range.upperBound == annotation.end
-                    }
-            }
+    /// A selection can reuse an exact highlight, but a partial match must not
+    /// leave the rest of a multi-run selection unmarked. Adopted marks use quads,
+    /// so their placeholder character ranges cannot establish an exact match.
+    @discardableResult
+    public func beginNoteFromSelection() -> Bool {
+        guard let selected = selection, canEditAnnotations, commitTextEditing() else { return false }
+        if selected.fragments.count == 1, let fragment = selected.fragments.first,
+           fragment.textRuns.count == 1, let run = fragment.textRuns.first,
+           let existing = annotations.last(where: {
+               $0.kind == .highlight && $0.fileQuads == nil && $0.page == fragment.page
+                   && $0.start == run.lowerBound && $0.end == run.upperBound
+           }) {
+            return editInlineNote(existing.id)
         }
-        let id: UUID
-        if let existing { id = existing.id }
-        else {
-            guard addAnnotationFromSelection(kind: .highlight, color: annotationColor),
-                  let created = lastMarkedSelectionAnnotations.first(
-                    where: { $0.page == selected.anchor.page })
-                    ?? lastMarkedSelectionAnnotations.first
-            else { return }
-            id = created.id
+        guard addAnnotationFromSelection(kind: .highlight, color: annotationColor),
+              let created = lastMarkedSelectionAnnotations.first(where: { $0.page == selected.anchor.page })
+                ?? lastMarkedSelectionAnnotations.first else { return false }
+        return editInlineNote(created.id, created: true)
+    }
+
+    /// Test the actual highlight quads, including file markup. Opening the menu
+    /// must not adopt a PDF annotation or change the current selection.
+    func highlightSource(at point: CGPoint) -> AnnotationSource? {
+        guard canEditAnnotations, !contentEditEnabled else { return nil }
+        if let hit = textMarkupHit(atContentPoint: point, toleranceViewPt: 0, highlightsOnly: true) {
+            return .own(hit.id)
         }
+        if let mark = fileOwnedMarkupHit(atContentPoint: point, highlightsOnly: true),
+           Self.documentAnnotationUnsupportedReason(mark) == nil {
+            return .document(mark.id)
+        }
+        return nil
+    }
+
+    func beginInlineNote(at point: CGPoint) -> Bool {
+        if selectionLine(at: point) != nil { return beginNoteFromSelection() }
+        guard let source = highlightSource(at: point), commitTextEditing() else { return false }
+        switch source {
+        case .own(let id): return editInlineNote(id)
+        case .document(let identity):
+            guard let id = adoptDocumentAnnotation(identity) else { return false }
+            return editInlineNote(id)
+        }
+    }
+
+    private func editInlineNote(_ id: UUID, created: Bool = false) -> Bool {
         annotationTool = .select
-        beginEditingAnnotation(id, created: existing == nil)
+        beginEditingAnnotation(id, created: created)
+        guard editingAnnotationID == id else { return false }
         sidebarTab = .annotations
         sidebarVisible = true
+        return true
     }
 
     public var ownInlineNoteMarkers: [InlineNoteMarker] {
@@ -6317,8 +6344,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         }
         annotationPassages = AnnotationPassage.build(document: documentAnnotations, own: annotations,
             pages: textPages, maps: &passageTextMaps)
+        rebuildAnnotationSidebar()
+    }
+
+    private func rebuildAnnotationSidebar() {
         annotationSidebarPages = AnnotationSidebarPage.build(passages: annotationPassages,
-            document: documentAnnotations, own: annotations)
+            document: documentAnnotations, own: annotations, stickyNotesOnly: stickyNotesOnly,
+            editingID: editingAnnotationID)
     }
 
     /// Only the pages with text markup need extraction, and only when the annotation list opens.
@@ -7315,7 +7347,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             page: page,
             start: 0,
             end: 0,
-            color: annotationStrokeColor,
+            color: .defaultNote,
             note: "",
             createdAt: Date(),
             shapeRect: rect,
@@ -7539,7 +7571,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
         var updated = annotations
         if wasCreated {
-            updated.removeAll { $0.id == id }
+            // A multi-page selection creates one highlight per run. Cancelling
+            // its new inline note must roll back the whole creation gesture.
+            if depth > 0, depth <= undoStack.count,
+               case .addedMany(let marks) = undoStack[depth - 1], marks.contains(where: { $0.id == id }) {
+                updated = annotations(applying: undoStack[depth - 1], undoing: true)
+            } else {
+                updated.removeAll { $0.id == id }
+            }
         } else if let index = updated.firstIndex(where: { $0.id == id }) {
             if let originalAnnotation { updated[index] = originalAnnotation }
             else { updated[index].note = originalText }
@@ -7842,12 +7881,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// marked words themselves, including a few points of hand tolerance.
     public func textMarkupHit(
         atContentPoint point: CGPoint,
-        toleranceViewPt: CGFloat = AnnotationGeometry.hitTolerancePt
+        toleranceViewPt: CGFloat = AnnotationGeometry.hitTolerancePt,
+        highlightsOnly: Bool = false
     ) -> (id: UUID, page: Int, point: CGPoint)? {
         guard let hit = pagePoint(atContentPoint: point) else { return nil }
         let tolerance = toleranceViewPt / max(zoomFactor, 0.01)
         for annotation in annotations.reversed()
-            where annotation.kind.isTextMarkup && annotation.page == hit.page {
+            where annotation.kind.isTextMarkup && annotation.page == hit.page
+                && (!highlightsOnly || annotation.kind == .highlight) {
             let quads = textQuads(for: annotation)
             if quads.contains(where: {
                 $0.insetBy(dx: -tolerance, dy: -tolerance).contains(hit.point)
@@ -7862,12 +7903,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     ///
     /// The click turns it into an adopted, selected mark (or states the one unsupported reason
     /// when its kind has no editable model), so there is no separate refusal path.
-    public func fileOwnedMarkupHit(atContentPoint point: CGPoint) -> DocumentAnnotation? {
+    public func fileOwnedMarkupHit(atContentPoint point: CGPoint, highlightsOnly: Bool = false) -> DocumentAnnotation? {
         guard let hit = pagePoint(atContentPoint: point) else { return nil }
-        let slack = Self.noteClickSlackPt
+        let slack = highlightsOnly ? 0 : Self.noteClickSlackPt
         for annotation in documentAnnotations.reversed()
             where annotation.visible && annotation.drawing == .markup
-                && annotation.page == hit.page {
+                && annotation.page == hit.page && (!highlightsOnly || annotation.kind == "highlight") {
             for box in annotation.boxes {
                 let rect = CGRect(x: box.xPt, y: box.yPt,
                                   width: box.widthPt, height: box.heightPt)
@@ -8762,6 +8803,24 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 + " · the PDF is unchanged until you save"
             : "Deleted a file annotation · the PDF is unchanged until you save"
         return true
+    }
+
+    private var selectedHighlight: Annotation? {
+        guard annotationTool == .select, let selectedAnnotationID else { return nil }
+        return annotations.first { $0.id == selectedAnnotationID && $0.kind == .highlight }
+    }
+
+    package var toolbarAnnotationColor: AnnotationColor { selectedHighlight?.color ?? annotationColor }
+
+    /// Choosing a swatch edits the selected highlight without changing the
+    /// default for the next drag. Programmatic tool synchronization never edits.
+    package func chooseAnnotationColor(_ color: AnnotationColor) {
+        guard let highlight = selectedHighlight else {
+            annotationColor = color
+            return
+        }
+        guard canEditAnnotations, commitTextEditing() else { return }
+        setAnnotationColor(highlight.id, to: color)
     }
 
     /// Changes a colour on the reader's own or an adopted annotation as one undo step.
@@ -14409,12 +14468,16 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             || openCitation(at: point)
             || openFigureMention(at: point)
             || openDocumentNote(at: point)
-        // Nothing above claimed the click, and it landed on markup the file itself carries.
-        // Adopt it into the editable model and select it; a kind with no editable model states
-        // its one reason instead. Only the implicit pointer state owns mark selection; the armed markup
-        // tools keep their old click behaviour.
-        if annotationTool == .select, !resolved,
-           let document = fileOwnedMarkupHit(atContentPoint: point) {
+        // A plain click on a highlight also selects it while a markup tool is
+        // armed. Drags have already returned above and still create new markup.
+        if !resolved, annotationTool.isTextMarkup, let source = highlightSource(at: point) {
+            annotationTool = .select
+            switch source {
+            case .own(let id): selectAnnotation(id)
+            case .document(let id): selectDocumentAnnotation(id)
+            }
+        } else if annotationTool == .select, !resolved,
+                  let document = fileOwnedMarkupHit(atContentPoint: point) {
             _ = selectDocumentAnnotation(document.id)
         }
     }

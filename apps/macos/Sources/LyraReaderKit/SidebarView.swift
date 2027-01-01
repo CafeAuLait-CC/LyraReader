@@ -79,6 +79,14 @@ public struct SidebarView: View {
                                 .help("Bookmark this page (⌘D)")
                         }
                     }.padding(.horizontal, 12).padding(.bottom, 7)
+                    if state.sidebarTab == .annotations {
+                        Picker(selection: $state.stickyNotesOnly) {
+                            Text("All", bundle: readerResources).tag(false)
+                            Text("Sticky Notes", bundle: readerResources).tag(true)
+                        } label: { Text(state.sidebarTab.title) }
+                        .labelsHidden().pickerStyle(.segmented)
+                        .padding(.horizontal, 8).padding(.bottom, 8)
+                    }
                     Divider()
 
                     content
@@ -524,6 +532,11 @@ public struct SidebarView: View {
                             if state.documentAnnotationsLoading { ProgressView().padding(12) }
                             if let failure = state.documentAnnotationsError {
                                 Text(failure).font(.caption).foregroundStyle(LyraReaderTheme.warningFg).padding(12)
+                            }
+                            if state.stickyNotesOnly && state.annotationSidebarPages.isEmpty
+                                && !state.documentAnnotationsLoading {
+                                Text("No sticky notes", bundle: readerResources)
+                                    .foregroundStyle(LyraReaderTheme.textSecondary).padding(12)
                             }
                             ForEach(state.annotationSidebarPages) { page in
                                 VStack(spacing: 0) {

@@ -383,12 +383,6 @@ extension ReaderChecks {
                 "the menu's highlight command runs")
         require(state.annotations.count == highlightsBefore + 1,
                 "highlighting from the menu adds one annotation")
-        require(CanvasContextMenu.perform(
-            .addNoteToSelection, state: state, at: point, note: "menu note"),
-                "the menu's note command runs")
-        require(state.annotations.count == highlightsBefore + 2
-                && state.annotations.last?.note == "menu note",
-                "the menu's note is attached to the selection and editable like any other")
         let copiedBefore = NSPasteboard.general.string(forType: .string)
         defer {
             NSPasteboard.general.clearContents()
@@ -416,6 +410,22 @@ extension ReaderChecks {
         state.clearSearch()
         require(CanvasContextMenu.menu(state: state, at: gutter) != nil,
                 "the canvas builds a menu even outside the paper")
+
+        state.clearSelection()
+        let highlightedID = state.annotations.last?.id
+        let actions = CanvasContextMenu.items(state: state, at: point).map(\.action)
+        require(actions.contains(.addNoteToSelection) && !actions.contains(.stickyNote),
+                "a right-click on highlighted text offers only the inline note action")
+        state.annotationColor = AppState.annotationPalette[3].color
+        require(CanvasContextMenu.perform(.addNoteToSelection, state: state, at: point, note: "menu note")
+                && state.annotations.count == highlightsBefore + 1
+                && state.annotations.last?.id == highlightedID
+                && state.annotations.last?.color == AppState.annotationPalette[0].color
+                && state.annotations.last?.note == "menu note",
+                "the note reuses the existing highlight and its original colour")
+        require(CanvasContextMenu.perform(.stickyNote, state: state, at: blank)
+                && state.editingAnnotation?.color == .defaultNote, "a blank-area note uses the default note colour")
+        state.cancelTextEditing()
 
         require(state.placeStickyNote(page: 0, at: CGPoint(x: 100, y: 400))
                 && state.commitTextEditing(), "a sticky note is available for object copy")

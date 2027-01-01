@@ -129,6 +129,13 @@ extension ReaderChecks {
         require(state.annotations.count == 1 && state.annotations.last?.kind == .highlight,
                 "redo restores it as the same highlight")
 
+        let hit = dragPoints(range1).start
+        state.beginSelection(at: hit)
+        state.endPointerInteraction(at: hit, wasClick: true)
+        require(state.selectedAnnotationID == highlighted.id && state.annotationTool == .select,
+                "a click on the highlight just drawn selects it for recolouring")
+        state.clearAnnotationSelection()
+
         // ── 2. The same selection path creates an underline and a strikeout ──────────
         state.annotationColor = colorB
         state.toggleTextMarkupTool(.underline)

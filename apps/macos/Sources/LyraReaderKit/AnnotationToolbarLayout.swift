@@ -455,11 +455,11 @@ struct AnnotationToolRow: View {
         LyraReaderMenu(title: "Annotation color",
                        items: AppState.annotationPalette.enumerated().map { _, item in
             LyraReaderMenuItem(item.name, icon: "circle.fill",
-                               selected: state.annotationColor == item.color,
+                               selected: annotationColor == item.color,
                                color: Color(red: Double(item.color.red) / 255,
                                             green: Double(item.color.green) / 255,
                                             blue: Double(item.color.blue) / 255)) {
-                state.annotationColor = item.color
+                state.chooseAnnotationColor(item.color)
             }
         }) {
             Image(systemName: "circle.fill")
@@ -472,7 +472,7 @@ struct AnnotationToolRow: View {
         .modifier(AnnotationToolbarItemFrame(id: "Annotation color", width: 32))
     }
 
-    private var annotationColor: AnnotationColor { state.annotationColor }
+    private var annotationColor: AnnotationColor { state.toolbarAnnotationColor }
 
     /// Help for a tool that changes the document: a signed file says where the edit can go.
     private func writeHelp(_ normal: String) -> String {

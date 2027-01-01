@@ -4,6 +4,43 @@ use crate::CharBox;
 use lyra_reader_core::{RawTextPage, Rect};
 use std::borrow::Cow;
 
+#[derive(Clone, Copy, PartialEq)]
+enum GutterUse {
+    /// Preserve the citation parser's stricter row boundaries: removing a
+    /// number may join reference fragments across a page break.
+    References,
+    Selection,
+    PageContext,
+}
+
+pub(super) fn raw_selection_exclusions(raw: &RawTextPage) -> Vec<u32> {
+    raw_line_number_indices(raw, GutterUse::Selection)
+}
+
+fn raw_line_number_indices(raw: &RawTextPage, usage: GutterUse) -> Vec<u32> {
+    if raw
+        .chars
+        .iter()
+        .filter(|c| (48..=57).contains(&c.unicode))
+        .take(6)
+        .count()
+        < 6
+    {
+        return Vec::new();
+    }
+    // The detector uses view coordinates (Y down), PDF pages use Y up.
+    let glyphs: Vec<_> = raw
+        .chars
+        .iter()
+        .map(|c| {
+            let mut glyph = CharBox::from(c);
+            glyph.rect.origin.y = -c.rect.max_y();
+            glyph
+        })
+        .collect();
+    line_number_indices(&glyphs, usage)
+}
+
 /// The citation and bibliography parsers need prose in extraction order. Keep the
 /// original PDF offsets for hit testing, including when a group wraps over a gutter.
 pub(super) struct ReadingPage<'a> {
@@ -17,27 +54,7 @@ impl<'a> ReadingPage<'a> {
             text: Cow::Borrowed(raw),
             offsets: Vec::new(),
         };
-        if raw
-            .chars
-            .iter()
-            .filter(|c| (48..=57).contains(&c.unicode))
-            .take(6)
-            .count()
-            < 6
-        {
-            return unchanged;
-        }
-        // The detector uses view coordinates (Y down), PDF pages use Y up.
-        let glyphs: Vec<_> = raw
-            .chars
-            .iter()
-            .map(|c| {
-                let mut glyph = CharBox::from(c);
-                glyph.rect.origin.y = -c.rect.max_y();
-                glyph
-            })
-            .collect();
-        let excluded = selection_exclusions(&glyphs);
+        let excluded = raw_line_number_indices(raw, GutterUse::References);
         if excluded.is_empty() {
             return unchanged;
         }
@@ -183,16 +200,16 @@ fn usable(character: &CharBox) -> bool {
 /// Indices of repeated margin counters in a page of view-space (Y down) glyphs,
 /// using the frozen selection contract: counters are smaller than the prose.
 pub fn selection_exclusions(chars: &[CharBox]) -> Vec<u32> {
-    line_number_indices(chars, false)
+    line_number_indices(chars, GutterUse::Selection)
 }
 
 /// Page-context margin counters. Some manuscript templates print these larger
 /// than the prose, so a distinct size on either side of the body height counts.
 pub fn manuscript_line_number_indices(chars: &[CharBox]) -> Vec<u32> {
-    line_number_indices(chars, true)
+    line_number_indices(chars, GutterUse::PageContext)
 }
 
-fn line_number_indices(chars: &[CharBox], allow_larger: bool) -> Vec<u32> {
+fn line_number_indices(chars: &[CharBox], usage: GutterUse) -> Vec<u32> {
     let mut letters: Vec<_> = chars
         .iter()
         .filter(|c| usable(c) && char::from_u32(c.unicode).is_some_and(char::is_alphabetic))
@@ -259,10 +276,16 @@ fn line_number_indices(chars: &[CharBox], allow_larger: bool) -> Vec<u32> {
             // templates use both). Require a distinct size; same-size numeric
             // table cells and list counters stay intact.
             let median = heights[heights.len() / 2];
-            if allow_larger {
+            if usage == GutterUse::PageContext {
                 (rect.size.height - median).abs() > median * 0.04
             } else {
-                if rect.size.height >= median {
+                // A formula in the other column can dominate this row's median.
+                // A counter between the two font sizes can continue an
+                // established gutter. Never promote same-size table cells.
+                let mixed_sizes = usage == GutterUse::Selection
+                    && rect.size.height > median * 1.04
+                    && rect.size.height < heights[heights.len() - 3] * 0.96;
+                if rect.size.height >= median && !mixed_sizes {
                     continue;
                 }
                 rect.size.height < median * 0.96

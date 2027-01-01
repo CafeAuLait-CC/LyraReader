@@ -13,6 +13,7 @@
 "API key" = "API 密钥";
 "Add a selection on this or another page" = "在本页或其他页追加选区";
 "Add your own thoughts…" = "添加自己的想法…";
+"All" = "全部";
 "All %d pages" = "全文共 %d 页";
 "All notes" = "全部笔记";
 "All task results" = "全部任务结果";
@@ -159,6 +160,7 @@
 "No requests recorded." = "尚无请求记录。";
 "No saved key" = "尚未保存密钥";
 "No saved task results" = "尚无任务结果";
+"No sticky notes" = "暂无便签";
 "None" = "无";
 "Note update stopped. Your existing note is preserved." = "笔记更新已停止，原笔记已保留。";
 "Off" = "关闭";
@@ -276,6 +278,7 @@
 "Standard" = "标准";
 "Start fresh" = "独立使用";
 "Start prereading" = "开始预读";
+"Sticky Notes" = "便签";
 "Stop" = "停止";
 "Stop Reading" = "停止预读";
 "Summaries" = "总结记录";

@@ -275,6 +275,14 @@ extension ReaderChecks {
             require(false, "the partial-line selection has copy text")
         }
 
+        let depth = state.undoStack.count
+        require(state.beginNoteFromSelection() && state.editingAnnotation?.page == 0
+                && Set(state.annotations.dropFirst(beforeMarkup).map(\.page)) == Set([0, 1, 2]),
+                "a selection note highlights every selected page and opens on its anchor")
+        state.cancelTextEditing()
+        require(state.annotations.count == beforeMarkup && state.undoStack.count == depth,
+                "cancelling the new selection note removes every provisional highlight")
+
         // A drag that starts inside the running header keeps that endpoint line.
         let headerStart = try await charPoint(page: 0, needle: "Journal of Synthetic Selection")
         state.beginSelection(at: headerStart)

@@ -62,8 +62,12 @@ extension ReaderChecks {
                 "state changes preserve the icon silhouette and position")
         require(normal.bgra[(7 * 48 + 41) * 4 + 3] == 0,
                 "the upper-right margin is transparent, with no unread indicator")
-        require(render(inline: true).bgra != normal.bgra,
-                "inline text comments remain distinguishable from ordinary sticky notes")
+        let inline = rgba(cgImage(render(inline: true)))
+        let rule = (16 * 48 + 22) * 4
+        let surface = (27 * 48 + 12) * 4
+        require(inline[rule] < inline[surface] && inline[rule + 1] < inline[rule]
+                && inline[rule + 2] == inline[rule],
+                "the inline badge has the same upper rule as a sticky note, tinted with its highlight")
         // Measure a solid paper pixel, not antialiased edges: even pale coloured badges need
         // visible feedback at their real 24 pt size in both paper appearances.
         func brightness(_ image: PageImage) -> Double {
