@@ -1,15 +1,15 @@
 //! Read-only XFA coverage with required synthetic fixtures and an optional local sample.
 //!
-//! The sample is `xfa/xml_form.pdf` in the private PDF sample corpus
-//! (`LYRA_READER_PDF_SAMPLES`), the historical `~/Downloads/xml_form.pdf`, or
-//! `LYRA_READER_XFA_SAMPLE`; it is copied to a scratch directory and never written in place.
+//! The sample is `LYRA_READER_XFA_SAMPLE` when set; otherwise it is `xfa/xml_form.pdf` in the
+//! private PDF sample corpus (`LYRA_READER_PDF_SAMPLES`) or in the checkout's local
+//! `pdf-samples/` directory. It is copied to a scratch directory and never written in place.
 //! When it is absent (CI, another machine) the check prints one clear
 //! `SKIP: xfa sample absent` line plus a CI `::notice::` and returns rather than failing: the
 //! committed fixtures cannot include it. `LYRA_READER_REQUIRE_XFA=1` turns the absence into a
 //! hard failure for strict/full local runs.
 //!
 //! Run with:
-//!   LYRA_READER_PDF_SAMPLES=pdf-samples cargo test -p lyra-reader-ffi --test xfa_readonly -- --nocapture
+//!   cargo test -p lyra-reader-ffi --test xfa_readonly -- --nocapture
 //!   LYRA_READER_REQUIRE_XFA=1 LYRA_READER_PDF_SAMPLES=pdf-samples \
 //!     cargo test -p lyra-reader-ffi --test xfa_readonly
 
@@ -30,8 +30,7 @@ fn sample_path() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    let home = std::env::var("HOME").ok()?;
-    let path = PathBuf::from(home).join("Downloads/xml_form.pdf");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../pdf-samples/xfa/xml_form.pdf");
     path.is_file().then_some(path)
 }
 
@@ -86,7 +85,8 @@ fn xfa_form_is_detected_rendered_five_pages_and_read_only() {
     let Some(sample) = sample_path() else {
         skip_absent(
             "no sample at LYRA_READER_XFA_SAMPLE, \
-             $LYRA_READER_PDF_SAMPLES/xfa/xml_form.pdf or ~/Downloads/xml_form.pdf",
+             $LYRA_READER_PDF_SAMPLES/xfa/xml_form.pdf, or the checkout's \
+             pdf-samples/xfa/xml_form.pdf",
         );
         return;
     };

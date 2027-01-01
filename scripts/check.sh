@@ -20,10 +20,32 @@
 #   LYRA_READER_CHECK_SKIP_NATIVE_CHECKS=1
 #   LYRA_READER_REQUIRE_XFA=1  (passed through; makes an absent private XFA sample a hard
 #                               failure in xfa_readonly and the native xfa suite)
+#   When LYRA_READER_PDF_SAMPLES is unset, pdf-samples/ from this checkout (or from the main
+#   checkout of a linked worktree) is used automatically when it exists.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+
+# The local PDF corpus is git-ignored, so a linked worktree normally does not contain it.
+# An explicit environment value wins. Otherwise use this checkout's corpus, or the main
+# checkout that owns the shared git directory. CI has neither and still reports it absent.
+if [ -z "${LYRA_READER_PDF_SAMPLES:-}" ]; then
+  CORPUS_ROOT=""
+  if [ -d "$ROOT/pdf-samples" ]; then
+    CORPUS_ROOT="$ROOT"
+  else
+    COMMON_GIT_DIR="$(git -C "$ROOT" rev-parse --git-common-dir 2>/dev/null || true)"
+    case "$COMMON_GIT_DIR" in
+      "") ;;
+      /*) CORPUS_ROOT="$(dirname "$COMMON_GIT_DIR")" ;;
+      *) CORPUS_ROOT="$(dirname "$ROOT/$COMMON_GIT_DIR")" ;;
+    esac
+  fi
+  if [ -n "$CORPUS_ROOT" ] && [ -d "$CORPUS_ROOT/pdf-samples" ]; then
+    export LYRA_READER_PDF_SAMPLES="$CORPUS_ROOT/pdf-samples"
+  fi
+fi
 
 SKIP_SWIFT=0
 SKIP_RUST=0

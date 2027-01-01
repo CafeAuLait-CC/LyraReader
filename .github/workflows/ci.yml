@@ -144,7 +144,7 @@ jobs:
             sample="$LYRA_READER_PDF_SAMPLES/xfa/xml_form.pdf"
           fi
           if [ -z "$sample" ]; then
-            sample="$HOME/Downloads/xml_form.pdf"
+            sample="$GITHUB_WORKSPACE/pdf-samples/xfa/xml_form.pdf"
           fi
           if [ -f "$sample" ]; then
             echo "XFA sample present at $sample; xfa_readonly exercised the real document."
@@ -578,7 +578,7 @@ jobs:
             sample="$LYRA_READER_PDF_SAMPLES/xfa/xml_form.pdf"
           fi
           if [ -z "$sample" ]; then
-            sample="$HOME/Downloads/xml_form.pdf"
+            sample="$GITHUB_WORKSPACE/pdf-samples/xfa/xml_form.pdf"
           fi
           if [ -f "$sample" ]; then
             echo "XFA sample present at $sample; xfa_readonly exercised the real document."
