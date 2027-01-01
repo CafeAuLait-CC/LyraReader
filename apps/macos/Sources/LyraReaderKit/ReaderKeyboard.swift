@@ -5,7 +5,7 @@ import SwiftUI
 /// entry, so Escape never brings a replaced toolbar or a dismissed drawer back.
 struct ReaderDismissals {
     enum Layer: Equatable {
-        case row(SecondaryRow), assistant, performance, search, overview
+        case row(SecondaryRow), assistant, performance, search, overview, preview, annotationTool
     }
 
     private(set) var layers: [Layer] = []
@@ -27,6 +27,8 @@ extension AppState {
     func dismissLatestReaderLayer() -> Bool {
         guard let layer = dismissals.layers.last else { return false }
         switch layer {
+        case .preview: closeReferencePreview()
+        case .annotationTool: cancelActiveAnnotationTool()
         case .search: clearSearch()
         case .overview: pageOverviewVisible = false
         case .assistant: rightPanelVisible = false
@@ -100,14 +102,12 @@ extension ReaderSession {
     }
 
     /// Leave sheets, menus, text composition, live canvas tools and the
-    /// dedicated Focus Mode / preview handlers in control of their own Escape.
+    /// dedicated Focus Mode handler in control of their own Escape.
     func consumeReaderEscape(_ event: NSEvent) -> Bool {
         guard event.type == .keyDown, event.keyCode == 53,
               event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty,
               let window, event.window === window, window.attachedSheet == nil,
-              !TabDragCoordinator.shared.isDragging,
-              previewPanels.panel?.isVisible != true,
-              split?.secondaryPreviewPanels?.panel?.isVisible != true else { return false }
+              !TabDragCoordinator.shared.isDragging else { return false }
         let reader = commandState
         guard !reader.focusReadingMode, !reader.regionSelectionArmed,
               reader.editingAnnotationID == nil, !reader.contentTextEditing,
@@ -120,12 +120,15 @@ extension ReaderSession {
         if window.firstResponder is ContentEditorView, reader.dismissals.layers.last == .row(.contentEdit) {
             return false
         }
+        guard !event.isARepeat else { return !reader.dismissals.layers.isEmpty }
         if window.firstResponder is MetalCanvasView,
            reader.annotationTool != .select || reader.armedFillSignTool != nil || reader.selectedAnnotationID != nil {
             // Let the existing canvas path cancel live strokes and placement gestures.
-            if case .row = reader.dismissals.layers.last { return false }
+            switch reader.dismissals.layers.last {
+            case .row, .annotationTool: return false
+            default: break
+            }
         }
-        guard !event.isARepeat else { return !reader.dismissals.layers.isEmpty }
         guard reader.dismissLatestReaderLayer() else { return false }
         if let canvas = reader.attachedCanvas, canvas.window === window {
             window.makeFirstResponder(canvas)

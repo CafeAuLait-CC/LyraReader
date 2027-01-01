@@ -2377,6 +2377,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             sectionReference: sectionReference
         )
         if requested != referencePreview {
+            // Refitting the same preview after a resize must not promote it
+            // above a tool the reader activated more recently.
+            dismissals.set(.preview, visible: true)
             previewLookupEpoch &+= 1
             previewReturnDepth = nil
         }
@@ -2464,6 +2467,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     public func closeReferencePreview() {
+        dismissals.set(.preview, visible: false)
         previewLookupEpoch &+= 1
         previewEpoch &+= 1
         referencePreviewLoading = false
@@ -2996,6 +3000,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 formOpenChoiceFieldID = nil
             }
             if annotationTool != oldValue {
+                dismissals.set(.annotationTool, visible: annotationTool != .select)
                 if annotationTool != .select {
                     cancelRegionSelection(reason: "Region selection cancelled: another annotation tool took the pointer.")
                 }
