@@ -307,14 +307,22 @@ struct AnnotationToolRow: View {
     @Environment(\.readerRowWidth) private var rowWidth
 
     private let menuWidth: CGFloat = 32
-    private let pointMenuWidth: CGFloat = 52
+    private enum PointMenu {
+        case fontSize, lineWidth
+
+        var width: CGFloat { self == .lineWidth ? 70 : 52 }
+    }
 
     var body: some View {
         let style = state.toolbarStyle
         let expanded = style.expanded
         let palette = swatches(for: style)
-        let swatchWidth: CGFloat = min(30, floor(192 / CGFloat(palette.count)))
-        let sizeWidth = style.fontSize == nil && style.strokeWidth == nil ? 0 : pointMenuWidth
+        let sizeWidth = if style.strokeWidth != nil { PointMenu.lineWidth.width }
+                        else if style.fontSize != nil { PointMenu.fontSize.width }
+                        else { CGFloat.zero }
+        // With the sidebar open at minimum window width the trailing controls share 246 pt.
+        let paletteWidth = min(192, 246 - sizeWidth)
+        let swatchWidth: CGFloat = min(30, floor(paletteWidth / CGFloat(palette.count)))
         let extra = expanded ? CGFloat(palette.count) * swatchWidth - menuWidth + sizeWidth : 0
         HStack(spacing: 0) {
             // Balance the extra swatches on the left so the clicked tool stays put.
@@ -355,13 +363,13 @@ struct AnnotationToolRow: View {
             Color.clear.frame(width: 8, height: 1).allowsHitTesting(false)
             colorPicker(palette, current: style.color, expanded: expanded, swatchWidth: swatchWidth)
             if let fontSize = style.fontSize {
-                pointMenu(fontSize, choices: AppState.textBoxFontSizes,
+                pointMenu(.fontSize, fontSize, choices: AppState.textBoxFontSizes,
                           title: String(localized: "Font size", bundle: readerResources),
-                          icon: "textformat.size", id: "Font size", choose: state.chooseTextBoxFontSize)
+                          id: "Font size", choose: state.chooseTextBoxFontSize)
             } else if let strokeWidth = style.strokeWidth {
-                pointMenu(strokeWidth, choices: AppState.annotationStrokeWidths,
+                pointMenu(.lineWidth, strokeWidth, choices: AppState.annotationStrokeWidths,
                           title: String(localized: "Line width", bundle: readerResources),
-                          icon: "lineweight", id: "Line width", choose: state.chooseAnnotationStrokeWidth)
+                          id: "Line width", choose: state.chooseAnnotationStrokeWidth)
             }
         }
         .frame(minWidth: rowWidth, idealWidth: rowWidth)
@@ -477,25 +485,29 @@ struct AnnotationToolRow: View {
         ]
     }
 
-    private func pointMenu(_ size: CGFloat, choices: [CGFloat], title: String,
-                           icon: String, id: String, choose: @escaping (CGFloat) -> Void) -> some View {
+    private func pointMenu(_ menu: PointMenu, _ size: CGFloat, choices: [CGFloat], title: String,
+                           id: String, choose: @escaping (CGFloat) -> Void) -> some View {
         func label(_ points: CGFloat) -> String {
             Double(points).formatted(.number.precision(.fractionLength(0...2))) + " pt"
         }
         return LyraReaderMenu(title: title, items: choices.map { value in
-            LyraReaderMenuItem(label(value), icon: icon, selected: value == size) {
-                choose(value)
-            }
+            var item = LyraReaderMenuItem(label(value), icon: menu == .fontSize ? "textformat.size" : "",
+                                          selected: value == size) { choose(value) }
+            if menu == .lineWidth { item.strokePreview = value }
+            return item
         }) {
             HStack(spacing: 3) {
+                if menu == .lineWidth {
+                    Image(systemName: "lineweight").accessibilityHidden(true)
+                }
                 Text(label(size)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
                 Image(systemName: "chevron.down").imageScale(.small)
             }
             .font(.system(size: 12))
-            .frame(width: pointMenuWidth - 6)
+            .frame(width: menu.width - 6)
         }
         .accessibilityValue(label(size))
-        .modifier(AnnotationToolbarItemFrame(id: id, width: pointMenuWidth))
+        .modifier(AnnotationToolbarItemFrame(id: id, width: menu.width))
     }
 
     private typealias Swatch = (name: String, color: AnnotationColor)

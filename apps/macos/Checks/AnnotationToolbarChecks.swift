@@ -149,7 +149,7 @@ extension ReaderChecks {
             require((lineWidth != nil) == state.annotationTool.draws && frames["Font size"] == nil,
                     "\(label) shows the line width only for pen and shape tools")
             if let lineWidth {
-                require(lineWidth.minX >= picker.maxX
+                require(lineWidth.width >= 68 && lineWidth.minX >= picker.maxX
                             && lineWidth.maxX <= width - AnnotationToolbarLayout.horizontalPadding,
                         "\(label) fits the line width after the colour palette")
             }

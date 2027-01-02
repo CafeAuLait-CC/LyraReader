@@ -7,6 +7,8 @@ struct LyraReaderMenuItem: Identifiable {
     let title: String
     let icon: String
     var nativeImage: NSImage? = nil
+    var strokePreview: CGFloat?
+    var leadingWidth: CGFloat { strokePreview == nil ? 18 : 26 }
     var shortcut: String? = nil
     var enabled = true
     /// Why a disabled command is disabled. A signed document says so instead of showing a
@@ -91,15 +93,16 @@ private struct LyraReaderMenuContent: View {
 
     static func width(for items: [LyraReaderMenuItem]) -> CGFloat {
         // A shortcut and a checkmark on different rows can share the trailing space.
-        var width: CGFloat = 160
+        var width: CGFloat = items.allSatisfy { $0.strokePreview != nil } ? 0 : 160
         for item in items where !item.isSeparator {
             let title = (item.title as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12)]).width
-            var row = 10 + 16 + 18 + 16 + title
+            var row = 10 + 16 + item.leadingWidth + 16 + title
             if let shortcut = item.shortcut {
                 row += 8 + (shortcut as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 11)]).width
             }
             if item.submenu != nil { row += 16 }
-            if item.selected { row += 20 }
+            // Reserve the checkmark for every width so changing the selection cannot resize the menu.
+            if item.selected || item.strokePreview != nil { row += 20 }
             width = max(width, row)
         }
         return ceil(width)
@@ -119,12 +122,17 @@ private struct LyraReaderMenuContent: View {
                     Button { perform(item) } label: {
                         HStack(spacing: 8) {
                             Group {
-                                if let image = item.nativeImage { Image(nsImage: image) }
-                                else { Image(systemName: item.icon) }
+                                if let thickness = item.strokePreview {
+                                    Capsule().frame(height: thickness).accessibilityHidden(true)
+                                } else if let image = item.nativeImage {
+                                    Image(nsImage: image)
+                                } else {
+                                    Image(systemName: item.icon)
+                                }
                             }
                                 .font(.system(size: 14))
                                 .foregroundStyle(item.enabled ? (item.color ?? LyraReaderTheme.iconPrimary) : LyraReaderTheme.textDisabled)
-                                .frame(width: 18)
+                                .frame(width: item.leadingWidth)
                             Text(item.title).font(.system(size: 12)).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength: 0)
                             if item.submenu != nil {
