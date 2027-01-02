@@ -263,19 +263,36 @@ extension ReaderChecks {
         guard let text = try? await engine.textPage(0),
               let placement = state.canvasPageFrames.first(where: { $0.index == 0 })
         else { fatalError("FAIL: the canvas-menu fixture has no first page") }
-        guard let index = text.chars.firstIndex(where: {
-            $0.unicode != 32 && $0.widthPt > 1 && $0.heightPt > 1
+        guard let firstVisible = text.chars.indices.first(where: {
+            text.chars[$0].unicode != 32 && text.chars[$0].widthPt > 1
+                && text.chars[$0].heightPt > 1
         }) else { fatalError("FAIL: the canvas-menu fixture has no visible character") }
-        let character = text.chars[index]
-        let point = CGPoint(
-            x: placement.leftPt + character.xPt + character.widthPt / 2,
-            y: placement.topPt + character.yPt + character.heightPt / 2
-        )
+        func canvasPoint(for index: Int) -> CGPoint {
+            let character = text.chars[index]
+            return CGPoint(
+                x: placement.leftPt + character.xPt + character.widthPt / 2,
+                y: placement.topPt + character.yPt + character.heightPt / 2)
+        }
+        var index = firstVisible
+        var point = canvasPoint(for: index)
 
         // The app's layout pass is asynchronous; the menu is built from its result.
         try await eventually("the page layout is ready for a context menu", {
             state.pageIndex(at: point) != nil
         })
+        try await eventually("the canvas-menu text layer is ready", { state.hasTextLayer(0) })
+        // Earlier suites share this fixture and can leave a cached highlight on its first
+        // characters. The menu correctly offers Remove instead of Highlight there, so pick
+        // the first visible character that is not already under any text markup.
+        if !state.contextText(at: point).marks.isEmpty {
+            guard let uncovered = text.chars.indices.first(where: {
+                text.chars[$0].unicode != 32 && text.chars[$0].widthPt > 1
+                    && text.chars[$0].heightPt > 1
+                    && state.contextText(at: canvasPoint(for: $0)).marks.isEmpty
+            }) else { fatalError("FAIL: the canvas-menu fixture has no uncovered text") }
+            index = uncovered
+            point = canvasPoint(for: index)
+        }
 
         // 1. No selection: the text commands are *absent*, not disabled. A page command is
         //    present because the pointer is over a page.
@@ -370,11 +387,15 @@ extension ReaderChecks {
         require(outside.contains(.stickyNote) && !outside.contains(.copySelection)
                 && !outside.contains(.lookUpSelection),
                 "an existing selection does not obscure the blank-area tools")
+        state.annotationColor = AppState.annotationPalette[3].color
         require(CanvasContextMenu.perform(.underlineSelection, state: state, at: point)
                 && state.annotations.last?.kind == .underline
+                && state.annotations.last?.color == state.annotationColor
                 && CanvasContextMenu.perform(.strikeoutSelection, state: state, at: point)
-                && state.annotations.last?.kind == .strikeout,
-                "the additional text markup commands use the selection")
+                && state.annotations.last?.kind == .strikeout
+                && state.annotations.last?.color == state.annotationColor,
+                "the additional text markup commands use the selection and current colour")
+        state.annotationColor = AppState.annotationPalette[0].color
 
         // 3. The commands are the existing ones: a highlight and a note land in the same
         //    `AppState.annotations` the toolbar writes, with the reader's note text.

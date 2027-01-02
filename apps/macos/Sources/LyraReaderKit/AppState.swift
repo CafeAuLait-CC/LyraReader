@@ -8866,9 +8866,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// Selects an annotation the PDF carries, adopting it first when it is editable.
     ///
     /// This is the click-selection replacement for the old refusal: a file-owned highlight,
-    /// underline, strikeout or text box becomes a normal selected mark. A sticky note opens
-    /// its paper for reading without adoption. A kind with no editable model still states
-    /// the reason from `documentAnnotationEditability`.
+    /// underline or strikeout becomes a normal selected mark. A sticky note or free-text box
+    /// opens its paper for reading without adoption. A kind with no editable model still
+    /// states the reason from `documentAnnotationEditability`.
     @discardableResult
     public func selectDocumentAnnotation(_ documentID: String) -> Bool {
         if let existing = annotations.first(where: { $0.fileIdentity == documentID }) {
@@ -8883,7 +8883,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return false
         }
         let document = documentAnnotations[index]
-        if document.drawing == .noteIcon {
+        if document.drawing == .noteIcon || document.drawing == .freeText {
             showDocumentNote(document)
             return true
         }

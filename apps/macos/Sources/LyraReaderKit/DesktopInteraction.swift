@@ -284,8 +284,8 @@ public enum CanvasContextMenu {
             else { return false }
             let target = state.contextText(at: point)
             guard target.marks[command.kind] == nil else { return false }
-            let color = command.kind == .highlight ? state.annotationColor : AppState.annotationPalette[0].color
-            return state.addAnnotation(over: target.selection, kind: command.kind, color: color)
+            return state.addAnnotation(over: target.selection, kind: command.kind,
+                                       color: state.annotationColor)
         case .removeHighlight, .removeUnderline, .removeStrikeout:
             guard let command = markupCommands.first(where: { $0.remove == action }) else { return false }
             return state.removeMarkup(command.kind, at: point) {

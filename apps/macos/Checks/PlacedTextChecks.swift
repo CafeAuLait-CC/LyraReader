@@ -650,6 +650,11 @@ extension ReaderChecks {
             require(externalState.openDocumentNoteID == fileBox.id && externalState.toolbarStyle.fontSize != nil
                         && externalState.documentAnnotations.contains { $0.id == fileBox.id },
                     "a PDF text box exposes its size without adoption on click")
+            externalState.closeDocumentNote()
+            externalState.activateDocumentAnnotationRow(fileBox.id)
+            require(externalState.openDocumentNoteID == fileBox.id && externalState.toolbarStyle.fontSize != nil
+                        && externalState.documentAnnotations.contains { $0.id == fileBox.id },
+                    "the sidebar opens a PDF text box without adopting it")
             externalState.chooseTextBoxFontSize(32)
             require(externalState.annotations.contains { $0.fileIdentity == fileBox.id && $0.fontSize == 32 },
                     "a font change adopts and sizes the PDF text box")
@@ -715,4 +720,3 @@ extension ReaderChecks {
                 "the unknown field survives an ordinary save")
     }
 }
-
