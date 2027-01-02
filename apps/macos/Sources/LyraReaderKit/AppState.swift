@@ -3070,7 +3070,15 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// The annotation the reader last clicked, if any. Only cached annotations can be selected:
     /// a PDF's own ink, shapes, notes and text are drawn but not editable, because moving them
     /// would mean rewriting somebody else's annotation.
-    @Published public private(set) var selectedAnnotationID: UUID?
+    @Published public private(set) var selectedAnnotationID: UUID? {
+        didSet {
+            // A selected highlight owns the palette until deselected. Arming a
+            // drawing tool clears the selection but keeps its own Escape step.
+            if oldValue != selectedAnnotationID, annotationTool == .select {
+                dismissals.set(.annotationTool, visible: selectedHighlight != nil)
+            }
+        }
+    }
     /// A press that may still turn out to be a plain click on a text mark or an unselected text
     /// box.
     ///
@@ -8810,12 +8818,19 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return true
     }
 
-    private var selectedHighlight: Annotation? {
+    var selectedHighlight: Annotation? {
         guard annotationTool == .select, let selectedAnnotationID else { return nil }
         return annotations.first { $0.id == selectedAnnotationID && $0.kind == .highlight }
     }
 
     package var toolbarAnnotationColor: AnnotationColor { selectedHighlight?.color ?? annotationColor }
+
+    /// Reveal the picker on a confirmed canvas click without displacing another workspace.
+    private func revealHighlightPalette() {
+        if !focusReadingMode, !secondaryToolbarVisible, selectedHighlight != nil {
+            annotationToolsVisible = true
+        }
+    }
 
     /// Choosing a swatch edits the selected highlight without changing the
     /// default for the next drag. Programmatic tool synchronization never edits.
@@ -14485,6 +14500,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                   let document = fileOwnedMarkupHit(atContentPoint: point) {
             _ = selectDocumentAnnotation(document.id)
         }
+        if !resolved { revealHighlightPalette() }
     }
 
     /// Selects the mark whose press was waiting for the click-versus-drag decision.
@@ -14498,6 +14514,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         selection = nil
         selectionAnchor = nil
         selectedAnnotationID = annotation.id
+        revealHighlightPalette()
         refreshSelectionOverlay()
         let noun = annotation.kind == .textBox ? "text box" : annotation.kind.rawValue
         statusMessage = "Selected a \(noun) · Delete removes it"

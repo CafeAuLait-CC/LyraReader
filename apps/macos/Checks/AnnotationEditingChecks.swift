@@ -118,20 +118,47 @@ extension ReaderChecks {
         func badge() -> Data? {
             state.canvasPages.first { $0.placement.index == PlacementIndex.ownNote(index) }?.image.bgra
         }
+        func palette() -> [String: CGRect] {
+            ReaderToolbarProbe.annotationRowFrames(state: state, width: 900 - ReaderChrome.sidebarTotalWidthPt)
+        }
         state.clearAnnotationSelection()
+        let drawingColor = AppState.annotationPalette[2].color
+        state.annotationColor = drawingColor
         state.beginSelection(at: point)
         state.endPointerInteraction(at: point, wasClick: true)
         let before = badge()
         require(state.selectedAnnotationID == id && state.toolbarAnnotationColor == pink && before != nil,
                 "clicking a highlight makes its colour the toolbar selection")
+        let custom = palette()
+        let customName = pink.hex.prefix(7)
+        require(state.annotationToolsVisible && custom["color.menu"] == nil
+                && custom["ring.\(customName)"] != nil
+                && (custom["color.\(customName)"]?.maxX ?? .infinity) <= 900 - ReaderChrome.sidebarTotalWidthPt
+                    - AnnotationToolbarLayout.horizontalPadding,
+                "a click reveals even a non-preset colour and its ring at minimum width")
+        let preset = AppState.annotationPalette[4]
+        state.chooseAnnotationColor(preset.color)
+        let recoloured = palette()
+        require(state.selectedAnnotationID == id && state.annotations[index].color == preset.color
+                && recoloured["ring.\(preset.name)"] != nil && recoloured["color.\(customName)"] == nil
+                && badge() != before && state.annotationColor == drawingColor,
+                "the ring and note follow the chosen preset while the highlight stays selected")
         state.chooseAnnotationColor(yellow)
-        require(state.annotations[index].color == yellow && state.annotationColor == pink
+        require(state.annotations[index].color == yellow && state.annotationColor == drawingColor
                 && badge() != nil && badge() != before && state.annotations[index].note == "A useful comment.",
                 "the toolbar recolours the highlight and its rendered badge without changing the next tool colour")
         state.undo()
+        require(palette()["ring.\(preset.name)"] != nil, "undo moves the ring back to the previous preset")
+        state.undo()
         require(state.annotations[index].color == pink && badge() == before, "undo restores both colours")
         state.redo()
+        state.redo()
         require(state.annotations[index].color == yellow, "redo restores the chosen highlight colour")
+        state.clearAnnotationSelection()
+        let collapsed = palette()
+        require(collapsed["color.menu"] != nil && !collapsed.keys.contains { $0.hasPrefix("ring.") }
+                && state.toolbarAnnotationColor == drawingColor,
+                "deselecting restores the single unringed drawing colour")
         let marker = state.ownInlineNoteMarkers[0]
         let placement = state.canvasPageFrames.first { $0.index == 0 }!
         require(state.openInlineNote(at: CGPoint(x: placement.leftPt + marker.rect.midX,

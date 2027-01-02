@@ -306,12 +306,15 @@ struct AnnotationToolRow: View {
     @ObservedObject var state: AppState
     @Environment(\.readerRowWidth) private var rowWidth
 
-    private var expanded: Bool { state.annotationTool == .highlight || state.annotationTool == .pen }
-    private let swatchWidth: CGFloat = 30
     private let menuWidth: CGFloat = 32
 
     var body: some View {
-        let extra = expanded ? CGFloat(AppState.annotationPalette.count) * swatchWidth - menuWidth : 0
+        let highlight = state.selectedHighlight
+        let expanded = highlight != nil || state.annotationTool == .highlight || state.annotationTool == .pen
+        let current = highlight?.color ?? state.annotationColor
+        let palette = swatches(for: current)
+        let swatchWidth: CGFloat = palette.count > AppState.annotationPalette.count ? 27 : 30
+        let extra = expanded ? CGFloat(palette.count) * swatchWidth - menuWidth : 0
         HStack(spacing: 0) {
             // Balance the extra swatches on the left so the clicked tool stays put.
             // This space gives way first when the right margin is too narrow.
@@ -349,7 +352,7 @@ struct AnnotationToolRow: View {
                 signatureMenu
             }
             Color.clear.frame(width: 8, height: 1).allowsHitTesting(false)
-            colorPicker
+            colorPicker(palette, current: current, expanded: expanded, swatchWidth: swatchWidth)
         }
         .frame(minWidth: rowWidth, idealWidth: rowWidth)
         .animation(ReaderMotion.secondaryRowAnimation, value: expanded)
@@ -462,10 +465,27 @@ struct AnnotationToolRow: View {
         ]
     }
 
-    private var colorPicker: some View {
+    private typealias Swatch = (name: String, color: AnnotationColor)
+
+    /// PDF highlights can use any RGB and opacity. Show their exact colour once
+    /// and keep the six presets in their usual order.
+    private func swatches(for current: AnnotationColor) -> [Swatch] {
+        var items = AppState.annotationPalette
+        if let index = items.firstIndex(where: {
+            $0.color.red == current.red && $0.color.green == current.green && $0.color.blue == current.blue
+        }) {
+            items[index].color = current
+        } else {
+            items.append((String(current.hex.prefix(7)), current))
+        }
+        return items
+    }
+
+    private func colorPicker(_ palette: [Swatch], current: AnnotationColor,
+                             expanded: Bool, swatchWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
-            ForEach(AppState.annotationPalette, id: \.name) { item in
-                let selected = annotationColor == item.color
+            ForEach(palette, id: \.name) { item in
+                let selected = current == item.color
                 let tint = swatchColor(item.color)
                 Button { state.chooseAnnotationColor(item.color) } label: {
                     Circle().fill(tint).frame(width: 17, height: 17)

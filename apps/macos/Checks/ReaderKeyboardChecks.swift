@@ -155,9 +155,15 @@ extension ReaderChecks {
         try await h.waitForLayout("the third Escape closes the original preview") {
             reader.referencePreview == nil && panels.panel == nil
         }
-        reader.undo()
         reader.toggleAnnotationTools()
         try await openPreview()
+        reader.beginSelection(at: start)
+        reader.endPointerInteraction(at: start, wasClick: true)
+        require(reader.selectedAnnotationID != nil, "the existing highlight is selected above the preview")
+        escape(panels.panel!)
+        require(reader.selectedAnnotationID == nil && reader.referencePreview != nil && reader.annotationToolsVisible,
+                "Escape folds the highlight palette before closing an older preview")
+        reader.undo()
         reader.toggleTextMarkupTool(.highlight)
         escape(panels.panel!)
         require(reader.annotationTool == .select && reader.referencePreview != nil,
