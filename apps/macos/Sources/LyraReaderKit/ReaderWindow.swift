@@ -490,7 +490,7 @@ public struct ReaderWindow: View {
                     state.cancelRegionSelection(reason: reason)
                 },
                 annotationColor: state.annotationStrokeColor,
-                annotationStrokeWidth: AppState.defaultAnnotationStrokeWidth,
+                annotationStrokeWidth: state.annotationStrokeWidth,
                 onAnnotationDraft: { draft in
                     if draft.kind == .textBox {
                         _ = state.addTextBox(page: draft.page,

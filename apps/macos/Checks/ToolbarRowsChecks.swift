@@ -464,6 +464,10 @@ extension ReaderChecks {
         state.annotationToolsVisible = true
         state.toggleAnnotationTool(.pen)
         require(state.annotationTool == .pen, "the Pen tool arms before page overview opens")
+        state.chooseAnnotationStrokeWidth(1.5)
+        try await eventually("the active canvas previews the chosen fractional pen width", {
+            harness.canvas.annotationTool == .pen && harness.canvas.annotationStrokeWidth == 1.5
+        })
         state.pageOverviewVisible = true
         require(state.annotationTool == .select,
                 "opening page overview clears an armed annotation tool")

@@ -307,15 +307,14 @@ struct AnnotationToolRow: View {
     @Environment(\.readerRowWidth) private var rowWidth
 
     private let menuWidth: CGFloat = 32
-    private let fontMenuWidth: CGFloat = 52
+    private let pointMenuWidth: CGFloat = 52
 
     var body: some View {
         let style = state.toolbarStyle
         let expanded = style.expanded
-        let fontSize = style.fontSize
         let palette = swatches(for: style)
         let swatchWidth: CGFloat = min(30, floor(192 / CGFloat(palette.count)))
-        let sizeWidth = fontSize == nil ? 0 : fontMenuWidth
+        let sizeWidth = style.fontSize == nil && style.strokeWidth == nil ? 0 : pointMenuWidth
         let extra = expanded ? CGFloat(palette.count) * swatchWidth - menuWidth + sizeWidth : 0
         HStack(spacing: 0) {
             // Balance the extra swatches on the left so the clicked tool stays put.
@@ -355,7 +354,15 @@ struct AnnotationToolRow: View {
             }
             Color.clear.frame(width: 8, height: 1).allowsHitTesting(false)
             colorPicker(palette, current: style.color, expanded: expanded, swatchWidth: swatchWidth)
-            if let fontSize { fontSizeMenu(fontSize) }
+            if let fontSize = style.fontSize {
+                pointMenu(fontSize, choices: AppState.textBoxFontSizes,
+                          title: String(localized: "Font size", bundle: readerResources),
+                          icon: "textformat.size", id: "Font size", choose: state.chooseTextBoxFontSize)
+            } else if let strokeWidth = style.strokeWidth {
+                pointMenu(strokeWidth, choices: AppState.annotationStrokeWidths,
+                          title: String(localized: "Line width", bundle: readerResources),
+                          icon: "lineweight", id: "Line width", choose: state.chooseAnnotationStrokeWidth)
+            }
         }
         .frame(minWidth: rowWidth, idealWidth: rowWidth)
         .animation(ReaderMotion.secondaryRowAnimation, value: expanded)
@@ -369,7 +376,7 @@ struct AnnotationToolRow: View {
             .background(AnnotationToolbarFrameReader(id: group.frameID))
     }
 
-    /// Keep a button-width gap where possible. At minimum width the text
+    /// Keep a button-width gap where possible. At minimum width the point
     /// size control can use some of this space without shrinking hit targets.
     private var gap: some View {
         Color.clear
@@ -470,23 +477,25 @@ struct AnnotationToolRow: View {
         ]
     }
 
-    private func fontSizeMenu(_ size: CGFloat) -> some View {
-        let title = String(localized: "Font size", bundle: readerResources)
-        let label = Double(size).formatted(.number.precision(.fractionLength(0...1))) + " pt"
-        return LyraReaderMenu(title: title, items: AppState.textBoxFontSizes.map { value in
-            LyraReaderMenuItem("\(Int(value)) pt", icon: "textformat.size", selected: value == size) {
-                state.chooseTextBoxFontSize(value)
+    private func pointMenu(_ size: CGFloat, choices: [CGFloat], title: String,
+                           icon: String, id: String, choose: @escaping (CGFloat) -> Void) -> some View {
+        func label(_ points: CGFloat) -> String {
+            Double(points).formatted(.number.precision(.fractionLength(0...2))) + " pt"
+        }
+        return LyraReaderMenu(title: title, items: choices.map { value in
+            LyraReaderMenuItem(label(value), icon: icon, selected: value == size) {
+                choose(value)
             }
         }) {
             HStack(spacing: 3) {
-                Text(label).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                Text(label(size)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
                 Image(systemName: "chevron.down").imageScale(.small)
             }
             .font(.system(size: 12))
-            .frame(width: fontMenuWidth - 6)
+            .frame(width: pointMenuWidth - 6)
         }
-        .accessibilityValue(label)
-        .modifier(AnnotationToolbarItemFrame(id: "Font size", width: fontMenuWidth))
+        .accessibilityValue(label(size))
+        .modifier(AnnotationToolbarItemFrame(id: id, width: pointMenuWidth))
     }
 
     private typealias Swatch = (name: String, color: AnnotationColor)

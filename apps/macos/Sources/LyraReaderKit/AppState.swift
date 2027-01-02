@@ -6507,12 +6507,10 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         annotationColor.opaque
     }
 
-    /// The width every newly drawn stroke uses, in points. A constant width is what makes a
-    /// freehand line look like one stroke rather than a pressure-sensitive brush this reader
-    /// does not model; `strokeWidth` is stored per annotation so a future width control can
-    /// change it without changing the schema.
+    /// Pen and shapes share a drawing width in page points, independent of zoom.
     public static let defaultAnnotationStrokeWidth =
         CGFloat(AnnotationRecordRules.limits.defaultStrokeWidthPt)
+    @Published private(set) var annotationStrokeWidth = AppState.defaultAnnotationStrokeWidth
 
     /// Adds a geometry mark whose coordinates are already **page space** (page-local, top-left,
     /// 100% points). This is the one creation entry point the canvas uses; all validation and
@@ -6526,7 +6524,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         lineStart: CGPoint? = nil,
         lineEnd: CGPoint? = nil,
         color: AnnotationColor? = nil,
-        strokeWidth: CGFloat = AppState.defaultAnnotationStrokeWidth
+        strokeWidth: CGFloat? = nil
     ) -> Bool {
         guard kind.isGeometry, let document, page >= 0, page < document.pageCount,
               let url = document.url else { return false }
@@ -6563,7 +6561,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             shapeRect: normalizedRect,
             lineStart: lineStart,
             lineEnd: lineEnd,
-            strokeWidth: strokeWidth
+            strokeWidth: strokeWidth ?? annotationStrokeWidth
         )
         guard validateNewAnnotation(annotation), annotation.hasValidGeometry else { return false }
 
@@ -6584,7 +6582,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         page: Int,
         points: [CGPoint],
         color: AnnotationColor? = nil,
-        strokeWidth: CGFloat = AppState.defaultAnnotationStrokeWidth
+        strokeWidth: CGFloat? = nil
     ) -> Bool {
         addGeometryAnnotation(kind: .ink, page: page, inkPaths: [points], color: color,
                               strokeWidth: strokeWidth)
@@ -6599,7 +6597,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         start: CGPoint,
         end: CGPoint,
         color: AnnotationColor? = nil,
-        strokeWidth: CGFloat = AppState.defaultAnnotationStrokeWidth
+        strokeWidth: CGFloat? = nil
     ) -> Bool {
         switch kind {
         case .square, .circle:
@@ -8857,10 +8855,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         var expanded = true
         var defaultColor: AnnotationColor?
         var fontSize: CGFloat?
+        var strokeWidth: CGFloat?
     }
 
     var toolbarStyle: ToolbarStyle {
         if let mark = selectedColorAnnotation {
+            if mark.kind.isGeometry {
+                return ToolbarStyle(color: mark.color, strokeWidth: mark.strokeWidth)
+            }
             if mark.kind == .textBox {
                 return ToolbarStyle(color: mark.color, defaultColor: Self.defaultTextBoxColor, fontSize: mark.fontSize)
             }
@@ -8881,7 +8883,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return ToolbarStyle(color: placedTextStyle.textColor, defaultColor: Self.defaultTextBoxColor,
                                 fontSize: placedTextStyle.fontSize)
         default:
-            return ToolbarStyle(color: annotationColor, expanded: annotationTool.isTextMarkup || annotationTool.draws)
+            return ToolbarStyle(color: annotationColor, expanded: annotationTool.isTextMarkup || annotationTool.draws,
+                                strokeWidth: annotationTool.draws ? annotationStrokeWidth : nil)
         }
     }
 
@@ -8913,6 +8916,19 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             default: annotationColor = color
             }
         }
+    }
+
+    static let annotationStrokeWidths: [CGFloat] = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 12]
+
+    package func chooseAnnotationStrokeWidth(_ width: CGFloat) {
+        guard canEditAnnotations, Self.annotationStrokeWidths.contains(width) else { return }
+        if annotationTool.draws {
+            annotationStrokeWidth = width
+            return
+        }
+        guard var mark = selectedColorAnnotation, mark.kind.isGeometry, mark.strokeWidth != width else { return }
+        mark.strokeWidth = width
+        _ = replaceAnnotationStyle(mark, trigger: "stroke-width")
     }
 
     static let textBoxFontSizes: [CGFloat] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72]
@@ -8964,9 +8980,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         selectedAnnotationID = after.id
         refreshSelectionOverlay()
         reloadVisiblePages()
-        statusMessage = before.fontSize != after.fontSize
-            ? String(localized: "Changed the text box font size", bundle: readerResources)
-            : "Changed the annotation colour"
+        if before.strokeWidth != after.strokeWidth {
+            statusMessage = String(localized: "Changed the line width", bundle: readerResources)
+        } else if before.fontSize != after.fontSize {
+            statusMessage = String(localized: "Changed the text box font size", bundle: readerResources)
+        } else {
+            statusMessage = "Changed the annotation colour"
+        }
         return true
     }
 
@@ -21051,6 +21071,7 @@ extension AppState {
         let row: SecondaryRow?
         let annotation: AnnotationTool
         let color: AnnotationColor
+        let strokeWidth: CGFloat
         let placedText: PlacedTextStyle
         let edit: String
         let fill: FillSignTool?
@@ -21066,7 +21087,7 @@ extension AppState {
 
     var splitTools: SplitTools {
         SplitTools(row: openSecondaryRows.first, annotation: annotationTool, color: annotationColor,
-                   placedText: placedTextStyle,
+                   strokeWidth: annotationStrokeWidth, placedText: placedTextStyle,
                    edit: contentEditTool, fill: armedFillSignTool, placement: pendingFillSignPlacement,
                    dateFormat: fillSignDateFormat, rotation: fillSignDateRotation,
                    imageSize: fillSignImageSize, stamp: pendingStampStyle,
@@ -21091,6 +21112,7 @@ extension AppState {
             }
         }
         if annotationColor != tools.color { annotationColor = tools.color }
+        if annotationStrokeWidth != tools.strokeWidth { annotationStrokeWidth = tools.strokeWidth }
         if placedTextStyle != tools.placedText { placedTextStyle = tools.placedText }
         if tools.row == .contentEdit, contentEditTool != tools.edit {
             selectContentTool(tools.edit)

@@ -36,6 +36,7 @@
 "Calculating file size…" = "正在计算文件大小…";
 "Cancel" = "取消";
 "Change the look of region conversations without changing their contents." = "切换显示样式不会更改已有对话内容。";
+"Changed the line width" = "已更改线宽";
 "Changed the text box font size" = "已更改文本框字号";
 "Chat" = "对话";
 "Chat and Interleaf" = "Chat 与 Interleaf";
@@ -128,6 +129,7 @@
 "Leave blank to keep the saved key" = "留空以保留当前密钥";
 "Leave blank to use the document language." = "留空则使用文档语言。";
 "Less" = "收起";
+"Line width" = "线宽";
 "Local AI history found" = "发现本地 AI 记录";
 "Local Lyra records" = "本地 Lyra 记录";
 "Locate" = "定位";

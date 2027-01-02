@@ -145,6 +145,14 @@ extension ReaderChecks {
             let frames = ReaderToolbarProbe.annotationRowFrames(state: state, width: width)
             let label = "\(state.annotationTool) at \(width) pt"
             let picker = frame("Annotation color", frames, label)
+            let lineWidth = frames["Line width"]
+            require((lineWidth != nil) == state.annotationTool.draws && frames["Font size"] == nil,
+                    "\(label) shows the line width only for pen and shape tools")
+            if let lineWidth {
+                require(lineWidth.minX >= picker.maxX
+                            && lineWidth.maxX <= width - AnnotationToolbarLayout.horizontalPadding,
+                        "\(label) fits the line width after the colour palette")
+            }
             guard expanded else {
                 require(picker.width == 32 && frames["color.menu"] == picker
                             && !frames.keys.contains { $0.hasPrefix("ring.") },
@@ -204,7 +212,7 @@ extension ReaderChecks {
             require(ring.count == 1 && picker.contains(ring.first!.value) && frames["color.menu"] == nil,
                     "\(tool) expands with its own default colour ring")
             let size = frames["Font size"]
-            require((tool == .textBox) == (size != nil)
+            require(frames["Line width"] == nil && (tool == .textBox) == (size != nil)
                         && (size?.minX ?? picker.maxX) >= picker.maxX
                         && (size?.maxX ?? picker.maxX) <= minimumRowWidth - AnnotationToolbarLayout.horizontalPadding
                         && frame("Highlight", frames, tool.rawValue).minX >= AnnotationToolbarLayout.horizontalPadding,
