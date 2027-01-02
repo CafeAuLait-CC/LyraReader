@@ -728,7 +728,7 @@ public struct SidebarView: View {
                 Button("Delete Annotation", role: .destructive) {
                     _ = state.deleteDocumentAnnotation(row.annotation.id)
                 }
-                ForEach(Array(AppState.highlightPalette.enumerated()), id: \.offset) { _, entry in
+                ForEach(Array(AppState.annotationPalette.enumerated()), id: \.offset) { _, entry in
                     Button(entry.name) {
                         _ = state.setDocumentAnnotationColor(
                             row.annotation.id, to: entry.color)
@@ -793,7 +793,7 @@ public struct SidebarView: View {
         .padding(12)
         .background(state.annotationSidebarSelected(.own(annotation.id)) ? LyraReaderTheme.selectedBg : .clear)
         .contextMenu {
-            ForEach(Array(AppState.highlightPalette.enumerated()), id: \.offset) { _, entry in
+            ForEach(Array(AppState.annotationPalette.enumerated()), id: \.offset) { _, entry in
                 Button(entry.name) {
                     _ = state.setAnnotationColor(annotation.id, to: entry.color)
                 }

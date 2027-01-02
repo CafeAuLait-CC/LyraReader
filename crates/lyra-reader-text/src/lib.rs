@@ -41,8 +41,9 @@ pub use document_selection::{
     DocumentSelection, MAX_MARGIN_SAMPLE_PAGES, MAX_SELECTION_PAGES, MarginEvidence, MarginModel,
     MarginPattern, PageExtent, PageMarginExclusions, SelectionBuildError, SelectionEndpoint,
     SelectionFragment, apply_margin_exclusions, assemble_copy_text, assemble_copy_text_from_refs,
-    build_document_selection, clamped_char_index, detect_margin_model, margin_exclusions,
-    margin_exclusions_for_pages, normalize_margin_signature,
+    assemble_marked_text_from_refs, build_document_selection, clamped_char_index,
+    detect_margin_model, margin_exclusions, margin_exclusions_for_pages,
+    normalize_margin_signature, selection_from_boxes,
 };
 pub use equations::find_numbered_equations;
 pub use figures::{
@@ -188,6 +189,49 @@ impl TextPage {
         }
     }
 
+    /// Build a page whose character boxes are in view space at 100% zoom.
+    ///
+    /// This is the single page-space→view-space conversion used by the shell's cached text
+    /// layer and by geometry-sensitive line-number filtering. Rotated and cropped pages must use
+    /// this full transform rather than a bare Y flip.
+    pub fn from_raw_in_view(raw: &RawTextPage, geometry: &lyra_reader_core::PageGeometry) -> Self {
+        let page_to_view = geometry.page_to_view(1.0);
+        let chars = raw
+            .chars
+            .iter()
+            .map(|character| {
+                // Page boxes use a bottom-left origin, so the glyph's *top* edge is what
+                // maps to the view-space y after the single Y-flip.
+                let top_left = Point::new(
+                    character.rect.origin.x,
+                    character.rect.origin.y + character.rect.size.height,
+                );
+                let view = page_to_view.apply(top_left);
+                CharBox {
+                    rect: Rect::new(
+                        view.x,
+                        view.y,
+                        character.rect.size.width,
+                        character.rect.size.height,
+                    ),
+                    origin: view,
+                    unicode: character.unicode,
+                    font_size: character.rect.size.height,
+                    logical_order: 0,
+                }
+            })
+            .collect();
+
+        Self {
+            page: raw.page,
+            chars,
+            blocks: Vec::new(),
+            text: raw.text.clone(),
+            is_generated: raw.is_generated,
+            has_unicode_map_error: raw.has_unicode_map_error,
+        }
+    }
+
     /// Legacy hit test: returns the index of the **first character whose box contains the
     /// point**.
     ///
@@ -303,7 +347,12 @@ fn find_in_chars(haystack: &[char], needle: &str) -> Vec<Match> {
 
 /// Match in PDF scalar coordinates, omitting manuscript counters from both
 /// results and context. Only pages with hits need a geometry pass.
-pub fn search_page(raw: &RawTextPage, needle: &str, limit: usize) -> Vec<(Match, String)> {
+pub fn search_page(
+    raw: &RawTextPage,
+    needle: &str,
+    limit: usize,
+    geometry: &lyra_reader_core::PageGeometry,
+) -> Vec<(Match, String)> {
     if limit == 0 {
         return Vec::new();
     }
@@ -315,7 +364,7 @@ pub fn search_page(raw: &RawTextPage, needle: &str, limit: usize) -> Vec<(Match,
     if find_in_chars(&chars, needle).is_empty() {
         return Vec::new();
     }
-    let excluded = line_numbers::raw_selection_exclusions(raw);
+    let excluded = line_numbers::raw_selection_exclusions(raw, geometry);
     let hits = search_excluded(&mut chars, &excluded, needle, limit);
     hits.into_iter()
         .map(|hit| {
@@ -388,6 +437,76 @@ mod search_tests {
         let hits = search_excluded(&mut chars, &[0, 1, 2], "111", 8);
         assert_eq!(hits, [Match { start: 3, end: 6 }]);
         assert_eq!(chars[..3], [' ', ' ', ' ']);
+    }
+
+    #[test]
+    fn search_uses_the_same_page_geometry_as_selection_on_rotated_pages() {
+        let geometry = lyra_reader_core::PageGeometry::new(
+            Rect::new(0.0, 0.0, 612.0, 792.0),
+            Rect::new(0.0, 0.0, 612.0, 792.0),
+            lyra_reader_core::Rotation::Clockwise90,
+            1.0,
+        );
+        let mut view_chars = Vec::new();
+        for line in 0..10 {
+            let y = 30.0 + f64::from(line) * 15.0;
+            for (offset, character) in format!("{:03}", line + 1).chars().enumerate() {
+                view_chars.push(CharBox {
+                    rect: Rect::new(15.0 + offset as f64 * 4.0, y + 1.0, 4.0, 7.0),
+                    origin: Point::new(15.0 + offset as f64 * 4.0, y + 1.0),
+                    unicode: u32::from(character),
+                    font_size: 7.0,
+                    logical_order: 0,
+                });
+            }
+            for (offset, character) in "Body 42 has prose".chars().enumerate() {
+                view_chars.push(CharBox {
+                    rect: Rect::new(60.0 + offset as f64 * 5.0, y, 5.0, 10.0),
+                    origin: Point::new(60.0 + offset as f64 * 5.0, y),
+                    unicode: u32::from(character),
+                    font_size: 10.0,
+                    logical_order: 0,
+                });
+            }
+        }
+        let to_page = geometry
+            .page_to_view(1.0)
+            .inverse()
+            .expect("invertible geometry");
+        let raw = RawTextPage {
+            page: lyra_reader_core::PageIndex(0),
+            chars: view_chars
+                .iter()
+                .map(|character| {
+                    let top_left = to_page.apply(character.rect.origin);
+                    RawCharBox {
+                        rect: Rect::new(
+                            top_left.x,
+                            top_left.y - character.rect.size.height,
+                            character.rect.size.width,
+                            character.rect.size.height,
+                        ),
+                        origin: Point::new(top_left.x, top_left.y - character.rect.size.height),
+                        unicode: character.unicode,
+                        font_size: character.font_size,
+                        angle: 0.0,
+                        font_name: String::new(),
+                    }
+                })
+                .collect(),
+            text: view_chars
+                .iter()
+                .filter_map(|character| char::from_u32(character.unicode))
+                .collect(),
+            is_generated: false,
+            has_unicode_map_error: false,
+        };
+        assert!(
+            search_page(&raw, "001", 10, &geometry).is_empty(),
+            "the rotated page's margin counter is excluded from search"
+        );
+        let body = search_page(&raw, "42", 20, &geometry);
+        assert_eq!(body.len(), 10, "every body occurrence remains searchable");
     }
 }
 

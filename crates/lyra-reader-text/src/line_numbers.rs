@@ -13,8 +13,12 @@ enum GutterUse {
     PageContext,
 }
 
-pub(super) fn raw_selection_exclusions(raw: &RawTextPage) -> Vec<u32> {
-    raw_line_number_indices(raw, GutterUse::Selection)
+pub(super) fn raw_selection_exclusions(
+    raw: &RawTextPage,
+    geometry: &lyra_reader_core::PageGeometry,
+) -> Vec<u32> {
+    let page = crate::TextPage::from_raw_in_view(raw, geometry);
+    line_number_indices(&page.chars, GutterUse::Selection)
 }
 
 fn raw_line_number_indices(raw: &RawTextPage, usage: GutterUse) -> Vec<u32> {

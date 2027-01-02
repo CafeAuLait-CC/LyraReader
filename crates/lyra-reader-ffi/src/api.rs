@@ -2702,6 +2702,114 @@ impl LyraReaderDocument {
         Ok(Some(page.string_in_range(start, end)))
     }
 
+    /// Resolve PDF annotation rectangles to one marked selection.
+    ///
+    /// Uses the page's prepared line layout (`character_range`) and records the gaps between
+    /// disjoint quads as exclusions, so Copy and note commands read only the marked words.
+    /// `Ok(None)` means the page is not prepared yet; the caller retries instead of guessing
+    /// with a second box→range rule.
+    pub fn marked_selection(
+        &self,
+        page: u32,
+        boxes: Vec<TextRectRecord>,
+    ) -> Result<Option<DocumentSelectionRecord>, LyraReaderFfiError> {
+        let Some(page) = self.prepared_selection_text_page(page)? else {
+            return Ok(None);
+        };
+        let boxes: Vec<lyra_reader_core::Rect> = boxes
+            .into_iter()
+            .map(|rect| {
+                lyra_reader_core::Rect::new(rect.x_pt, rect.y_pt, rect.width_pt, rect.height_pt)
+            })
+            .collect();
+        let Some(selection) = lyra_reader_text::selection_from_boxes(&page, &boxes) else {
+            return Ok(None);
+        };
+        let text = lyra_reader_text::assemble_marked_text_from_refs(&selection, &[page.as_ref()])
+            .map_err(selection_ffi_error)?;
+        Ok(Some(DocumentSelectionRecord {
+            anchor_page: selection.anchor.page.0,
+            anchor_index: selection.anchor.index,
+            end_page: selection.end.page.0,
+            end_index: selection.end.index,
+            fragments: selection
+                .fragments
+                .into_iter()
+                .map(|fragment| SelectionFragmentRecord {
+                    page: fragment.page.0,
+                    start: fragment.start,
+                    end: fragment.end,
+                    excluded: fragment
+                        .excluded
+                        .into_iter()
+                        .map(|range| SelectionExcludedRangeRecord {
+                            start: range.start,
+                            end: range.end,
+                        })
+                        .collect(),
+                })
+                .collect(),
+            text,
+            text_complete: true,
+            missing_pages: Vec::new(),
+            margin_evidence: "unavailable".to_string(),
+        }))
+    }
+
+    /// Assemble marked-selection clipboard text from already resolved page fragments.
+    ///
+    /// The `text_runs` of each fragment are separate annotation regions and are joined with a
+    /// newline, matching `assemble_marked_text_from_refs`. `Ok(None)` means one of the pages is
+    /// not in the prepared text cache.
+    pub fn selection_text(
+        &self,
+        fragments: Vec<SelectionFragmentRecord>,
+    ) -> Result<Option<String>, LyraReaderFfiError> {
+        if fragments.is_empty() {
+            return Ok(Some(String::new()));
+        }
+        let mut pages: std::collections::BTreeMap<u32, Arc<lyra_reader_text::SelectionTextPage>> =
+            std::collections::BTreeMap::new();
+        let mut resolved = Vec::with_capacity(fragments.len());
+        for fragment in &fragments {
+            if let std::collections::btree_map::Entry::Vacant(entry) = pages.entry(fragment.page) {
+                let Some(page) = self.prepared_selection_text_page(fragment.page)? else {
+                    return Ok(None);
+                };
+                entry.insert(page);
+            }
+            let mut excluded: Vec<lyra_reader_text::ExcludedRange> = fragment
+                .excluded
+                .iter()
+                .filter(|range| range.start <= range.end)
+                .map(|range| lyra_reader_text::ExcludedRange {
+                    start: range.start,
+                    end: range.end,
+                })
+                .collect();
+            excluded.sort_unstable_by_key(|range| range.start);
+            resolved.push(lyra_reader_text::SelectionFragment {
+                page: PageIndex(fragment.page),
+                start: fragment.start,
+                end: fragment.end,
+                excluded,
+            });
+        }
+        let selection = lyra_reader_text::DocumentSelection {
+            anchor: lyra_reader_text::SelectionEndpoint::new(resolved[0].page, resolved[0].start),
+            end: lyra_reader_text::SelectionEndpoint::new(
+                resolved[resolved.len() - 1].page,
+                resolved[resolved.len() - 1].end,
+            ),
+            fragments: resolved,
+        };
+        let refs: Vec<&lyra_reader_text::SelectionTextPage> =
+            pages.values().map(Arc::as_ref).collect();
+        let text = lyra_reader_text::assemble_marked_text_from_refs(&selection, &refs)
+            .map_err(selection_ffi_error)?;
+        Ok(Some(text))
+    }
+
     /// Line-aware hit test clamped to the text block's nearest edge character.
     ///
     /// A cross-page drag routinely leaves the text block: below the last line, above the first,
@@ -3043,8 +3151,11 @@ impl LyraReaderDocument {
                 break;
             }
             let raw = self.backend.raw_text_page(PageIndex(page))?;
+            let geometry = self.backend.page_info(PageIndex(page))?.geometry;
             let remaining = limit as usize - hits.len();
-            for (hit, snippet) in lyra_reader_text::search_page(&raw, &pattern, remaining) {
+            for (hit, snippet) in
+                lyra_reader_text::search_page(&raw, &pattern, remaining, &geometry)
+            {
                 hits.push(SearchHit {
                     page,
                     start: hit.start as u32,
@@ -5767,43 +5878,9 @@ impl LyraReaderDocument {
     ) -> Result<lyra_reader_text::TextPage, LyraReaderFfiError> {
         let raw = self.backend.raw_text_page(PageIndex(page))?;
         let geometry = self.backend.page_info(PageIndex(page))?.geometry;
-
-        let chars = raw
-            .chars
-            .iter()
-            .map(|character| {
-                // Page boxes use a bottom-left origin, so the glyph's *top* edge is what
-                // maps to the view-space y after the single Y-flip.
-                let top_left = Point::new(
-                    character.rect.origin.x,
-                    character.rect.origin.y + character.rect.size.height,
-                );
-                // `page_to_view(1.0)` is the page→view transform at 100%: character boxes are
-                // reported in content points, and the canvas applies the zoom itself.
-                let view = geometry.page_to_view(1.0).apply(top_left);
-                lyra_reader_text::CharBox {
-                    rect: lyra_reader_core::Rect::new(
-                        view.x,
-                        view.y,
-                        character.rect.size.width,
-                        character.rect.size.height,
-                    ),
-                    origin: view,
-                    unicode: character.unicode,
-                    font_size: character.rect.size.height,
-                    logical_order: 0,
-                }
-            })
-            .collect();
-
-        Ok(lyra_reader_text::TextPage {
-            page: PageIndex(page),
-            chars,
-            blocks: Vec::new(),
-            text: raw.text,
-            is_generated: raw.is_generated,
-            has_unicode_map_error: raw.has_unicode_map_error,
-        })
+        Ok(lyra_reader_text::TextPage::from_raw_in_view(
+            &raw, &geometry,
+        ))
     }
 
     /// Prepares `page` and counts the PDFium extraction that produced it.

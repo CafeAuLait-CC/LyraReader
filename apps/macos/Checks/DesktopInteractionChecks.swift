@@ -469,7 +469,8 @@ extension ReaderChecks {
         guard let other = text.chars.indices.last(where: { text.chars[$0].widthPt > 1 && text.chars[$0].heightPt > 1 }),
               let firstBox = text.selectionRects(in: index...index).first,
               let lastBox = text.selectionRects(in: other...other).last,
-              let marked = AppState.markedSelection(in: text, boxes: [lastBox, firstBox])
+              let markedRecord = try engine.markedSelection(page: 0, boxes: [lastBox, firstBox]),
+              let marked = AppState.selection(from: markedRecord)
         else { fail("the fixture has two disjoint markup quads") }
         require(marked.fragments.first?.textRuns.count == 2
                 && state.selectionText(marked)?.contains("quick") == false,

@@ -6389,23 +6389,24 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             page = mark.page
             boxes = mark.boxes.map { CGRect(x: $0.xPt, y: $0.yPt, width: $0.widthPt, height: $0.heightPt) }
         }
-        guard let text = textPages[page] else { return nil }
-        return Self.markedSelection(in: text, boxes: boxes)
+        do {
+            guard let marked = try engine.markedSelection(page: page, boxes: boxes) else { return nil }
+            return Self.selection(from: marked)
+        } catch {
+            lastError = error.localizedDescription
+            return nil
+        }
     }
 
-    /// Imported quads may skip unmarked text, including another column.
-    static func markedSelection(in text: TextPage, boxes: [CGRect]) -> Selection? {
-        let ranges = boxes.compactMap { text.characterRange(in: $0) }.sorted { $0.lowerBound < $1.lowerBound }
-        guard let first = ranges.first else { return nil }
-        var last = first.upperBound
-        var gaps: [ClosedRange<Int>] = []
-        for range in ranges.dropFirst() {
-            if range.lowerBound > last + 1 { gaps.append((last + 1)...(range.lowerBound - 1)) }
-            last = max(last, range.upperBound)
-        }
-        let fragment = Selection.Fragment(page: text.page, range: first.lowerBound...last, excluded: gaps)
-        return Selection(anchor: .init(page: text.page, index: first.lowerBound),
-                         end: .init(page: text.page, index: last), fragments: [fragment])
+    /// Convert the Rust selection assembled from annotation quads into the shell's value type.
+    static func selection(from marked: DocumentTextSelection) -> Selection? {
+        guard !marked.fragments.isEmpty else { return nil }
+        return Selection(
+            anchor: .init(page: marked.anchorPage, index: marked.anchorIndex),
+            end: .init(page: marked.endPage, index: marked.endIndex),
+            fragments: marked.fragments.map {
+                Selection.Fragment(page: $0.page, range: $0.range, excluded: $0.excluded)
+            })
     }
 
     func removeMarkup(_ kind: Annotation.Kind, at point: CGPoint, confirmNoteRemoval: () -> Bool) -> Bool {
@@ -8994,12 +8995,14 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// the session restores the annotation, including any style changes.
     package func chooseAnnotationColor(_ color: AnnotationColor) {
         if let mark = selectedColorAnnotation {
-            guard canEditAnnotations, mark.color != color, flushPendingAnnotationWrite() else { return }
-            setAnnotationColor(mark.id, to: mark.kind.isTextMarkup ? color : color.opaque)
+            let target = Self.styledColor(color, for: mark.kind)
+            guard canEditAnnotations, mark.color != target, flushPendingAnnotationWrite() else { return }
+            setAnnotationColor(mark.id, to: target)
         } else if let note = paletteFileNote {
-            guard canEditAnnotations, toolbarAnnotationColor != color else { return }
+            let target = color.opaque
+            guard canEditAnnotations, toolbarAnnotationColor != target else { return }
             if annotationTool == .note { selectTool() }
-            if setDocumentAnnotationColor(note.id, to: color.opaque),
+            if setDocumentAnnotationColor(note.id, to: target),
                note.drawing == .noteIcon, let id = selectedAnnotationID {
                 readAnnotationNote(id)
             }
@@ -9058,9 +9061,15 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     @discardableResult
     public func setAnnotationColor(_ id: UUID, to color: AnnotationColor) -> Bool {
         guard var mark = annotations.first(where: { $0.id == id }) else { return false }
-        guard mark.color != color else { return true }
-        mark.color = color
+        let target = Self.styledColor(color, for: mark.kind)
+        guard mark.color != target else { return true }
+        mark.color = target
         return replaceAnnotationStyle(mark, trigger: "recolor-\(mark.kind.rawValue)")
+    }
+
+    /// Text markup keeps the palette alpha; ink, shapes and placed text use opaque colour.
+    static func styledColor(_ color: AnnotationColor, for kind: Annotation.Kind) -> AnnotationColor {
+        kind.isTextMarkup ? color : color.opaque
     }
 
     private func replaceAnnotationStyle(_ after: Annotation, trigger: String) -> Bool {
@@ -19370,18 +19379,18 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         guard let selection else { return nil }
         guard !selectionCoveragePending else { return nil }
         if selection.isSinglePage {
-            guard let textPage = textPages[selection.page], !textPage.chars.isEmpty else {
+            let fragments = selection.fragments.map {
+                DocumentTextSelection.Fragment(
+                    page: $0.page, range: $0.range, excluded: $0.excluded)
+            }
+            do {
+                guard let text = try engine.selectionText(fragments: fragments), !text.isEmpty
+                else { return nil }
+                return text
+            } catch {
+                lastError = error.localizedDescription
                 return nil
             }
-            if let fragment = selection.fragments.first, !fragment.excluded.isEmpty {
-                let runs = fragment.textRuns.map { textPage.string(in: $0) }
-                let string = selectionCopyText(text: runs.joined(separator: "\n"))
-                return string.isEmpty ? nil : string
-            }
-            let range = selection.range.clamped(to: 0...(textPage.chars.count - 1))
-            guard !range.isEmpty else { return nil }
-            let string = textPage.copyText(in: range)
-            return string.isEmpty ? nil : string
         }
         do {
             let record = try engine.documentSelection(
