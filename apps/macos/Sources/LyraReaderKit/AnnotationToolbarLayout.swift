@@ -317,8 +317,11 @@ struct AnnotationToolRow: View {
         let sizeWidth = style.fontSize == nil && style.strokeWidth == nil ? 0 : pointMenuWidth
         // With the sidebar open at minimum window width the trailing controls share 246 pt.
         let paletteWidth = min(192, 246 - sizeWidth)
-        let swatchWidth: CGFloat = min(30, floor(paletteWidth / CGFloat(palette.count)))
-        let extra = expanded ? CGFloat(palette.count) * swatchWidth - menuWidth + sizeWidth : 0
+        // The first slot always has the compact button's width. Share the
+        // remaining space between the other presets without moving that centre.
+        let trailingCount = CGFloat(palette.count - 1)
+        let swatchWidth = min(30, floor((paletteWidth - menuWidth) / trailingCount))
+        let extra = expanded ? trailingCount * swatchWidth + sizeWidth : 0
         HStack(spacing: 0) {
             // Balance the extra swatches on the left so the clicked tool stays put.
             // This space gives way first when the right margin is too narrow.
@@ -368,7 +371,7 @@ struct AnnotationToolRow: View {
             }
         }
         .frame(minWidth: rowWidth, idealWidth: rowWidth)
-        .animation(ReaderMotion.secondaryRowAnimation, value: expanded)
+        .animation(ReaderMotion.paletteAnimation, value: expanded)
     }
 
     private func group<Content: View>(
@@ -501,6 +504,7 @@ struct AnnotationToolRow: View {
         }
         .accessibilityValue(label(size))
         .modifier(AnnotationToolbarItemFrame(id: id, width: pointMenuWidth))
+        .paletteReveal(.pointMenu)
     }
 
     private typealias Swatch = (name: String, color: AnnotationColor)
@@ -526,19 +530,22 @@ struct AnnotationToolRow: View {
     private func colorPicker(_ palette: [Swatch], current: AnnotationColor,
                              expanded: Bool, swatchWidth: CGFloat) -> some View {
         HStack(spacing: 0) {
-            ForEach(palette, id: \.name) { item in
+            ForEach(0..<(expanded ? palette.count : 0), id: \.self) { index in
+                let item = palette[index]
                 let selected = current == item.color
                 let tint = swatchColor(item.color)
+                let slot = index == 0 ? menuWidth : swatchWidth
+                let diameter: CGFloat = slot < 22 ? 15 : 17
                 Button { state.chooseAnnotationColor(item.color) } label: {
-                    Circle().fill(tint).frame(width: 17, height: 17)
+                    Circle().fill(tint).frame(width: diameter, height: diameter)
                         .overlay {
-                            if selected && expanded {
+                            if selected {
                                 Circle().strokeBorder(tint, lineWidth: 2)
-                                    .frame(width: min(25, swatchWidth - 1), height: min(25, swatchWidth - 1))
+                                    .frame(width: min(25, slot), height: min(25, slot))
                                     .background(AnnotationToolbarFrameReader(id: "ring.\(item.name)"))
                             }
                         }
-                        .frame(width: swatchWidth, height: AnnotationToolbarLayout.buttonHeight)
+                        .frame(width: slot, height: AnnotationToolbarLayout.buttonHeight)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -546,19 +553,21 @@ struct AnnotationToolRow: View {
                 .help(item.name)
                 .accessibilityLabel(item.name)
                 .accessibilityAddTraits(selected ? .isSelected : [])
-                .background {
-                    if expanded { AnnotationToolbarFrameReader(id: "color.\(item.name)") }
-                }
-                .frame(width: expanded ? swatchWidth : 0)
+                .background(AnnotationToolbarFrameReader(id: "color.\(item.name)"))
+                .paletteReveal(.swatch(index, count: palette.count))
             }
         }
-        .opacity(expanded ? 1 : 0)
-        .allowsHitTesting(expanded)
-        .disabled(!expanded)
-        .accessibilityHidden(!expanded)
-        .frame(minWidth: menuWidth)
+        // Only the outer footprint changes. Compressing the cells would stack
+        // all the colours at the leading edge at the start of the animation.
         .fixedSize(horizontal: true, vertical: false)
-        .overlay { if !expanded { colorMenu(current) } }
+        .frame(width: menuWidth + (expanded ? CGFloat(palette.count - 1) * swatchWidth : 0),
+               height: AnnotationToolbarLayout.buttonHeight, alignment: .leading)
+        .overlay(alignment: .leading) {
+            if !expanded {
+                colorMenu(current)
+                    .paletteReveal(.compact)
+            }
+        }
         .modifier(AnnotationToolbarItemFrame(id: "Annotation color", width: nil))
     }
 

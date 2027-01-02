@@ -141,6 +141,12 @@ extension ReaderChecks {
                     "\(id) stays centred when the window narrows from 1200 to 900 pt")
         }
 
+        func checkFirstColour(_ frames: [String: CGRect]) {
+            let first = frame("color.\(AppState.annotationPalette[0].name)", frames, "first swatch")
+            require(first.midX == wide["color.menu"]?.midX,
+                    "\(state.annotationTool) keeps the first swatch centred on the collapsed button")
+        }
+
         func checkPalette(width: CGFloat, expanded: Bool) {
             let frames = ReaderToolbarProbe.annotationRowFrames(state: state, width: width)
             let label = "\(state.annotationTool) at \(width) pt"
@@ -165,6 +171,7 @@ extension ReaderChecks {
                         && picker.maxX <= width - AnnotationToolbarLayout.horizontalPadding,
                     "\(label) fits the whole expanded row between the margins")
             if width == wideRowWidth {
+                checkFirstColour(frames)
                 require(frame("Highlight", frames, label) == wide["Highlight"]
                             && picker.minX == wide["Annotation color"]?.minX,
                         "\(label) expands rightwards without moving the tools")
@@ -208,6 +215,7 @@ extension ReaderChecks {
             state.toggleAnnotationTool(tool)
             let frames = ReaderToolbarProbe.annotationRowFrames(state: state, width: minimumRowWidth)
             let picker = frame("Annotation color", frames, tool.rawValue)
+            checkFirstColour(ReaderToolbarProbe.annotationRowFrames(state: state, width: wideRowWidth))
             let ring = frames.filter { $0.key.hasPrefix("ring.") }
             require(ring.count == 1 && picker.contains(ring.first!.value) && frames["color.menu"] == nil,
                     "\(tool) expands with its own default colour ring")
