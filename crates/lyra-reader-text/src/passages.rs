@@ -47,8 +47,15 @@ pub struct AnnotationTextMap {
 ///
 /// This is a direct port of `AnnotationSentenceMap.init(_:)`; the tokenizer half stays in the
 /// shell. Invalid scalars (surrogates, values above `U+10FFFF`) and U+0000 are skipped, exactly
-/// like `Unicode.Scalar(character.unicode)` returning `nil`.
+/// like `Unicode.Scalar(character.unicode)` returning `nil`. Repeated manuscript gutter counters
+/// are skipped too; they are layout chrome, not part of the annotated sentence. Their raw
+/// character indices remain the keys used by span resolution.
 pub fn text_map(chars: &[CharBox]) -> AnnotationTextMap {
+    let excluded = crate::line_numbers::manuscript_line_number_indices(chars);
+    text_map_excluding(chars, &excluded)
+}
+
+fn text_map_excluding(chars: &[CharBox], excluded: &[u32]) -> AnnotationTextMap {
     let mut text = String::new();
     let mut map_chars = Vec::new();
     let mut position: u32 = 0;
@@ -57,6 +64,9 @@ pub fn text_map(chars: &[CharBox]) -> AnnotationTextMap {
     let mut previous_line: Option<Rect> = None;
 
     for (index, character) in chars.iter().enumerate() {
+        if u32::try_from(index).is_ok_and(|index| excluded.binary_search(&index).is_ok()) {
+            continue;
+        }
         let Some(scalar) = char::from_u32(character.unicode) else {
             continue;
         };
@@ -430,5 +440,58 @@ mod tests {
         assert_eq!(utf16_slice(text, Utf16Range::new(0, 1)), "A");
         assert_eq!(utf16_slice(text, Utf16Range::new(1, 3)), "🙂");
         assert_eq!(utf16_slice(text, Utf16Range::new(3, 4)), "B");
+    }
+
+    #[test]
+    fn text_map_omits_manuscript_gutter_counters_but_keeps_raw_char_indices() {
+        for number_height in [7.0, 11.0] {
+            let mut chars = Vec::new();
+            for line in 0..10 {
+                let y = 30.0 + f64::from(line) * 15.0;
+                for (offset, digit) in format!("{:03}", line + 1).chars().enumerate() {
+                    chars.push(character(
+                        digit as u32,
+                        15.0 + offset as f64 * 4.0,
+                        y + 1.0,
+                        4.0,
+                        number_height,
+                    ));
+                }
+                for (offset, scalar) in "Video generation has achieved substantial improvements"
+                    .chars()
+                    .enumerate()
+                {
+                    chars.push(character(
+                        scalar as u32,
+                        60.0 + offset as f64 * 5.0,
+                        y,
+                        5.0,
+                        10.0,
+                    ));
+                }
+                chars.push(character(10, 400.0, y, 0.0, 0.0));
+            }
+            let map = text_map(&chars);
+            assert!(
+                map.text
+                    .starts_with("Video generation has achieved substantial improvements"),
+                "the gutter must not leak into the sentence: {:?}",
+                map.text
+            );
+            assert!(!map.text.contains("001") && !map.text.contains("010"));
+            assert_eq!(
+                map.chars.first().map(|character| character.char_index),
+                Some(3)
+            );
+            let span = spans(
+                &map,
+                &[AnnotationSpanRequest {
+                    id: "video".to_string(),
+                    quads: Vec::new(),
+                    range: (3, 7),
+                }],
+            );
+            assert_eq!(span[0].range, Some(Utf16Range::new(0, 5)));
+        }
     }
 }

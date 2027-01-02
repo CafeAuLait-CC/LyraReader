@@ -9984,6 +9984,8 @@ pub struct AnnotationMapCharRecord {
 }
 
 /// The annotation map's text and PDF-character-index offsets. Tokenization stays in the shell.
+/// Repeated manuscript gutter counters are omitted; each offset still names the original PDF
+/// character index, so annotation spans and highlights keep their existing coordinates.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct AnnotationTextMapRecord {
     pub text: String,
