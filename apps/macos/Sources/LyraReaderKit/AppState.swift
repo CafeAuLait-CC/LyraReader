@@ -143,6 +143,10 @@ public struct AnnotationColor: Codable, Equatable, Hashable, Sendable {
     /// BGRA — the byte order every texture in this engine is uploaded in.
     public var bgra: [UInt8] { [blue, green, red, alpha] }
 
+    var opaque: AnnotationColor {
+        AnnotationColor(red: red, green: green, blue: blue, alpha: 255)
+    }
+
     /// The colour a sticky note is drawn in when the file states none of its own.
     ///
     /// The file's `/C` always wins. This is only the "the file did not say" case, and it is a
@@ -3067,15 +3071,23 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             refreshSelectionOverlay()
         }
     }
+    struct PlacedTextStyle: Equatable {
+        var noteColor = AnnotationColor.defaultNote
+        var textColor = AppState.defaultTextBoxColor
+        var fontSize = Annotation.defaultTextBoxFontSize
+    }
+
+    @Published private var placedTextStyle = PlacedTextStyle()
+
     /// The annotation the reader last clicked, if any. Only cached annotations can be selected:
     /// a PDF's own ink, shapes, notes and text are drawn but not editable, because moving them
     /// would mean rewriting somebody else's annotation.
     @Published public private(set) var selectedAnnotationID: UUID? {
         didSet {
-            // A selected highlight owns the palette until deselected. Arming a
+            // A selected mark owns the palette until deselected. Arming a
             // drawing tool clears the selection but keeps its own Escape step.
             if oldValue != selectedAnnotationID, annotationTool == .select {
-                dismissals.set(.annotationTool, visible: selectedHighlight != nil)
+                dismissals.set(.annotationTool, visible: selectedColorAnnotation != nil)
             }
         }
     }
@@ -6200,6 +6212,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// afterwards. Every case lands on ``AnnotationTool/select``.
     @discardableResult
     public func cancelActiveAnnotationTool() -> Bool {
+        if annotationTool == .select, paletteFileNote != nil {
+            closeDocumentNote()
+            selectedDocumentAnnotationID = nil
+            return true
+        }
         let hadMarkSelection = selectedAnnotationID != nil || pendingMarkSelection != nil
         // A Fill & Sign row item is armed even when it has no placement yet (Signature waits
         // for a method, Image for a picture). Escape clears the row's armed item and its
@@ -6307,11 +6324,15 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// Test the actual highlight quads, including file markup. Opening the menu
     /// must not adopt a PDF annotation or change the current selection.
     func highlightSource(at point: CGPoint) -> AnnotationSource? {
+        markupSource(at: point, highlightsOnly: true)
+    }
+
+    private func markupSource(at point: CGPoint, highlightsOnly: Bool) -> AnnotationSource? {
         guard canEditAnnotations, !contentEditEnabled else { return nil }
-        if let hit = textMarkupHit(atContentPoint: point, toleranceViewPt: 0, highlightsOnly: true) {
+        if let hit = textMarkupHit(atContentPoint: point, toleranceViewPt: 0, highlightsOnly: highlightsOnly) {
             return .own(hit.id)
         }
-        if let mark = fileOwnedMarkupHit(atContentPoint: point, highlightsOnly: true),
+        if let mark = fileOwnedMarkupHit(atContentPoint: point, highlightsOnly: highlightsOnly),
            Self.documentAnnotationUnsupportedReason(mark) == nil {
             return .document(mark.id)
         }
@@ -6483,8 +6504,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// The opaque colour a pen or shape is drawn in: the current annotation colour's hue at full
     /// opacity.
     public var annotationStrokeColor: AnnotationColor {
-        AnnotationColor(red: annotationColor.red, green: annotationColor.green,
-                        blue: annotationColor.blue, alpha: 255)
+        annotationColor.opaque
     }
 
     /// The width every newly drawn stroke uses, in points. A constant width is what makes a
@@ -7360,7 +7380,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             page: page,
             start: 0,
             end: 0,
-            color: .defaultNote,
+            color: annotationTool == .note ? placedTextStyle.noteColor : .defaultNote,
             note: "",
             createdAt: Date(),
             shapeRect: rect,
@@ -7406,7 +7426,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public func placeTextBox(page: Int, at point: CGPoint) -> Bool {
         guard let placement = visiblePagePlacements.first(where: { $0.index == page })
         else { return false }
-        let size = TextBoxLayout.creationSize(fontSize: Annotation.defaultTextBoxFontSize)
+        let size = TextBoxLayout.creationSize(fontSize: newTextBoxStyle.fontSize)
         var origin = point
         origin.x = min(max(0, origin.x), max(0, placement.widthPt - size.width))
         origin.y = min(max(0, origin.y), max(0, placement.heightPt - size.height))
@@ -7426,6 +7446,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
               let url = document.url else { return false }
         if annotationsURL == nil { loadAnnotations(for: url) }
 
+        let style = newTextBoxStyle
         var box = rect.standardized
         box.size.width = max(box.width, Annotation.minimumTextBoxSize.width)
         box.size.height = max(box.height, Annotation.minimumTextBoxSize.height)
@@ -7434,7 +7455,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         if !text.isEmpty {
             box = TextBoxLayout.fittedRect(
                 text: text,
-                fontSize: Annotation.defaultTextBoxFontSize,
+                fontSize: style.fontSize,
                 origin: box.origin,
                 maximumWidth: max(1, placement.widthPt - box.minX),
                 maximumHeight: max(1, placement.heightPt - box.minY))
@@ -7446,12 +7467,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             page: page,
             start: 0,
             end: 0,
-            color: AppState.defaultTextBoxColor,
+            color: style.textColor,
             note: text,
             createdAt: Date(),
             shapeRect: box,
             strokeWidth: 0,
-            fontSize: Annotation.defaultTextBoxFontSize
+            fontSize: style.fontSize
         )
         guard validateNewAnnotation(annotation), annotation.hasValidGeometry else { return false }
         var updated = annotations
@@ -7465,11 +7486,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return true
     }
 
-    /// The colour a text box's text is stored in: dark ink, not the translucent markup palette.
-    ///
-    /// A text box is body text, and gold text on a white page is not readable. Keeping this
-    /// separate from `annotationColor` is the same distinction as a pen's opaque stroke: the
-    /// palette chooses highlights, not the colour of text somebody has to read.
+    /// Fill & Sign and context-menu placements retain their original defaults.
+    private var newTextBoxStyle: PlacedTextStyle {
+        annotationTool == .textBox && armedFillSignTool == nil ? placedTextStyle : PlacedTextStyle()
+    }
+
+    /// Start with dark, legible ink independently of the markup palette.
     public nonisolated static let defaultTextBoxColor =
         AnnotationColor(red: 0x2B, green: 0x2B, blue: 0x2E, alpha: 255)
 
@@ -7509,20 +7531,15 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public func updateEditingText(_ text: String) {
         guard let id = editingAnnotationID,
               let index = annotations.firstIndex(where: { $0.id == id }) else { return }
-        guard annotations[index].kind == .textBox, let box = annotations[index].shapeRect else {
+        guard annotations[index].kind == .textBox, annotations[index].shapeRect != nil else {
             updateNote(text, for: id)
             refreshSelectionOverlay()
             return
         }
         let before = annotations[index]
-        let placement = visiblePagePlacements.first { $0.index == before.page }
-        let pageSize = CGSize(width: placement?.widthPt ?? box.maxX + 320, height: placement?.heightPt ?? box.maxY + 600)
         var after = before
         after.note = text
-        after.shapeRect = TextBoxLayout.fittedRect(text: text, fontSize: before.fontSize,
-            origin: box.origin,
-            maximumWidth: max(1, pageSize.width - box.minX),
-            maximumHeight: max(1, pageSize.height - box.minY))
+        fitTextBox(&after)
         guard after != before else { return }
         var updated = annotations
         updated[index] = after
@@ -7600,6 +7617,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             return
         }
         annotations = updated
+        if wasCreated && selectedAnnotationID == id { selectedAnnotationID = nil }
         undoStack = Array(undoStack.prefix(max(0, wasCreated ? depth - 1 : depth)))
         redoStack.removeAll()
         hasPendingAnnotationWrite = false
@@ -8818,48 +8836,137 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return true
     }
 
-    var selectedHighlight: Annotation? {
-        guard annotationTool == .select, let selectedAnnotationID else { return nil }
-        return annotations.first { $0.id == selectedAnnotationID && $0.kind == .highlight }
+    private var selectedColorAnnotation: Annotation? {
+        guard let id = selectedAnnotationID,
+              annotationTool == .select || (annotationTool == .note && (editingAnnotationID == id || openOwnNoteID == id)),
+              let mark = annotations.first(where: { $0.id == id }), !mark.kind.isStampArtwork else { return nil }
+        return mark
     }
 
-    package var toolbarAnnotationColor: AnnotationColor { selectedHighlight?.color ?? annotationColor }
+    /// Reading a PDF note must leave it in the file until the first actual edit.
+    private var paletteFileNote: DocumentAnnotation? {
+        guard openDocumentNoteID != nil, selectedAnnotationID == nil,
+              annotationTool == .select || annotationTool == .note,
+              let note = openDocumentNote, note.drawing == .noteIcon || note.drawing == .freeText,
+              Self.documentAnnotationEditability(note) == .editable else { return nil }
+        return note
+    }
 
-    /// Reveal the picker on a confirmed canvas click without displacing another workspace.
-    private func revealHighlightPalette() {
-        if !focusReadingMode, !secondaryToolbarVisible, selectedHighlight != nil {
+    struct ToolbarStyle {
+        let color: AnnotationColor
+        var expanded = true
+        var defaultColor: AnnotationColor?
+        var fontSize: CGFloat?
+    }
+
+    var toolbarStyle: ToolbarStyle {
+        if let mark = selectedColorAnnotation {
+            if mark.kind == .textBox {
+                return ToolbarStyle(color: mark.color, defaultColor: Self.defaultTextBoxColor, fontSize: mark.fontSize)
+            }
+            return ToolbarStyle(color: mark.color, defaultColor: mark.kind == .stickyNote ? .defaultNote : nil)
+        }
+        if let note = paletteFileNote {
+            if note.drawing == .freeText {
+                let fallback = AnnotationColor(red: 128, green: 128, blue: 128, alpha: 255)
+                return ToolbarStyle(color: note.color ?? fallback, defaultColor: Self.defaultTextBoxColor,
+                                    fontSize: note.fontSizePt ?? NoteGlyph.defaultFreeTextSizePt)
+            }
+            return ToolbarStyle(color: note.color ?? .defaultNote, defaultColor: .defaultNote)
+        }
+        switch annotationTool {
+        case .note:
+            return ToolbarStyle(color: placedTextStyle.noteColor, defaultColor: .defaultNote)
+        case .textBox:
+            return ToolbarStyle(color: placedTextStyle.textColor, defaultColor: Self.defaultTextBoxColor,
+                                fontSize: placedTextStyle.fontSize)
+        default:
+            return ToolbarStyle(color: annotationColor, expanded: annotationTool.isTextMarkup || annotationTool.draws)
+        }
+    }
+
+    package var toolbarAnnotationColor: AnnotationColor { toolbarStyle.color }
+
+    private func revealAnnotationPalette() {
+        if !focusReadingMode, !secondaryToolbarVisible, selectedColorAnnotation != nil || paletteFileNote != nil {
             annotationToolsVisible = true
         }
     }
 
-    /// Choosing a swatch edits the selected highlight without changing the
-    /// default for the next drag. Programmatic tool synchronization never edits.
+    /// Keep the current text editor alive when changing its style. Cancelling
+    /// the session restores the annotation, including any style changes.
     package func chooseAnnotationColor(_ color: AnnotationColor) {
-        guard let highlight = selectedHighlight else {
-            annotationColor = color
+        if let mark = selectedColorAnnotation {
+            guard canEditAnnotations, mark.color != color, flushPendingAnnotationWrite() else { return }
+            setAnnotationColor(mark.id, to: mark.kind.isTextMarkup ? color : color.opaque)
+        } else if let note = paletteFileNote {
+            guard canEditAnnotations, toolbarAnnotationColor != color else { return }
+            if annotationTool == .note { selectTool() }
+            if setDocumentAnnotationColor(note.id, to: color.opaque),
+               note.drawing == .noteIcon, let id = selectedAnnotationID {
+                readAnnotationNote(id)
+            }
+        } else {
+            switch annotationTool {
+            case .note: placedTextStyle.noteColor = color.opaque
+            case .textBox: placedTextStyle.textColor = color.opaque
+            default: annotationColor = color
+            }
+        }
+    }
+
+    static let textBoxFontSizes: [CGFloat] = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72]
+
+    package func chooseTextBoxFontSize(_ size: CGFloat) {
+        guard canEditAnnotations, Self.textBoxFontSizes.contains(size),
+              let current = toolbarStyle.fontSize, current != size else { return }
+        if annotationTool == .textBox {
+            placedTextStyle.fontSize = size
             return
         }
-        guard canEditAnnotations, commitTextEditing() else { return }
-        setAnnotationColor(highlight.id, to: color)
+        if let file = paletteFileNote {
+            if annotationTool == .note { selectTool() }
+            guard adoptDocumentAnnotation(file.id) != nil else { return }
+        }
+        guard let mark = selectedColorAnnotation, mark.kind == .textBox, flushPendingAnnotationWrite() else { return }
+        var updated = mark
+        updated.fontSize = size
+        fitTextBox(&updated)
+        _ = replaceAnnotationStyle(updated, trigger: "resize-text-box")
+    }
+
+    private func fitTextBox(_ annotation: inout Annotation) {
+        guard let box = annotation.shapeRect else { return }
+        let page = visiblePagePlacements.first { $0.index == annotation.page }
+        annotation.shapeRect = TextBoxLayout.fittedRect(
+            text: annotation.note, fontSize: annotation.fontSize, origin: box.origin,
+            maximumWidth: max(1, (page?.widthPt ?? box.maxX + 320) - box.minX),
+            maximumHeight: max(1, (page?.heightPt ?? box.maxY + 600) - box.minY))
     }
 
     /// Changes a colour on the reader's own or an adopted annotation as one undo step.
     @discardableResult
     public func setAnnotationColor(_ id: UUID, to color: AnnotationColor) -> Bool {
-        guard let index = annotations.firstIndex(where: { $0.id == id }) else { return false }
+        guard var mark = annotations.first(where: { $0.id == id }) else { return false }
+        guard mark.color != color else { return true }
+        mark.color = color
+        return replaceAnnotationStyle(mark, trigger: "recolor-\(mark.kind.rawValue)")
+    }
+
+    private func replaceAnnotationStyle(_ after: Annotation, trigger: String) -> Bool {
+        guard let index = annotations.firstIndex(where: { $0.id == after.id }) else { return false }
         let before = annotations[index]
-        guard before.color != color else { return true }
-        var after = before
-        after.color = color
         var updated = annotations
         updated[index] = after
-        guard saveAnnotations(updated, trigger: "recolor-\(after.kind.rawValue)") else { return false }
+        guard saveAnnotations(updated, trigger: trigger) else { return false }
         undoStack.append(.replaced(before: before, after: after))
         redoStack.removeAll()
-        selectedAnnotationID = id
+        selectedAnnotationID = after.id
         refreshSelectionOverlay()
         reloadVisiblePages()
-        statusMessage = "Changed the annotation colour"
+        statusMessage = before.fontSize != after.fontSize
+            ? String(localized: "Changed the text box font size", bundle: readerResources)
+            : "Changed the annotation colour"
         return true
     }
 
@@ -14488,9 +14595,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             || openCitation(at: point)
             || openFigureMention(at: point)
             || openDocumentNote(at: point)
-        // A plain click on a highlight also selects it while a markup tool is
+        // A plain click on a text mark also selects it while a markup tool is
         // armed. Drags have already returned above and still create new markup.
-        if !resolved, annotationTool.isTextMarkup, let source = highlightSource(at: point) {
+        if !resolved, annotationTool.isTextMarkup, let source = markupSource(at: point, highlightsOnly: false) {
             annotationTool = .select
             switch source {
             case .own(let id): selectAnnotation(id)
@@ -14500,7 +14607,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                   let document = fileOwnedMarkupHit(atContentPoint: point) {
             _ = selectDocumentAnnotation(document.id)
         }
-        if !resolved { revealHighlightPalette() }
+        revealAnnotationPalette()
     }
 
     /// Selects the mark whose press was waiting for the click-versus-drag decision.
@@ -14514,7 +14621,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         selection = nil
         selectionAnchor = nil
         selectedAnnotationID = annotation.id
-        revealHighlightPalette()
+        revealAnnotationPalette()
         refreshSelectionOverlay()
         let noun = annotation.kind == .textBox ? "text box" : annotation.kind.rawValue
         statusMessage = "Selected a \(noun) · Delete removes it"
@@ -14542,6 +14649,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                 if original.kind == .stickyNote {
                     readAnnotationNote(original.id)
                 }
+                revealAnnotationPalette()
             }
             return
         }
@@ -20943,6 +21051,7 @@ extension AppState {
         let row: SecondaryRow?
         let annotation: AnnotationTool
         let color: AnnotationColor
+        let placedText: PlacedTextStyle
         let edit: String
         let fill: FillSignTool?
         let placement: FillSignPlacement?
@@ -20957,6 +21066,7 @@ extension AppState {
 
     var splitTools: SplitTools {
         SplitTools(row: openSecondaryRows.first, annotation: annotationTool, color: annotationColor,
+                   placedText: placedTextStyle,
                    edit: contentEditTool, fill: armedFillSignTool, placement: pendingFillSignPlacement,
                    dateFormat: fillSignDateFormat, rotation: fillSignDateRotation,
                    imageSize: fillSignImageSize, stamp: pendingStampStyle,
@@ -20981,6 +21091,7 @@ extension AppState {
             }
         }
         if annotationColor != tools.color { annotationColor = tools.color }
+        if placedTextStyle != tools.placedText { placedTextStyle = tools.placedText }
         if tools.row == .contentEdit, contentEditTool != tools.edit {
             selectContentTool(tools.edit)
         }

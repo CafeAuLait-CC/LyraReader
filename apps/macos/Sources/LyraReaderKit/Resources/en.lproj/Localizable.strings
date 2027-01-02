@@ -36,6 +36,7 @@
 "Calculating file size…" = "Calculating file size…";
 "Cancel" = "Cancel";
 "Change the look of region conversations without changing their contents." = "Change the look of region conversations without changing their contents.";
+"Changed the text box font size" = "Changed the text box font size";
 "Chat" = "Chat";
 "Chat and Interleaf" = "Chat and Interleaf";
 "Chat strategy" = "Chat strategy";
@@ -74,6 +75,7 @@
 "Current page" = "Current page";
 "Current task" = "Current task";
 "Current window" = "Current window";
+"Default color" = "Default color";
 "Delete" = "Delete";
 "Delete local Lyra records?" = "Delete local Lyra records?";
 "Detail" = "Detail";
@@ -101,6 +103,7 @@
 "Find…" = "Find…";
 "Finish & Make Note" = "Finish & Make Note";
 "Focus Mode" = "Focus Mode";
+"Font size" = "Font size";
 "French" = "French";
 "From" = "From";
 "Full text first" = "Full text first";

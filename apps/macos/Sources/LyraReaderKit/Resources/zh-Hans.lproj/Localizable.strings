@@ -36,6 +36,7 @@
 "Calculating file size…" = "正在计算文件大小…";
 "Cancel" = "取消";
 "Change the look of region conversations without changing their contents." = "切换显示样式不会更改已有对话内容。";
+"Changed the text box font size" = "已更改文本框字号";
 "Chat" = "对话";
 "Chat and Interleaf" = "Chat 与 Interleaf";
 "Chat strategy" = "Chat 查阅策略";
@@ -74,6 +75,7 @@
 "Current page" = "当前页";
 "Current task" = "当前任务";
 "Current window" = "当前窗口";
+"Default color" = "默认颜色";
 "Delete" = "删除";
 "Delete local Lyra records?" = "删除本地 Lyra 记录？";
 "Detail" = "详细程度";
@@ -101,6 +103,7 @@
 "Find…" = "查找…";
 "Finish & Make Note" = "结束并生成笔记";
 "Focus Mode" = "专注阅读";
+"Font size" = "字号";
 "French" = "法语";
 "From" = "来自";
 "Full text first" = "全文优先";

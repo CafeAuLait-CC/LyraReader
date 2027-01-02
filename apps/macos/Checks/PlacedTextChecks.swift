@@ -53,6 +53,65 @@ extension ReaderChecks {
         require(AnnotationTool.select.kind == nil && AnnotationTool.pen.kind == .ink,
                 "the existing tools keep their kinds")
 
+        let styled = AppState(engine: try RustEngine())
+        styled.setViewportSize(CGSize(width: 900, height: 700))
+        styled.newTab(url: try copy(drawing, "toolbar-styles.pdf"))
+        styled.toggleAnnotationTools()
+        let ink = AppState.annotationPalette[3].color
+        let rose = AppState.annotationPalette[5].color
+        styled.toggleAnnotationTool(.textBox)
+        styled.chooseAnnotationColor(ink)
+        styled.chooseTextBoxFontSize(18)
+        require(styled.placeTextBox(page: 0, at: CGPoint(x: 80, y: 140))
+                    && styled.editingAnnotation?.fontSize == 18 && styled.editingAnnotation?.color == ink.opaque,
+                "the text box starts with the toolbar size and opaque ink")
+        styled.updateEditingText("Styled text")
+        let initialHeight = styled.editingAnnotation?.shapeRect?.height ?? 0
+        styled.chooseTextBoxFontSize(24)
+        styled.chooseAnnotationColor(rose)
+        require(styled.editingAnnotation?.note == "Styled text" && styled.editingAnnotation?.color == rose.opaque
+                    && (styled.editingAnnotation?.shapeRect?.height ?? 0) > initialHeight,
+                "font and colour changes keep the editor open and refit its text")
+        let boxIDForStyle = styled.editingAnnotationID
+        require(styled.commitTextEditing(), "the styled text commits")
+        styled.selectAnnotation(boxIDForStyle)
+        styled.chooseTextBoxFontSize(32)
+        require(styled.toolbarStyle.fontSize == 32, "the selected box accepts a new font size")
+        styled.undo()
+        require(styled.toolbarStyle.fontSize == 24, "undo restores the selected size")
+        styled.toggleAnnotationTool(.textBox)
+        require(styled.toolbarStyle.fontSize == 18 && styled.toolbarAnnotationColor == ink.opaque,
+                "selection edits preserve the next box's defaults")
+        styled.toggleAnnotationTool(.note)
+        styled.chooseAnnotationColor(ink)
+        require(styled.placeStickyNote(page: 0, at: CGPoint(x: 85, y: 300))
+                    && styled.editingAnnotation?.color == ink.opaque, "the Note tool uses its chosen colour")
+        styled.updateEditingText("Coloured note")
+        styled.chooseAnnotationColor(rose)
+        require(styled.editingAnnotation?.color == rose.opaque && styled.commitTextEditing(),
+                "the selected note changes colour while retaining its text")
+        styled.toggleAnnotationTool(.note)
+        require(styled.placeStickyNote(page: 0, at: CGPoint(x: 185, y: 350))
+                    && styled.editingAnnotation?.color == .defaultNote,
+                "ordinary note placement retains the default colour")
+        styled.cancelTextEditing()
+        require(styled.addGeometryAnnotation(kind: .square, page: 0,
+                    shapeRect: CGRect(x: 80, y: 400, width: 70, height: 60)),
+                "a shape is available to recolour")
+        let stroke = styled.annotationStrokeColor
+        styled.chooseAnnotationColor(ink)
+        require(styled.annotations.last?.color == ink.opaque && styled.annotationStrokeColor == stroke,
+                "recolouring the selected shape preserves stroke opacity and the next tool colour")
+        let styledCopy = scratch.appendingPathComponent("styled-copy.pdf")
+        let savedStyle = await styled.saveAnnotatedCopy(to: styledCopy)
+        require(savedStyle, "the styled annotations save")
+        let styleReader = try RustEngine()
+        _ = try styleReader.openDocument(at: styledCopy)
+        let styles = try await styleReader.annotations()
+        require(styles.contains { $0.drawing == .freeText && $0.fontSizePt == 24 && $0.color?.opaque == rose.opaque }
+                    && styles.contains { $0.drawing == .noteIcon && $0.color?.opaque == rose.opaque },
+                "the PDF preserves the chosen text size and both placed colours")
+
         let document = try copy(drawing, "placed-text.pdf")
         let state = AppState(engine: try RustEngine())
         state.setViewportSize(CGSize(width: 700, height: 500))
@@ -566,6 +625,20 @@ extension ReaderChecks {
                 $0.id == externalNote.id
             }), "the PDF copy is hidden while the adopted note is open")
             externalState.cancelTextEditing()
+        }
+
+        if let fileBox = externalState.documentAnnotations.first(where: { $0.drawing == .freeText }),
+           let box = fileBox.boxes.first {
+            let target = contentPoint(externalState, page: fileBox.page,
+                                      point: CGPoint(x: box.xPt + box.widthPt / 2, y: box.yPt + box.heightPt / 2))
+            externalState.beginSelection(at: target)
+            externalState.endPointerInteraction(at: target, wasClick: true)
+            require(externalState.openDocumentNoteID == fileBox.id && externalState.toolbarStyle.fontSize != nil
+                        && externalState.documentAnnotations.contains { $0.id == fileBox.id },
+                    "a PDF text box exposes its size without adoption on click")
+            externalState.chooseTextBoxFontSize(32)
+            require(externalState.annotations.contains { $0.fileIdentity == fileBox.id && $0.fontSize == 32 },
+                    "a font change adopts and sizes the PDF text box")
         }
 
         // ── 8. A newer placed-text entry is preserved, not half-read ─────────────────────

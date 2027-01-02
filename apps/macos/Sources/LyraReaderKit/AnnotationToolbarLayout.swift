@@ -307,18 +307,20 @@ struct AnnotationToolRow: View {
     @Environment(\.readerRowWidth) private var rowWidth
 
     private let menuWidth: CGFloat = 32
+    private let fontMenuWidth: CGFloat = 52
 
     var body: some View {
-        let highlight = state.selectedHighlight
-        let expanded = highlight != nil || state.annotationTool == .highlight || state.annotationTool == .pen
-        let current = highlight?.color ?? state.annotationColor
-        let palette = swatches(for: current)
-        let swatchWidth: CGFloat = palette.count > AppState.annotationPalette.count ? 27 : 30
-        let extra = expanded ? CGFloat(palette.count) * swatchWidth - menuWidth : 0
+        let style = state.toolbarStyle
+        let expanded = style.expanded
+        let fontSize = style.fontSize
+        let palette = swatches(for: style)
+        let swatchWidth: CGFloat = min(30, floor(192 / CGFloat(palette.count)))
+        let sizeWidth = fontSize == nil ? 0 : fontMenuWidth
+        let extra = expanded ? CGFloat(palette.count) * swatchWidth - menuWidth + sizeWidth : 0
         HStack(spacing: 0) {
             // Balance the extra swatches on the left so the clicked tool stays put.
             // This space gives way first when the right margin is too narrow.
-            Color.clear.frame(minWidth: 0, maxWidth: extra).allowsHitTesting(false)
+            Color.clear.frame(minWidth: 0, maxWidth: extra).layoutPriority(-1).allowsHitTesting(false)
             group(.markup) {
                 toggleTool(
                     "Highlight", "highlighter", .highlight,
@@ -352,7 +354,8 @@ struct AnnotationToolRow: View {
                 signatureMenu
             }
             Color.clear.frame(width: 8, height: 1).allowsHitTesting(false)
-            colorPicker(palette, current: current, expanded: expanded, swatchWidth: swatchWidth)
+            colorPicker(palette, current: style.color, expanded: expanded, swatchWidth: swatchWidth)
+            if let fontSize { fontSizeMenu(fontSize) }
         }
         .frame(minWidth: rowWidth, idealWidth: rowWidth)
         .animation(ReaderMotion.secondaryRowAnimation, value: expanded)
@@ -366,11 +369,13 @@ struct AnnotationToolRow: View {
             .background(AnnotationToolbarFrameReader(id: group.frameID))
     }
 
-    /// The requested gap: exactly one button width, and not a hit target.
+    /// Keep a button-width gap where possible. At minimum width the text
+    /// size control can use some of this space without shrinking hit targets.
     private var gap: some View {
         Color.clear
-            .frame(width: AnnotationToolbarLayout.groupGap,
-                   height: AnnotationToolbarLayout.buttonHeight)
+            .frame(minWidth: 6, maxWidth: AnnotationToolbarLayout.groupGap)
+            .frame(height: AnnotationToolbarLayout.buttonHeight)
+            .allowsHitTesting(false)
             .accessibilityHidden(true)
     }
 
@@ -465,16 +470,39 @@ struct AnnotationToolRow: View {
         ]
     }
 
+    private func fontSizeMenu(_ size: CGFloat) -> some View {
+        let title = String(localized: "Font size", bundle: readerResources)
+        let label = Double(size).formatted(.number.precision(.fractionLength(0...1))) + " pt"
+        return LyraReaderMenu(title: title, items: AppState.textBoxFontSizes.map { value in
+            LyraReaderMenuItem("\(Int(value)) pt", icon: "textformat.size", selected: value == size) {
+                state.chooseTextBoxFontSize(value)
+            }
+        }) {
+            HStack(spacing: 3) {
+                Text(label).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
+                Image(systemName: "chevron.down").imageScale(.small)
+            }
+            .font(.system(size: 12))
+            .frame(width: fontMenuWidth - 6)
+        }
+        .accessibilityValue(label)
+        .modifier(AnnotationToolbarItemFrame(id: "Font size", width: fontMenuWidth))
+    }
+
     private typealias Swatch = (name: String, color: AnnotationColor)
 
     /// PDF highlights can use any RGB and opacity. Show their exact colour once
     /// and keep the six presets in their usual order.
-    private func swatches(for current: AnnotationColor) -> [Swatch] {
+    private func swatches(for style: AppState.ToolbarStyle) -> [Swatch] {
+        let current = style.color
         var items = AppState.annotationPalette
+        if let base = style.defaultColor {
+            items.append((String(localized: "Default color", bundle: readerResources), base))
+        }
         if let index = items.firstIndex(where: {
             $0.color.red == current.red && $0.color.green == current.green && $0.color.blue == current.blue
         }) {
-            items[index].color = current
+            if items[index].color != current { items[index].color = current }
         } else {
             items.append((String(current.hex.prefix(7)), current))
         }
@@ -492,7 +520,7 @@ struct AnnotationToolRow: View {
                         .overlay {
                             if selected && expanded {
                                 Circle().strokeBorder(tint, lineWidth: 2)
-                                    .frame(width: 25, height: 25)
+                                    .frame(width: min(25, swatchWidth - 1), height: min(25, swatchWidth - 1))
                                     .background(AnnotationToolbarFrameReader(id: "ring.\(item.name)"))
                             }
                         }
@@ -516,7 +544,7 @@ struct AnnotationToolRow: View {
         .accessibilityHidden(!expanded)
         .frame(minWidth: menuWidth)
         .fixedSize(horizontal: true, vertical: false)
-        .overlay { if !expanded { colorMenu } }
+        .overlay { if !expanded { colorMenu(current) } }
         .modifier(AnnotationToolbarItemFrame(id: "Annotation color", width: nil))
     }
 
@@ -525,23 +553,21 @@ struct AnnotationToolRow: View {
               blue: Double(color.blue) / 255)
     }
 
-    private var colorMenu: some View {
+    private func colorMenu(_ current: AnnotationColor) -> some View {
         LyraReaderMenu(title: "Annotation color",
                        items: AppState.annotationPalette.map { item in
             LyraReaderMenuItem(item.name, icon: "circle.fill",
-                               selected: annotationColor == item.color,
+                               selected: current == item.color,
                                color: swatchColor(item.color)) {
                 state.chooseAnnotationColor(item.color)
             }
         }) {
-            Circle().fill(swatchColor(annotationColor)).frame(width: 17, height: 17)
+            Circle().fill(swatchColor(current)).frame(width: 17, height: 17)
                 .frame(width: menuWidth, height: AnnotationToolbarLayout.buttonHeight)
         }
         .help("Annotation color")
         .modifier(AnnotationToolbarItemFrame(id: "color.menu", width: menuWidth))
     }
-
-    private var annotationColor: AnnotationColor { state.toolbarAnnotationColor }
 
     /// Help for a tool that changes the document: a signed file says where the edit can go.
     private func writeHelp(_ normal: String) -> String {

@@ -190,9 +190,28 @@ extension ReaderChecks {
         checkPalette(width: wideRowWidth, expanded: false)
         require(state.toolbarAnnotationColor == AppState.annotationPalette[1].color,
                 "closing Pen retains the chosen colour")
-        state.toggleAnnotationTool(.underline)
-        checkPalette(width: minimumRowWidth, expanded: false)
-        state.toggleAnnotationTool(.underline)
+        for tool in [AnnotationTool.underline, .strikeout, .line, .arrow, .rectangle, .ellipse] {
+            state.toggleAnnotationTool(tool)
+            checkPalette(width: minimumRowWidth, expanded: true)
+            state.toggleAnnotationTool(tool)
+            checkPalette(width: minimumRowWidth, expanded: false)
+        }
+        for tool in [AnnotationTool.note, .textBox] {
+            state.toggleAnnotationTool(tool)
+            let frames = ReaderToolbarProbe.annotationRowFrames(state: state, width: minimumRowWidth)
+            let picker = frame("Annotation color", frames, tool.rawValue)
+            let ring = frames.filter { $0.key.hasPrefix("ring.") }
+            require(ring.count == 1 && picker.contains(ring.first!.value) && frames["color.menu"] == nil,
+                    "\(tool) expands with its own default colour ring")
+            let size = frames["Font size"]
+            require((tool == .textBox) == (size != nil)
+                        && (size?.minX ?? picker.maxX) >= picker.maxX
+                        && (size?.maxX ?? picker.maxX) <= minimumRowWidth - AnnotationToolbarLayout.horizontalPadding
+                        && frame("Highlight", frames, tool.rawValue).minX >= AnnotationToolbarLayout.horizontalPadding,
+                    "the font menu fits after the palette for Text box only")
+            state.toggleAnnotationTool(tool)
+            checkPalette(width: minimumRowWidth, expanded: false)
+        }
 
         // ── The Edit row has no Select button ───────────────────────────────────────
         let contentFrames = ReaderToolbarProbe.contentEditRowFrames(

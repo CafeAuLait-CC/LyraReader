@@ -154,6 +154,22 @@ extension ReaderChecks {
         require(state.annotations.last?.kind == .strikeout, "the third mark is a strikeout")
         require(state.annotations.last?.color == colorC, "the strikeout takes the active colour")
 
+        for (range, expected) in [(range3, colorC), (range2, colorB)] {
+            let point = dragPoints(range).start
+            state.beginSelection(at: point)
+            state.endPointerInteraction(at: point, wasClick: true)
+            require(state.annotationTool == .select && state.selectedAnnotationID != nil
+                        && state.toolbarAnnotationColor == expected,
+                    "clicking a line mark selects its actual colour")
+            state.chooseAnnotationColor(colorA)
+            require(state.toolbarAnnotationColor == colorA && state.annotationColor == colorC,
+                    "a line mark changes colour independently of the next tool")
+            state.undo()
+            require(state.toolbarAnnotationColor == expected, "undo restores the selected line colour")
+            state.clearAnnotationSelection()
+        }
+        state.toggleTextMarkupTool(.strikeout)
+
         // ── 3. Toggling the active tool off stops the automatic marking ───────────────
         state.toggleTextMarkupTool(.strikeout)
         require(state.annotationTool == .select, "clicking the active tool again leaves the mode")
