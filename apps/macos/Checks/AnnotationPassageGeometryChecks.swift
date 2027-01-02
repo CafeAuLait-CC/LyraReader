@@ -3,6 +3,43 @@ import AppKit
 
 extension ReaderChecks {
     @MainActor static func annotationPassageGeometryChecks(root: URL) async throws {
+        // Manuscript gutters must not leak into the annotation sidebar, even when the
+        // annotated sentence spans many numbered lines.
+        var manuscriptChars: [TextChar] = []
+        var manuscriptText = ""
+        let body = "Video generation has achieved substantial improvements in visual fidelity."
+        for line in 0..<10 {
+            let y = 40 + CGFloat(line) * 18
+            var x: CGFloat = 10
+            for scalar in String(format: "%03d", line + 1).unicodeScalars {
+                manuscriptChars.append(
+                    TextChar(unicode: scalar.value, xPt: x, yPt: y, widthPt: 4, heightPt: 10))
+                x += 4
+            }
+            x = 60
+            for scalar in body.unicodeScalars {
+                manuscriptChars.append(
+                    TextChar(unicode: scalar.value, xPt: x, yPt: y, widthPt: 6, heightPt: 12))
+                x += 6
+            }
+            manuscriptChars.append(
+                TextChar(unicode: 10, xPt: x, yPt: y, widthPt: 0, heightPt: 0))
+            manuscriptText += body + "\n"
+        }
+        let manuscriptPage = TextPage(page: 0, chars: manuscriptChars, text: manuscriptText,
+                                      hasUnicodeMapError: false)
+        let manuscriptMark = AppState.Annotation(
+            id: UUID(), page: 0, start: 3, end: 3 + body.unicodeScalars.count - 1,
+            color: AppState.highlightPalette[0].color, note: "", createdAt: Date())
+        var manuscriptMaps = [0: AnnotationSentenceMap(manuscriptPage)]
+        let manuscriptPassages = AnnotationPassage.build(
+            document: [], own: [manuscriptMark], pages: [0: manuscriptPage], maps: &manuscriptMaps)
+        require(!manuscriptPassages.isEmpty
+                    && manuscriptPassages[0].text.contains("Video generation")
+                    && !manuscriptPassages[0].text.contains("001")
+                    && !manuscriptPassages[0].text.contains("010"),
+                "annotation passages exclude manuscript line numbers from their sentence text")
+
         // PDF character order can contain the entire line-number gutter before the title.
         // An adopted mark's synthetic 0...0 range must never quote that first gutter character.
         let titleLines = ["A 🙂 multi-line title", "with visual demonstrations"]

@@ -87,7 +87,8 @@ pub fn document_index_cache_path(document: &std::path::Path) -> std::path::PathB
 /// text reflow to the control plane. Version 12 adds bounded paper-context and lookup
 /// previews, window-sized whole-document summaries, and catalog context windows. Version 13
 /// adds marked-annotation selection resolution and explicit-fragment marked text assembly.
-pub const ABI_VERSION: u32 = 13;
+/// Version 14 removes manuscript gutter counters from exported annotation passage maps.
+pub const ABI_VERSION: u32 = 14;
 
 /// Largest number of page quads one draw call may submit.
 ///
