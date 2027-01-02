@@ -676,11 +676,12 @@ public final class ReferencePreviewPanelController {
             _ = state.dismissLatestReaderLayer()
             if state.referencePreview == nil { self?.close() }
         }
-        // Only intercept keys in the accessory itself. The parent window's
-        // ReaderSession routes Escape to its active pane or live canvas gesture.
-        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak panel] event in
+        // A ReaderSession routes parent-window Escape to its active pane or live
+        // canvas gesture. Standalone hosts have no session to route that key.
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak panel, weak state] event in
             let handled = MainActor.assumeIsolated {
-                guard event.keyCode == 53, let panel, panel.isVisible, event.window === panel,
+                guard event.keyCode == 53, let panel, panel.isVisible, let window = event.window,
+                      window === panel || (state?.readerSession == nil && window === panel.parent),
                       event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty
                 else { return false }
                 if !event.isARepeat { panel.onCancel?() }
