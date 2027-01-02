@@ -70,7 +70,25 @@ extension ReaderChecks {
         markup.setViewportSize(CGSize(width: 800, height: 500))
         require(markup.open(url: markupFile), "the text-markup reply fixture opens")
         try await eventually("the markup thread loads", { markup.documentAnnotations.count == 11 })
-        require(markup.adoptDocumentAnnotation("nm:parent-highlight") != nil, "a highlighted parent enters the editable model")
+        markup.stickyNotesOnly = true
+        let highlight = markup.documentAnnotations.first { $0.id == "nm:parent-highlight" }!
+        let page = markup.canvasPageFrames.first { $0.index == highlight.page }!
+        let quad = highlight.boxes[0]
+        let target = CGPoint(x: page.leftPt + quad.xPt + quad.widthPt / 2,
+                             y: page.topPt + quad.yPt + quad.heightPt / 2)
+        let actions = CanvasContextMenu.items(state: markup, at: target).map(\.action)
+        require(actions.contains(.addNoteToSelection) && actions.contains(.removeHighlight)
+                && !actions.contains(.stickyNote) && !actions.contains(.fitPage) && markup.annotations.isEmpty,
+                "the menu recognizes file highlights without adopting them on right-click")
+        require(!markup.removeMarkup(.highlight, at: target, confirmNoteRemoval: { false })
+                && markup.documentAnnotations.contains { $0.id == highlight.id } && markup.annotations.isEmpty,
+                "cancelling removal of a file highlight protects the thread without adopting it")
+        require(CanvasContextMenu.perform(.addNoteToSelection, state: markup, at: target)
+                && markup.editingAnnotation?.fileIdentity == highlight.id
+                && markup.editingAnnotation?.note == highlight.contents && markup.commitTextEditing(),
+                "adding a note opens the existing file highlight and preserves its comment")
+        require(markup.annotationSidebarPages.flatMap(\.rows).contains { $0.contains(.document("nm:reply-cross-page")) },
+                "the sticky note filter retains replies to adopted inline notes")
         markup.gotoPage(1)
         markup.activateDocumentAnnotationRow("nm:reply-cross-page")
         let marked = markup.annotations.first { $0.fileIdentity == "nm:parent-highlight" }!.fileQuads![0]

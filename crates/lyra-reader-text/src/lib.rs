@@ -274,9 +274,12 @@ pub fn find_all(haystack: &str, needle: &str) -> Vec<Match> {
         return Vec::new();
     }
 
-    let haystack: Vec<char> = haystack.chars().collect();
+    find_in_chars(&haystack.chars().collect::<Vec<_>>(), needle)
+}
+
+fn find_in_chars(haystack: &[char], needle: &str) -> Vec<Match> {
     let needle: Vec<char> = needle.chars().collect();
-    if needle.len() > haystack.len() {
+    if needle.is_empty() || needle.len() > haystack.len() {
         return Vec::new();
     }
 
@@ -296,6 +299,48 @@ pub fn find_all(haystack: &str, needle: &str) -> Vec<Match> {
         }
     }
     matches
+}
+
+/// Match in PDF scalar coordinates, omitting manuscript counters from both
+/// results and context. Only pages with hits need a geometry pass.
+pub fn search_page(raw: &RawTextPage, needle: &str, limit: usize) -> Vec<(Match, String)> {
+    if limit == 0 {
+        return Vec::new();
+    }
+    let mut chars: Vec<_> = raw
+        .chars
+        .iter()
+        .map(|c| char::from_u32(c.unicode).unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    if find_in_chars(&chars, needle).is_empty() {
+        return Vec::new();
+    }
+    let excluded = line_numbers::raw_selection_exclusions(raw);
+    let hits = search_excluded(&mut chars, &excluded, needle, limit);
+    hits.into_iter()
+        .map(|hit| {
+            let start = hit.start.saturating_sub(24);
+            let end = (start + (hit.end - hit.start) + 48).min(chars.len());
+            (hit, chars[start..end].iter().collect())
+        })
+        .collect()
+}
+
+/// Blank the excluded glyphs before matching so a discarded counter match cannot consume a
+/// later valid, overlapping match. Offsets stay aligned with the raw character array.
+fn search_excluded(chars: &mut [char], excluded: &[u32], needle: &str, limit: usize) -> Vec<Match> {
+    // A separator preserves offsets and prevents joining words across a gutter.
+    for &index in excluded {
+        chars[index as usize] = ' ';
+    }
+    find_in_chars(chars, needle)
+        .into_iter()
+        .filter(|hit| {
+            let next = excluded.partition_point(|&i| (i as usize) < hit.start);
+            excluded.get(next).is_none_or(|&i| i as usize >= hit.end)
+        })
+        .take(limit)
+        .collect()
 }
 
 #[cfg(test)]
@@ -335,6 +380,14 @@ mod search_tests {
         assert!(find_all("abc", "").is_empty());
         assert!(find_all("", "abc").is_empty());
         assert!(find_all("abc", "abcd").is_empty());
+    }
+
+    #[test]
+    fn excluded_gutter_glyphs_do_not_consume_a_later_valid_match() {
+        let mut chars: Vec<char> = "0011111".chars().collect();
+        let hits = search_excluded(&mut chars, &[0, 1, 2], "111", 8);
+        assert_eq!(hits, [Match { start: 3, end: 6 }]);
+        assert_eq!(chars[..3], [' ', ' ', ' ']);
     }
 }
 

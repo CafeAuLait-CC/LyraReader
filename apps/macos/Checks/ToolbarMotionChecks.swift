@@ -43,11 +43,51 @@ private struct ToolbarMotionRow: View {
 }
 
 extension ReaderChecks {
+    /// Sample the reversible transition without depending on display timing.
+    @MainActor private static func checkPaletteMotion() {
+        func sample(_ part: PaletteReveal.Part, _ tick: Int) -> PaletteReveal {
+            var frame = PaletteReveal(part, expanded: false)
+            frame.animatableData = CGFloat(tick) / 240
+            return frame
+        }
+
+        for count in 6...8 {
+            let anchored = (0...240).allSatisfy { tick in
+                let first = sample(.swatch(0, count: count), tick)
+                let compact = sample(.compact, tick)
+                return first.offset == 0 && compact.offset == 0
+                    && abs(first.visibility + compact.visibility - 1) < 0.001
+            }
+            require(anchored, "the compact and first colours swap at a fixed centre")
+            var previousStart = 0
+            var ordered = true
+            var uniform = true
+            for index in 1..<count {
+                let part = PaletteReveal.Part.swatch(index, count: count)
+                let frames = (0...240).map { sample(part, $0) }
+                guard let start = frames.firstIndex(where: { $0.visibility > 0.001 }),
+                      let end = frames.firstIndex(where: { $0.visibility >= 0.999 }) else {
+                    fail("each palette slot must become fully visible")
+                }
+                ordered = ordered && start > previousStart
+                previousStart = start
+                uniform = uniform && abs(end - start - 84) <= 1
+                    && abs(frames[0].offset + 6) < 0.001 && abs(frames[240].offset) < 0.001
+                for tick in (start + 1)..<end {
+                    uniform = uniform && abs(frames[tick].offset - frames[tick - 1].offset - 6.0 / 84) < 0.001
+                }
+            }
+            require(ordered, "the \(count) swatches appear from left to right")
+            require(uniform, "the trailing swatches follow the same short, constant-speed slide")
+        }
+    }
+
     @MainActor static func toolbarMotionChecks(root: URL) async throws {
         _ = NSApplication.shared
         let savedMotion = ReaderMotion.reduceMotionOverride
         ReaderMotion.reduceMotionOverride = false
         defer { ReaderMotion.reduceMotionOverride = savedMotion }
+        checkPaletteMotion()
         let model = ToolbarMotionModel()
         let host = NSHostingView(rootView: ToolbarMotionRow(model: model))
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1200, height: 80),
@@ -86,6 +126,7 @@ extension ReaderChecks {
                     "the toolbar moves through intermediate positions in both directions")
         }
         ReaderMotion.reduceMotionOverride = true
+        require(ReaderMotion.paletteAnimation == nil, "Reduce Motion skips the swatch sequence")
         model.width = 800
         try await Task.sleep(for: .milliseconds(60))
         let reduced = positions()

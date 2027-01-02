@@ -672,15 +672,19 @@ public final class ReferencePreviewPanelController {
     private func makePanel(state: AppState, screen: CGRect) -> ReferencePreviewPanel {
         let panel = ReferencePreviewPanel(screen: screen)
         panel.onCancel = { [weak state, weak self] in
-            state?.closeReferencePreview()
-            self?.close()
+            guard let state, state.referencePreview != nil else { return }
+            _ = state.dismissLatestReaderLayer()
+            if state.referencePreview == nil { self?.close() }
         }
-        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak state, weak panel, weak self] event in
+        // A ReaderSession routes parent-window Escape to its active pane or live
+        // canvas gesture. Standalone hosts have no session to route that key.
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak panel, weak state] event in
             let handled = MainActor.assumeIsolated {
-                guard event.keyCode == 53, let panel, panel.isVisible,
-                      event.window === panel || (panel.parent != nil && event.window === panel.parent) else { return false }
-                state?.closeReferencePreview()
-                self?.close()
+                guard event.keyCode == 53, let panel, panel.isVisible, let window = event.window,
+                      window === panel || (state?.readerSession == nil && window === panel.parent),
+                      event.modifierFlags.intersection([.shift, .control, .option, .command]).isEmpty
+                else { return false }
+                if !event.isARepeat { panel.onCancel?() }
                 return true
             }
             return handled ? nil : event
@@ -881,7 +885,7 @@ struct ReferencePreviewPanelContent: View {
             .background(LyraReaderTheme.raisedBg, in: RoundedRectangle(cornerRadius: 12))
             .foregroundStyle(LyraReaderTheme.textPrimary)
             .tint(LyraReaderTheme.accent)
-            .onExitCommand { state.closeReferencePreview() }
+            .onExitCommand { _ = state.dismissLatestReaderLayer() }
         }
     }
 

@@ -141,6 +141,95 @@ extension ReaderChecks {
                     "\(id) stays centred when the window narrows from 1200 to 900 pt")
         }
 
+        func checkFirstColour(_ frames: [String: CGRect]) {
+            let first = frame("color.\(AppState.annotationPalette[0].name)", frames, "first swatch")
+            require(first.midX == wide["color.menu"]?.midX,
+                    "\(state.annotationTool) keeps the first swatch centred on the collapsed button")
+        }
+
+        func checkPalette(width: CGFloat, expanded: Bool) {
+            let frames = ReaderToolbarProbe.annotationRowFrames(state: state, width: width)
+            let label = "\(state.annotationTool) at \(width) pt"
+            let picker = frame("Annotation color", frames, label)
+            let lineWidth = frames["Line width"]
+            require((lineWidth != nil) == state.annotationTool.draws && frames["Font size"] == nil,
+                    "\(label) shows the line width only for pen and shape tools")
+            if let lineWidth {
+                require(lineWidth.width >= 68 && lineWidth.minX >= picker.maxX
+                            && lineWidth.maxX <= width - AnnotationToolbarLayout.horizontalPadding,
+                        "\(label) fits the line width after the colour palette")
+            }
+            guard expanded else {
+                require(picker.width == 32 && frames["color.menu"] == picker
+                            && !frames.keys.contains { $0.hasPrefix("ring.") },
+                        "\(label) has one compact menu without a ring")
+                return
+            }
+            require(frames["color.menu"] == nil && picker.minX > frame("Signature", frames, label).maxX,
+                    "\(label) replaces the menu with inline colours after Signature")
+            require(frame("Highlight", frames, label).minX >= AnnotationToolbarLayout.horizontalPadding
+                        && picker.maxX <= width - AnnotationToolbarLayout.horizontalPadding,
+                    "\(label) fits the whole expanded row between the margins")
+            if width == wideRowWidth {
+                checkFirstColour(frames)
+                require(frame("Highlight", frames, label) == wide["Highlight"]
+                            && picker.minX == wide["Annotation color"]?.minX,
+                        "\(label) expands rightwards without moving the tools")
+            }
+            var edge = picker.minX
+            for item in AppState.annotationPalette {
+                let cell = frame("color.\(item.name)", frames, label)
+                require(cell.minX == edge && cell.width >= 28 && cell.height == 32,
+                        "\(label) has adjacent, ordered colour targets")
+                let ring = frames["ring.\(item.name)"]
+                if item.color == state.annotationColor {
+                    require(ring?.midX == cell.midX && ring?.midY == cell.midY,
+                            "\(label) centres the ring on \(item.name)")
+                } else {
+                    require(ring == nil, "\(label) leaves \(item.name) unringed")
+                }
+                edge = cell.maxX
+            }
+            require(edge == picker.maxX, "\(label) ends with the final colour")
+        }
+
+        state.toggleAnnotationTool(.highlight)
+        checkPalette(width: wideRowWidth, expanded: true)
+        state.chooseAnnotationColor(AppState.annotationPalette[4].color)
+        checkPalette(width: minimumRowWidth, expanded: true)
+        state.toggleAnnotationTool(.pen)
+        checkPalette(width: wideRowWidth, expanded: true)
+        state.chooseAnnotationColor(AppState.annotationPalette[1].color)
+        checkPalette(width: minimumRowWidth, expanded: true)
+        state.toggleAnnotationTool(.pen)
+        checkPalette(width: wideRowWidth, expanded: false)
+        require(state.toolbarAnnotationColor == AppState.annotationPalette[1].color,
+                "closing Pen retains the chosen colour")
+        for tool in [AnnotationTool.underline, .strikeout, .line, .arrow, .rectangle, .ellipse] {
+            state.toggleAnnotationTool(tool)
+            checkPalette(width: minimumRowWidth, expanded: true)
+            state.toggleAnnotationTool(tool)
+            checkPalette(width: minimumRowWidth, expanded: false)
+        }
+        for tool in [AnnotationTool.note, .textBox] {
+            state.toggleAnnotationTool(tool)
+            let frames = ReaderToolbarProbe.annotationRowFrames(state: state, width: minimumRowWidth)
+            let picker = frame("Annotation color", frames, tool.rawValue)
+            checkFirstColour(ReaderToolbarProbe.annotationRowFrames(state: state, width: wideRowWidth))
+            let ring = frames.filter { $0.key.hasPrefix("ring.") }
+            require(ring.count == 1 && picker.contains(ring.first!.value) && frames["color.menu"] == nil,
+                    "\(tool) expands with its own default colour ring")
+            let size = frames["Font size"]
+            require(frames["Line width"] == nil && (tool == .textBox) == (size != nil)
+                        && (size.map { $0.width >= 68 } ?? true)
+                        && (size?.minX ?? picker.maxX) >= picker.maxX
+                        && (size?.maxX ?? picker.maxX) <= minimumRowWidth - AnnotationToolbarLayout.horizontalPadding
+                        && frame("Highlight", frames, tool.rawValue).minX >= AnnotationToolbarLayout.horizontalPadding,
+                    "the font menu fits after the palette for Text box only")
+            state.toggleAnnotationTool(tool)
+            checkPalette(width: minimumRowWidth, expanded: false)
+        }
+
         // ── The Edit row has no Select button ───────────────────────────────────────
         let contentFrames = ReaderToolbarProbe.contentEditRowFrames(
             state: state, width: minimumRowWidth)
@@ -210,6 +299,7 @@ extension ReaderChecks {
         require(state.annotationTool == .highlight, "the highlight tool arms")
         pressEscape()
         require(state.annotationTool == .select, "Escape leaves the highlight tool")
+        checkPalette(width: minimumRowWidth, expanded: false)
         state.toggleEraserTool()
         require(state.annotationTool == .eraser, "the eraser arms")
         pressEscape()

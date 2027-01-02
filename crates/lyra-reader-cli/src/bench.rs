@@ -731,7 +731,7 @@ fn phase_search(plan: &Plan, backend: &impl DocumentBackend) -> Result<(), Strin
 
     println!();
     println!(
-        "search: \"{}\" limit {} - same loop as the FFI: per page, text layer + find_all",
+        "search: \"{}\" limit {} - same loop as the FFI: per page, text layer + filtered search",
         plan.search, plan.search_limit
     );
     let started = Instant::now();
@@ -748,14 +748,11 @@ fn phase_search(plan: &Plan, backend: &impl DocumentBackend) -> Result<(), Strin
             }
         };
         pages_scanned += 1;
-        let haystack: String = raw
-            .chars
-            .iter()
-            .map(|character| {
-                char::from_u32(character.unicode).unwrap_or(char::REPLACEMENT_CHARACTER)
-            })
-            .collect();
-        for _hit in lyra_reader_text::find_all(&haystack, &plan.search) {
+        for _hit in lyra_reader_text::search_page(
+            &raw,
+            &plan.search,
+            plan.search_limit.saturating_sub(hits),
+        ) {
             if first_hit_ms.is_none() {
                 first_hit_ms = Some(ms(started.elapsed()));
             }

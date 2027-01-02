@@ -81,8 +81,9 @@ extension ReaderChecks {
         let sample = FileManager.default.temporaryDirectory.appendingPathComponent("keyboard-\(UUID()).pdf")
         try FileManager.default.copyItem(at: root.appendingPathComponent("tests/fixtures/text-page.pdf"), to: sample)
         defer { try? FileManager.default.removeItem(at: sample) }
-        require(reader.newTab(url: sample)
-                && reader.addStampAnnotation(page: 0, style: .approved, center: CGPoint(x: 150, y: 150)),
+        require(reader.newTab(url: sample), "a scratch document opens for keyboard markup")
+        try await previewEscapeChecks(h)
+        require(reader.addStampAnnotation(page: 0, style: .approved, center: CGPoint(x: 150, y: 150)),
                 "a movable stamp is selected for keyboard copy")
         window.makeFirstResponder(reader.attachedCanvas)
         require(command("c", code: 8), "Command-C copies the selected object")
@@ -105,6 +106,82 @@ extension ReaderChecks {
         try await eventually("Close Window releases the empty reader", { !window.isVisible })
         require(!LyraReaderAppDelegate(registry: h.registry).applicationShouldTerminateAfterLastWindowClosed(NSApp),
                 "closing the last window keeps the application running")
+    }
+
+    @MainActor private static func previewEscapeChecks(_ h: SplitReadingHarness) async throws {
+        let reader = h.state
+        let window = h.window
+        let panels = h.session.previewPanels
+        func openPreview() async throws {
+            reader.openReferencePreview(page: 0, title: "Example", from: 0, kind: .reference,
+                                        entries: [.init(label: "1", text: "Example reference.")])
+            try await h.waitForLayout("the floating preview is attached to the reader") {
+                panels.panel?.parent === window && panels.panel?.isVisible == true
+            }
+        }
+        func escape(_ target: NSWindow) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: target.windowNumber,
+                context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
+                isARepeat: false, keyCode: 53)!
+            NSApp.sendEvent(event)
+        }
+        try await openPreview()
+        reader.toggleAnnotationTools()
+        reader.toggleTextMarkupTool(.highlight)
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(reader.attachedCanvas)
+        try await h.waitForLayout("the canvas can highlight text under an open preview") {
+            reader.hasTextLayer(0) && reader.canvasPageFrames.first?.index == 0
+        }
+        let page = try await reader.engine.textPage(0)
+        let line = page.selectionRects(in: 0...10)[0]
+        let frame = reader.canvasPageFrames[0]
+        let start = CGPoint(x: frame.leftPt + line.minX + 1, y: frame.topPt + line.midY)
+        let end = CGPoint(x: frame.leftPt + line.maxX - 1, y: start.y)
+        reader.beginSelection(at: start)
+        reader.extendSelection(to: end)
+        reader.endPointerInteraction(at: end, wasClick: false)
+        require(reader.annotations.last?.kind == .highlight, "a real highlight commits before Escape")
+        reader.setReferencePreviewViewport(CGSize(width: 375, height: 250))
+        escape(window)
+        require(reader.annotationTool == .select && reader.annotationToolsVisible
+                && reader.referencePreview != nil && reader.annotations.last?.kind == .highlight,
+                "Escape leaves the tool first and preserves the earlier preview and committed mark")
+        escape(window)
+        require(!reader.annotationToolsVisible && reader.referencePreview != nil,
+                "the next Escape closes the newer annotation row")
+        escape(window)
+        try await h.waitForLayout("the third Escape closes the original preview") {
+            reader.referencePreview == nil && panels.panel == nil
+        }
+        reader.toggleAnnotationTools()
+        try await openPreview()
+        reader.beginSelection(at: start)
+        reader.endPointerInteraction(at: start, wasClick: true)
+        require(reader.selectedAnnotationID != nil, "the existing highlight is selected above the preview")
+        escape(panels.panel!)
+        require(reader.selectedAnnotationID == nil && reader.referencePreview != nil && reader.annotationToolsVisible,
+                "Escape folds the highlight palette before closing an older preview")
+        reader.undo()
+        reader.toggleTextMarkupTool(.highlight)
+        escape(panels.panel!)
+        require(reader.annotationTool == .select && reader.referencePreview != nil,
+                "a tool armed after a preview closes first even if the panel still has focus")
+        escape(panels.panel!)
+        require(reader.referencePreview == nil && reader.annotationToolsVisible,
+                "a preview opened after the toolbar closes before the toolbar")
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(reader.attachedCanvas)
+        reader.toggleTextMarkupTool(.highlight)
+        try await openPreview()
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(reader.attachedCanvas)
+        escape(window)
+        require(reader.referencePreview == nil && reader.annotationTool == .highlight,
+                "a newer preview closes before an already active highlight tool")
+        reader.annotationToolsVisible = false
+        require(reader.dismissals.layers.isEmpty, "manual dismissal leaves no stale Escape steps")
     }
 
     @MainActor private static func pagingChecks(root: URL) throws {

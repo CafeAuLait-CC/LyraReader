@@ -13,6 +13,7 @@
 "API key" = "API key";
 "Add a selection on this or another page" = "Add a selection on this or another page";
 "Add your own thoughts…" = "Add your own thoughts…";
+"All" = "All";
 "All %d pages" = "All %d pages";
 "All notes" = "All notes";
 "All task results" = "All task results";
@@ -35,6 +36,8 @@
 "Calculating file size…" = "Calculating file size…";
 "Cancel" = "Cancel";
 "Change the look of region conversations without changing their contents." = "Change the look of region conversations without changing their contents.";
+"Changed the line width" = "Changed the line width";
+"Changed the text box font size" = "Changed the text box font size";
 "Chat" = "Chat";
 "Chat and Interleaf" = "Chat and Interleaf";
 "Chat strategy" = "Chat strategy";
@@ -73,6 +76,7 @@
 "Current page" = "Current page";
 "Current task" = "Current task";
 "Current window" = "Current window";
+"Default color" = "Default color";
 "Delete" = "Delete";
 "Delete local Lyra records?" = "Delete local Lyra records?";
 "Detail" = "Detail";
@@ -100,6 +104,7 @@
 "Find…" = "Find…";
 "Finish & Make Note" = "Finish & Make Note";
 "Focus Mode" = "Focus Mode";
+"Font size" = "Font size";
 "French" = "French";
 "From" = "From";
 "Full text first" = "Full text first";
@@ -124,6 +129,7 @@
 "Leave blank to keep the saved key" = "Leave blank to keep the saved key";
 "Leave blank to use the document language." = "Leave blank to use the document language.";
 "Less" = "Less";
+"Line width" = "Line width";
 "Local AI history found" = "Local AI history found";
 "Local Lyra records" = "Local Lyra records";
 "Locate" = "Locate";
@@ -159,6 +165,7 @@
 "No requests recorded." = "No requests recorded.";
 "No saved key" = "No saved key";
 "No saved task results" = "No saved task results";
+"No sticky notes" = "No sticky notes";
 "None" = "None";
 "Note update stopped. Your existing note is preserved." = "Note update stopped. Your existing note is preserved.";
 "Off" = "Off";
@@ -276,6 +283,12 @@
 "Standard" = "Standard";
 "Start fresh" = "Start fresh";
 "Start prereading" = "Start prereading";
+"Remove Highlight" = "Remove Highlight";
+"Remove Underline" = "Remove Underline";
+"Remove Strikethrough" = "Remove Strikethrough";
+"Remove this markup and its note?" = "Remove this markup and its note?";
+"The attached note and any replies will also be removed." = "The attached note and any replies will also be removed.";
+"Sticky Notes Only" = "Sticky Notes Only";
 "Stop" = "Stop";
 "Stop Reading" = "Stop Reading";
 "Summaries" = "Summaries";

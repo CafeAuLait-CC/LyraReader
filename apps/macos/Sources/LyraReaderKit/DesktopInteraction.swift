@@ -91,8 +91,11 @@ public enum CanvasContextMenuAction: Equatable, Sendable {
     case lookUpSelection
     case findSelection
     case highlightSelection
+    case removeHighlight
     case underlineSelection
+    case removeUnderline
     case strikeoutSelection
+    case removeStrikeout
     case addNoteToSelection
     case translateSelection
     case openLink
@@ -129,6 +132,23 @@ public struct CanvasContextMenuItem: Equatable, Sendable {
 /// A selection owns only its highlighted rectangles. The rest of the canvas, including
 /// the gutters between pages, keeps the reading and annotation tools available.
 public enum CanvasContextMenu {
+    private struct MarkupCommand {
+        let kind: AppState.Annotation.Kind
+        let add: CanvasContextMenuAction
+        let addTitle: String
+        let remove: CanvasContextMenuAction
+        let removeTitle: String
+    }
+
+    private static let markupCommands = [
+        MarkupCommand(kind: .highlight, add: .highlightSelection, addTitle: "Highlight Selection",
+                      remove: .removeHighlight, removeTitle: String(localized: "Remove Highlight", bundle: readerResources)),
+        MarkupCommand(kind: .underline, add: .underlineSelection, addTitle: "Underline Selection",
+                      remove: .removeUnderline, removeTitle: String(localized: "Remove Underline", bundle: readerResources)),
+        MarkupCommand(kind: .strikeout, add: .strikeoutSelection, addTitle: "Strikethrough Selection",
+                      remove: .removeStrikeout, removeTitle: String(localized: "Remove Strikethrough", bundle: readerResources)),
+    ]
+
     @MainActor
     public static func sections(state: AppState, at point: CGPoint) -> [[CanvasContextMenuItem]] {
         guard state.document != nil else { return [] }
@@ -138,40 +158,41 @@ public enum CanvasContextMenu {
 
         var sections: [[CanvasContextMenuItem]] = []
         let page = state.pageIndex(at: point)
-        var objects: [CanvasContextMenuItem] = []
-        if page != nil, state.movableAnnotation(at: point) != nil {
-            objects.append(item("Copy Object", .copyAnnotation))
-        }
-        if page != nil, state.canPasteAnnotation, AnnotationClipboard.read(from: .general) != nil {
-            objects.append(item("Paste Object", .pasteAnnotation))
-        }
-        if !objects.isEmpty { sections.append(objects) }
-        let selected = state.selectionLine(at: point) != nil
-        if selected {
+        let target = state.contextText(at: point)
+        let passage = state.selectionText(target.selection)
+        if let passage {
             var text = [item("Copy Selection", .copySelection)]
-            if let term = lookupTerm(state) {
+            if let term = lookupTerm(passage),
+               state.selectionLine(at: point, in: target.selection) != nil {
                 let title = term.count <= 30 ? "Look Up “\(term)”" : "Look Up"
                 text.append(item(title, .lookUpSelection))
             }
             text.append(item("Find Selection in Document", .findSelection))
-            text.append(item(state.translationSelectionTitle, .translateSelection))
+            text.append(item(state.translationSelectionTitle(for: target.selection), .translateSelection))
             sections.append(text)
-            if state.canEditAnnotations {
-                sections.append([
-                    item("Highlight Selection", .highlightSelection),
-                    item("Underline Selection", .underlineSelection),
-                    item("Strikethrough Selection", .strikeoutSelection),
-                    item("Add Note to Selection…", .addNoteToSelection),
-                ])
+        }
+        if state.canEditAnnotations && (passage != nil || !target.marks.isEmpty) {
+            var markup = markupCommands.compactMap { command -> CanvasContextMenuItem? in
+                if target.marks[command.kind] != nil {
+                    return item(command.removeTitle, command.remove)
+                }
+                return passage == nil ? nil : item(command.addTitle, command.add)
             }
+            markup.append(item("Add Note to Selection…", .addNoteToSelection))
+            sections.append(markup)
         }
         if let link = state.link(at: point) {
             var links = [item("Open Link", .openLink)]
             if let uri = link.uri, !uri.isEmpty { links.append(item("Copy Link", .copyLink)) }
             sections.append(links)
         }
-        if selected { return sections }
-
+        if !sections.isEmpty { return sections }
+        if page != nil, state.movableAnnotation(at: point) != nil {
+            return [[item("Copy Object", .copyAnnotation)]]
+        }
+        if page != nil, state.canPasteAnnotation, AnnotationClipboard.read(from: .general) != nil {
+            sections.append([item("Paste Object", .pasteAnnotation)])
+        }
         if state.canPlaceFillSignAnnotation && !state.contentEditEnabled {
             sections.append([
                 item(page == nil ? "Sticky Note Tool" : "Add Sticky Note", .stickyNote),
@@ -211,15 +232,16 @@ public enum CanvasContextMenu {
     }
 
     @MainActor
-    private static func lookupTerm(_ state: AppState) -> String? {
-        guard let text = state.selectedPassageText else { return nil }
+    private static func lookupTerm(_ text: String) -> String? {
         let term = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         return term.isEmpty ? nil : term
     }
 
     @MainActor
     static func lookUpSelection(state: AppState, at point: CGPoint, in view: NSView) -> Bool {
-        guard let line = state.selectionLine(at: point), let term = lookupTerm(state) else { return false }
+        guard let selection = state.contextText(at: point).selection,
+              let line = state.selectionLine(at: point, in: selection),
+              let text = state.selectionText(selection), let term = lookupTerm(text) else { return false }
         // AppKit positions the dictionary overlay at the text baseline, measured from the
         // bottom of the unflipped canvas. PDF selections provide line boxes, not baselines.
         let font = NSFont.systemFont(ofSize: max(1, line.height * 0.85))
@@ -249,28 +271,42 @@ public enum CanvasContextMenu {
             guard let canvas = state.attachedCanvas else { return false }
             return lookUpSelection(state: state, at: point, in: canvas)
         case .findSelection:
-            guard let text = state.selectedPassageText?.trimmingCharacters(in: .whitespacesAndNewlines),
+            guard let text = state.selectionText(state.contextText(at: point).selection)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !text.isEmpty else { return false }
             state.exitFocusReadingMode()
             state.searchQuery = text
             state.runSearch()
             return true
         case .copySelection:
-            guard state.selection != nil else { return false }
-            state.copySelection()
-            return true
-        case .highlightSelection:
-            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .highlight)
-        case .underlineSelection:
-            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .underline)
-        case .strikeoutSelection:
-            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .strikeout)
+            return state.copySelection(state.contextText(at: point).selection)
+        case .highlightSelection, .underlineSelection, .strikeoutSelection:
+            guard state.canEditAnnotations, let command = markupCommands.first(where: { $0.add == action })
+            else { return false }
+            let target = state.contextText(at: point)
+            guard target.marks[command.kind] == nil else { return false }
+            return state.addAnnotation(over: target.selection, kind: command.kind,
+                                       color: state.annotationColor)
+        case .removeHighlight, .removeUnderline, .removeStrikeout:
+            guard let command = markupCommands.first(where: { $0.remove == action }) else { return false }
+            return state.removeMarkup(command.kind, at: point) {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = String(localized: "Remove this markup and its note?", bundle: readerResources)
+                alert.informativeText = String(localized: "The attached note and any replies will also be removed.", bundle: readerResources)
+                alert.addButton(withTitle: String(localized: "Cancel", bundle: readerResources))
+                alert.addButton(withTitle: command.removeTitle).hasDestructiveAction = true
+                return alert.runModal() == .alertSecondButtonReturn
+            }
         case .addNoteToSelection:
-            guard state.selection != nil, let note else { return false }
-            return state.addNoteFromSelection(note: note)
+            guard state.beginInlineNote(at: point) else { return false }
+            if let note {
+                state.updateEditingText(note)
+                return state.commitTextEditing()
+            }
+            return true
         case .translateSelection:
-            guard state.selection != nil else { return false }
-            return state.performTranslationAction()
+            guard let selection = state.contextText(at: point).selection else { return false }
+            return state.performTranslationAction(for: selection)
         case .openLink:
             guard state.link(at: point) != nil else { return false }
             return state.followLink(at: point)
@@ -343,11 +379,7 @@ public enum CanvasContextMenu {
             for item in section {
                 let handler = ContextMenuHandler { [weak state] in
                     guard let state else { return }
-                    if item.action == .addNoteToSelection {
-                        state.beginNoteFromSelection()
-                    } else {
-                        _ = perform(item.action, state: state, at: point)
-                    }
+                    _ = perform(item.action, state: state, at: point)
                 }
                 let menuItem = NSMenuItem(
                     title: item.title,
@@ -365,6 +397,7 @@ public enum CanvasContextMenu {
                 case .lookUpSelection: icon = "book"
                 case .findSelection, .find: icon = "magnifyingglass"
                 case .highlightSelection: icon = "highlighter"
+                case .removeHighlight, .removeUnderline, .removeStrikeout: icon = "eraser"
                 case .underlineSelection: icon = "underline"
                 case .strikeoutSelection: icon = "strikethrough"
                 case .addNoteToSelection: icon = "text.bubble"

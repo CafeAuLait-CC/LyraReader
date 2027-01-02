@@ -13,6 +13,7 @@
 "API key" = "API 密钥";
 "Add a selection on this or another page" = "在本页或其他页追加选区";
 "Add your own thoughts…" = "添加自己的想法…";
+"All" = "全部";
 "All %d pages" = "全文共 %d 页";
 "All notes" = "全部笔记";
 "All task results" = "全部任务结果";
@@ -35,6 +36,8 @@
 "Calculating file size…" = "正在计算文件大小…";
 "Cancel" = "取消";
 "Change the look of region conversations without changing their contents." = "切换显示样式不会更改已有对话内容。";
+"Changed the line width" = "已更改线宽";
+"Changed the text box font size" = "已更改文本框字号";
 "Chat" = "对话";
 "Chat and Interleaf" = "Chat 与 Interleaf";
 "Chat strategy" = "Chat 查阅策略";
@@ -73,6 +76,7 @@
 "Current page" = "当前页";
 "Current task" = "当前任务";
 "Current window" = "当前窗口";
+"Default color" = "默认颜色";
 "Delete" = "删除";
 "Delete local Lyra records?" = "删除本地 Lyra 记录？";
 "Detail" = "详细程度";
@@ -100,6 +104,7 @@
 "Find…" = "查找…";
 "Finish & Make Note" = "结束并生成笔记";
 "Focus Mode" = "专注阅读";
+"Font size" = "字号";
 "French" = "法语";
 "From" = "来自";
 "Full text first" = "全文优先";
@@ -124,6 +129,7 @@
 "Leave blank to keep the saved key" = "留空以保留当前密钥";
 "Leave blank to use the document language." = "留空则使用文档语言。";
 "Less" = "收起";
+"Line width" = "线宽";
 "Local AI history found" = "发现本地 AI 记录";
 "Local Lyra records" = "本地 Lyra 记录";
 "Locate" = "定位";
@@ -159,6 +165,7 @@
 "No requests recorded." = "尚无请求记录。";
 "No saved key" = "尚未保存密钥";
 "No saved task results" = "尚无任务结果";
+"No sticky notes" = "暂无便签";
 "None" = "无";
 "Note update stopped. Your existing note is preserved." = "笔记更新已停止，原笔记已保留。";
 "Off" = "关闭";
@@ -276,6 +283,12 @@
 "Standard" = "标准";
 "Start fresh" = "独立使用";
 "Start prereading" = "开始预读";
+"Remove Highlight" = "取消高亮";
+"Remove Underline" = "取消下划线";
+"Remove Strikethrough" = "取消删除线";
+"Remove this markup and its note?" = "取消此处标记并删除关联便签？";
+"The attached note and any replies will also be removed." = "关联的便签和所有回复也会被删除。";
+"Sticky Notes Only" = "仅显示便签";
 "Stop" = "停止";
 "Stop Reading" = "停止预读";
 "Summaries" = "总结记录";

@@ -261,9 +261,27 @@ package struct AnnotationSidebarPage: Identifiable {
     }
 
     @MainActor package static func build(passages: [AnnotationPassage], document: [DocumentAnnotation],
-                                 own: [AppState.Annotation]) -> [Self] {
+                                 own: [AppState.Annotation], stickyNotesOnly: Bool = false,
+                                 editingID: UUID? = nil) -> [Self] {
+        // Filter individual marks before grouping. A sentence can contain both
+        // a commented highlight and unrelated marks with their own replies.
+        var notes: Set<AnnotationSource> = []
+        if stickyNotesOnly {
+            for item in document where item.drawing == .noteIcon || item.hasInlineNote {
+                notes.insert(.document(item.id))
+            }
+            for item in own where item.kind == .stickyNote || (item.kind.isTextMarkup &&
+                (item.id == editingID || !item.note.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)) {
+                notes.insert(.own(item.id))
+            }
+        }
         var bySource: [AnnotationSource: AnnotationPassage] = [:]
-        for passage in passages { for mark in passage.marks { bySource[mark.source] = passage } }
+        for passage in passages {
+            let filtered = stickyNotesOnly ? AnnotationPassage(id: passage.id, page: passage.page,
+                text: passage.text, start: passage.start, marks: passage.marks.filter { notes.contains($0.source) })
+                : passage
+            for mark in filtered.marks { bySource[mark.source] = filtered }
+        }
         var emitted: [String: (page: Int, index: Int)] = [:]
         var rows: [Int: [Row]] = [:]
         var counts: [Int: Int] = [:]
@@ -295,11 +313,15 @@ package struct AnnotationSidebarPage: Identifiable {
             var parent: (page: Int, index: Int)?
             for row in section.rows {
                 if row.depth == 0 {
+                    if stickyNotesOnly && !notes.contains(.document(row.id)) {
+                        parent = nil
+                        continue
+                    }
                     parent = append(source: .document(row.id), page: section.page, fallback: .document(row))
                 } else if let parent { attach([row], to: parent) }
             }
         }
-        for annotation in own {
+        for annotation in own where !stickyNotesOnly || notes.contains(.own(annotation.id)) {
             let position = append(source: .own(annotation.id), page: annotation.page, fallback: .own(annotation))
             if let identity = annotation.fileIdentity { attach(panel.adoptedReplies[identity] ?? [], to: position) }
         }

@@ -57,22 +57,22 @@ enum NoteGlyph {
     enum State: Hashable { case normal, hovered, active }
 
     /// The supplied 24-point folded-paper artwork, rasterized at the canvas scale.
-    /// Inline comments share the silhouette and use three central dots instead of ruled lines.
+    /// Inline comments use the same artwork with the attached highlight tint.
     @MainActor static func noteIcon(color: AnnotationColor, boxPt: CGSize, scale: CGFloat,
                                     generation: UInt64, state: State = .normal,
                                     paper: PaperAppearance = .original) -> PageImage? {
-        commentBadge(boxPt: boxPt, scale: scale, generation: generation, inline: false, state: state, paper: paper)
+        commentBadge(boxPt: boxPt, scale: scale, generation: generation, state: state, paper: paper)
     }
 
     @MainActor static func inlineComment(color: AnnotationColor, boxPt: CGSize, scale: CGFloat,
                                         generation: UInt64, state: State = .normal,
                                         paper: PaperAppearance = .original) -> PageImage? {
-        commentBadge(boxPt: boxPt, scale: scale, generation: generation, inline: true, state: state,
+        commentBadge(boxPt: boxPt, scale: scale, generation: generation, state: state,
                      paper: paper, highlight: color)
     }
 
     @MainActor private static func commentBadge(boxPt: CGSize, scale: CGFloat, generation: UInt64,
-                                               inline: Bool, state: State, paper: PaperAppearance,
+                                               state: State, paper: PaperAppearance,
                                                highlight: AnnotationColor? = nil) -> PageImage? {
         guard let (width, height) = pixelSize(boxPt, scale: scale),
               let context = context(width: width, height: height) else { return nil }
@@ -118,16 +118,10 @@ enum NoteGlyph {
         context.addPath(fold)
         context.strokePath()
         context.setFillColor(colors.ink.cgColor)
-        if inline {
-            for x: CGFloat in [7.5, 11, 14.5] {
-                context.fillEllipse(in: CGRect(x: x, y: 9, width: 1.75, height: 1.75))
-            }
-        } else {
-            for line in [CGRect(x: 6.825, y: 7.575, width: 10.1, height: 1.35),
-                         CGRect(x: 6.825, y: 11.075, width: 7.35, height: 1.35)] {
-                context.addPath(CGPath(roundedRect: line, cornerWidth: 0.675, cornerHeight: 0.675, transform: nil))
-                context.fillPath()
-            }
+        for line in [CGRect(x: 6.825, y: 7.575, width: 10.1, height: 1.35),
+                     CGRect(x: 6.825, y: 11.075, width: 7.35, height: 1.35)] {
+            context.addPath(CGPath(roundedRect: line, cornerWidth: 0.675, cornerHeight: 0.675, transform: nil))
+            context.fillPath()
         }
         return finish(context, width: width, height: height, pointSize: boxPt, generation: generation)
     }
@@ -150,8 +144,10 @@ enum NoteGlyph {
               let context = context(width: width, height: height)
         else { return nil }
 
-        // Only the size comes from the file; the face is the system's (see the type's comment).
-        let size = max(fontSizePt, 1) * scale
+        // Large boxes hit the bitmap cap at high zoom. Keep the font and insets at
+        // the same scale as the texture so the text still fits the measured box.
+        let rasterScale = min(scale, CGFloat(maximumGlyphPixels) / max(boxPt.width, boxPt.height))
+        let size = max(fontSizePt, 1) * rasterScale
         let font = useAppearanceFont ? AnnotationTextFont.font(size: size) : NSFont.systemFont(ofSize: size)
         var quadding: CTTextAlignment = switch alignment {
         case "center": .center
@@ -185,13 +181,16 @@ enum NoteGlyph {
 
         // A hair of padding, so a descender or an accent is not clipped by the box: a real
         // free-text appearance stream has the same problem and solves it the same way.
-        let padding = useAppearanceFont ? AnnotationTextFont.padding(size: fontSizePt) * scale
+        let padding = useAppearanceFont ? AnnotationTextFont.padding(size: fontSizePt) * rasterScale
             : min(size * 0.12, CGFloat(min(width, height)) * 0.1)
+        // Core Text rounds line metrics in pixels. Let the last line use the
+        // bottom inset for rounding so it never drops out of a fitted text box.
+        let bottomInset = useAppearanceFont ? 0 : padding
         let frame = CGRect(
             x: padding,
-            y: padding,
+            y: bottomInset,
             width: max(CGFloat(width) - 2 * padding, 1),
-            height: max(CGFloat(height) - 2 * padding, 1)
+            height: max(CGFloat(height) - padding - bottomInset, 1)
         )
         let framesetter = CTFramesetterCreateWithAttributedString(attributed)
         let textFrame = CTFramesetterCreateFrame(

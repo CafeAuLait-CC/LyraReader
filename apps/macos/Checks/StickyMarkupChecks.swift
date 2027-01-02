@@ -129,6 +129,13 @@ extension ReaderChecks {
         require(state.annotations.count == 1 && state.annotations.last?.kind == .highlight,
                 "redo restores it as the same highlight")
 
+        let hit = dragPoints(range1).start
+        state.beginSelection(at: hit)
+        state.endPointerInteraction(at: hit, wasClick: true)
+        require(state.selectedAnnotationID == highlighted.id && state.annotationTool == .select,
+                "a click on the highlight just drawn selects it for recolouring")
+        state.clearAnnotationSelection()
+
         // ── 2. The same selection path creates an underline and a strikeout ──────────
         state.annotationColor = colorB
         state.toggleTextMarkupTool(.underline)
@@ -146,6 +153,22 @@ extension ReaderChecks {
         require(state.annotations.count == 3, "a selection made with Strikethrough active is marked")
         require(state.annotations.last?.kind == .strikeout, "the third mark is a strikeout")
         require(state.annotations.last?.color == colorC, "the strikeout takes the active colour")
+
+        for (range, expected) in [(range3, colorC), (range2, colorB)] {
+            let point = dragPoints(range).start
+            state.beginSelection(at: point)
+            state.endPointerInteraction(at: point, wasClick: true)
+            require(state.annotationTool == .select && state.selectedAnnotationID != nil
+                        && state.toolbarAnnotationColor == expected,
+                    "clicking a line mark selects its actual colour")
+            state.chooseAnnotationColor(colorA)
+            require(state.toolbarAnnotationColor == colorA && state.annotationColor == colorC,
+                    "a line mark changes colour independently of the next tool")
+            state.undo()
+            require(state.toolbarAnnotationColor == expected, "undo restores the selected line colour")
+            state.clearAnnotationSelection()
+        }
+        state.toggleTextMarkupTool(.strikeout)
 
         // ── 3. Toggling the active tool off stops the automatic marking ───────────────
         state.toggleTextMarkupTool(.strikeout)

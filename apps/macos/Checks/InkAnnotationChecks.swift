@@ -317,17 +317,47 @@ extension ReaderChecks {
         let blue = AnnotationColor(red: 20, green: 80, blue: 220, alpha: 255)
         let inkBox = CGRect(x: 80, y: 500, width: 140, height: 70)
         let squareBox = CGRect(x: 300, y: 500, width: 150, height: 60)
+        writer.toggleAnnotationTools()
+        writer.toggleAnnotationTool(.pen)
+        writer.chooseAnnotationStrokeWidth(1.5)
         require(writer.addInkAnnotation(
                     page: 0,
                     points: [CGPoint(x: 90, y: 550), CGPoint(x: 130, y: 510),
                              CGPoint(x: 180, y: 555), CGPoint(x: 215, y: 515)],
-                    color: inkColor, strokeWidth: 3),
-                "a written ink stroke is created")
+                    color: inkColor) && writer.annotations.last?.strokeWidth == 1.5,
+                "new ink uses the fractional toolbar width")
+        let inkID = writer.annotations.last?.id
+        writer.toggleAnnotationTool(.rectangle)
         require(writer.addShapeAnnotation(kind: .square, page: 0,
                                           start: CGPoint(x: squareBox.minX, y: squareBox.minY),
                                           end: CGPoint(x: squareBox.maxX, y: squareBox.maxY),
-                                          color: blue, strokeWidth: 2),
-                "a written square is created")
+                                          color: blue) && writer.annotations.last?.strokeWidth == 1.5,
+                "a new shape shares the current pen width")
+        writer.chooseAnnotationStrokeWidth(6)
+        require(writer.annotations.last?.strokeWidth == 1.5, "arming a new width leaves the completed shape alone")
+        writer.selectTool()
+        let squarePoint = contentPoint(writer, page: 0, point: CGPoint(x: squareBox.midX, y: squareBox.minY))
+        writer.beginSelection(at: squarePoint)
+        writer.endPointerInteraction(at: squarePoint, wasClick: true)
+        let controls = ReaderToolbarProbe.annotationRowFrames(state: writer, width: 649)
+        require(controls["Line width"] != nil && controls["Font size"] == nil,
+                "clicking an existing shape exposes the line width")
+        writer.chooseAnnotationStrokeWidth(2)
+        require(writer.canvasAnnotationMarks.contains { $0.isSelected && $0.kind == .square && $0.strokeWidth == 2 },
+                "changing the selected width redraws the shape")
+        writer.undo()
+        require(writer.annotations.last?.strokeWidth == 1.5, "undo restores the shape's old width")
+        writer.redo()
+        writer.selectAnnotation(inkID)
+        writer.chooseAnnotationStrokeWidth(3)
+        require(writer.canvasAnnotationMarks.contains { $0.isSelected && $0.kind == .ink && $0.strokeWidth == 3 },
+                "changing selected ink updates its overlay")
+        writer.toggleAnnotationTool(.pen)
+        require(writer.addInkAnnotation(page: 0, points: [CGPoint(x: 80, y: 90), CGPoint(x: 90, y: 100)])
+                    && writer.annotations.last?.strokeWidth == 6,
+                "editing existing strokes preserves the next drawing width")
+        writer.undo()
+        writer.selectTool()
         let originalBytes = try Data(contentsOf: annotatedCopy)
         let copyURL = scratch.appendingPathComponent("annotated-ink-copy.pdf")
         let wrote = await writer.saveAnnotatedCopy(to: copyURL)
@@ -413,6 +443,20 @@ extension ReaderChecks {
         require(redPixels > 40, "PDFKit draws the ink stroke (\(redPixels) red px)")
         require(bluePixels > 40, "PDFKit draws the square (\(bluePixels) blue px)")
         require(emptyPixels == 0, "nothing is drawn away from the marks (\(emptyPixels) px)")
+        for mark in reader.documentAnnotations where mark.kind == "ink" || mark.kind == "square" {
+            require(reader.selectDocumentAnnotation(mark.id), "the reopened \(mark.kind) is editable")
+            reader.chooseAnnotationStrokeWidth(0.5)
+            require(reader.annotations.contains { $0.fileIdentity == mark.id && $0.strokeWidth == 0.5 },
+                    "the toolbar changes the reopened \(mark.kind) width")
+        }
+        let revisedURL = scratch.appendingPathComponent("revised-widths.pdf")
+        let savedWidths = await reader.saveAnnotatedCopy(to: revisedURL)
+        require(savedWidths, "the edited file annotations save into another copy")
+        let revised = try RustEngine()
+        _ = try revised.openDocument(at: revisedURL)
+        let strokesAfterEdit = try await revised.annotations().filter { $0.kind == "ink" || $0.kind == "square" }
+        require(strokesAfterEdit.count == 2 && strokesAfterEdit.allSatisfy { $0.borderWidthPt == 0.5 },
+                "both edited widths survive a second PDF round trip without duplicate marks")
         FileHandle.standardError.write(Data(
             "lyra-reader-ink: PDFKit pixels ink=\(redPixels) square=\(bluePixels) empty=\(emptyPixels)\n".utf8))
 

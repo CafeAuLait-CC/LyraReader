@@ -968,6 +968,25 @@ mod tests {
     }
 
     #[test]
+    fn opposite_column_small_type_does_not_interrupt_a_proven_gutter() {
+        let mut chars = manuscript_numbers(7.0, false);
+        chars.extend(word(
+            "small subscripts".repeat(5).as_str(),
+            310.0,
+            92.0,
+            5.0,
+        ));
+        let layout = SelectionLayout::build(&chars);
+        assert_eq!(layout.excluded_indices().len(), 60);
+        assert!(
+            layout
+                .selection_rects(0, chars.len() as u32 - 1)
+                .iter()
+                .all(|r| r.min_x() >= 60.0 && r.max_x() < 550.0)
+        );
+    }
+
+    #[test]
     fn lists_table_values_and_isolated_margin_numbers_remain_selectable() {
         assert!(
             SelectionLayout::build(&manuscript_numbers(10.0, false))

@@ -3039,17 +3039,12 @@ impl LyraReaderDocument {
         let mut hits = Vec::new();
         let page_count = self.backend.page_count();
         for page in 0..page_count {
+            if hits.len() >= limit as usize {
+                break;
+            }
             let raw = self.backend.raw_text_page(PageIndex(page))?;
-            let haystack = text_of(&raw);
-            for hit in lyra_reader_text::find_all(&haystack, &pattern) {
-                if hits.len() >= limit as usize {
-                    return Ok(hits);
-                }
-                let snippet: String = haystack
-                    .chars()
-                    .skip(hit.start.saturating_sub(24))
-                    .take((hit.end - hit.start) + 48)
-                    .collect();
+            let remaining = limit as usize - hits.len();
+            for (hit, snippet) in lyra_reader_text::search_page(&raw, &pattern, remaining) {
                 hits.push(SearchHit {
                     page,
                     start: hit.start as u32,

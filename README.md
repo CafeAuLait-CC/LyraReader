@@ -70,6 +70,10 @@ development notes. In-place body-text editing and full content editing have sepa
   previous version per PDF path in the application cache. On macOS, choose **Reading → Reveal
   Latest Backup in Finder** after saving to locate it. On Qt, choose **More commands → Reveal
   Latest Backup in File Manager**. Clearing the cache removes it.
+  On macOS, right-click selected text to highlight it and add a note, or right-click an existing
+  highlight to attach a note in its colour. Click the highlight and choose a toolbar swatch to
+  recolour both. Elsewhere on the page, **Add Sticky Note** places a standalone note. The
+  **Sticky Notes** filter in the Annotations sidebar shows both kinds.
 - **Reduce file size on macOS** — choose File → Reduce File Size… to preview a smaller copy.
   Lossless preserves image samples and merges identical images. High, Medium and Low target
   300, 150 and 72 ppi for eligible RGB images. Save As writes the previewed copy.

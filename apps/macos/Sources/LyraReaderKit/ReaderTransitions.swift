@@ -1,6 +1,60 @@
 import AppKit
 import SwiftUI
 
+/// One reversible clock drives the whole strip. The compact dot and first
+/// preset share a centre. The remaining presets slide 6 pt in 84 ms each.
+struct PaletteReveal: AnimatableModifier {
+    enum Part: Equatable {
+        case compact
+        case swatch(Int, count: Int)
+        case pointMenu
+    }
+
+    let part: Part
+    nonisolated var animatableData: CGFloat
+
+    init(_ part: Part, expanded: Bool) {
+        self.part = part
+        animatableData = expanded ? 1 : 0
+    }
+
+    var visibility: CGFloat {
+        let value: CGFloat
+        switch part {
+        case .compact:
+            value = 1 - animatableData / 0.2
+        case .swatch(0, _):
+            value = animatableData / 0.2
+        case .swatch(let index, let count):
+            let start = 0.1 + 0.55 * CGFloat(index - 1) / CGFloat(max(1, count - 2))
+            value = (animatableData - start) / 0.35
+        case .pointMenu:
+            value = (animatableData - 0.75) / 0.25
+        }
+        return min(1, max(0, value))
+    }
+
+    var offset: CGFloat {
+        if case .swatch(let index, _) = part, index > 0 { return -6 * (1 - visibility) }
+        return 0
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .transaction { $0.animation = nil }
+            .offset(x: offset)
+            .opacity(visibility)
+            .allowsHitTesting(visibility > 0.5)
+    }
+}
+
+extension View {
+    func paletteReveal(_ part: PaletteReveal.Part) -> some View {
+        transition(.modifier(active: PaletteReveal(part, expanded: part == .compact),
+                             identity: PaletteReveal(part, expanded: part != .compact)))
+    }
+}
+
 /// Native frame probes let regression checks measure the chrome SwiftUI actually lays out.
 package final class ReaderChromeMarkerView: NSView {
     package enum Kind {
@@ -136,6 +190,10 @@ public enum ReaderMotion {
 
     public static var sidebarAnimation: Animation? {
         reduceMotionEnabled ? nil : .easeOut(duration: sidebarDuration)
+    }
+
+    static var paletteAnimation: Animation? {
+        reduceMotionEnabled ? nil : .linear(duration: 0.24)
     }
 
     public static var secondaryRowAnimation: Animation? {
