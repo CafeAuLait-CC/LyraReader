@@ -283,7 +283,10 @@
 "Standard" = "Standard";
 "Start fresh" = "Start fresh";
 "Start prereading" = "Start prereading";
-"Sticky Notes" = "Sticky Notes";
+"Remove Highlight" = "Remove Highlight";
+"Remove this highlight and its note?" = "Remove this highlight and its note?";
+"The attached note and any replies will also be removed." = "The attached note and any replies will also be removed.";
+"Sticky Notes Only" = "Sticky Notes Only";
 "Stop" = "Stop";
 "Stop Reading" = "Stop Reading";
 "Summaries" = "Summaries";

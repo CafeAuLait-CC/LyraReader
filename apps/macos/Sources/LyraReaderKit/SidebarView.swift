@@ -80,12 +80,12 @@ public struct SidebarView: View {
                         }
                     }.padding(.horizontal, 12).padding(.bottom, 7)
                     if state.sidebarTab == .annotations {
-                        Picker(selection: $state.stickyNotesOnly) {
-                            Text("All", bundle: readerResources).tag(false)
-                            Text("Sticky Notes", bundle: readerResources).tag(true)
-                        } label: { Text(state.sidebarTab.title) }
-                        .labelsHidden().pickerStyle(.segmented)
-                        .padding(.horizontal, 8).padding(.bottom, 8)
+                        Toggle(isOn: $state.stickyNotesOnly) {
+                            Text("Sticky Notes Only", bundle: readerResources).font(.callout)
+                        }
+                        .toggleStyle(LyraReadingCheckboxStyle())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12).padding(.bottom, 8)
                     }
                     Divider()
 

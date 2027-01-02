@@ -91,6 +91,7 @@ public enum CanvasContextMenuAction: Equatable, Sendable {
     case lookUpSelection
     case findSelection
     case highlightSelection
+    case removeHighlight
     case underlineSelection
     case strikeoutSelection
     case addNoteToSelection
@@ -138,46 +139,45 @@ public enum CanvasContextMenu {
 
         var sections: [[CanvasContextMenuItem]] = []
         let page = state.pageIndex(at: point)
-        var objects: [CanvasContextMenuItem] = []
-        if page != nil, state.movableAnnotation(at: point) != nil {
-            objects.append(item("Copy Object", .copyAnnotation))
-        }
-        if page != nil, state.canPasteAnnotation, AnnotationClipboard.read(from: .general) != nil {
-            objects.append(item("Paste Object", .pasteAnnotation))
-        }
-        if !objects.isEmpty { sections.append(objects) }
-        let selected = state.selectionLine(at: point) != nil
-        if selected {
+        let target = state.contextText(at: point)
+        let passage = state.selectionText(target.selection)
+        if let passage {
             var text = [item("Copy Selection", .copySelection)]
-            if let term = lookupTerm(state) {
+            if let term = lookupTerm(passage),
+               state.selectionLine(at: point, in: target.selection) != nil {
                 let title = term.count <= 30 ? "Look Up “\(term)”" : "Look Up"
                 text.append(item(title, .lookUpSelection))
             }
             text.append(item("Find Selection in Document", .findSelection))
-            text.append(item(state.translationSelectionTitle, .translateSelection))
+            text.append(item(state.translationSelectionTitle(for: target.selection), .translateSelection))
             sections.append(text)
-            if state.canEditAnnotations {
-                sections.append([
-                    item("Highlight Selection", .highlightSelection),
-                    item("Underline Selection", .underlineSelection),
-                    item("Strikethrough Selection", .strikeoutSelection),
-                    item("Add Note to Selection…", .addNoteToSelection),
-                ])
+        }
+        if state.canEditAnnotations && (passage != nil || target.highlight != nil) {
+            var markup = [target.highlight != nil
+                ? item(String(localized: "Remove Highlight", bundle: readerResources), .removeHighlight)
+                : item("Highlight Selection", .highlightSelection)]
+            if passage != nil {
+                markup.append(item("Underline Selection", .underlineSelection))
+                markup.append(item("Strikethrough Selection", .strikeoutSelection))
             }
+            markup.append(item("Add Note to Selection…", .addNoteToSelection))
+            sections.append(markup)
         }
         if let link = state.link(at: point) {
             var links = [item("Open Link", .openLink)]
             if let uri = link.uri, !uri.isEmpty { links.append(item("Copy Link", .copyLink)) }
             sections.append(links)
         }
-        if selected { return sections }
-
+        if !sections.isEmpty { return sections }
+        if page != nil, state.movableAnnotation(at: point) != nil {
+            return [[item("Copy Object", .copyAnnotation)]]
+        }
+        if page != nil, state.canPasteAnnotation, AnnotationClipboard.read(from: .general) != nil {
+            sections.append([item("Paste Object", .pasteAnnotation)])
+        }
         if state.canPlaceFillSignAnnotation && !state.contentEditEnabled {
-            let note = state.highlightSource(at: point) != nil
-                ? item("Add Note to Selection…", .addNoteToSelection)
-                : item(page == nil ? "Sticky Note Tool" : "Add Sticky Note", .stickyNote)
             sections.append([
-                note,
+                item(page == nil ? "Sticky Note Tool" : "Add Sticky Note", .stickyNote),
                 item(page == nil ? "Text Box Tool" : "Add Text Box", .textBox),
                 item("Pen Tool", .pen),
             ])
@@ -214,15 +214,16 @@ public enum CanvasContextMenu {
     }
 
     @MainActor
-    private static func lookupTerm(_ state: AppState) -> String? {
-        guard let text = state.selectedPassageText else { return nil }
+    private static func lookupTerm(_ text: String) -> String? {
         let term = text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         return term.isEmpty ? nil : term
     }
 
     @MainActor
     static func lookUpSelection(state: AppState, at point: CGPoint, in view: NSView) -> Bool {
-        guard let line = state.selectionLine(at: point), let term = lookupTerm(state) else { return false }
+        guard let selection = state.contextText(at: point).selection,
+              let line = state.selectionLine(at: point, in: selection),
+              let text = state.selectionText(selection), let term = lookupTerm(text) else { return false }
         // AppKit positions the dictionary overlay at the text baseline, measured from the
         // bottom of the unflipped canvas. PDF selections provide line boxes, not baselines.
         let font = NSFont.systemFont(ofSize: max(1, line.height * 0.85))
@@ -252,22 +253,32 @@ public enum CanvasContextMenu {
             guard let canvas = state.attachedCanvas else { return false }
             return lookUpSelection(state: state, at: point, in: canvas)
         case .findSelection:
-            guard let text = state.selectedPassageText?.trimmingCharacters(in: .whitespacesAndNewlines),
+            guard let text = state.selectionText(state.contextText(at: point).selection)?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !text.isEmpty else { return false }
             state.exitFocusReadingMode()
             state.searchQuery = text
             state.runSearch()
             return true
         case .copySelection:
-            guard state.selection != nil else { return false }
-            state.copySelection()
-            return true
+            return state.copySelection(state.contextText(at: point).selection)
         case .highlightSelection:
-            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .highlight, color: state.annotationColor)
-        case .underlineSelection:
-            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .underline)
-        case .strikeoutSelection:
-            return state.canEditAnnotations && state.addAnnotationFromSelection(kind: .strikeout)
+            guard state.canEditAnnotations, state.selectionLine(at: point) != nil,
+                  state.highlightSource(at: point) == nil else { return false }
+            return state.addAnnotationFromSelection(kind: .highlight, color: state.annotationColor)
+        case .removeHighlight:
+            return state.removeHighlight(at: point) {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = String(localized: "Remove this highlight and its note?", bundle: readerResources)
+                alert.informativeText = String(localized: "The attached note and any replies will also be removed.", bundle: readerResources)
+                alert.addButton(withTitle: String(localized: "Cancel", bundle: readerResources))
+                alert.addButton(withTitle: String(localized: "Remove Highlight", bundle: readerResources)).hasDestructiveAction = true
+                return alert.runModal() == .alertSecondButtonReturn
+            }
+        case .underlineSelection, .strikeoutSelection:
+            guard state.canEditAnnotations else { return false }
+            return state.addAnnotation(over: state.contextText(at: point).selection,
+                                       kind: action == .underlineSelection ? .underline : .strikeout)
         case .addNoteToSelection:
             guard state.beginInlineNote(at: point) else { return false }
             if let note {
@@ -276,8 +287,8 @@ public enum CanvasContextMenu {
             }
             return true
         case .translateSelection:
-            guard state.selection != nil else { return false }
-            return state.performTranslationAction()
+            guard let selection = state.contextText(at: point).selection else { return false }
+            return state.performTranslationAction(for: selection)
         case .openLink:
             guard state.link(at: point) != nil else { return false }
             return state.followLink(at: point)
@@ -368,6 +379,7 @@ public enum CanvasContextMenu {
                 case .lookUpSelection: icon = "book"
                 case .findSelection, .find: icon = "magnifyingglass"
                 case .highlightSelection: icon = "highlighter"
+                case .removeHighlight: icon = "eraser"
                 case .underlineSelection: icon = "underline"
                 case .strikeoutSelection: icon = "strikethrough"
                 case .addNoteToSelection: icon = "text.bubble"

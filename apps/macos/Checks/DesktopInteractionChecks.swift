@@ -383,6 +383,9 @@ extension ReaderChecks {
                 "the menu's highlight command runs")
         require(state.annotations.count == highlightsBefore + 1,
                 "highlighting from the menu adds one annotation")
+        let afterHighlight = CanvasContextMenu.items(state: state, at: point).map(\.action)
+        require(afterHighlight.contains(.removeHighlight) && !afterHighlight.contains(.highlightSelection),
+                "the selection still covering a new highlight offers removal instead of a duplicate")
         let copiedBefore = NSPasteboard.general.string(forType: .string)
         defer {
             NSPasteboard.general.clearContents()
@@ -414,8 +417,36 @@ extension ReaderChecks {
         state.clearSelection()
         let highlightedID = state.annotations.last?.id
         let actions = CanvasContextMenu.items(state: state, at: point).map(\.action)
-        require(actions.contains(.addNoteToSelection) && !actions.contains(.stickyNote),
-                "a right-click on highlighted text offers only the inline note action")
+        require(actions == [.copySelection, .lookUpSelection, .findSelection, .translateSelection,
+                            .removeHighlight, .underlineSelection, .strikeoutSelection, .addNoteToSelection],
+                "highlight menus replace Highlight with Remove Highlight and omit page commands")
+        require(state.selection == nil && CanvasContextMenu.perform(.copySelection, state: state, at: point)
+                && NSPasteboard.general.string(forType: .string) == query && state.selection == nil,
+                "Copy reads the clicked highlight without selecting it")
+        guard let other = text.chars.indices.last(where: { text.chars[$0].widthPt > 1 && text.chars[$0].heightPt > 1 }),
+              let firstBox = text.selectionRects(in: index...index).first,
+              let lastBox = text.selectionRects(in: other...other).last,
+              let marked = AppState.markedSelection(in: text, boxes: [lastBox, firstBox])
+        else { fail("the fixture has two disjoint markup quads") }
+        require(marked.fragments.first?.textRuns.count == 2
+                && state.selectionText(marked)?.contains("quick") == false,
+                "a PDF highlight skips the unmarked text between its quads")
+        state.selectTranslationRange(page: 0, range: other...other)
+        let elsewhere = state.selection
+        require(CanvasContextMenu.perform(.copySelection, state: state, at: point)
+                && NSPasteboard.general.string(forType: .string) == query && state.selection == elsewhere,
+                "an unrelated selection neither supplies nor loses its text on highlight copy")
+        require(CanvasContextMenu.perform(.underlineSelection, state: state, at: point)
+                && state.annotations.last?.start == selection?.range.lowerBound
+                && state.annotations.last?.end == selection?.range.upperBound && state.selection == elsewhere,
+                "underline acts on the clicked highlight and leaves a distant selection alone")
+        state.undo()
+        state.clearSelection()
+        require(CanvasContextMenu.perform(.removeHighlight, state: state, at: point)
+                && state.annotations.count == highlightsBefore && state.highlightSource(at: point) == nil,
+                "Remove Highlight leaves other marks over the same text intact")
+        state.undo()
+        require(state.annotations.last?.id == highlightedID, "undo restores the original highlight")
         state.annotationColor = AppState.annotationPalette[3].color
         require(CanvasContextMenu.perform(.addNoteToSelection, state: state, at: point, note: "menu note")
                 && state.annotations.count == highlightsBefore + 1
@@ -423,6 +454,12 @@ extension ReaderChecks {
                 && state.annotations.last?.color == AppState.annotationPalette[0].color
                 && state.annotations.last?.note == "menu note",
                 "the note reuses the existing highlight and its original colour")
+        require(!state.removeHighlight(at: point, confirmNoteRemoval: { false })
+                && state.annotations.last?.note == "menu note", "cancelling protects the attached comment")
+        require(state.removeHighlight(at: point, confirmNoteRemoval: { true }), "confirmed removal succeeds")
+        state.undo()
+        require(state.annotations.last?.id == highlightedID && state.annotations.last?.note == "menu note",
+                "undo restores the highlight and its attached comment together")
         require(CanvasContextMenu.perform(.stickyNote, state: state, at: blank)
                 && state.editingAnnotation?.color == .defaultNote, "a blank-area note uses the default note colour")
         state.cancelTextEditing()
@@ -472,8 +509,8 @@ extension ReaderChecks {
         require(overLink.contains { $0.action == .openLink && $0.isEnabled },
                 "the link item appears when the pointer is over a link")
 
-        require(overLink.contains { $0.action == .copyLink },
-                "external links offer Copy Link")
+        require(overLink.map(\.action) == [.openLink, .copyLink],
+                "external links offer only link actions")
 
         // Find a point on the same page outside every link box.
         var freePoint: CGPoint?

@@ -213,6 +213,7 @@ extension ReaderChecks {
                     "\(tool) expands with its own default colour ring")
             let size = frames["Font size"]
             require(frames["Line width"] == nil && (tool == .textBox) == (size != nil)
+                        && (size.map { $0.width >= 68 } ?? true)
                         && (size?.minX ?? picker.maxX) >= picker.maxX
                         && (size?.maxX ?? picker.maxX) <= minimumRowWidth - AnnotationToolbarLayout.horizontalPadding
                         && frame("Highlight", frames, tool.rawValue).minX >= AnnotationToolbarLayout.horizontalPadding,

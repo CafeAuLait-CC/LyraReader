@@ -5506,18 +5506,66 @@
         }
       }
     },
-    "Sticky Notes": {
+    "Remove Highlight": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sticky Notes"
+            "value": "Remove Highlight"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "便签"
+            "value": "取消高亮"
+          }
+        }
+      }
+    },
+    "Remove this highlight and its note?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this highlight and its note?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消此处高亮并删除关联便签？"
+          }
+        }
+      }
+    },
+    "The attached note and any replies will also be removed.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The attached note and any replies will also be removed."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关联的便签和所有回复也会被删除。"
+          }
+        }
+      }
+    },
+    "Sticky Notes Only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sticky Notes Only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅显示便签"
           }
         }
       }

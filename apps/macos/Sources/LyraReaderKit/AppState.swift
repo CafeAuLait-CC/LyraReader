@@ -1904,8 +1904,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// The action the context menu and toolbar offer for the current selection. Nil when there
     /// is no selection.
     public var translationSelectionAction: TranslationSelectionAction? {
-        guard let selection else { return nil }
-        return inPlaceTranslation.action(for: translationScopes(for: selection))
+        translationAction(for: selection)
+    }
+
+    private func translationAction(for selection: Selection?) -> TranslationSelectionAction? {
+        selection.map { inPlaceTranslation.action(for: translationScopes(for: $0)) }
     }
 
     /// The contiguous page/runs a translation or flip acts on.
@@ -1922,7 +1925,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var translationSelectionTitle: String {
-        switch translationSelectionAction {
+        translationSelectionTitle(for: selection)
+    }
+
+    func translationSelectionTitle(for selection: Selection?) -> String {
+        switch translationAction(for: selection) {
         case .showOriginal: return "Show original"
         case .showTranslation, .translate: return "Translate"
         case .cancel: return "Cancel Translation"
@@ -1943,6 +1950,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// that never does.
     @discardableResult
     public func performTranslationAction() -> Bool {
+        performTranslationAction(for: selection)
+    }
+
+    @discardableResult
+    func performTranslationAction(for selection: Selection?) -> Bool {
         guard let selection else {
             translationNotice = "Select text on the page first; there is nothing to translate."
             return false
@@ -6059,6 +6071,11 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         color: AnnotationColor = AppState.annotationPalette[0].color,
         note: String = ""
     ) -> Bool {
+        addAnnotation(over: selection, kind: kind, color: color, note: note)
+    }
+
+    func addAnnotation(over selection: Selection?, kind: Annotation.Kind,
+                       color: AnnotationColor = AppState.annotationPalette[0].color, note: String = "") -> Bool {
         guard let selection, let url = document?.url else { return false }
         guard !selectionCoveragePending else {
             statusMessage = "The selection is still loading; try again in a moment"
@@ -6339,9 +6356,75 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return nil
     }
 
-    func beginInlineNote(at point: CGPoint) -> Bool {
-        if selectionLine(at: point) != nil { return beginNoteFromSelection() }
+    /// Resolve the menu's text without selecting anything or adopting an imported mark.
+    /// A drag over the target supplies the text. A selection elsewhere must never be used.
+    func contextText(at point: CGPoint) -> (selection: Selection?, highlight: AnnotationSource?) {
+        let highlight = highlightSource(at: point)
+        if selectionLine(at: point) != nil { return (selection, highlight) }
+        guard let highlight else { return (nil, nil) }
+        let page: Int
+        let boxes: [CGRect]
+        switch highlight {
+        case .own(let id):
+            guard let mark = annotations.first(where: { $0.id == id }) else { return (nil, nil) }
+            if mark.fileQuads == nil {
+                return (Selection(page: mark.page, range: mark.start...max(mark.start, mark.end)), highlight)
+            }
+            page = mark.page
+            boxes = textQuads(for: mark)
+        case .document(let id):
+            guard let mark = documentAnnotations.first(where: { $0.id == id }) else { return (nil, nil) }
+            page = mark.page
+            boxes = mark.boxes.map { CGRect(x: $0.xPt, y: $0.yPt, width: $0.widthPt, height: $0.heightPt) }
+        }
+        guard let text = textPages[page] else { return (nil, highlight) }
+        return (Self.markedSelection(in: text, boxes: boxes), highlight)
+    }
+
+    /// Imported quads may skip unmarked text, including another column.
+    static func markedSelection(in text: TextPage, boxes: [CGRect]) -> Selection? {
+        let ranges = boxes.compactMap { text.characterRange(in: $0) }.sorted { $0.lowerBound < $1.lowerBound }
+        guard let first = ranges.first else { return nil }
+        var last = first.upperBound
+        var gaps: [ClosedRange<Int>] = []
+        for range in ranges.dropFirst() {
+            if range.lowerBound > last + 1 { gaps.append((last + 1)...(range.lowerBound - 1)) }
+            last = max(last, range.upperBound)
+        }
+        let fragment = Selection.Fragment(page: text.page, range: first.lowerBound...last, excluded: gaps)
+        return Selection(anchor: .init(page: text.page, index: first.lowerBound),
+                         end: .init(page: text.page, index: last), fragments: [fragment])
+    }
+
+    func removeHighlight(at point: CGPoint, confirmNoteRemoval: () -> Bool) -> Bool {
         guard let source = highlightSource(at: point), commitTextEditing() else { return false }
+        let identity: String?
+        let hasNote: Bool
+        switch source {
+        case .own(let id):
+            guard let mark = annotations.first(where: { $0.id == id }) else { return false }
+            identity = mark.fileIdentity
+            hasNote = !mark.note.isEmpty
+        case .document(let id):
+            identity = id
+            hasNote = documentAnnotations.first { $0.id == id }?.hasInlineNote == true
+        }
+        let hasReplies = identity.map { id in documentAnnotations.contains { $0.parentID == id && $0.isReply } } ?? false
+        if (hasNote || hasReplies) && !confirmNoteRemoval() { return false }
+        switch source {
+        case .own(let id):
+            removeAnnotation(id)
+            return !annotations.contains { $0.id == id }
+        case .document(let id):
+            return deleteDocumentAnnotation(id)
+        }
+    }
+
+    func beginInlineNote(at point: CGPoint) -> Bool {
+        guard let source = highlightSource(at: point) else {
+            return selectionLine(at: point) != nil && beginNoteFromSelection()
+        }
+        guard commitTextEditing() else { return false }
         switch source {
         case .own(let id): return editInlineNote(id)
         case .document(let identity):
@@ -18727,9 +18810,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
 
     /// The selected line under the pointer, in top-left canvas coordinates. Use the same
     /// line for menu hit testing and the macOS definition popup, even across a page tear.
-    func selectionLine(at point: CGPoint) -> CGRect? {
+    func selectionLine(at point: CGPoint, in target: Selection? = nil) -> CGRect? {
         guard !selectionCoveragePending, let hit = pagePoint(atContentPoint: point),
-              let fragment = selection?.fragment(on: hit.page) else { return nil }
+              let fragment = (target ?? selection)?.fragment(on: hit.page) else { return nil }
         let rects = selectionRects(page: hit.page, range: fragment.range, excluding: fragment.excluded)
         if let line = rects.first(where: { $0.contains(hit.point) }) {
             return viewRect(local: line, onPage: hit.page)
@@ -19272,12 +19355,17 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     /// A one-page selection keeps the original fast path (including its clamped range). A
     /// cross-page selection asks Rust for the same ordered fragments and separator it uses for
     /// Copy, so the panel cannot show one passage and send another.
-    private func selectionText() -> String? {
+    func selectionText(_ selection: Selection?) -> String? {
         guard let selection else { return nil }
         guard !selectionCoveragePending else { return nil }
         if selection.isSinglePage {
             guard let textPage = textPages[selection.page], !textPage.chars.isEmpty else {
                 return nil
+            }
+            if let fragment = selection.fragments.first, !fragment.excluded.isEmpty {
+                let runs = fragment.textRuns.map { textPage.string(in: $0) }
+                let string = selectionCopyText(text: runs.joined(separator: "\n"))
+                return string.isEmpty ? nil : string
             }
             let range = selection.range.clamped(to: 0...(textPage.chars.count - 1))
             guard !range.isEmpty else { return nil }
@@ -19301,17 +19389,23 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     /// The exact character-range text already used by Copy and AI source previews.
-    public var selectedPassageText: String? { selectionText() }
+    public var selectedPassageText: String? { selectionText(selection) }
 
     /// Copies the selected characters (⌘C from the canvas).
     public func copySelection(to pasteboard: NSPasteboard = .general) {
-        guard let string = selectionText() else {
+        copySelection(selection, to: pasteboard)
+    }
+
+    @discardableResult
+    func copySelection(_ selection: Selection?, to pasteboard: NSPasteboard = .general) -> Bool {
+        guard let string = selectionText(selection) else {
             statusMessage = "The selected text is not ready yet"
-            return
+            return false
         }
         pasteboard.clearContents()
-        pasteboard.setString(string, forType: .string)
+        guard pasteboard.setString(string, forType: .string) else { return false }
         statusMessage = "Copied \(string.count) characters"
+        return true
     }
 
     // MARK: - Running header/footer model

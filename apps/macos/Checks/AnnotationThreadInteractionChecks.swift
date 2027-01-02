@@ -77,8 +77,12 @@ extension ReaderChecks {
         let target = CGPoint(x: page.leftPt + quad.xPt + quad.widthPt / 2,
                              y: page.topPt + quad.yPt + quad.heightPt / 2)
         let actions = CanvasContextMenu.items(state: markup, at: target).map(\.action)
-        require(actions.contains(.addNoteToSelection) && !actions.contains(.stickyNote) && markup.annotations.isEmpty,
+        require(actions.contains(.addNoteToSelection) && actions.contains(.removeHighlight)
+                && !actions.contains(.stickyNote) && !actions.contains(.fitPage) && markup.annotations.isEmpty,
                 "the menu recognizes file highlights without adopting them on right-click")
+        require(!markup.removeHighlight(at: target, confirmNoteRemoval: { false })
+                && markup.documentAnnotations.contains { $0.id == highlight.id } && markup.annotations.isEmpty,
+                "cancelling removal of a file highlight protects the thread without adopting it")
         require(CanvasContextMenu.perform(.addNoteToSelection, state: markup, at: target)
                 && markup.editingAnnotation?.fileIdentity == highlight.id
                 && markup.editingAnnotation?.note == highlight.contents && markup.commitTextEditing(),

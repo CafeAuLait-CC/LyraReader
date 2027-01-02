@@ -307,19 +307,14 @@ struct AnnotationToolRow: View {
     @Environment(\.readerRowWidth) private var rowWidth
 
     private let menuWidth: CGFloat = 32
-    private enum PointMenu {
-        case fontSize, lineWidth
-
-        var width: CGFloat { self == .lineWidth ? 70 : 52 }
-    }
+    private let pointMenuWidth: CGFloat = 70
+    private enum PointMenu { case fontSize, lineWidth }
 
     var body: some View {
         let style = state.toolbarStyle
         let expanded = style.expanded
         let palette = swatches(for: style)
-        let sizeWidth = if style.strokeWidth != nil { PointMenu.lineWidth.width }
-                        else if style.fontSize != nil { PointMenu.fontSize.width }
-                        else { CGFloat.zero }
+        let sizeWidth = style.fontSize == nil && style.strokeWidth == nil ? 0 : pointMenuWidth
         // With the sidebar open at minimum window width the trailing controls share 246 pt.
         let paletteWidth = min(192, 246 - sizeWidth)
         let swatchWidth: CGFloat = min(30, floor(paletteWidth / CGFloat(palette.count)))
@@ -491,23 +486,21 @@ struct AnnotationToolRow: View {
             Double(points).formatted(.number.precision(.fractionLength(0...2))) + " pt"
         }
         return LyraReaderMenu(title: title, items: choices.map { value in
-            var item = LyraReaderMenuItem(label(value), icon: menu == .fontSize ? "textformat.size" : "",
-                                          selected: value == size) { choose(value) }
+            var item = LyraReaderMenuItem(label(value), icon: "", selected: value == size) { choose(value) }
             if menu == .lineWidth { item.strokePreview = value }
             return item
         }) {
             HStack(spacing: 3) {
-                if menu == .lineWidth {
-                    Image(systemName: "lineweight").accessibilityHidden(true)
-                }
+                Image(systemName: menu == .lineWidth ? "lineweight" : "textformat.size")
+                    .accessibilityHidden(true)
                 Text(label(size)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
                 Image(systemName: "chevron.down").imageScale(.small)
             }
             .font(.system(size: 12))
-            .frame(width: menu.width - 6)
+            .frame(width: pointMenuWidth - 6)
         }
         .accessibilityValue(label(size))
-        .modifier(AnnotationToolbarItemFrame(id: id, width: menu.width))
+        .modifier(AnnotationToolbarItemFrame(id: id, width: pointMenuWidth))
     }
 
     private typealias Swatch = (name: String, color: AnnotationColor)
