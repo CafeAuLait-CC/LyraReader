@@ -1715,12 +1715,7 @@ fn cmd_corpus(args: &[String]) -> ExitCode {
             let page = PageIndex(index);
             if let Ok(text) = backend.raw_text_page(page) {
                 chars += text.chars.len();
-                let haystack: String = text
-                    .chars
-                    .iter()
-                    .filter_map(|character| char::from_u32(character.unicode))
-                    .collect();
-                hits += lyra_reader_text::find_all(&haystack, &search_term).len();
+                hits += lyra_reader_text::search_page(&text, &search_term, usize::MAX).len();
             }
             if let Ok(total) = backend.link_annotation_count(page) {
                 links += total;

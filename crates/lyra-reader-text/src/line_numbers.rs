@@ -198,7 +198,8 @@ fn usable(character: &CharBox) -> bool {
 }
 
 /// Indices of repeated margin counters in a page of view-space (Y down) glyphs,
-/// using the frozen selection contract: counters are smaller than the prose.
+/// using the selection policy. Counters are normally smaller than the prose; on a
+/// mixed-size row a counter between the body sizes can continue an established gutter.
 pub fn selection_exclusions(chars: &[CharBox]) -> Vec<u32> {
     line_number_indices(chars, GutterUse::Selection)
 }
