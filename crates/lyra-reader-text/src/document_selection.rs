@@ -263,6 +263,52 @@ impl std::fmt::Display for SelectionBuildError {
 
 impl std::error::Error for SelectionBuildError {}
 
+/// Build a single-page selection from annotation rectangles.
+///
+/// Each rectangle is resolved with the same line-aware box→range rule as pointer selections.
+/// Rectangles that overlap no glyph are ignored. The span between the first and last resolved
+/// character is one fragment; text between separate rectangles is recorded as excluded so a
+/// disjoint PDF highlight never selects the unmarked words (or another column) between its quads.
+pub fn selection_from_boxes(
+    text_page: &SelectionTextPage,
+    boxes: &[Rect],
+) -> Option<DocumentSelection> {
+    let mut ranges: Vec<(u32, u32)> = boxes
+        .iter()
+        .filter_map(|rect| text_page.character_range(*rect))
+        .map(|(first, last)| (first.0, last.0))
+        .collect();
+    if ranges.is_empty() {
+        return None;
+    }
+    ranges.sort_unstable();
+    let (first_start, first_end) = ranges[0];
+    let mut last = first_end;
+    let mut excluded = Vec::new();
+    for (start, end) in ranges.into_iter().skip(1) {
+        if let Some(expected) = last.checked_add(1)
+            && start > expected
+        {
+            excluded.push(ExcludedRange {
+                start: expected,
+                end: start - 1,
+            });
+        }
+        last = last.max(end);
+    }
+    let fragment = SelectionFragment {
+        page: text_page.page(),
+        start: first_start,
+        end: last,
+        excluded,
+    };
+    Some(DocumentSelection {
+        anchor: SelectionEndpoint::new(text_page.page(), first_start),
+        end: SelectionEndpoint::new(text_page.page(), last),
+        fragments: vec![fragment],
+    })
+}
+
 /// Build the ordered fragment list for an anchor/end pair.
 ///
 /// `extents` must contain one entry for every page between the two endpoints (in any order).
@@ -466,6 +512,53 @@ pub fn assemble_copy_text_from_refs(
         }
         let raw = page.string_in_range_excluding(fragment.start, fragment.end, &fragment.excluded);
         let text = crate::selection::normalize_copied_text(&raw);
+        if text.is_empty() {
+            continue;
+        }
+        if !output.is_empty() && !output.ends_with('\n') && !text.starts_with('\n') {
+            output.push('\n');
+        }
+        output.push_str(&text);
+    }
+    Ok(output)
+}
+
+/// Assemble clipboard text for a selection derived from annotation quads.
+///
+/// The runs inside a fragment are separate annotation regions, so they are joined with a
+/// newline; this keeps line breaks visible when a PDF highlight has one quad per line or column.
+/// Characters inside the excluded gaps are never copied. Fragments are joined by the same
+/// single-newline page rule as [`assemble_copy_text_from_refs`].
+pub fn assemble_marked_text_from_refs(
+    selection: &DocumentSelection,
+    pages: &[&SelectionTextPage],
+) -> Result<String, SelectionBuildError> {
+    let mut by_page: BTreeMap<PageIndex, &SelectionTextPage> = BTreeMap::new();
+    for page in pages {
+        by_page.insert(page.page(), page);
+    }
+    let mut output = String::new();
+    for fragment in &selection.fragments {
+        let page = by_page
+            .get(&fragment.page)
+            .ok_or(SelectionBuildError::MissingTextPage(fragment.page))?;
+        let char_count = u32::try_from(page.chars().len())
+            .map_err(|_| SelectionBuildError::PageTooLarge(fragment.page))?;
+        if fragment.start > fragment.end || fragment.end >= char_count {
+            return Err(SelectionBuildError::FragmentOutOfRange {
+                page: fragment.page,
+                start: fragment.start,
+                end: fragment.end,
+                char_count,
+            });
+        }
+        let text = fragment
+            .text_runs()
+            .into_iter()
+            .map(|(start, end)| page.string_in_range(start, end))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let text = crate::selection::normalize_copied_text(&text);
         if text.is_empty() {
             continue;
         }
@@ -1105,6 +1198,30 @@ mod tests {
             line.stops.first().unwrap().index,
             line.stops.last().unwrap().index,
         )
+    }
+
+    #[test]
+    fn annotation_boxes_record_gaps_and_marked_text_keeps_line_breaks() {
+        let page = plain_page(0, &["alpha one", "alpha two"]);
+        let (first, _) = line_range(&page, 0);
+        let (second, _) = line_range(&page, 1);
+        let mut boxes = page.layout().selection_rects(first, first + 4);
+        boxes.extend(page.layout().selection_rects(second, second + 4));
+        boxes.reverse();
+        let selection = selection_from_boxes(&page, &boxes).expect("two quads select text");
+        assert_eq!(selection.fragments.len(), 1);
+        let fragment = &selection.fragments[0];
+        assert_eq!((fragment.start, fragment.end), (first, second + 4));
+        assert_eq!(
+            fragment.excluded,
+            [ExcludedRange {
+                start: first + 5,
+                end: second - 1,
+            }]
+        );
+        let text = assemble_marked_text_from_refs(&selection, &[&page]).expect("marked text");
+        assert_eq!(text, "alpha\nalpha");
+        assert!(selection_from_boxes(&page, &[Rect::new(-100.0, -100.0, 1.0, 1.0)]).is_none());
     }
 
     #[test]

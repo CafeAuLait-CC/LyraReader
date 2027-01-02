@@ -747,11 +747,18 @@ fn phase_search(plan: &Plan, backend: &impl DocumentBackend) -> Result<(), Strin
                 return Err(format!("search page {page}: text layer failed: {error}"));
             }
         };
+        let geometry = match backend.page_info(PageIndex(page)) {
+            Ok(info) => info.geometry,
+            Err(error) => {
+                return Err(format!("search page {page}: page geometry failed: {error}"));
+            }
+        };
         pages_scanned += 1;
         for _hit in lyra_reader_text::search_page(
             &raw,
             &plan.search,
             plan.search_limit.saturating_sub(hits),
+            &geometry,
         ) {
             if first_hit_ms.is_none() {
                 first_hit_ms = Some(ms(started.elapsed()));

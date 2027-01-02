@@ -1713,9 +1713,13 @@ fn cmd_corpus(args: &[String]) -> ExitCode {
 
         for index in 0..inspected {
             let page = PageIndex(index);
-            if let Ok(text) = backend.raw_text_page(page) {
+            if let Ok(text) = backend.raw_text_page(page)
+                && let Ok(info) = backend.page_info(page)
+            {
                 chars += text.chars.len();
-                hits += lyra_reader_text::search_page(&text, &search_term, usize::MAX).len();
+                hits +=
+                    lyra_reader_text::search_page(&text, &search_term, usize::MAX, &info.geometry)
+                        .len();
             }
             if let Ok(total) = backend.link_annotation_count(page) {
                 links += total;

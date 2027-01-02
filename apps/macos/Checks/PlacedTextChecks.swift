@@ -89,6 +89,13 @@ extension ReaderChecks {
         let boxIDForStyle = styled.editingAnnotationID
         require(styled.commitTextEditing(), "the styled text commits")
         styled.selectAnnotation(boxIDForStyle)
+        if let boxIDForStyle {
+            let paletteColour = AppState.annotationPalette[3].color
+            require(styled.setAnnotationColor(boxIDForStyle, to: paletteColour)
+                        && styled.annotations.first { $0.id == boxIDForStyle }?.color == paletteColour.opaque,
+                    "a sidebar-style colour write keeps text-box ink opaque")
+            styled.undo()
+        }
         styled.chooseTextBoxFontSize(32)
         require(styled.toolbarStyle.fontSize == 32, "the selected box accepts a new font size")
         styled.undo()

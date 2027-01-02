@@ -2067,6 +2067,18 @@ public protocol PDFEngine: AnyObject {
         endIndex: Int,
         includeText: Bool
     ) throws -> DocumentTextSelection
+    /// Resolves PDF annotation rectangles to a selection with excluded gaps, from the prepared
+    /// text cache. `nil` means the page is not prepared yet.
+    func markedSelection(
+        page: Int,
+        boxes: [CGRect]
+    ) throws -> DocumentTextSelection?
+    /// Assembles the clipboard text for marked-selection fragments, including the run
+    /// separators and exclusions, from the prepared text cache. `nil` means a page is not
+    /// prepared yet.
+    func selectionText(
+        fragments: [DocumentTextSelection.Fragment]
+    ) throws -> String?
     /// The document-wide running header/footer evidence, computed from a bounded page sample.
     ///
     /// Runs off the main thread because it extracts the sample's text layers.
@@ -2356,6 +2368,13 @@ public extension PDFEngine {
             userInfo: [NSLocalizedDescriptionKey: "This engine has no text selection model"]
         )
     }
+    func markedSelection(
+        page: Int,
+        boxes: [CGRect]
+    ) throws -> DocumentTextSelection? { nil }
+    func selectionText(
+        fragments: [DocumentTextSelection.Fragment]
+    ) throws -> String? { nil }
     func prepareSelectionMargins() async throws -> SelectionMarginSummary { .unavailable }
     func selectionRects(
         page: Int,
@@ -3167,6 +3186,80 @@ public final class RustEngine: PDFEngine {
             endIndex: endIndex,
             includeText: includeText
         ))
+    }
+
+    public func markedSelection(
+        page: Int,
+        boxes: [CGRect]
+    ) throws -> DocumentTextSelection? {
+        guard let document else {
+            throw NSError(
+                domain: "LyraReader",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "No document is open"]
+            )
+        }
+        guard let page = UInt32(exactly: page) else {
+            throw NSError(
+                domain: "LyraReader",
+                code: 2,
+                userInfo: [NSLocalizedDescriptionKey: "The page index is outside the supported range"]
+            )
+        }
+        let records = boxes.map { box in
+            TextRectRecord(
+                xPt: Double(box.minX),
+                yPt: Double(box.minY),
+                widthPt: Double(box.width),
+                heightPt: Double(box.height))
+        }
+        guard let record = try document.markedSelection(page: page, boxes: records) else {
+            return nil
+        }
+        return DocumentTextSelection(record: record)
+    }
+
+    public func selectionText(
+        fragments: [DocumentTextSelection.Fragment]
+    ) throws -> String? {
+        guard let document else {
+            throw NSError(
+                domain: "LyraReader",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "No document is open"]
+            )
+        }
+        var records: [SelectionFragmentRecord] = []
+        records.reserveCapacity(fragments.count)
+        for fragment in fragments {
+            guard let page = UInt32(exactly: fragment.page),
+                  let start = UInt32(exactly: fragment.range.lowerBound),
+                  let end = UInt32(exactly: fragment.range.upperBound)
+            else {
+                throw NSError(
+                    domain: "LyraReader",
+                    code: 2,
+                    userInfo: [NSLocalizedDescriptionKey: "The selection indices are outside the supported range"]
+                )
+            }
+            var excluded: [SelectionExcludedRangeRecord] = []
+            excluded.reserveCapacity(fragment.excluded.count)
+            for range in fragment.excluded {
+                guard let lower = UInt32(exactly: range.lowerBound),
+                      let upper = UInt32(exactly: range.upperBound)
+                else {
+                    throw NSError(
+                        domain: "LyraReader",
+                        code: 2,
+                        userInfo: [NSLocalizedDescriptionKey: "The selection exclusions are outside the supported range"]
+                    )
+                }
+                excluded.append(SelectionExcludedRangeRecord(start: lower, end: upper))
+            }
+            records.append(
+                SelectionFragmentRecord(page: page, start: start, end: end, excluded: excluded))
+        }
+        return try document.selectionText(fragments: records)
     }
 
     public func prepareSelectionMargins() async throws -> SelectionMarginSummary {
