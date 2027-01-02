@@ -80,7 +80,7 @@ extension ReaderChecks {
         require(actions.contains(.addNoteToSelection) && actions.contains(.removeHighlight)
                 && !actions.contains(.stickyNote) && !actions.contains(.fitPage) && markup.annotations.isEmpty,
                 "the menu recognizes file highlights without adopting them on right-click")
-        require(!markup.removeHighlight(at: target, confirmNoteRemoval: { false })
+        require(!markup.removeMarkup(.highlight, at: target, confirmNoteRemoval: { false })
                 && markup.documentAnnotations.contains { $0.id == highlight.id } && markup.annotations.isEmpty,
                 "cancelling removal of a file highlight protects the thread without adopting it")
         require(CanvasContextMenu.perform(.addNoteToSelection, state: markup, at: target)

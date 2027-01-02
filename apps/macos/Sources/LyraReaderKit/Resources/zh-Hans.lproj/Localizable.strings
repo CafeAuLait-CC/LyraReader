@@ -284,7 +284,9 @@
 "Start fresh" = "独立使用";
 "Start prereading" = "开始预读";
 "Remove Highlight" = "取消高亮";
-"Remove this highlight and its note?" = "取消此处高亮并删除关联便签？";
+"Remove Underline" = "取消下划线";
+"Remove Strikethrough" = "取消删除线";
+"Remove this markup and its note?" = "取消此处标记并删除关联便签？";
 "The attached note and any replies will also be removed." = "关联的便签和所有回复也会被删除。";
 "Sticky Notes Only" = "仅显示便签";
 "Stop" = "停止";

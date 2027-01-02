@@ -6338,47 +6338,59 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
         return editInlineNote(created.id, created: true)
     }
 
-    /// Test the actual highlight quads, including file markup. Opening the menu
-    /// must not adopt a PDF annotation or change the current selection.
-    func highlightSource(at point: CGPoint) -> AnnotationSource? {
-        markupSource(at: point, highlightsOnly: true)
-    }
-
-    private func markupSource(at point: CGPoint, highlightsOnly: Bool) -> AnnotationSource? {
+    /// A menu can address several overlapping marks. Keep the frontmost source
+    /// of each kind so an operation on one never adopts or removes another.
+    private func markupSource(at point: CGPoint, kind: Annotation.Kind? = nil) -> AnnotationSource? {
         guard canEditAnnotations, !contentEditEnabled else { return nil }
-        if let hit = textMarkupHit(atContentPoint: point, toleranceViewPt: 0, highlightsOnly: highlightsOnly) {
+        if let hit = textMarkupHit(atContentPoint: point, toleranceViewPt: 0, kind: kind) {
             return .own(hit.id)
         }
-        if let mark = fileOwnedMarkupHit(atContentPoint: point, highlightsOnly: highlightsOnly),
+        if let mark = fileOwnedMarkupHit(atContentPoint: point, kind: kind),
            Self.documentAnnotationUnsupportedReason(mark) == nil {
             return .document(mark.id)
         }
         return nil
     }
 
-    /// Resolve the menu's text without selecting anything or adopting an imported mark.
+    struct ContextText {
+        var selection: Selection?
+        var marks: [Annotation.Kind: AnnotationSource] = [:]
+
+        var primary: AnnotationSource? { marks[.highlight] ?? marks[.underline] ?? marks[.strikeout] }
+    }
+
     /// A drag over the target supplies the text. A selection elsewhere must never be used.
-    func contextText(at point: CGPoint) -> (selection: Selection?, highlight: AnnotationSource?) {
-        let highlight = highlightSource(at: point)
-        if selectionLine(at: point) != nil { return (selection, highlight) }
-        guard let highlight else { return (nil, nil) }
+    func contextText(at point: CGPoint) -> ContextText {
+        var target = ContextText()
+        for kind: Annotation.Kind in [.highlight, .underline, .strikeout] {
+            target.marks[kind] = markupSource(at: point, kind: kind)
+        }
+        if selectionLine(at: point) != nil {
+            target.selection = selection
+        } else if let source = target.primary {
+            target.selection = markedSelection(for: source)
+        }
+        return target
+    }
+
+    private func markedSelection(for source: AnnotationSource) -> Selection? {
         let page: Int
         let boxes: [CGRect]
-        switch highlight {
+        switch source {
         case .own(let id):
-            guard let mark = annotations.first(where: { $0.id == id }) else { return (nil, nil) }
+            guard let mark = annotations.first(where: { $0.id == id }) else { return nil }
             if mark.fileQuads == nil {
-                return (Selection(page: mark.page, range: mark.start...max(mark.start, mark.end)), highlight)
+                return Selection(page: mark.page, range: mark.start...max(mark.start, mark.end))
             }
             page = mark.page
             boxes = textQuads(for: mark)
         case .document(let id):
-            guard let mark = documentAnnotations.first(where: { $0.id == id }) else { return (nil, nil) }
+            guard let mark = documentAnnotations.first(where: { $0.id == id }) else { return nil }
             page = mark.page
             boxes = mark.boxes.map { CGRect(x: $0.xPt, y: $0.yPt, width: $0.widthPt, height: $0.heightPt) }
         }
-        guard let text = textPages[page] else { return (nil, highlight) }
-        return (Self.markedSelection(in: text, boxes: boxes), highlight)
+        guard let text = textPages[page] else { return nil }
+        return Self.markedSelection(in: text, boxes: boxes)
     }
 
     /// Imported quads may skip unmarked text, including another column.
@@ -6396,8 +6408,8 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
                          end: .init(page: text.page, index: last), fragments: [fragment])
     }
 
-    func removeHighlight(at point: CGPoint, confirmNoteRemoval: () -> Bool) -> Bool {
-        guard let source = highlightSource(at: point), commitTextEditing() else { return false }
+    func removeMarkup(_ kind: Annotation.Kind, at point: CGPoint, confirmNoteRemoval: () -> Bool) -> Bool {
+        guard let source = markupSource(at: point, kind: kind), commitTextEditing() else { return false }
         let identity: String?
         let hasNote: Bool
         switch source {
@@ -6421,10 +6433,9 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     }
 
     func beginInlineNote(at point: CGPoint) -> Bool {
-        guard let source = highlightSource(at: point) else {
-            return selectionLine(at: point) != nil && beginNoteFromSelection()
-        }
-        guard commitTextEditing() else { return false }
+        let target = contextText(at: point)
+        if target.marks[.highlight] == nil, selectionLine(at: point) != nil { return beginNoteFromSelection() }
+        guard let source = target.primary, commitTextEditing() else { return false }
         switch source {
         case .own(let id): return editInlineNote(id)
         case .document(let identity):
@@ -7994,13 +8005,13 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     public func textMarkupHit(
         atContentPoint point: CGPoint,
         toleranceViewPt: CGFloat = AnnotationGeometry.hitTolerancePt,
-        highlightsOnly: Bool = false
+        kind: Annotation.Kind? = nil
     ) -> (id: UUID, page: Int, point: CGPoint)? {
         guard let hit = pagePoint(atContentPoint: point) else { return nil }
         let tolerance = toleranceViewPt / max(zoomFactor, 0.01)
         for annotation in annotations.reversed()
             where annotation.kind.isTextMarkup && annotation.page == hit.page
-                && (!highlightsOnly || annotation.kind == .highlight) {
+                && (kind == nil || annotation.kind == kind) {
             let quads = textQuads(for: annotation)
             if quads.contains(where: {
                 $0.insetBy(dx: -tolerance, dy: -tolerance).contains(hit.point)
@@ -8015,12 +8026,12 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
     ///
     /// The click turns it into an adopted, selected mark (or states the one unsupported reason
     /// when its kind has no editable model), so there is no separate refusal path.
-    public func fileOwnedMarkupHit(atContentPoint point: CGPoint, highlightsOnly: Bool = false) -> DocumentAnnotation? {
+    public func fileOwnedMarkupHit(atContentPoint point: CGPoint, kind: Annotation.Kind? = nil) -> DocumentAnnotation? {
         guard let hit = pagePoint(atContentPoint: point) else { return nil }
-        let slack = highlightsOnly ? 0 : Self.noteClickSlackPt
+        let slack = kind == nil ? Self.noteClickSlackPt : 0
         for annotation in documentAnnotations.reversed()
             where annotation.visible && annotation.drawing == .markup
-                && annotation.page == hit.page && (!highlightsOnly || annotation.kind == "highlight") {
+                && annotation.page == hit.page && (kind == nil || annotation.kind == kind?.rawValue) {
             for box in annotation.boxes {
                 let rect = CGRect(x: box.xPt, y: box.yPt,
                                   width: box.widthPt, height: box.heightPt)
@@ -14700,7 +14711,7 @@ public struct Annotation: Identifiable, Codable, Equatable, Sendable {
             || openDocumentNote(at: point)
         // A plain click on a text mark also selects it while a markup tool is
         // armed. Drags have already returned above and still create new markup.
-        if !resolved, annotationTool.isTextMarkup, let source = markupSource(at: point, highlightsOnly: false) {
+        if !resolved, annotationTool.isTextMarkup, let source = markupSource(at: point) {
             annotationTool = .select
             switch source {
             case .own(let id): selectAnnotation(id)

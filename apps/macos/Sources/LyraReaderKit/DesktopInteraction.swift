@@ -93,7 +93,9 @@ public enum CanvasContextMenuAction: Equatable, Sendable {
     case highlightSelection
     case removeHighlight
     case underlineSelection
+    case removeUnderline
     case strikeoutSelection
+    case removeStrikeout
     case addNoteToSelection
     case translateSelection
     case openLink
@@ -130,6 +132,23 @@ public struct CanvasContextMenuItem: Equatable, Sendable {
 /// A selection owns only its highlighted rectangles. The rest of the canvas, including
 /// the gutters between pages, keeps the reading and annotation tools available.
 public enum CanvasContextMenu {
+    private struct MarkupCommand {
+        let kind: AppState.Annotation.Kind
+        let add: CanvasContextMenuAction
+        let addTitle: String
+        let remove: CanvasContextMenuAction
+        let removeTitle: String
+    }
+
+    private static let markupCommands = [
+        MarkupCommand(kind: .highlight, add: .highlightSelection, addTitle: "Highlight Selection",
+                      remove: .removeHighlight, removeTitle: String(localized: "Remove Highlight", bundle: readerResources)),
+        MarkupCommand(kind: .underline, add: .underlineSelection, addTitle: "Underline Selection",
+                      remove: .removeUnderline, removeTitle: String(localized: "Remove Underline", bundle: readerResources)),
+        MarkupCommand(kind: .strikeout, add: .strikeoutSelection, addTitle: "Strikethrough Selection",
+                      remove: .removeStrikeout, removeTitle: String(localized: "Remove Strikethrough", bundle: readerResources)),
+    ]
+
     @MainActor
     public static func sections(state: AppState, at point: CGPoint) -> [[CanvasContextMenuItem]] {
         guard state.document != nil else { return [] }
@@ -152,13 +171,12 @@ public enum CanvasContextMenu {
             text.append(item(state.translationSelectionTitle(for: target.selection), .translateSelection))
             sections.append(text)
         }
-        if state.canEditAnnotations && (passage != nil || target.highlight != nil) {
-            var markup = [target.highlight != nil
-                ? item(String(localized: "Remove Highlight", bundle: readerResources), .removeHighlight)
-                : item("Highlight Selection", .highlightSelection)]
-            if passage != nil {
-                markup.append(item("Underline Selection", .underlineSelection))
-                markup.append(item("Strikethrough Selection", .strikeoutSelection))
+        if state.canEditAnnotations && (passage != nil || !target.marks.isEmpty) {
+            var markup = markupCommands.compactMap { command -> CanvasContextMenuItem? in
+                if target.marks[command.kind] != nil {
+                    return item(command.removeTitle, command.remove)
+                }
+                return passage == nil ? nil : item(command.addTitle, command.add)
             }
             markup.append(item("Add Note to Selection…", .addNoteToSelection))
             sections.append(markup)
@@ -261,24 +279,24 @@ public enum CanvasContextMenu {
             return true
         case .copySelection:
             return state.copySelection(state.contextText(at: point).selection)
-        case .highlightSelection:
-            guard state.canEditAnnotations, state.selectionLine(at: point) != nil,
-                  state.highlightSource(at: point) == nil else { return false }
-            return state.addAnnotationFromSelection(kind: .highlight, color: state.annotationColor)
-        case .removeHighlight:
-            return state.removeHighlight(at: point) {
+        case .highlightSelection, .underlineSelection, .strikeoutSelection:
+            guard state.canEditAnnotations, let command = markupCommands.first(where: { $0.add == action })
+            else { return false }
+            let target = state.contextText(at: point)
+            guard target.marks[command.kind] == nil else { return false }
+            let color = command.kind == .highlight ? state.annotationColor : AppState.annotationPalette[0].color
+            return state.addAnnotation(over: target.selection, kind: command.kind, color: color)
+        case .removeHighlight, .removeUnderline, .removeStrikeout:
+            guard let command = markupCommands.first(where: { $0.remove == action }) else { return false }
+            return state.removeMarkup(command.kind, at: point) {
                 let alert = NSAlert()
                 alert.alertStyle = .warning
-                alert.messageText = String(localized: "Remove this highlight and its note?", bundle: readerResources)
+                alert.messageText = String(localized: "Remove this markup and its note?", bundle: readerResources)
                 alert.informativeText = String(localized: "The attached note and any replies will also be removed.", bundle: readerResources)
                 alert.addButton(withTitle: String(localized: "Cancel", bundle: readerResources))
-                alert.addButton(withTitle: String(localized: "Remove Highlight", bundle: readerResources)).hasDestructiveAction = true
+                alert.addButton(withTitle: command.removeTitle).hasDestructiveAction = true
                 return alert.runModal() == .alertSecondButtonReturn
             }
-        case .underlineSelection, .strikeoutSelection:
-            guard state.canEditAnnotations else { return false }
-            return state.addAnnotation(over: state.contextText(at: point).selection,
-                                       kind: action == .underlineSelection ? .underline : .strikeout)
         case .addNoteToSelection:
             guard state.beginInlineNote(at: point) else { return false }
             if let note {
@@ -379,7 +397,7 @@ public enum CanvasContextMenu {
                 case .lookUpSelection: icon = "book"
                 case .findSelection, .find: icon = "magnifyingglass"
                 case .highlightSelection: icon = "highlighter"
-                case .removeHighlight: icon = "eraser"
+                case .removeHighlight, .removeUnderline, .removeStrikeout: icon = "eraser"
                 case .underlineSelection: icon = "underline"
                 case .strikeoutSelection: icon = "strikethrough"
                 case .addNoteToSelection: icon = "text.bubble"

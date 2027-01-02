@@ -418,8 +418,30 @@ extension ReaderChecks {
         let highlightedID = state.annotations.last?.id
         let actions = CanvasContextMenu.items(state: state, at: point).map(\.action)
         require(actions == [.copySelection, .lookUpSelection, .findSelection, .translateSelection,
-                            .removeHighlight, .underlineSelection, .strikeoutSelection, .addNoteToSelection],
-                "highlight menus replace Highlight with Remove Highlight and omit page commands")
+                            .removeHighlight, .removeUnderline, .removeStrikeout, .addNoteToSelection],
+                "overlapping markup has three independent removal commands and no page commands")
+        func commands() -> [CanvasContextMenuAction] {
+            CanvasContextMenu.items(state: state, at: point).map(\.action)
+        }
+        require(!CanvasContextMenu.perform(.underlineSelection, state: state, at: point)
+                && !CanvasContextMenu.perform(.strikeoutSelection, state: state, at: point),
+                "a stale add command cannot duplicate a mark")
+        require(CanvasContextMenu.perform(.removeStrikeout, state: state, at: point)
+                && commands().contains(.removeHighlight) && commands().contains(.removeUnderline)
+                && commands().contains(.strikeoutSelection) && !commands().contains(.removeStrikeout),
+                "removing strikethrough leaves both highlight and underline removal available")
+        require(CanvasContextMenu.perform(.removeHighlight, state: state, at: point)
+                && commands().contains(.highlightSelection) && commands().contains(.removeUnderline)
+                && commands().contains(.copySelection) && !commands().contains(.fitPage),
+                "an underline alone offers text commands and can be highlighted")
+        require(CanvasContextMenu.perform(.highlightSelection, state: state, at: point)
+                && state.annotations.last?.start == selection?.range.lowerBound
+                && state.annotations.last?.end == selection?.range.upperBound,
+                "adding a highlight uses the existing underline range without a drag")
+        state.undo()
+        state.undo()
+        state.undo()
+        require(commands() == actions, "undo restores each overlapping markup independently")
         require(state.selection == nil && CanvasContextMenu.perform(.copySelection, state: state, at: point)
                 && NSPasteboard.general.string(forType: .string) == query && state.selection == nil,
                 "Copy reads the clicked highlight without selecting it")
@@ -436,15 +458,25 @@ extension ReaderChecks {
         require(CanvasContextMenu.perform(.copySelection, state: state, at: point)
                 && NSPasteboard.general.string(forType: .string) == query && state.selection == elsewhere,
                 "an unrelated selection neither supplies nor loses its text on highlight copy")
+        require(CanvasContextMenu.perform(.removeUnderline, state: state, at: point)
+                && commands().contains(.underlineSelection) && !commands().contains(.removeUnderline)
+                && state.selection == elsewhere, "remove the clicked underline without touching another selection")
         require(CanvasContextMenu.perform(.underlineSelection, state: state, at: point)
                 && state.annotations.last?.start == selection?.range.lowerBound
                 && state.annotations.last?.end == selection?.range.upperBound && state.selection == elsewhere,
                 "underline acts on the clicked highlight and leaves a distant selection alone")
         state.undo()
+        state.undo()
         state.clearSelection()
         require(CanvasContextMenu.perform(.removeHighlight, state: state, at: point)
-                && state.annotations.count == highlightsBefore && state.highlightSource(at: point) == nil,
+                && state.annotations.count == highlightsBefore && !commands().contains(.removeHighlight),
                 "Remove Highlight leaves other marks over the same text intact")
+        require(CanvasContextMenu.perform(.removeUnderline, state: state, at: point)
+                && commands().contains(.removeStrikeout) && commands().contains(.highlightSelection)
+                && commands().contains(.underlineSelection) && !commands().contains(.strikeoutSelection)
+                && !commands().contains(.stickyNote),
+                "a strikethrough alone offers removal and both other markup styles")
+        state.undo()
         state.undo()
         require(state.annotations.last?.id == highlightedID, "undo restores the original highlight")
         state.annotationColor = AppState.annotationPalette[3].color
@@ -454,9 +486,15 @@ extension ReaderChecks {
                 && state.annotations.last?.color == AppState.annotationPalette[0].color
                 && state.annotations.last?.note == "menu note",
                 "the note reuses the existing highlight and its original colour")
-        require(!state.removeHighlight(at: point, confirmNoteRemoval: { false })
-                && state.annotations.last?.note == "menu note", "cancelling protects the attached comment")
-        require(state.removeHighlight(at: point, confirmNoteRemoval: { true }), "confirmed removal succeeds")
+        require(CanvasContextMenu.perform(.removeUnderline, state: state, at: point)
+                && state.annotations.contains { $0.id == highlightedID && $0.note == "menu note" }
+                && commands().contains(.removeHighlight) && commands().contains(.removeStrikeout),
+                "removing an underline preserves the overlapping highlight, its note and the strike")
+        state.undo()
+        require(!state.removeMarkup(.highlight, at: point, confirmNoteRemoval: { false })
+                && state.annotations.contains { $0.id == highlightedID && $0.note == "menu note" },
+                "cancelling protects the attached comment")
+        require(state.removeMarkup(.highlight, at: point, confirmNoteRemoval: { true }), "confirmed removal succeeds")
         state.undo()
         require(state.annotations.last?.id == highlightedID && state.annotations.last?.note == "menu note",
                 "undo restores the highlight and its attached comment together")

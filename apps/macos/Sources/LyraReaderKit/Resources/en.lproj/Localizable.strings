@@ -284,7 +284,9 @@
 "Start fresh" = "Start fresh";
 "Start prereading" = "Start prereading";
 "Remove Highlight" = "Remove Highlight";
-"Remove this highlight and its note?" = "Remove this highlight and its note?";
+"Remove Underline" = "Remove Underline";
+"Remove Strikethrough" = "Remove Strikethrough";
+"Remove this markup and its note?" = "Remove this markup and its note?";
 "The attached note and any replies will also be removed." = "The attached note and any replies will also be removed.";
 "Sticky Notes Only" = "Sticky Notes Only";
 "Stop" = "Stop";

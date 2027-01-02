@@ -5522,18 +5522,50 @@
         }
       }
     },
-    "Remove this highlight and its note?": {
+    "Remove Underline": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remove this highlight and its note?"
+            "value": "Remove Underline"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "取消此处高亮并删除关联便签？"
+            "value": "取消下划线"
+          }
+        }
+      }
+    },
+    "Remove Strikethrough": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove Strikethrough"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消删除线"
+          }
+        }
+      }
+    },
+    "Remove this markup and its note?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this markup and its note?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消此处标记并删除关联便签？"
           }
         }
       }
