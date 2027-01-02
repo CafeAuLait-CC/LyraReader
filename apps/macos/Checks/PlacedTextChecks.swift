@@ -53,6 +53,20 @@ extension ReaderChecks {
         require(AnnotationTool.select.kind == nil && AnnotationTool.pen.kind == .ink,
                 "the existing tools keep their kinds")
 
+        // A fitted box must still draw its line after a size or zoom change.
+        let sample = "Check the noon readings"
+        for size in AppState.textBoxFontSizes {
+            let box = TextBoxLayout.fittedRect(text: sample, fontSize: size, origin: .zero,
+                                               maximumWidth: 1_000, maximumHeight: 200)
+            for scale: CGFloat in [1, 2, 4, 8] {
+                let glyph = NoteGlyph.freeText(sample, color: AppState.defaultTextBoxColor,
+                                               fontSizePt: size, alignment: "left", boxPt: box.size,
+                                               scale: scale, generation: 1, useAppearanceFont: true)
+                require(glyph?.bgra.contains(where: { $0 != 0 }) == true,
+                        "a fitted \(size) pt text box draws visible text at \(scale)x")
+            }
+        }
+
         let styled = AppState(engine: try RustEngine())
         styled.setViewportSize(CGSize(width: 900, height: 700))
         styled.newTab(url: try copy(drawing, "toolbar-styles.pdf"))

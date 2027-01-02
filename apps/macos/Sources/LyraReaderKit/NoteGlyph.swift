@@ -144,8 +144,10 @@ enum NoteGlyph {
               let context = context(width: width, height: height)
         else { return nil }
 
-        // Only the size comes from the file; the face is the system's (see the type's comment).
-        let size = max(fontSizePt, 1) * scale
+        // Large boxes hit the bitmap cap at high zoom. Keep the font and insets at
+        // the same scale as the texture so the text still fits the measured box.
+        let rasterScale = min(scale, CGFloat(maximumGlyphPixels) / max(boxPt.width, boxPt.height))
+        let size = max(fontSizePt, 1) * rasterScale
         let font = useAppearanceFont ? AnnotationTextFont.font(size: size) : NSFont.systemFont(ofSize: size)
         var quadding: CTTextAlignment = switch alignment {
         case "center": .center
@@ -179,13 +181,16 @@ enum NoteGlyph {
 
         // A hair of padding, so a descender or an accent is not clipped by the box: a real
         // free-text appearance stream has the same problem and solves it the same way.
-        let padding = useAppearanceFont ? AnnotationTextFont.padding(size: fontSizePt) * scale
+        let padding = useAppearanceFont ? AnnotationTextFont.padding(size: fontSizePt) * rasterScale
             : min(size * 0.12, CGFloat(min(width, height)) * 0.1)
+        // Core Text rounds line metrics in pixels. Let the last line use the
+        // bottom inset for rounding so it never drops out of a fitted text box.
+        let bottomInset = useAppearanceFont ? 0 : padding
         let frame = CGRect(
             x: padding,
-            y: padding,
+            y: bottomInset,
             width: max(CGFloat(width) - 2 * padding, 1),
-            height: max(CGFloat(height) - 2 * padding, 1)
+            height: max(CGFloat(height) - padding - bottomInset, 1)
         )
         let framesetter = CTFramesetterCreateWithAttributedString(attributed)
         let textFrame = CTFramesetterCreateFrame(
